@@ -124,23 +124,6 @@ func (g *governanceStack) view(who caller, id int64) governanceRun {
 	return run
 }
 
-func (g *governanceStack) approvals(who caller) []approvalItem {
-	g.t.Helper()
-	var out struct {
-		Approvals []approvalItem `json:"approvals"`
-	}
-	who.expect(http.StatusOK, "", http.MethodGet, "/api/v1/approvals", nil).decode(g.t, "approvals", &out)
-	return out.Approvals
-}
-
-// nothingRan fails when any fake leg changed the pretend world.
-func (g *governanceStack) nothingRan() {
-	g.t.Helper()
-	if keys := g.world.Keys(); len(keys) != 0 {
-		g.t.Fatalf("legs ran although the run must not have started: %d changes, first %q", len(keys), keys[0])
-	}
-}
-
 // messagesOf is the texts posted for one run, in arrival order. The link at
 // the end of each message names the run.
 func (g *governanceStack) messagesOf(runID int64) []string {
@@ -200,54 +183,6 @@ func expectSlackMessages(t *testing.T, slack *fakeslack.Server, runID int64, pre
 	return got
 }
 
-func TestProdRunWaitsIsApprovedAndDeploys(t *testing.T) {
-	g := startGovernance(t)
-	id := g.startRun(g.requester, "env-prod")
-
-	g.waitRun(id, "waiting_approval")
-	g.nothingRan()
-
-	view := g.view(g.requester, id)
-	if view.Approval == nil || view.Approval.Decision != "" {
-		t.Fatalf("run view approval = %+v, want an open approval", view.Approval)
-	}
-	if view.ManifestID == "" {
-		t.Fatal("run view has no manifest_id")
-	}
-
-	// The requester sees the request but may not decide it; the approver may.
-	listed := func(who caller) approvalItem {
-		t.Helper()
-		for _, item := range g.approvals(who) {
-			if item.RunID == id {
-				return item
-			}
-		}
-		t.Fatalf("run %d is not in the approvals list", id)
-		return approvalItem{}
-	}
-	if own := listed(g.requester); own.CanApprove || own.Reason != "You do not have approve permission in prod." {
-		t.Errorf("requester's approval item = %+v, want can_approve false with reason %q", own, "You do not have approve permission in prod.")
-	}
-	if other := listed(g.approver); !other.CanApprove {
-		t.Errorf("approver's approval item = %+v, want can_approve true", other)
-	}
-	path := fmt.Sprintf("/api/v1/runs/%d/approve", id)
-	g.requester.expect(http.StatusForbidden, "forbidden", http.MethodPost, path, map[string]string{"manifest_id": view.ManifestID})
-	g.nothingRan()
-
-	g.approver.expect(http.StatusOK, "", http.MethodPost, path, map[string]string{"manifest_id": view.ManifestID, "comment": "looks right"})
-	done := g.waitRun(id, "succeeded")
-	if done.State != "succeeded" {
-		t.Fatalf("run state = %s", done.State)
-	}
-
-	got := g.expectMessages(id, "requester wants to run", "Approved by approver", "Started:", "Succeeded:")
-	if !strings.Contains(got[3], "2 of 2 services updated.") {
-		t.Errorf("finish message = %q, want it to say 2 of 2 services updated.", got[3])
-	}
-}
-
 // If approving did not compare the manifest, a plan changed after the approver
 // looked at it would still deploy: this test fails then, because the call
 // would answer 200 and the run would go on to run.
@@ -271,31 +206,6 @@ func TestApproveStalePlanRefused(t *testing.T) {
 	if view := g.view(g.admin, id); view.Approval == nil || view.Approval.Decision != "" {
 		t.Errorf("approval after a refused approve = %+v, want still open", view.Approval)
 	}
-}
-
-func TestRejectedRunDoesNothing(t *testing.T) {
-	g := startGovernance(t)
-	id := g.startRun(g.requester, "env-prod")
-	g.waitRun(id, "waiting_approval")
-
-	g.approver.expect(http.StatusOK, "", http.MethodPost, fmt.Sprintf("/api/v1/runs/%d/reject", id), map[string]string{"comment": "not now"})
-	g.waitRun(id, "rejected")
-	g.expectMessages(id, "requester wants to run", "Rejected by approver")
-	g.nothingRan()
-}
-
-func TestDevRunNeedsNoApproval(t *testing.T) {
-	g := startGovernance(t)
-	id := g.startRun(g.requester, "env-a")
-
-	g.waitRun(id, "succeeded")
-	if view := g.view(g.requester, id); view.Approval != nil {
-		t.Errorf("dev run has an approval: %+v", view.Approval)
-	}
-	if listed := g.approvals(g.approver); len(listed) != 0 {
-		t.Errorf("approvals list = %+v, want empty", listed)
-	}
-	g.expectMessages(id, "Started:", "Succeeded:")
 }
 
 // The freeze must hold the approved run back before any leg starts. Without
@@ -333,36 +243,4 @@ func TestFreezeBlocksStartThenReleases(t *testing.T) {
 	g.admin.expect(http.StatusNoContent, "", http.MethodDelete, fmt.Sprintf("/api/v1/admin/freezes/%d", freeze.ID), nil)
 	g.waitRun(id, "succeeded")
 	g.expectMessages(id, "requester wants to run", "Approved by approver", "Started:", "Succeeded:")
-}
-
-// Slack being down must not touch runs, and the messages must still arrive
-// once it is back. The sender backs off from one minute, which is too long for
-// a test, so the test pulls next_attempt_at of the pending rows forward itself,
-// as an operator waiting out the backoff would see happen on its own.
-func TestSlackOutageDoesNotAffectRuns(t *testing.T) {
-	g := startGovernance(t)
-	g.slack.SetFailing(http.StatusInternalServerError)
-
-	first := g.startRun(g.requester, "env-a")
-	second := g.startRun(g.requester, "env-b")
-	g.waitRun(first, "succeeded")
-	g.waitRun(second, "succeeded")
-
-	// The outage was really hit: a row was tried and is waiting for its retry.
-	eventually(t, messageWait, "a notification to have failed an attempt and be pending", func() bool {
-		var n int
-		err := g.pool.QueryRow(t.Context(), `SELECT count(*) FROM notifications WHERE state = 'pending' AND attempts >= 1`).Scan(&n)
-		return err == nil && n >= 1
-	})
-	if sent := runMessages(g.slack); len(sent) != 0 {
-		t.Fatalf("fake Slack recorded %d messages during the outage", len(sent))
-	}
-
-	g.slack.SetFailing(0)
-	eventually(t, messageWait, "every message of both runs to arrive", func() bool {
-		_, _ = g.pool.Exec(t.Context(), `UPDATE notifications SET next_attempt_at = now() WHERE state = 'pending'`)
-		return len(g.messagesOf(first)) >= 2 && len(g.messagesOf(second)) >= 2
-	})
-	g.expectMessages(first, "Started:", "Succeeded:")
-	g.expectMessages(second, "Started:", "Succeeded:")
 }

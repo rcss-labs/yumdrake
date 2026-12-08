@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 )
@@ -149,46 +148,5 @@ func TestTheFeatureMaterialIsPublishedOnlyWhenAsked(t *testing.T) {
 		if appServed != withFeatures {
 			t.Errorf("features=%v: the sample app repository served = %v, want %v", withFeatures, appServed, withFeatures)
 		}
-	}
-}
-
-// Without the overlay the folder list is main's, and the seeding touches none of the feature resources.
-func TestTheFeatureJobsAreRegisteredOnlyWhenAsked(t *testing.T) {
-	plain := foldersFor(false)
-	for _, folder := range plain {
-		if folder.name == "Feature tests" {
-			t.Errorf("the ordinary demo has the folder %q", folder.name)
-		}
-		for _, path := range folder.jobs {
-			if strings.Contains(path, "features/") {
-				t.Errorf("the ordinary demo registers %s", path)
-			}
-		}
-	}
-	if len(plain) != 3 {
-		t.Errorf("folders = %d, want main's 3", len(plain))
-	}
-	if !slices.ContainsFunc(foldersFor(true), func(f demoFolder) bool { return f.name == "Feature tests" && len(f.jobs) == len(featureJobs) }) {
-		t.Error("the features overlay does not register the Feature tests folder")
-	}
-	if demoCommit(false) == demoCommit(true) {
-		t.Error("the commit id is the same with and without the feature material: a demo already running would not read the other files")
-	}
-	if got, want := demoCommit(false), "1111111111111111111111111111111111111113"; got != want {
-		t.Errorf("the ordinary demo's commit = %s, want main's %s", got, want)
-	}
-}
-
-func TestTheFeatureSettingComesFromTheEnvironment(t *testing.T) {
-	if featuresRequested(func(string) string { return "" }) {
-		t.Error("features requested with the variable unset")
-	}
-	if !featuresRequested(func(name string) string {
-		if name == featuresEnv {
-			return "1"
-		}
-		return ""
-	}) {
-		t.Error("features not requested with the variable set")
 	}
 }

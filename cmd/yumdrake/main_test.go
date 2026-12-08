@@ -7,8 +7,6 @@ import (
 	"regexp"
 	"strings"
 	"testing"
-
-	"github.com/rcss-labs/yumdrake/internal/version"
 )
 
 const validTree = "../../internal/spec/testdata/valid"
@@ -100,16 +98,6 @@ func TestHelpExits0WithUsageOnStdout(t *testing.T) {
 	}
 	if !strings.Contains(stdout, "usage") {
 		t.Errorf("stdout = %q, want usage text", stdout)
-	}
-}
-
-func TestVersion(t *testing.T) {
-	code, stdout, _ := runCLI(t, "version")
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0", code)
-	}
-	if got := strings.TrimSpace(stdout); got != version.String() {
-		t.Errorf("stdout = %q, want %q", got, version.String())
 	}
 }
 

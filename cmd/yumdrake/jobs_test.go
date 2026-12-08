@@ -16,36 +16,23 @@ func TestJobsListText(t *testing.T) {
 }
 
 func TestJobsListJSONIsOneDocumentAndFolderFilters(t *testing.T) {
-	h, _ := apiHarness(t)
-	code, stdout, stderr := h.run("jobs", "list", "--folder", "Web", "-o", "json")
-	if code != 0 {
-		t.Fatalf("exit %d: %s", code, stderr)
-	}
-	var out struct {
-		Jobs []struct {
-			JobID string `json:"job_id"`
-		} `json:"jobs"`
-	}
-	decodeOne(t, stdout, &out)
-	if len(out.Jobs) != 1 || out.Jobs[0].JobID != "roll-frontends" {
-		t.Errorf("jobs = %+v", out.Jobs)
-	}
-}
-
-func TestJobsListFolderMatchesIgnoringCase(t *testing.T) {
-	h, _ := apiHarness(t)
-	code, stdout, stderr := h.run("jobs", "list", "--folder", "wEB", "-o", "json")
-	if code != 0 {
-		t.Fatalf("exit %d: %s", code, stderr)
-	}
-	var out struct {
-		Jobs []struct {
-			JobID string `json:"job_id"`
-		} `json:"jobs"`
-	}
-	decodeOne(t, stdout, &out)
-	if len(out.Jobs) != 1 || out.Jobs[0].JobID != "roll-frontends" {
-		t.Errorf("jobs for --folder wEB = %+v, want the Web job", out.Jobs)
+	for _, folder := range []string{"Web", "wEB"} { // the folder matches ignoring case
+		t.Run(folder, func(t *testing.T) {
+			h, _ := apiHarness(t)
+			code, stdout, stderr := h.run("jobs", "list", "--folder", folder, "-o", "json")
+			if code != 0 {
+				t.Fatalf("exit %d: %s", code, stderr)
+			}
+			var out struct {
+				Jobs []struct {
+					JobID string `json:"job_id"`
+				} `json:"jobs"`
+			}
+			decodeOne(t, stdout, &out)
+			if len(out.Jobs) != 1 || out.Jobs[0].JobID != "roll-frontends" {
+				t.Errorf("jobs for --folder %s = %+v, want the Web job", folder, out.Jobs)
+			}
+		})
 	}
 }
 
@@ -264,13 +251,25 @@ func TestVersionsNeedsAnEnvironmentAndKnownNames(t *testing.T) {
 }
 
 func TestVersionsOnAServerWithoutTheRoute(t *testing.T) {
-	h, api := apiHarness(t)
-	api.reply("GET /api/v1/jobs/{id}/versions", 404, errBody("not_found", "not found"))
-	code, _, stderr := h.run("versions", "roll-backends", "--env", "dev-01")
-	if code != 2 {
-		t.Errorf("exit = %d, want 2", code)
+	cases := []struct {
+		name  string
+		route string
+		args  []string
+	}{
+		{"versions of a job", "GET /api/v1/jobs/{id}/versions", []string{"versions", "roll-backends", "--env", "dev-01"}},
+		{"versions running", "GET /api/v1/versions/running", []string{"versions", "running"}},
 	}
-	contains(t, "stderr", stderr, "does not support")
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h, api := apiHarness(t)
+			api.reply(tc.route, 404, errBody("not_found", "not found"))
+			code, _, stderr := h.run(tc.args...)
+			if code != 2 {
+				t.Errorf("exit = %d, want 2", code)
+			}
+			contains(t, "stderr", stderr, "does not support")
+		})
+	}
 }
 
 func runningFixture() map[string]any {
@@ -313,20 +312,14 @@ func TestVersionsRunningShowsTheMatrixAndSlices(t *testing.T) {
 	}
 }
 
-func TestVersionsRunningWithoutServerSupportSaysSo(t *testing.T) {
-	h, api := apiHarness(t)
-	api.reply("GET /api/v1/versions/running", 404, errBody("not_found", "not found"))
-	code, _, stderr := h.run("versions", "running")
-	if code != 2 || !strings.Contains(stderr, "does not support") {
-		t.Errorf("exit %d stderr %q", code, stderr)
-	}
-}
-
 func TestReadingCommandsHaveHelpWithAnExample(t *testing.T) {
 	h, _ := apiHarness(t)
 	for _, args := range [][]string{
 		{"jobs", "list"}, {"jobs", "show"}, {"versions"}, {"versions", "running"},
 		{"runs", "list"}, {"runs", "show"}, {"runs", "log"}, {"approvals", "list"},
+		{"approvals", "approve"}, {"approvals", "reject"}, {"restore"}, {"runs", "rerun-failed"}, {"runs", "reconcile"}, {"runs", "check-again"},
+		{"login"}, {"logout"}, {"whoami"},
+		{"plan"}, {"run"}, {"runs", "start"}, {"runs", "watch"}, {"runs", "cancel"},
 	} {
 		code, stdout, _ := h.run(append(args, "-h")...)
 		if code != 0 || !strings.Contains(stdout, "Example:") || !strings.Contains(stdout, "yumdrake") {

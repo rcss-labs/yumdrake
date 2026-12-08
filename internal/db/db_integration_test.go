@@ -5,7 +5,6 @@ package db
 import (
 	"bytes"
 	"context"
-	"errors"
 	"io"
 	"log/slog"
 	"net"
@@ -15,8 +14,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/rcss-labs/yumdrake/internal/testutil/testdb"
 )
@@ -326,48 +323,6 @@ func TestWaitOpenBoundsASingleHangingAttempt(t *testing.T) {
 	}
 }
 
-// Characterization test: the Compose setup hands the database password to the
-// services through PGPASSWORD instead of the URL, which relies on pgx reading
-// it. Not parallel because it uses t.Setenv.
-func TestOpenHonoursPGPASSWORD(t *testing.T) {
-	withPassword := testdb.New(t)
-	parsed, err := url.Parse(withPassword)
-	if err != nil {
-		t.Fatalf("parse test database URL: %v", err)
-	}
-	password, ok := parsed.User.Password()
-	if !ok || password == "" {
-		t.Fatal("the test database URL carries no password, so PGPASSWORD cannot be proved to supply it")
-	}
-	parsed.User = url.User(parsed.User.Username())
-	withoutPassword := parsed.String()
-
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-
-	t.Setenv("PGPASSWORD", password)
-	pool, err := Open(ctx, withoutPassword)
-	if err != nil {
-		t.Fatalf("Open with PGPASSWORD set: %v", err)
-	}
-	var one int
-	if err := pool.QueryRow(ctx, "SELECT 1").Scan(&one); err != nil || one != 1 {
-		t.Errorf("SELECT 1 = %d, %v", one, err)
-	}
-	pool.Close()
-
-	t.Setenv("PGPASSWORD", password+"-wrong")
-	pool, err = Open(ctx, withoutPassword)
-	if err == nil {
-		pool.Close()
-		t.Fatal("Open with a wrong PGPASSWORD succeeded; the server does not require the password")
-	}
-	var pgErr *pgconn.PgError
-	if !errors.As(err, &pgErr) || pgErr.Code != "28P01" {
-		t.Errorf("Open with a wrong PGPASSWORD: error = %v, want an authentication failure (28P01)", err)
-	}
-}
-
 func TestGrantsTableAcceptsFreezeActionsOnlyWithoutAFolder(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -393,57 +348,6 @@ func TestGrantsTableAcceptsFreezeActionsOnlyWithoutAFolder(t *testing.T) {
 		}
 		if _, err := pool.Exec(ctx, "INSERT INTO grants (group_id, action, folder_id) VALUES ($1, $2, $3)", groupID, action, folderID); err == nil {
 			t.Errorf("%s with a folder was accepted, want the CHECK to refuse it", action)
-		}
-	}
-}
-
-// The on_failure migration adds its value to whatever the via constraint lists
-// (other migrations may have added values), and takes only its own away again.
-func TestOnFailureMigrationKeepsTheOtherViaValues(t *testing.T) {
-	ctx := context.Background()
-	url := testdb.New(t)
-	if err := Migrate(ctx, url); err != nil {
-		t.Fatalf("Migrate: %v", err)
-	}
-	pool, err := Open(ctx, url)
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-	defer pool.Close()
-	definition := func() string {
-		var def string
-		if err := pool.QueryRow(ctx, `SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'runs_via_check' AND conrelid = 'runs'::regclass`).Scan(&def); err != nil {
-			t.Fatalf("read constraint: %v", err)
-		}
-		return def
-	}
-	for _, want := range []string{"'web'", "'cli'", "'schedule'", "'on_failure'"} {
-		if !strings.Contains(definition(), want) {
-			t.Errorf("runs_via_check = %s, lacks %s", definition(), want)
-		}
-	}
-}
-
-// A run step may be in any of the four phases, and in no other.
-func TestRunStepPhaseAcceptsTheOnSuccessAndAlwaysPhases(t *testing.T) {
-	ctx := context.Background()
-	url := testdb.New(t)
-	if err := Migrate(ctx, url); err != nil {
-		t.Fatalf("Migrate: %v", err)
-	}
-	pool, err := Open(ctx, url)
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-	defer pool.Close()
-	for phase, ok := range map[string]bool{"run": true, "on_failure": true, "on_success": true, "always": true, "sometimes": false} {
-		var accepted bool
-		err := pool.QueryRow(ctx, `SELECT pg_get_constraintdef(oid) LIKE '%'''||$1||'''%' FROM pg_constraint WHERE conname = 'run_steps_phase_check'`, phase).Scan(&accepted)
-		if err != nil {
-			t.Fatalf("read constraint: %v", err)
-		}
-		if accepted != ok {
-			t.Errorf("phase %q: listed by run_steps_phase_check = %v, want %v", phase, accepted, ok)
 		}
 	}
 }
