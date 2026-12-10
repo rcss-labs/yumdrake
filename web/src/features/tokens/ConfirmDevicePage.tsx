@@ -95,7 +95,7 @@ export function ConfirmDevicePage() {
                         loading={confirm.isPending}
                         onClick={() => confirm.mutate({ user_code: code, ...permissionsToSend(permissions) })}
                       >
-                        Confirm this sign-in for the command line
+                        Continue
                       </Button>
                     </>
                   }
