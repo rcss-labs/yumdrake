@@ -43,6 +43,8 @@ function scopeParts(grant: Grant, folders: Folder[]): string[] {
   return [grant.label, grant.environment, grant.folder_id !== 0 ? folderName(grant, folders) : ''].filter((part) => part !== '')
 }
 
+export const ANY_ENVIRONMENT = 'Any environment'
+
 /** The scope as the admin Access screens word it. Empty for an action that takes no scope. */
 export function grantScope(grant: Grant, folders: Folder[]): string {
   if (isGlobal(grant.action)) {
@@ -53,7 +55,13 @@ export function grantScope(grant: Grant, folders: Folder[]): string {
     grant.environment ? `Environment ${grant.environment}` : '',
     grant.folder_id !== 0 ? `Folder ${folderName(grant, folders)}` : '',
   ].filter(Boolean)
-  return parts.length > 0 ? parts.join(', ') : 'Any environment'
+  return parts.length > 0 ? parts.join(', ') : ANY_ENVIRONMENT
+}
+
+/** The scope only when it narrows the grant to a label, environment or folder; empty for "any environment" and for global actions. */
+export function specificScope(grant: Grant, folders: Folder[]): string {
+  const scope = grantScope(grant, folders)
+  return scope === ANY_ENVIRONMENT ? '' : scope
 }
 
 const SUMMARY_GRANTS = 3

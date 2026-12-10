@@ -38,14 +38,14 @@
 .tokens-create h2 {
   margin: 0;
 }
-.tokens-form {
-  display: flex;
-  align-items: flex-end;
+.tokens-form-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 170px;
   gap: 12px;
-  flex-wrap: wrap;
 }
-.tokens-form .ui-field {
-  flex: 1 1 200px;
+.tokens-form-hint {
+  color: var(--ink3);
+  font-size: 12px;
 }
 .tokens-new {
   display: flex;
@@ -98,28 +98,252 @@
   color: var(--ink2);
 }
 .token-perms {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
+  width: 100%;
+  min-width: 0;
+  container-type: inline-size;
 }
-.token-perms-group {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+/* The form reads on the left, a live summary sits on the right. It stacks when this block, not the window, is narrow. */
+.token-perms-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  gap: 20px;
+}
+.token-perms-fields {
+  display: grid;
+  gap: 22px;
+  min-width: 0;
+  align-content: start;
+}
+.token-perms-set {
   margin: 0;
   padding: 0;
   border: 0;
   min-width: 0;
 }
-.token-perms-group legend {
+.token-perms-set legend {
   padding: 0;
-  margin-bottom: 4px;
-  font-size: 13px;
+  margin-bottom: 8px;
   font-weight: 500;
-  color: var(--ink2);
 }
-.token-perms-hint {
-  margin: 0 0 0 24px;
+.token-perms-choices {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.token-perms-choice {
+  position: relative;
+  display: block;
+  padding: 11px 12px 11px 36px;
+  border: 1px solid var(--line2);
+  border-radius: var(--r-lg);
+  cursor: pointer;
+}
+.token-perms-choice input {
+  position: absolute;
+  left: 12px;
+  top: 13px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.token-perms-choice strong,
+.token-perms-switch strong {
+  display: block;
+  font-weight: 500;
+}
+.token-perms-choice span,
+.token-perms-switch span,
+.token-perms-muted {
+  color: var(--ink3);
+  font-size: 12px;
+}
+.token-perms-choice:has(input:checked) {
+  border-color: var(--accent);
+  background: var(--run-b);
+}
+.token-perms-switch {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 11px 12px;
+  border: 1px solid var(--line2);
+  border-radius: var(--r-lg);
+  cursor: pointer;
+}
+.token-perms-switch input {
+  margin: 3px 0 0;
+  accent-color: var(--accent);
+}
+.token-perms-presets {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+.token-perms-chip {
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--line2);
+  border-radius: 13px;
+  background: var(--surface);
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.token-perms-chip:hover {
+  background: var(--raised);
+}
+.token-perms-groups {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.token-perms-box {
+  display: grid;
+  gap: 7px;
+  align-content: start;
+  padding: 10px 12px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+}
+.token-perms-off {
+  background: var(--raised);
+}
+.token-perms-off .token-perm {
+  color: var(--ink3);
+  cursor: not-allowed;
+}
+.token-perms-box-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line);
+}
+.token-perms-box-head b {
+  font-weight: 500;
+}
+.token-perms-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.token-perms-link:disabled {
+  color: var(--ink3);
+  cursor: not-allowed;
+}
+.token-perms .token-perms-box-hint {
+  margin: 0;
+  color: var(--ink3);
+  font-size: 12px;
+}
+.token-perm {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  cursor: pointer;
+}
+.token-perm input {
+  margin: 3px 0 0;
+  accent-color: var(--accent);
+}
+.token-perm-scope {
+  display: block;
+  margin-top: 2px;
+  color: var(--ink3);
+  font-size: 12px;
+}
+.token-perms .token-perms-scope-note {
+  margin: 10px 0 0;
+  color: var(--ink3);
+  font-size: 12px;
+}
+.token-perms-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--bg);
+}
+.token-perms-summary-text {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  flex: 1;
+}
+.token-perms-summary h3 {
+  margin: 0;
+  color: var(--ink3);
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.token-perms .token-perms-verdict {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 500;
+  text-wrap: balance;
+}
+.token-perms-can {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--ink2);
+  font-size: 13px;
+}
+.token-perms-can li::before {
+  content: '✓ ';
+  color: var(--ink3);
+}
+.token-perms-can li.token-perms-no {
+  color: var(--ink3);
+}
+.token-perms-can li.token-perms-no::before {
+  content: '– ';
+}
+.token-perms .token-perms-warning {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: var(--r);
+  background: var(--wait-b);
+  color: var(--wait-t);
+  font-size: 12px;
+}
+.token-perms-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.token-perms-actions .ui-btn-primary {
+  width: 100%;
+}
+@container (max-width: 920px) {
+  .token-perms-groups {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container (max-width: 640px) {
+  .token-perms-layout {
+    grid-template-columns: 1fr;
+  }
+}
+@container (max-width: 480px) {
+  .token-perms-groups,
+  .token-perms-choices,
+  .tokens-form-row {
+    grid-template-columns: 1fr;
+  }
 }
 .token-perms-edit {
   display: flex;
@@ -130,7 +354,7 @@
   border-radius: var(--r);
   background: var(--raised);
 }
-.token-perms-edit h3 {
+.token-perms-edit > h3 {
   margin: 0;
   font-size: 14px;
 }
@@ -138,4 +362,7 @@
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
+}
+.token-perms-buttons .ui-btn {
+  flex: 1;
 }

@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react'
+import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { App } from '../../App'
@@ -116,7 +116,7 @@ describe('the device confirm page', () => {
     await lookUp('KQ7M2X11')
     expect(await screen.findByRole('radio', { name: /^Limited/ })).toBeChecked()
     expect(screen.getByRole('checkbox', { name: 'Read only' })).not.toBeChecked()
-    expect(screen.getByText('Nothing is ticked, so this token can only view.')).toBeInTheDocument()
+    expect(screen.getByText('Can only view the basic lists.')).toBeInTheDocument()
   })
 
   it('sends the chosen permissions with the confirmation', async () => {
@@ -124,6 +124,7 @@ describe('the device confirm page', () => {
     renderApp(<App />, { route: '/cli/confirm', me: qaMe })
     await lookUp('KQ7M2X11')
     await userEvent.click(await screen.findByRole('checkbox', { name: 'Run jobs — Label dev' }))
+    await userEvent.click(screen.getByRole('checkbox', { name: 'View logs — Label dev' }))
     await userEvent.click(screen.getByRole('checkbox', { name: 'Read only' }))
     await userEvent.click(screen.getByRole('button', { name: CONFIRM_LABEL }))
 
@@ -132,9 +133,17 @@ describe('the device confirm page', () => {
       user_code: 'KQ7M2X11',
       access: 'limited',
       read_only: true,
-      grants: [{ action: 'run', label: 'dev', environment: '', folder_id: 0 }],
+      grants: [{ action: 'view_logs', label: 'dev', environment: '', folder_id: 0 }],
     })
     expect(mockState().devices['device-code-1']?.permissions?.read_only).toBe(true)
+  })
+
+  it('puts the summary and the confirm button together', async () => {
+    startDevice()
+    renderApp(<App />, { route: '/cli/confirm', me: qaMe })
+    await lookUp('KQ7M2X11')
+    const summary = (await screen.findByText('This token')).closest('aside')!
+    expect(within(summary).getByRole('button', { name: CONFIRM_LABEL })).toBeInTheDocument()
   })
 
   it('sends a full token with no grants when full access is chosen', async () => {
