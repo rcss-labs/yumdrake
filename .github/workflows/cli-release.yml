@@ -1,0 +1,94 @@
+name: cli-release
+
+# Publishes the yumdrake CLI archives to GitHub Releases when a tag named cli-vX.Y.Z is pushed. The server's
+# release.yml triggers on v* tags; cli-v0.1.0 does not match that pattern, so the two never run for each other.
+on:
+  push:
+    tags: ["cli-v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cli-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    # Only this job may write to the repository (it creates the release); nothing else in the file can.
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: cli/go.mod
+          cache: false
+      # cli-v0.1.0 becomes v0.1.0, which is what `yumdrake version` prints.
+      - name: Work out the version
+        id: version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$TAG" =~ ^cli-v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+            echo "The tag $TAG is not of the form cli-vX.Y.Z (or cli-vX.Y.Z-rc.1)." >&2
+            exit 1
+          fi
+          version="${TAG#cli-}"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [[ "$version" == *-* ]]; then echo "prerelease=true" >> "$GITHUB_OUTPUT"; else echo "prerelease=false" >> "$GITHUB_OUTPUT"; fi
+      - run: make -C cli test
+      - name: Build the archives
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        # Command-line variables override the Makefile's git describe.
+        run: make -C cli dist VERSION="$VERSION"
+      - name: Check the Linux amd64 binary reports the tag's version
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/yumdrake-check"
+          tar -xzf cli/dist/yumdrake_linux_amd64.tar.gz -C "$RUNNER_TEMP/yumdrake-check"
+          reported="$("$RUNNER_TEMP/yumdrake-check/yumdrake_linux_amd64/yumdrake" version)"
+          echo "$reported"
+          case "$reported" in
+            *"$VERSION"*) ;;
+            *) echo "Expected the version output to contain $VERSION." >&2; exit 1 ;;
+          esac
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ steps.version.outputs.version }}
+          PRERELEASE: ${{ steps.version.outputs.prerelease }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          title="yumdrake CLI $VERSION"
+          cat > release-notes.md <<NOTES
+          The yumdrake command-line client $VERSION for Linux and macOS (amd64 and arm64). This is the client only, not the server.
+
+          Install:
+
+          \`\`\`sh
+          curl -fsSL https://raw.githubusercontent.com/$REPO/main/cli/install.sh | bash -s -- --version $TAG
+          \`\`\`
+
+          Or download the archive for your system below and check it against \`checksums.txt\`.
+          NOTES
+          files=(cli/dist/yumdrake_linux_amd64.tar.gz cli/dist/yumdrake_linux_arm64.tar.gz cli/dist/yumdrake_darwin_amd64.tar.gz cli/dist/yumdrake_darwin_arm64.tar.gz cli/dist/checksums.txt)
+          flags=()
+          if [ "$PRERELEASE" = "true" ]; then flags+=(--prerelease); fi
+          # A re-run for an existing tag updates the release instead of failing.
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            gh release edit "$TAG" --repo "$REPO" --title "$title" --notes-file release-notes.md
+            gh release upload "$TAG" "${files[@]}" --repo "$REPO" --clobber
+          else
+            gh release create "$TAG" "${files[@]}" --repo "$REPO" --title "$title" --notes-file release-notes.md --verify-tag "${flags[@]}"
+          fi

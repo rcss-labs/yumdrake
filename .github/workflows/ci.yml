@@ -13,42 +13,54 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Decides whether the heavy jobs have anything to test: a pull request that
-  # touches only docs, LICENSE or deploy/terraform skips them (terraform keeps
-  # its own job). Pushes to main always run everything.
+  # Decides what has anything to test. Docs, LICENSE, deploy/terraform (which keeps its own job) and the CLI (which
+  # has its own workflow, cli.yml) do not count as code: a change touching only those skips the heavy jobs
+  # (code=false). A change touching only the CLI also skips the cheap ones (regular=false), so the CLI never starts
+  # this workflow's jobs. The rules live in scripts/ci-changed-code.sh, which has a test. A push whose changed
+  # files cannot be worked out (a new branch, a forced push) runs everything.
   changes:
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     outputs:
       code: ${{ steps.diff.outputs.code }}
+      regular: ${{ steps.diff.outputs.regular }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
+      - name: Test the path rules
+        run: scripts/ci-changed-code.test.sh
       - id: diff
         env:
           EVENT: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
+          AFTER_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          if [ "$EVENT" != "pull_request" ]; then
-            echo "code=true" >> "$GITHUB_OUTPUT"
+          if [ "$EVENT" = "pull_request" ]; then
+            diff_range="$BASE_SHA...$HEAD_SHA"
+          elif [ "$EVENT" = "push" ] && [ -n "$BEFORE_SHA" ] && [ -n "${BEFORE_SHA//0/}" ]; then
+            diff_range="$BEFORE_SHA..$AFTER_SHA"
+          else
+            echo "No range to compare for $EVENT; running everything."
+            { echo "code=true"; echo "regular=true"; } >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          git diff --name-only "$BASE_SHA...$HEAD_SHA" | tee /dev/stderr > changed-files.txt
-          { grep -v -E '(\.md$|^LICENSE$|^docs/|^Yumdrake Docs/|^deploy/terraform/)' changed-files.txt || true; } > code-files.txt
-          # The how-to guides and the YAML reference are compiled into the web application (the YAML guide is also
-          # checked by a Go test), so they count as code.
-          { grep -E '^Yumdrake Docs/(how-to/.*\.md|yaml-reference\.md)$' changed-files.txt || true; } >> code-files.txt
-          if [ -s code-files.txt ]; then
-            echo "code=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "code=false" >> "$GITHUB_OUTPUT"
+          if ! git diff --name-only "$diff_range" > changed-files.txt; then
+            echo "Could not diff $diff_range; running everything."
+            { echo "code=true"; echo "regular=true"; } >> "$GITHUB_OUTPUT"
+            exit 0
           fi
+          cat changed-files.txt
+          scripts/ci-changed-code.sh changed-files.txt | tee /dev/stderr >> "$GITHUB_OUTPUT"
+          scripts/ci-changed-code.sh --regular changed-files.txt | tee /dev/stderr >> "$GITHUB_OUTPUT"
 
   lint:
+    needs: changes
+    if: needs.changes.outputs.regular == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
@@ -90,6 +102,8 @@ jobs:
           key: go-lint-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
 
   test:
+    needs: changes
+    if: needs.changes.outputs.regular == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
@@ -122,42 +136,6 @@ jobs:
             ~/.cache/go-build
             ~/go/pkg/mod
           key: go-test-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
-
-  # Cross-compiling the CLI for every platform is independent of the tests, so it runs beside them.
-  cli-dist:
-    runs-on: ubuntu-26.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          # setup-go's own cache uses one key for every job, so only the first job's build cache is ever saved;
-          # each job keeps its own below instead.
-          cache: false
-      - name: Restore the Go caches
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cache/go-build
-            ~/go/pkg/mod
-          key: go-cli-dist-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
-          restore-keys: |
-            go-cli-dist-${{ runner.os }}-${{ hashFiles('go.sum') }}-
-            go-cli-dist-${{ runner.os }}-
-      - run: make cli-dist
-      - run: ls dist
-      # Saved from main only: pull requests read main's caches, and saving theirs would evict main's.
-      - name: Save the Go caches
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cache/go-build
-            ~/go/pkg/mod
-          key: go-cli-dist-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
 
   # The integration and end-to-end suites run as parallel jobs named after what they test, each with its own
   # services, so no job takes more than a few minutes. The groups are defined in scripts/test-groups.conf and run
@@ -259,6 +237,8 @@ jobs:
       - run: make smoke
 
   terraform:
+    needs: changes
+    if: needs.changes.outputs.regular == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
@@ -273,6 +253,8 @@ jobs:
       - run: make tf-check
 
   web:
+    needs: changes
+    if: needs.changes.outputs.regular == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
@@ -408,7 +390,7 @@ jobs:
   # The one check to require: green when every job passed or was skipped.
   ci-ok:
     if: always()
-    needs: [changes, lint, test, cli-dist, integration, smoke, terraform, web, web-e2e, system]
+    needs: [changes, lint, test, integration, smoke, terraform, web, web-e2e, system]
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:

@@ -13,7 +13,7 @@ BINARY_PACKAGES := orchestrator runner
 # Compose builds read VERSION and COMMIT from the environment (see compose.yaml).
 export VERSION COMMIT
 
-.PHONY: help build cli-dist lint test cli-lint cli-testdev-up dev-down test-integration test-floci floci-clean test-e2e images smoke compose-check demo demo-down demo-check tf-check web-install web-lint web-test web-build web-e2e
+.PHONY: help build cli-dist lint test cli-lint cli-test dev-up dev-down test-integration test-floci floci-clean test-e2e images smoke compose-check demo demo-down demo-check tf-check web-install web-lint web-test web-build web-e2e
 
 help: ## List available targets
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  %-18s %s\n", $$1, $$2}'
@@ -30,23 +30,8 @@ build: web-build ## Build yumdrake-orchestrator, yumdrake-runner, yumdrake-valid
 		fi; \
 	done
 
-CLI_DIST_TARGETS := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64
-
-cli-dist: ## Cross-compile the yumdrake CLI (module cli/) into dist/ as tar.gz archives with checksums.txt
-	@rm -rf dist
-	@mkdir -p dist
-	@set -euo pipefail; \
-	for target in $(CLI_DIST_TARGETS); do \
-		os="$${target%/*}"; arch="$${target#*/}"; \
-		name="yumdrake_$${os}_$${arch}"; \
-		stage="dist/$$name"; \
-		mkdir -p "$$stage"; \
-		(cd cli && CGO_ENABLED=0 GOOS="$$os" GOARCH="$$arch" go build -trimpath -ldflags "$(CLI_LDFLAGS)" -o "../$$stage/yumdrake" ./cmd/yumdrake); \
-		tar -C dist -czf "dist/$$name.tar.gz" "$$name"; \
-		rm -rf "$$stage"; \
-	done; \
-	cd dist && { command -v sha256sum >/dev/null 2>&1 && sha256sum yumdrake_* || shasum -a 256 yumdrake_*; } > checksums.txt
-	@cat dist/checksums.txt
+cli-dist: ## Cross-compile the yumdrake CLI into cli/dist/ (see cli/Makefile)
+	$(MAKE) -C cli dist VERSION=$(VERSION) COMMIT=$(COMMIT)
 
 lint: ## Check gofmt, go vet and golangci-lint (root module; the CLI has cli-lint)
 	@command -v golangci-lint >/dev/null 2>&1 || { \
@@ -65,21 +50,11 @@ test: ## Run unit tests with the race detector (root module; the CLI has cli-tes
 	go test -race ./...
 
 # The CLI is a separate module, so the root lint and test never compile it.
-cli-lint: ## Check gofmt, go vet and golangci-lint in the CLI module (cli/)
-	@command -v golangci-lint >/dev/null 2>&1 || { \
-		echo "golangci-lint is not on PATH. Install it: brew install golangci-lint (https://golangci-lint.run/welcome/install/)" >&2; \
-		exit 2; }
-	@unformatted="$$(cd cli && gofmt -l .)"; \
-	if [ -n "$$unformatted" ]; then \
-		echo "gofmt reports unformatted files in cli/ (run gofmt -w on them):" >&2; \
-		echo "$$unformatted" >&2; \
-		exit 1; \
-	fi
-	cd cli && go vet ./...
-	cd cli && golangci-lint run --config ../.golangci.yml
+cli-lint: ## Check gofmt, go vet and golangci-lint in the CLI module (see cli/Makefile)
+	$(MAKE) -C cli lint
 
-cli-test: ## Run the CLI module's unit tests with the race detector
-	cd cli && go test -race ./...
+cli-test: ## Run the CLI module's unit tests with the race detector (see cli/Makefile)
+	$(MAKE) -C cli test
 
 dev-up: ## Start local PostgreSQL, Valkey and Floci (local AWS) and wait until healthy
 	docker compose up -d --wait postgres valkey floci
