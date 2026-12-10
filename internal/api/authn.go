@@ -25,7 +25,7 @@ const (
 	messageSSOExpired         = "Sign in again with SSO: yumdrake login"
 	messageTokenRevokesItself = "A token can only revoke itself"
 	messageTokensNeedSession  = "Sign in with your browser to manage tokens"
-	messageTokenReadOnly      = "This token is read-only"
+	messageTokenReadOnly      = "This token is read-only" //nolint:gosec // a message, not a credential
 	viaSession                = "session"
 	viaToken                  = "token"
 )

@@ -39,7 +39,7 @@ func scanToken(r rowScanner) (Token, error) {
 	return t, err
 }
 
-const tokenGrantColumns = "id, token_id, action, label, environment, coalesce(folder_id, 0)"
+const tokenGrantColumns = "id, token_id, action, label, environment, coalesce(folder_id, 0)" //nolint:gosec // column names, not a credential
 
 // loadTokenGrants fills Grants of every token in tokens, in the order of the
 // grants' ids. A full-access token has none.
