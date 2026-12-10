@@ -12,7 +12,7 @@ import (
 // demoDir is the sample inventory and jobs the demo serves; the image copies them to /demo/platform.
 const demoDir = "../../deploy/compose/demo/platform"
 
-// TestDemoFixtureIsValid runs the check `yumdrake validate` runs, so a sample
+// TestDemoFixtureIsValid runs the check yumdrake-validate runs, so a sample
 // that the product would reject cannot be committed.
 func TestDemoFixtureIsValid(t *testing.T) {
 	jobs, err := filepath.Glob(filepath.Join(demoDir, "jobs", "*.yaml"))

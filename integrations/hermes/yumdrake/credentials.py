@@ -16,10 +16,13 @@ log = logging.getLogger(__name__)
 TOKEN_ENV = "YUMDRAKE_TOKEN"
 SERVER_ENV = "YUMDRAKE_SERVER"
 INSECURE_ENV = "YUMDRAKE_INSECURE_HTTP"
+PROFILE_ENV = "YUMDRAKE_PROFILE"
+CLI_FILE_VERSION = 2
+DEFAULT_PROFILE = "default"
 
 NOT_CONFIGURED = (
     "Yumdrake is not configured. Set the server_url setting and the YUMDRAKE_TOKEN secret, or the "
-    "YUMDRAKE_SERVER and YUMDRAKE_TOKEN environment variables, or sign in with `yumdrake login` on this machine."
+    "YUMDRAKE_SERVER and YUMDRAKE_TOKEN environment variables, or set up this machine with `yumdrake configure`."
 )
 
 
@@ -57,7 +60,7 @@ def as_bool(value: Any, default: bool = False) -> bool:
 
 
 def cli_config_path(environ: Mapping[str, str]) -> Path:
-    """Where `yumdrake login` writes its file: $XDG_CONFIG_HOME/yumdrake/config.json, else ~/.config/yumdrake/config.json."""
+    """Where `yumdrake configure` and `yumdrake login` write their file: $XDG_CONFIG_HOME/yumdrake/config.json, else ~/.config/yumdrake/config.json."""
     base = environ.get("XDG_CONFIG_HOME")
     if base:
         return Path(base) / "yumdrake" / "config.json"
@@ -113,6 +116,33 @@ def _read_cli_file(path: Path) -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
+def _selected_profile(data: dict[str, Any], settings: Mapping[str, Any], env: Mapping[str, str]) -> dict[str, Any]:
+    """The server and token the CLI file holds for the profile in use, {} when there are none.
+
+    The old flat file is one profile. In a version 2 file the profile is the `profile` setting, else
+    YUMDRAKE_PROFILE, else the file's current_profile, else "default". A profile that was named but is not
+    in the file is an error; one that is only the fallback just means nothing is configured.
+    """
+    version = data.get("version")
+    if version is None:
+        return data
+    if version != CLI_FILE_VERSION:
+        raise CredentialError(
+            f"The Yumdrake CLI config file has version {version!r}, which this plugin does not understand; update the plugin."
+        )
+    profiles = data.get("profiles")
+    profiles = profiles if isinstance(profiles, dict) else {}
+    named = str(settings.get("profile") or "").strip() or env.get(PROFILE_ENV, "").strip()
+    name = named or str(data.get("current_profile") or "") or DEFAULT_PROFILE
+    profile = profiles.get(name)
+    if profile is None and named:
+        raise CredentialError(
+            f"The Yumdrake CLI config file has no profile named {name!r}. Check the profile setting or YUMDRAKE_PROFILE; "
+            "`yumdrake configure list` shows the profiles."
+        )
+    return profile if isinstance(profile, dict) else {}
+
+
 def resolve(settings: Mapping[str, Any], environ: Mapping[str, str] | None = None) -> Credentials:
     """Settings, then environment, then the CLI file. Raises CredentialError when nothing usable is found.
 
@@ -134,7 +164,7 @@ def resolve(settings: Mapping[str, Any], environ: Mapping[str, str] | None = Non
 
     file_data: dict[str, Any] | None = None
     if not server_value or not token:
-        file_data = _read_cli_file(cli_config_path(env))
+        file_data = _selected_profile(_read_cli_file(cli_config_path(env)), settings, env)
     if not server_value and file_data:
         server_value, server_source = str(file_data.get("server") or "").strip(), "yumdrake CLI config file"
     if not server_value:

@@ -17,7 +17,7 @@ The examples on this page are the test fixtures in `internal/spec/testdata/valid
 - `apiVersion: yumdrake/v1` and `kind` must both be present, in any position in the file. `kind` is `Accounts`, `Service` or `Job`.
 - A file is at most 1 MiB, holds exactly one YAML document, is nested at most 32 levels deep, and does not use YAML aliases.
 - Keys that are not listed here are errors, and so are duplicate keys. Misspelled fields are never ignored.
-- Service files must end in `.yaml`. A file under `services/` that is not a valid Service is a problem, not ignored: `yumdrake validate` exits 1 and sync rejects the commit. A `.yml` file anywhere under `services/` is reported as a problem for the same reason.
+- Service files must end in `.yaml`. A file under `services/` that is not a valid Service is a problem, not ignored: `yumdrake-validate` exits 1 and sync rejects the commit. A `.yml` file anywhere under `services/` is reported as a problem for the same reason.
 - Names (environments, services, jobs, steps, groups) use lower-case letters, digits and hyphens, start with a letter or digit, and have at most 63 characters.
 - Durations are written like `15m` or `24h` and must be greater than zero.
 
@@ -26,7 +26,7 @@ Problems are reported with the file and line, for example `services/orders.yaml:
 ## Check your files
 
 ```sh
-yumdrake validate <inventory-dir> [--job <file>]...
+yumdrake-validate <inventory-dir> [--job <file>]...
 ```
 
 `<inventory-dir>` holds `accounts.yaml` and `services/`. Each `--job` file is parsed and checked against the inventory. Job files are cross-checked only when the inventory itself is valid. Exit code `0` means valid, `1` means problems were found, `2` is a usage error. See the [CLI reference](cli-reference.md#yumdrake-validate).

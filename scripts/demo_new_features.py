@@ -714,12 +714,12 @@ def t_workflow():
 
 def t_files():
     """File problems the docs promise, through the offline validator."""
-    f = "file problems (yumdrake validate)"
+    f = "file problems (yumdrake-validate)"
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    cli = os.path.join(root, "bin", "yumdrake")
+    cli = os.path.join(root, "bin", "yumdrake-validate")
     platform = os.path.join(root, "deploy", "compose", "demo", "platform")
     if not os.path.exists(cli):
-        skip(f, "bin/yumdrake is not built (go build -o bin/yumdrake ./cmd/yumdrake)")
+        skip(f, "bin/yumdrake-validate is not built (go build -o bin/yumdrake-validate ./cmd/yumdrake-validate)")
         return
     invalid = os.path.join(platform, "invalid")
     for name in sorted(os.listdir(invalid)):
@@ -730,23 +730,23 @@ def t_files():
         want = next((line.split("# expect:", 1)[1].strip() for line in lines if "# expect:" in line), "")
         if any(line.startswith("# via: sync") for line in lines):
             continue  # needs the other jobs of the repository: checked when the demo reads the files (t_run_job_files)
-        proc = subprocess.run([cli, "validate", platform, "--job", os.path.join(invalid, name)], capture_output=True, text=True)
+        proc = subprocess.run([cli, platform, "--job", os.path.join(invalid, name)], capture_output=True, text=True)
         check(f"{f}: {name[:-5]}", f"exit 1 with '{want}'", f"exit {proc.returncode}; {short(proc.stderr, 260)}", proc.returncode == 1 and want in proc.stderr)
 
 
 def t_expected_valid():
     """Files the docs say are fine: validate must accept them."""
-    f = "file accepted (yumdrake validate)"
+    f = "file accepted (yumdrake-validate)"
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    cli = os.path.join(root, "bin", "yumdrake")
+    cli = os.path.join(root, "bin", "yumdrake-validate")
     platform = os.path.join(root, "deploy", "compose", "demo", "platform")
     if not os.path.exists(cli):
-        skip(f, "bin/yumdrake is not built")
+        skip(f, "bin/yumdrake-validate is not built")
         return
     folder = os.path.join(platform, "expected-valid")
     child = os.path.join(platform, "jobs", "features", "child-fail.yaml")
     for name in sorted(os.listdir(folder)):
-        proc = subprocess.run([cli, "validate", platform, "--job", child, "--job", os.path.join(folder, name)], capture_output=True, text=True)
+        proc = subprocess.run([cli, platform, "--job", child, "--job", os.path.join(folder, name)], capture_output=True, text=True)
         check(f"{f}: {name[:-5]}", "exit 0 (the docs: the fixed outputs `run` and `result` of run-job are read by later steps)", f"exit {proc.returncode}; {short(proc.stderr, 300)}", proc.returncode == 0)
 
 

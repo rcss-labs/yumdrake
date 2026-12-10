@@ -41,7 +41,7 @@ The `manage_jobs` permission is needed to register jobs. To move a job to anothe
 
 The orchestrator reads the inventory, then each job, every `YUMDRAKE_SYNC_INTERVAL` (60 seconds by default). A failure to reach GitHub is kept as a sync error next to the last good data, which stays in use. Under **Admin, Git sources** and on **System health** you can see when each source was last checked. A person with `manage_inventory` can sync the inventory now, and `manage_jobs` can sync one job now.
 
-An inventory commit with problems is **rejected**: the previous good inventory stays active, and the page shows the rejected commit with its problems. Check your files with `yumdrake validate` before you push; see the [YAML reference](../yaml-reference.md).
+An inventory commit with problems is **rejected**: the previous good inventory stays active, and the page shows the rejected commit with its problems. Check your files with `yumdrake-validate` before you push; see the [YAML reference](../yaml-reference.md).
 
 ## GitHub Enterprise Server
 

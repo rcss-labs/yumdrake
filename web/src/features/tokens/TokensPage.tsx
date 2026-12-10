@@ -12,6 +12,9 @@ import { permissionsToSend } from './permissionGroups'
 import './tokens.css'
 
 const CLI_USAGE = [
+  '$ yumdrake configure',
+  'Server URL: https://yumdrake.example.com',
+  '',
   '$ yumdrake login',
   'Opening your browser for single sign-on... signed in as you@example.com',
   '',
@@ -33,7 +36,7 @@ const CLI_USAGE = [
   '',
   '$ yumdrake approvals approve 1041',
   '',
-  '$ yumdrake validate ./yumdrake-config',
+  '$ yumdrake-validate ./yumdrake-config',
   'OK: 5 environments, 33 services, 6 jobs',
 ].join('\n')
 

@@ -13,6 +13,7 @@ log = logging.getLogger(__name__)
 SKILL_PATH = Path(__file__).resolve().parent / "skills" / "yumdrake" / "SKILL.md"
 SETTING_DEFAULTS: dict[str, Any] = {
     "server_url": "",
+    "profile": "",
     "allow_insecure_http": False,
     "timeout_seconds": tools.DEFAULT_TIMEOUT,
     "confirm_changes": True,

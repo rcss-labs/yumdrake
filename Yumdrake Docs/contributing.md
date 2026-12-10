@@ -7,7 +7,8 @@ Yumdrake is free software under the MIT License. By contributing you agree that 
 | Path | Holds |
 | --- | --- |
 | `cmd/orchestrator`, `cmd/runner` | The two services. |
-| `cmd/yumdrake` | The CLI. |
+| `cmd/yumdrake-validate` | The offline YAML checker. It uses the server's own `internal/spec`. |
+| `cli/` | The `yumdrake` command line tool: its own Go module (`cli/go.mod`) that imports nothing from the server, so it is built, tested and released on its own. |
 | `cmd/yumdrake-demo` | The helper that seeds the demo. |
 | `internal/` | The code: `api`, `engine`, `store`, `spec`, `steps`, `runner`, `config`, and more. |
 | `web/` | The React and TypeScript web application, built with Vite. |
@@ -33,7 +34,7 @@ git clone https://github.com/rcss-labs/yumdrake.git
 cd yumdrake
 make web-install     # once per clone
 make dev-up          # PostgreSQL, Valkey and Floci, waits until healthy
-make build           # bin/yumdrake, bin/yumdrake-orchestrator, bin/yumdrake-runner
+make build           # bin/yumdrake, bin/yumdrake-validate, bin/yumdrake-orchestrator, bin/yumdrake-runner
 ```
 
 `make dev-up` publishes PostgreSQL on `localhost:5432` (database, user and password `yumdrake`), Valkey on `localhost:6379` and Floci, a local AWS emulator for STS, IAM, ECR, ECS, S3 and KMS, on `localhost:4577`. `make dev-down` stops them and deletes their volumes.
@@ -68,10 +69,11 @@ Run `make help` for the list.
 
 | Target | Does |
 | --- | --- |
-| `build` | Builds the web application, embeds it, and builds the three binaries into `bin/`. |
-| `cli-dist` | Cross-compiles the CLI into `dist/` with checksums. |
-| `lint` | `gofmt`, `go vet` and `golangci-lint`. |
-| `test` | Unit tests with the race detector. |
+| `build` | Builds the web application, embeds it, and builds the four binaries into `bin/`. The CLI is built from the `cli/` module. |
+| `cli-dist` | Cross-compiles the CLI (module `cli/`) for Linux and macOS, amd64 and arm64, into `cli/dist/` with checksums. `make cli-dist VERSION=v0.1.0` sets the version it reports. |
+| `lint` | `gofmt`, `go vet` and `golangci-lint` for the server module (not `cli/`). |
+| `test` | Unit tests of the server module with the race detector (not `cli/`). |
+| `cli-lint`, `cli-test` | The same checks and tests inside the `cli/` module. |
 | `dev-up`, `dev-down` | Start and stop local PostgreSQL, Valkey and Floci. |
 | `test-integration` | Integration tests against the local services. |
 | `test-floci` | Integration and Floci tests (needs Docker for ECS and ECR). |
@@ -105,7 +107,7 @@ The GitHub Actions workflow `.github/workflows/ci.yml` runs on every pull reques
 | Job | Runs |
 | --- | --- |
 | `lint` | `make lint` |
-| `test` | `make test` and `make cli-dist` |
+| `test` | `make test` |
 | `integration` | `make test-integration` and `make test-e2e` |
 | `smoke` | `make smoke` |
 | `terraform` | `make tf-check` |
@@ -113,9 +115,30 @@ The GitHub Actions workflow `.github/workflows/ci.yml` runs on every pull reques
 | `web-e2e` | `make web-e2e` (`aws-runs.spec.ts` is skipped) |
 | `system` | `make compose-check` |
 
+The server workflow skips work that cannot be affected. A job named `changes` lists the changed files (the pull request's, or for a push to `main` the commits since the previous push) and decides with `scripts/ci-changed-code.sh`:
+
+- Only docs, `LICENSE` and `deploy/terraform/` changed: the integration, `smoke`, `web-e2e` and `system` jobs are skipped. The how-to guides and `yaml-reference.md` in `Yumdrake Docs/` still count as code, because they are compiled into the web application.
+- Only the CLI changed (`cli/`, `.github/workflows/cli.yml`, `.github/workflows/cli-release.yml`): everything except `changes` is skipped, because the CLI has its own workflow.
+- The `Makefile`, `.golangci.yml` and the scripts are shared, so a change to them runs everything.
+- If the changed files cannot be worked out (a new branch, a forced push), everything runs.
+
+`ci-ok` is the check to require. It is green when every job passed or was skipped. `scripts/ci-changed-code.test.sh` tests the path rules; run it after you change them.
+
+The CLI has its own workflow, `.github/workflows/cli.yml`. It runs only when `cli/`, the workflow, the `Makefile` or `.golangci.yml` change:
+
+| Job | Runs |
+| --- | --- |
+| `lint` | `make -C cli lint` and `shellcheck` on `cli/install.sh` |
+| `test` | `make -C cli test` and `cli/install_test.sh` |
+| `build` | `make -C cli dist`, runs the Linux binary, and on pull requests uploads the archives as the `yumdrake-cli-dist` artifact |
+| `cli-ok` | Green when the three jobs passed. It does not exist on pull requests that leave the CLI alone, so do not require it; require `ci-ok`. |
+
 CI runs no Floci tests. They are local QA tests, run on a maintainer's machine when a maintainer asks for a QA pass: `make dev-up test-floci`, `make test-e2e` with `YUMDRAKE_TEST_AWS_ENDPOINT=http://localhost:4577`, `make web-e2e` with `YUMDRAKE_E2E_AWS_ENDPOINT=http://localhost:4577`, and `make demo-check`.
 
-The release workflow `.github/workflows/release.yml` builds and publishes the two images to `ghcr.io` for `linux/amd64` and `linux/arm64` when a tag starting with `v` is pushed. It builds no CLI archives; `make cli-dist` does.
+Two release workflows publish on tags:
+
+- `.github/workflows/release.yml` builds and publishes the two images to `ghcr.io` for `linux/amd64` and `linux/arm64` when a tag starting with `v` is pushed.
+- `.github/workflows/cli-release.yml` runs when a tag starting with `cli-v` is pushed, for example `cli-v0.1.0`. It tests the CLI, builds the four archives with the version from the tag (`v0.1.0`), and creates the GitHub release "yumdrake CLI v0.1.0" with the archives and `checksums.txt`. `cli-v0.1.0` does not match `v*`, so the two never run for each other. Running it again for the same tag updates that release. `cli/install.sh` installs from these releases; see `cli/README.md`.
 
 ## Commits and pull requests
 

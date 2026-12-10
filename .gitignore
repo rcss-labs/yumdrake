@@ -2,6 +2,8 @@
 .superpowers/
 /bin/
 /dist/
+/cli/dist/
+/cli/bin/
 /coverage.out
 
 # Built web application, embedded by internal/webui (make web-build)
