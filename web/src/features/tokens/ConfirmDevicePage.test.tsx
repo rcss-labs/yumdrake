@@ -7,7 +7,7 @@ import { failNext, mockState, qaMe, requests } from '../../test/server'
 
 const confirmRequests = () => requests.filter((request) => request.path === '/api/v1/cli/login/confirm')
 const lookupRequests = () => requests.filter((request) => request.path === '/api/v1/cli/login/request')
-const CONFIRM_LABEL = 'Confirm this sign-in for the command line'
+const CONFIRM_LABEL = 'Continue'
 
 function startDevice() {
   mockState().devices['device-code-1'] = {
