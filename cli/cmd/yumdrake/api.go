@@ -47,7 +47,7 @@ func (e env) openSession(f *apiFlags, stdout, stderr io.Writer) (*session, error
 	if err != nil {
 		return nil, err
 	}
-	cfg, _, err := e.loadConfig(f.server, f.insecure)
+	cfg, err := e.loadConfig(f.commandFlags, f.server)
 	if err != nil {
 		return nil, err
 	}

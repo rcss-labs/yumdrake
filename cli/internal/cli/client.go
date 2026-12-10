@@ -75,22 +75,33 @@ type Client struct {
 	stream *http.Client
 }
 
-// NewClient makes a client for c. The token may be empty for the calls that
-// come before sign-in.
-func NewClient(c Config) (*Client, error) {
-	server := strings.TrimRight(c.Server, "/")
+// CheckServer returns server without a trailing slash when it is a usable
+// address: http(s) with a host and no query or fragment, and plain http only to
+// this machine unless insecure allows it.
+func CheckServer(server string, insecure bool) (string, error) {
+	server = strings.TrimRight(strings.TrimSpace(server), "/")
 	if server == "" {
-		return nil, &ExitError{Code: ExitUsage, Message: "no server: pass --server URL or set YUMDRAKE_SERVER"}
+		return "", &ExitError{Code: ExitUsage, Message: "no server configured: run yumdrake configure, or pass --server URL, or set YUMDRAKE_SERVER"}
 	}
 	u, err := url.Parse(server)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return nil, &ExitError{Code: ExitUsage, Message: "the server must be an http:// or https:// URL"}
+		return "", &ExitError{Code: ExitUsage, Message: "the server must be an http:// or https:// URL"}
 	}
 	if u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
-		return nil, &ExitError{Code: ExitUsage, Message: "the server URL must not have a query string or fragment"}
+		return "", &ExitError{Code: ExitUsage, Message: "the server URL must not have a query string or fragment"}
 	}
-	if u.Scheme == "http" && !c.InsecureHTTP && !isLoopbackHost(u.Hostname()) {
-		return nil, &ExitError{Code: ExitUsage, Message: "the server URL is plain http:// to a remote host, so your token would be sent unencrypted; use https:// or pass --insecure-http (or set YUMDRAKE_INSECURE_HTTP=1)"}
+	if u.Scheme == "http" && !insecure && !isLoopbackHost(u.Hostname()) {
+		return "", &ExitError{Code: ExitUsage, Message: "the server URL is plain http:// to a remote host, so your token would be sent unencrypted; use https:// or pass --insecure-http (or set YUMDRAKE_INSECURE_HTTP=1)"}
+	}
+	return server, nil
+}
+
+// NewClient makes a client for c. The token may be empty for the calls that
+// come before sign-in.
+func NewClient(c Config) (*Client, error) {
+	server, err := CheckServer(c.Server, c.InsecureHTTP)
+	if err != nil {
+		return nil, err
 	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.ResponseHeaderTimeout = 30 * time.Second

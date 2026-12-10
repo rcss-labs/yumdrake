@@ -30,6 +30,11 @@ type env struct {
 	Now  func() time.Time
 	// Ctx ends the command early; nil means the background context.
 	Ctx context.Context
+	// Profile is the global --profile given before the command word.
+	Profile string
+	// HideInput stops the terminal from echoing what is typed and returns what
+	// puts it back. Nil, or an error, means the terminal cannot be asked to.
+	HideInput func() (restore func(), err error)
 }
 
 func defaultEnv(stdout io.Writer) env {
@@ -39,6 +44,7 @@ func defaultEnv(stdout io.Writer) env {
 		StdoutIsTerminal: cli.IsTerminal(stdout),
 		StdinIsTerminal:  cli.IsTerminal(os.Stdin),
 		OpenBrowser:      openBrowser,
+		HideInput:        hideInput,
 		Wait:             sleepContext,
 		Now:              time.Now,
 	}
@@ -80,27 +86,28 @@ func (e env) configPath() (string, error) {
 	return cli.DefaultConfigPath(e.Getenv)
 }
 
-// loadConfig reads the config file and environment; serverFlag (--server)
-// wins over both.
-func (e env) loadConfig(serverFlag string, insecure bool) (cli.Config, string, error) {
-	path, err := e.configPath()
+// loadConfig is the configuration of the selected profile for a command that
+// talks to the server: the environment and then serverFlag (--server) win over
+// the profile.
+func (e env) loadConfig(f *commandFlags, serverFlag string) (cli.Config, error) {
+	state, err := e.loadProfile(f, serverFlag, false)
 	if err != nil {
-		return cli.Config{}, "", err
+		return cli.Config{}, err
 	}
-	cfg, err := cli.LoadConfig(e.Getenv, path)
-	if err != nil {
-		return cli.Config{}, "", err
-	}
-	cfg.InsecureHTTP = cfg.InsecureHTTP || insecure
-	return cfg.WithServer(serverFlag), path, nil
+	return state.cfg, nil
 }
 
 // signedInClient is a client for the commands that need a token.
 func signedInClient(cfg cli.Config) (*cli.Client, error) {
+	// The server is checked first: with no profile there is nothing to sign in to.
+	client, err := cli.NewClient(cfg)
+	if err != nil {
+		return nil, err
+	}
 	if cfg.Token == "" {
 		return nil, cli.NotSignedIn()
 	}
-	return cli.NewClient(cfg)
+	return client, nil
 }
 
 // commandFlags makes a flag set for one command: -h prints help (with its
@@ -111,12 +118,16 @@ type commandFlags struct {
 	help   string
 	// insecure is --insecure-http: allow plain http:// to a remote host.
 	insecure bool
+	// profile is --profile NAME given after the command word; it wins over one
+	// given before it.
+	profile string
 }
 
 func newCommandFlags(name, help string, withOutput bool) *commandFlags {
 	c := &commandFlags{FlagSet: flag.NewFlagSet(name, flag.ContinueOnError), help: help}
 	c.SetOutput(io.Discard)
 	c.BoolVar(&c.insecure, "insecure-http", false, "allow plain http:// to a remote server")
+	c.StringVar(&c.profile, "profile", "", "the profile to use")
 	if withOutput {
 		c.StringVar(&c.output, "o", "text", "output format: text or json")
 		c.StringVar(&c.output, "output", "text", "output format: text or json")

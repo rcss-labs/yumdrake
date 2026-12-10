@@ -23,9 +23,12 @@ const (
 // validateMovedText is what the retired validate command prints: the check needs the server's schema code, so it is a separate tool.
 const validateMovedText = "yumdrake: validate has moved to yumdrake-validate, which is built from the Yumdrake repository (make build)\n"
 
-const usageText = `usage: yumdrake <command>
+const usageText = `usage: yumdrake [--profile NAME] <command>
 
 Commands:
+  configure [--profile NAME] [--server URL] [--with-token] [--use]
+      Set up a profile: a server and how to sign in to it. Asks questions when
+      run in a terminal. Also: configure list | use NAME | remove NAME.
   login [--server URL] [--no-browser] [--with-token]
       Sign in through the browser and save the token (mode 0600).
   logout
@@ -54,7 +57,10 @@ Commands:
   version
       Print the version.
 
-Environment: YUMDRAKE_SERVER, YUMDRAKE_TOKEN, NO_COLOR.
+Profiles: each profile is one server with its own sign-in. --profile NAME goes
+before the command or among the command's own flags; else YUMDRAKE_PROFILE,
+else the current profile (configure use NAME), else "default".
+Environment: YUMDRAKE_PROFILE, YUMDRAKE_SERVER, YUMDRAKE_TOKEN, NO_COLOR.
 Exit codes: 0 ok (a run succeeded), 1 failed, 2 usage or configuration error,
 3 partially succeeded, 4 cancelled, rejected, expired or invalidated, 5 the run
 needs a person (approval, reconciliation, or planned and not started), 6 not
@@ -75,6 +81,14 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 // runEnv is run with the machine-dependent parts supplied, so tests can replace them.
 func runEnv(args []string, stdout, stderr io.Writer, e env) int {
+	if len(args) > 0 && (args[0] == "--profile" || strings.HasPrefix(args[0], "--profile=")) {
+		profile, rest, ok := leadingProfile(args)
+		if !ok {
+			_, _ = fmt.Fprintf(stderr, "yumdrake: --profile needs a profile name\n\n%s", usageText)
+			return exitUsage
+		}
+		e.Profile, args = profile, rest
+	}
 	if len(args) == 0 {
 		_, _ = fmt.Fprint(stderr, usageText)
 		return exitUsage
@@ -89,6 +103,8 @@ func runEnv(args []string, stdout, stderr io.Writer, e env) int {
 	case "validate":
 		_, _ = fmt.Fprint(stderr, validateMovedText)
 		return exitUsage
+	case "configure":
+		return configureCmd(args[1:], stdout, stderr, e)
 	case "login":
 		return login(args[1:], stdout, stderr, e)
 	case "logout":
@@ -115,6 +131,18 @@ func runEnv(args []string, stdout, stderr io.Writer, e env) int {
 		_, _ = fmt.Fprintf(stderr, "yumdrake: unknown command %q\n\n%s", args[0], usageText)
 		return exitUsage
 	}
+}
+
+// leadingProfile reads the global --profile NAME (or --profile=NAME) at the
+// start of args and returns the name and what follows it.
+func leadingProfile(args []string) (profile string, rest []string, ok bool) {
+	if value, found := strings.CutPrefix(args[0], "--profile="); found {
+		return value, args[1:], value != ""
+	}
+	if len(args) < 2 || args[1] == "" {
+		return "", nil, false
+	}
+	return args[1], args[2:], true
 }
 
 // stringList is a repeatable string flag.

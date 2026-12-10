@@ -24,7 +24,7 @@ Do not hand the agent your own login. Create a token just for it:
    - Or, to let it act, leave **Read-only** unticked and tick a few grants: for example `view_logs` on the labels it should read logs for, `run` on one environment label such as `dev` to let it start runs, and `cancel` or `approve` only if you want it to do those.
 3. Copy the token (it is shown once).
 
-A limited token can do something only when its owner may do it **and** one of its own grants covers it. A token with no grants can only view. A full-access token acts as its owner with all of their power: do not use one for an agent unless you mean to. Do not reuse the token that `yumdrake login` saved on your machine unless you mean the agent to act as you; the plugin will pick that file up if nothing else is configured (see below).
+A limited token can do something only when its owner may do it **and** one of its own grants covers it. A token with no grants can only view. A full-access token acts as its owner with all of their power: do not use one for an agent unless you mean to. Do not reuse the token that `yumdrake configure` or `yumdrake login` saved on your machine unless you mean the agent to act as you; the plugin will pick that file up if nothing else is configured (see below).
 
 Tokens expire (90 days by default). When the agent reports that the token is invalid or expired, create a new one.
 
@@ -36,15 +36,18 @@ The plugin finds the server and the token in this order and uses the first it fi
 | --- | --- | --- |
 | 1 | the `server_url` setting | the `YUMDRAKE_TOKEN` secret (Hermes stores it in `.env`, never in `config.yaml`) |
 | 2 | the `YUMDRAKE_SERVER` environment variable | the `YUMDRAKE_TOKEN` environment variable |
-| 3 | the CLI's file, written by `yumdrake login`: `$XDG_CONFIG_HOME/yumdrake/config.json`, else `~/.config/yumdrake/config.json` | the same file |
+| 3 | the CLI's file, written by `yumdrake configure` and `yumdrake login`: `$XDG_CONFIG_HOME/yumdrake/config.json`, else `~/.config/yumdrake/config.json` | the same file |
 
-A token from the CLI file is used only for the server that file names, so it is never sent to a different server than the one you signed in to. The file must not be readable by other users (`chmod 600`), as the CLI also requires. With nothing found, the tools are hidden from the agent.
+The CLI file holds named profiles, one server and sign-in each. The plugin uses the profile named by the `profile` setting, else the `YUMDRAKE_PROFILE` environment variable, else the CLI's current profile, else the one called `default`. A profile you name that is not in the file is an error. The old single-server file (from before profiles) is still read, as one profile. A file with a version newer than the plugin knows is refused.
+
+A token from the CLI file is used only for the server that same profile names, so it is never sent to a different server than the one you signed in to. A profile's `insecure_http` is not honoured: for plain `http://` to a remote host use `allow_insecure_http` here. The file must not be readable by other users (`chmod 600`), as the CLI also requires. With nothing found, the tools are hidden from the agent.
 
 Settings (in `plugins.yumdrake` of the Hermes config, or through `hermes plugins config`):
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `server_url` | empty | Address of your Yumdrake, such as `https://yumdrake.example.com`. |
+| `profile` | empty | Which profile of the CLI's file to use when the server or token are not set above. Empty means `YUMDRAKE_PROFILE`, else the CLI's current profile, else `default`. |
 | `token` (secret, env `YUMDRAKE_TOKEN`) | empty | The API token. |
 | `allow_insecure_http` | `false` | Plain `http://` to anything but localhost is refused, because the token would travel unencrypted. Turn on only for a network you trust. `YUMDRAKE_INSECURE_HTTP=1` does the same, as for the CLI. |
 | `timeout_seconds` | `30` | Time limit for each request. |

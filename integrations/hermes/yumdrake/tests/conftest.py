@@ -120,7 +120,7 @@ class FakeContext:
 
 @pytest.fixture(autouse=True)
 def clean_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    for name in ("YUMDRAKE_SERVER", "YUMDRAKE_TOKEN", "YUMDRAKE_INSECURE_HTTP"):
+    for name in ("YUMDRAKE_SERVER", "YUMDRAKE_TOKEN", "YUMDRAKE_INSECURE_HTTP", "YUMDRAKE_PROFILE"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))

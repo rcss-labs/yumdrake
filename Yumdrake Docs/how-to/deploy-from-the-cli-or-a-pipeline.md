@@ -8,13 +8,21 @@ Build it from a checkout: the CLI is its own Go module in `cli/`, so `cd cli && 
 
 ## A token for a person
 
-On a workstation, sign in with the browser:
+On a workstation, set up a profile and sign in with the browser:
 
 ```sh
-yumdrake login --server https://yumdrake.example.com
+yumdrake configure
 ```
 
-It prints a code, opens the browser, and waits until you confirm the code there. On the confirm page you choose what the token may do: **full access** (it acts as you) or **limited** to the permissions you pick, and whether it is **read-only**. Without a choice the token is limited and can only view, so choose at least `run` and `view_logs` for a token that deploys. The token is saved in `~/.config/yumdrake/config.json` (or under `XDG_CONFIG_HOME`) with mode 0600. `yumdrake whoami` shows who you are, what you may do, and what the token may do.
+It asks for the server address, then how to sign in: in the browser now, with a token you paste, or later. For a script, `yumdrake login --server https://yumdrake.example.com` does the browser sign-in directly. A **profile** is one server with its own sign-in; if you work with several Yumdrake servers, make one profile for each and choose with `--profile NAME` or `YUMDRAKE_PROFILE`, or switch with `yumdrake configure use NAME` (see [Profiles](../cli-reference.md#profiles)):
+
+```sh
+yumdrake configure --profile prod --server https://prod.example.com
+yumdrake --profile prod login
+yumdrake configure list
+```
+
+The browser sign-in prints a code, opens the browser, and waits until you confirm the code there. On the confirm page you choose what the token may do: **full access** (it acts as you) or **limited** to the permissions you pick, and whether it is **read-only**. Without a choice the token is limited and can only view, so choose at least `run` and `view_logs` for a token that deploys. The token is saved in the selected profile in `~/.config/yumdrake/config.json` (or under `XDG_CONFIG_HOME`) with mode 0600. A config file from before profiles is read as the profile `default`. `yumdrake whoami` shows the profile and its server, who you are, what you may do, and what the token may do.
 
 You can also create a token in the web application, on the **CLI** page, with a name, a lifetime (default 90 days, at most 365) and the same choice of permissions. The token is shown once. You can change a token's permissions there later; the change applies to its next request. Creating, editing and revoking tokens needs a browser session: a token cannot create or widen another token. Tokens made before token permissions existed are full access until you edit them.
 

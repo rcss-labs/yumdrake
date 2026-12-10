@@ -19,8 +19,8 @@ What you can rotate, and how, depends on the secret. This page lists each one an
 
 Tokens look like `ymd_...`. They are shown once, stored only as a SHA-256 hash, expire (90 days by default, at most 365) and can be revoked.
 
-1. Create the new token: run `yumdrake login` on the machine (it saves the new token but does not revoke the old one), or create a token on the **CLI** page of the web application.
-2. Revoke the old one on the **CLI** page, or run `yumdrake logout` on the machine that holds it. `logout` revokes that machine's token on the server and removes it from the config file.
+1. Create the new token: run `yumdrake login` on the machine, with `--profile NAME` for a profile that is not the current one (it saves the new token in that profile but does not revoke the old one), or create a token on the **CLI** page of the web application.
+2. Revoke the old one on the **CLI** page, or run `yumdrake logout` on the machine that holds it. `logout` revokes the selected profile's token on the server and removes it from the config file. `yumdrake configure remove NAME` does the same and deletes the profile too.
 3. Creating and revoking tokens needs a browser session: a token cannot renew itself. A token can only revoke itself, even when it is read-only.
 4. When you create the new token, choose what it may do: **limited** to the permissions you pick (the default; with none it can only view), or **full access** (it acts as you), and whether it is **read-only**. Give a token only what the machine needs. You can change this later on the same page without replacing the token; the change applies to its next request. A token made before token permissions existed is full access until you edit it.
 

@@ -9,9 +9,9 @@ The plugin, its settings and its full tool list are in [the plugin's README](htt
 1. Open the **CLI** page and create a token named for the agent, with a short lifetime. Tokens are made in the browser; a token cannot make another.
 2. Keep its access **Limited**. Tick **Read-only** to start: a read-only token is refused on every change, whatever permissions it has. With nothing else ticked it can read only what every signed-in user can (the basic lists of jobs, runs, approvals, the queue, schedules and freezes); to read run logs, tick `view_logs`.
 3. To let the agent act, clear **Read-only** and tick only the permissions it needs: for example `run` on the `dev` label to start development runs, and `view_logs` to read their logs. Add `cancel` or `approve` only on purpose. A token can do something only when its owner may do it too, and a token with no permissions can only view.
-4. Copy the token and give it to Hermes as `YUMDRAKE_TOKEN`, with the server address as the plugin's `server_url`.
+4. Copy the token and give it to Hermes as `YUMDRAKE_TOKEN`, with the server address as the plugin's `server_url`. If you rely on the CLI's config file instead, the plugin reads the profile named by its `profile` setting, else `YUMDRAKE_PROFILE`, else the CLI's current profile, else `default`; see [Profiles](../cli-reference.md#profiles).
 
-Do not give the agent a full-access token or the one `yumdrake login` saved for you unless you mean it to act with all your power. See [Rotate secrets and tokens](rotate-secrets-and-tokens.md) and [Deploy from the CLI or a pipeline](deploy-from-the-cli-or-a-pipeline.md) for how tokens work.
+Do not give the agent a full-access token or the one `yumdrake configure` or `yumdrake login` saved for you unless you mean it to act with all your power. See [Rotate secrets and tokens](rotate-secrets-and-tokens.md) and [Deploy from the CLI or a pipeline](deploy-from-the-cli-or-a-pipeline.md) for how tokens work.
 
 ## What the agent can and cannot do
 

@@ -28,7 +28,9 @@ full access (it acts as you), or only the permissions you pick, and whether it
 may only read. Without a choice the token is limited and can only view. Run
 yumdrake whoami to see what your token may do.
 
-  --server URL    the Yumdrake server (else YUMDRAKE_SERVER, else the config file)
+  --profile NAME  the profile to sign in (see yumdrake configure -h); with --server
+                  it is created when it does not exist
+  --server URL    the Yumdrake server (else YUMDRAKE_SERVER, else the profile's)
   --no-browser    do not try to open the browser
   --with-token    read a token from standard input
   --insecure-http allow plain http:// to a host other than localhost (the token
@@ -128,12 +130,19 @@ func login(args []string, stdout, stderr io.Writer, e env) int {
 	if err != nil {
 		return failSignIn(stderr, err)
 	}
-	cfg, path, err := e.loadConfig(server, flags.insecure)
+	state, err := e.loadProfile(flags, server, true)
 	if err != nil {
 		return failSignIn(stderr, err)
 	}
-	// A token from the environment or the file is replaced by the new one.
+	cfg := state.cfg
+	// A token from the environment or the profile is replaced by the new one.
 	cfg.Token, cfg.TokenID, cfg.TokenFromEnv = "", 0, false
+	// What is saved keeps the profile's own insecure_http: only configure sets it.
+	saveSignIn := func() error {
+		profile := state.file.Profiles[state.name]
+		profile.Server, profile.Token, profile.TokenID = cfg.Server, cfg.Token, cfg.TokenID
+		return state.save(profile)
+	}
 	ctx, stop := signal.NotifyContext(e.context(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -147,7 +156,7 @@ func login(args []string, stdout, stderr io.Writer, e env) int {
 		if err != nil {
 			return failSignIn(stderr, err)
 		}
-		if err := cli.SaveConfig(path, cfg); err != nil {
+		if err := saveSignIn(); err != nil {
 			return failSignIn(stderr, err)
 		}
 		return printSignedIn(stdout, format, me)
@@ -163,7 +172,7 @@ func login(args []string, stdout, stderr io.Writer, e env) int {
 	}
 	cfg.Token, cfg.TokenID = token, tokenID
 	// Save before anything else can fail: the server issued this token once.
-	if err := cli.SaveConfig(path, cfg); err != nil {
+	if err := saveSignIn(); err != nil {
 		return failSignIn(stderr, err)
 	}
 	me, err := fetchMe(ctx, cfg)
@@ -278,10 +287,11 @@ func logout(args []string, stdout, stderr io.Writer, e env) int {
 	if code, done := flags.parse(args, stdout, stderr); done {
 		return code
 	}
-	cfg, path, err := e.loadConfig("", flags.insecure)
+	state, err := e.loadProfile(flags, "", false)
 	if err != nil {
 		return fail(stderr, err)
 	}
+	cfg := state.cfg
 	if cfg.Token == "" {
 		_, _ = fmt.Fprintln(stderr, "Not signed in.")
 		return exitOK
@@ -290,24 +300,16 @@ func logout(args []string, stdout, stderr io.Writer, e env) int {
 		_, _ = fmt.Fprintln(stderr, "The token comes from YUMDRAKE_TOKEN; unset it to sign out. Nothing was changed.")
 		return exitOK
 	}
-	client, err := cli.NewClient(cfg)
-	if err != nil {
-		return fail(stderr, err)
-	}
-	// A token revokes itself through the logout route, so this also works for
-	// a token pasted with --with-token, whose id the CLI does not know.
-	err = client.Do(e.context(), http.MethodPost, "/api/v1/auth/logout", nil, nil)
-	var apiErr *cli.ExitError
-	// 401 means the server no longer honours the token: nothing to revoke.
-	if err != nil && (!errors.As(err, &apiErr) || apiErr.Status != http.StatusUnauthorized) {
+	if err := revokeToken(e.context(), cfg); err != nil {
 		if errors.Is(err, context.Canceled) {
 			return fail(stderr, err)
 		}
 		_, _ = fmt.Fprintln(stderr, "yumdrake: could not revoke the token; it was kept in the config file so you can try again")
 		return fail(stderr, err)
 	}
-	cfg.Token, cfg.TokenID = "", 0
-	if err := cli.SaveConfig(path, cfg); err != nil {
+	profile := state.file.Profiles[state.name]
+	profile.Token, profile.TokenID = "", 0
+	if err := state.save(profile); err != nil {
 		return fail(stderr, err)
 	}
 	_, _ = fmt.Fprintln(stdout, "Signed out")
@@ -323,7 +325,7 @@ func whoami(args []string, stdout, stderr io.Writer, e env) int {
 	if err != nil {
 		return fail(stderr, err)
 	}
-	cfg, _, err := e.loadConfig("", flags.insecure)
+	cfg, err := e.loadConfig(flags, "")
 	if err != nil {
 		return fail(stderr, err)
 	}
@@ -336,10 +338,14 @@ func whoami(args []string, stdout, stderr io.Writer, e env) int {
 		return fail(stderr, err)
 	}
 	if format == cli.FormatJSON {
-		_ = cli.WriteJSON(stdout, me)
+		_ = cli.WriteJSON(stdout, struct {
+			meResponse
+			Profile string `json:"profile"`
+			Server  string `json:"server"`
+		}{me, cfg.Profile, cfg.Server})
 		return exitOK
 	}
-	_, _ = fmt.Fprintf(stdout, "Name:  %s\nEmail: %s\n", me.Name, me.Email)
+	_, _ = fmt.Fprintf(stdout, "Profile: %s (%s)\nName:    %s\nEmail:   %s\n", cfg.Profile, cfg.Server, me.Name, me.Email)
 	if line := tokenLine(me); line != "" {
 		_, _ = fmt.Fprintln(stdout, line)
 	}

@@ -32,14 +32,20 @@ config_schema:
   server_url:
     type: str
     label: Yumdrake server URL
-    description: "Address of your Yumdrake, for example https://yumdrake.example.com. Empty means YUMDRAKE_SERVER or the file written by `yumdrake login`."
+    description: "Address of your Yumdrake, for example https://yumdrake.example.com. Empty means YUMDRAKE_SERVER or the CLI's config file (`yumdrake configure`)."
+    default: ""
+    required: false
+  profile:
+    type: str
+    label: Yumdrake CLI profile
+    description: "Which profile of the file written by `yumdrake configure` to use when server or token are not set above. Empty means YUMDRAKE_PROFILE, else the CLI's current profile, else \"default\"."
     default: ""
     required: false
   token:
     type: secret
     env: YUMDRAKE_TOKEN
     label: Yumdrake API token
-    description: "A personal token created on the CLI page of Yumdrake. Prefer a dedicated limited or read-only token. Empty means YUMDRAKE_TOKEN or the file written by `yumdrake login`."
+    description: "A personal token created on the CLI page of Yumdrake. Prefer a dedicated limited or read-only token. Empty means YUMDRAKE_TOKEN or the CLI's config file (`yumdrake configure`)."
     required: false
   allow_insecure_http:
     type: bool

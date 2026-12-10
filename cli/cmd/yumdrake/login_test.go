@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -148,10 +149,14 @@ type harness struct {
 	// stdinTerminal makes the command believe a person is at the keyboard.
 	stdinTerminal bool
 	stdin         string
-	environ       map[string]string
-	ctx           context.Context
-	clock         time.Time // fake time, advanced by every wait
-	onWait        func(call int) error
+	// stdinReader replaces stdin when set, for an input that blocks.
+	stdinReader io.Reader
+	// hideInput is what the terminal does to stop echoing; nil means it cannot.
+	hideInput func() (restore func(), err error)
+	environ   map[string]string
+	ctx       context.Context
+	clock     time.Time // fake time, advanced by every wait
+	onWait    func(call int) error
 }
 
 func newHarness(t *testing.T) *harness {
@@ -161,9 +166,14 @@ func newHarness(t *testing.T) *harness {
 
 func (h *harness) run(args ...string) (code int, stdout, stderr string) {
 	var out, errOut bytes.Buffer
+	var stdin io.Reader = strings.NewReader(h.stdin)
+	if h.stdinReader != nil {
+		stdin = h.stdinReader
+	}
 	e := env{
 		Getenv:           func(k string) string { return h.environ[k] },
-		Stdin:            strings.NewReader(h.stdin),
+		Stdin:            stdin,
+		HideInput:        h.hideInput,
 		StdoutIsTerminal: h.terminal,
 		StdinIsTerminal:  h.stdinTerminal,
 		ConfigPath:       h.configPath,
@@ -183,18 +193,35 @@ func (h *harness) run(args ...string) (code int, stdout, stderr string) {
 	return code, out.String(), errOut.String()
 }
 
+// saved is the default profile as the commands would use it, without the environment.
 func (h *harness) saved(t *testing.T) cli.Config {
 	t.Helper()
-	cfg, err := cli.LoadConfig(func(string) string { return "" }, h.configPath)
+	return cli.ResolveConfig(h.savedFile(t), cli.DefaultProfile, func(string) string { return "" })
+}
+
+func (h *harness) savedFile(t *testing.T) cli.ConfigFile {
+	t.Helper()
+	file, err := cli.ReadConfigFile(h.configPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return cfg
+	return file
 }
 
+// seed writes cfg as the profile "default".
 func (h *harness) seed(t *testing.T, cfg cli.Config) {
 	t.Helper()
-	if err := cli.SaveConfig(h.configPath, cfg); err != nil {
+	h.seedFile(t, cli.ConfigFile{CurrentProfile: cli.DefaultProfile, Profiles: map[string]cli.Profile{
+		cli.DefaultProfile: {Server: cfg.Server, Token: cfg.Token, TokenID: cfg.TokenID},
+	}})
+}
+
+// configStat reports whether the config file exists.
+func (h *harness) configStat() (os.FileInfo, error) { return os.Stat(h.configPath) }
+
+func (h *harness) seedFile(t *testing.T, file cli.ConfigFile) {
+	t.Helper()
+	if err := cli.WriteConfigFile(h.configPath, file); err != nil {
 		t.Fatal(err)
 	}
 }
