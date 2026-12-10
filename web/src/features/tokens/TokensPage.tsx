@@ -8,6 +8,7 @@ import { TokenPermissions } from './TokenPermissions'
 import { TokenPermissionsEditor } from './TokenPermissionsEditor'
 import { useCreateToken, useRevokeToken, useTokens, useUpdateTokenPermissions } from './queries'
 import { defaultPermissions, grantOptions, summarizeToken } from './permissionChoices'
+import { permissionsToSend } from './permissionGroups'
 import './tokens.css'
 
 const CLI_USAGE = [
@@ -80,7 +81,7 @@ function CreateTokenCard() {
     setCreated(null)
     setCopy('idle')
     create.mutate(
-      { name: name.trim(), ttl_days: Number(days), ...permissions },
+      { name: name.trim(), ttl_days: Number(days), ...permissionsToSend(permissions) },
       {
         onSuccess: (token) => {
           setCreated(token)
@@ -103,23 +104,37 @@ function CreateTokenCard() {
   return (
     <Card className="tokens-create">
       <h2>Create token</h2>
-      <form className="tokens-form" onSubmit={submit} noValidate>
-        <Field label="Token name" error={nameError}>
-          <TextInput value={name} onChange={(event) => setName(event.target.value)} autoComplete="off" />
-        </Field>
-        <Field label="Expires after">
-          <Select value={days} onChange={(event) => setDays(event.target.value)}>
-            {LIFETIMES.map((option) => (
-              <option key={option.days} value={option.days}>
-                {option.label}
-              </option>
-            ))}
-          </Select>
-        </Field>
-        <TokenPermissions value={permissions} onChange={setPermissions} options={grantOptions(me, false)} folders={folders} />
-        <Button type="submit" variant="primary" loading={create.isPending}>
-          Create token
-        </Button>
+      <form onSubmit={submit} noValidate>
+        <TokenPermissions
+          value={permissions}
+          onChange={setPermissions}
+          options={grantOptions(me, false)}
+          folders={folders}
+          leading={
+            <div className="tokens-form-row">
+              <Field label="Token name" error={nameError}>
+                <TextInput value={name} onChange={(event) => setName(event.target.value)} autoComplete="off" />
+              </Field>
+              <Field label="Expires after">
+                <Select value={days} onChange={(event) => setDays(event.target.value)}>
+                  {LIFETIMES.map((option) => (
+                    <option key={option.days} value={option.days}>
+                      {option.label}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            </div>
+          }
+          actions={
+            <>
+              <Button type="submit" variant="primary" loading={create.isPending} disabled={name.trim() === ''}>
+                Create token
+              </Button>
+              {name.trim() === '' && <div className="tokens-form-hint">Give the token a name to create it.</div>}
+            </>
+          }
+        />
       </form>
       {create.isError && <Note tone="error">{errorMessage(create.error)}</Note>}
       {created && (

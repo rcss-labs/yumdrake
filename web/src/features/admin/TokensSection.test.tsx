@@ -136,7 +136,8 @@ describe('the CLI tokens section', () => {
       await user.click(screen.getByRole('button', { name: 'Edit permissions of ci deploy of ci-pipeline' }))
       const form = await screen.findByRole('form', { name: 'Edit permissions of ci deploy' })
       expect(within(form).getAllByRole('checkbox', { name: /^(?!Read only)/ })).toHaveLength(GRANTABLE_ACTIONS.length)
-      await user.click(within(form).getByRole('checkbox', { name: 'Run jobs — Any environment' }))
+      await user.click(within(form).getByRole('checkbox', { name: 'Run jobs' }))
+      await user.click(within(form).getByRole('checkbox', { name: 'View logs' }))
       await user.click(within(form).getByRole('checkbox', { name: 'Read only' }))
       await user.click(within(form).getByRole('button', { name: 'Save permissions' }))
 
@@ -145,9 +146,9 @@ describe('the CLI tokens section', () => {
       expect(patches()[0]?.body).toEqual({
         access: 'limited',
         read_only: true,
-        grants: [{ action: 'run', label: '', environment: '', folder_id: 0 }],
+        grants: [{ action: 'view_logs', label: '', environment: '', folder_id: 0 }],
       })
-      expect(await within(rowOf('ci deploy')).findByText('Limited, read only: Run jobs')).toBeInTheDocument()
+      expect(await within(rowOf('ci deploy')).findByText('Limited, read only: View logs')).toBeInTheDocument()
     })
 
     it('keeps a held scoped grant ticked when editing', async () => {
@@ -174,7 +175,7 @@ describe('the CLI tokens section', () => {
       const form = await screen.findByRole('form', { name: 'Create a service account token' })
       await chooseOption(user, within(form).getByLabelText('Service account'), 'ci-pipeline')
       await user.type(within(form).getByLabelText('Token name'), 'nightly')
-      await user.click(within(form).getByRole('checkbox', { name: 'Run jobs — Any environment' }))
+      await user.click(within(form).getByRole('checkbox', { name: 'Run jobs' }))
       await user.click(within(form).getByRole('button', { name: 'Create token' }))
 
       expect(await screen.findByTestId('new-service-token-value')).toHaveTextContent(/^ymd_mock/)

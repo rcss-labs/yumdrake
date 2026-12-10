@@ -4,6 +4,7 @@ import type { ApiError } from '../../api/error'
 import type { ApiToken, Folder, Grant, TokenPermissions as Permissions } from '../../api/types'
 import { Button, Note } from '../../ui'
 import { TokenPermissions } from './TokenPermissions'
+import { permissionsToSend } from './permissionGroups'
 import './tokens.css'
 
 interface TokenPermissionsEditorProps {
@@ -22,22 +23,31 @@ export function TokenPermissionsEditor({ token, options, folders, saving, error,
 
   const submit = (event: FormEvent) => {
     event.preventDefault()
-    onSave(value)
+    onSave(permissionsToSend(value))
   }
 
   return (
     <form className="token-perms-edit" aria-label={`Edit permissions of ${token.name}`} onSubmit={submit}>
       <h3>Permissions of {token.name}</h3>
-      <TokenPermissions value={value} onChange={setValue} options={options} folders={folders} />
-      {error && <Note tone="error">{errorMessage(error)}</Note>}
-      <div className="token-perms-buttons">
-        <Button type="button" onClick={onCancel}>
-          Cancel
-        </Button>
-        <Button type="submit" variant="primary" loading={saving}>
-          Save permissions
-        </Button>
-      </div>
+      <TokenPermissions
+        value={value}
+        onChange={setValue}
+        options={options}
+        folders={folders}
+        actions={
+          <>
+            {error && <Note tone="error">{errorMessage(error)}</Note>}
+            <div className="token-perms-buttons">
+              <Button type="button" onClick={onCancel}>
+                Cancel
+              </Button>
+              <Button type="submit" variant="primary" loading={saving}>
+                Save permissions
+              </Button>
+            </div>
+          </>
+        }
+      />
     </form>
   )
 }

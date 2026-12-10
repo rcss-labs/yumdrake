@@ -6,6 +6,7 @@ import { Button, Card, ConfirmDialog, DataTable, EmptyState, ErrorState, Field, 
 import { TokenPermissions } from '../tokens/TokenPermissions'
 import { TokenPermissionsEditor } from '../tokens/TokenPermissionsEditor'
 import { defaultPermissions, grantOptions, summarizeToken } from '../tokens/permissionChoices'
+import { permissionsToSend } from '../tokens/permissionGroups'
 import { useFolderChoices } from './groupsQueries'
 import { useAdminTokens, useCreateServiceToken, useRevokeAnyToken, useUpdateAnyTokenPermissions } from './tokensQueries'
 import { useUsers } from './usersQueries'
@@ -55,7 +56,7 @@ function CreateServiceTokenForm() {
     }
     setCreated(null)
     create.mutate(
-      { userId: Number(userId), name: name.trim(), ttl_days: Number(days), ...permissions },
+      { userId: Number(userId), name: name.trim(), ttl_days: Number(days), ...permissionsToSend(permissions) },
       {
         onSuccess: (token) => {
           setCreated(token)
@@ -70,37 +71,46 @@ function CreateServiceTokenForm() {
     <Card>
       <form className="admin-tokens-form" onSubmit={submit} noValidate aria-label="Create a service account token">
         <h2>Create a service account token</h2>
-        <div className="admin-tokens-fields">
-          <Field label="Service account" error={errors.account}>
-            <Select value={userId} onChange={(event) => setUserId(event.target.value)}>
-              <option value="">Choose an account</option>
-              {accounts.map((account) => (
-                <option key={account.id} value={account.id}>
-                  {account.name}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <Field label="Token name" error={errors.name}>
-            <TextInput value={name} onChange={(event) => setName(event.target.value)} autoComplete="off" />
-          </Field>
-          <Field label="Expires after">
-            <Select value={days} onChange={(event) => setDays(event.target.value)}>
-              {LIFETIMES.map((option) => (
-                <option key={option.days} value={option.days}>
-                  {option.label}
-                </option>
-              ))}
-            </Select>
-          </Field>
-        </div>
-        <TokenPermissions value={permissions} onChange={setPermissions} options={grantOptions(undefined, true)} folders={folders} />
-        {create.isError && <Note tone="error">{errorMessage(create.error)}</Note>}
-        <div>
-          <Button type="submit" variant="primary" loading={create.isPending}>
-            Create token
-          </Button>
-        </div>
+        <TokenPermissions
+          value={permissions}
+          onChange={setPermissions}
+          options={grantOptions(undefined, true)}
+          folders={folders}
+          leading={
+            <div className="admin-tokens-fields">
+              <Field label="Service account" error={errors.account}>
+                <Select value={userId} onChange={(event) => setUserId(event.target.value)}>
+                  <option value="">Choose an account</option>
+                  {accounts.map((account) => (
+                    <option key={account.id} value={account.id}>
+                      {account.name}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              <Field label="Token name" error={errors.name}>
+                <TextInput value={name} onChange={(event) => setName(event.target.value)} autoComplete="off" />
+              </Field>
+              <Field label="Expires after">
+                <Select value={days} onChange={(event) => setDays(event.target.value)}>
+                  {LIFETIMES.map((option) => (
+                    <option key={option.days} value={option.days}>
+                      {option.label}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            </div>
+          }
+          actions={
+            <>
+              {create.isError && <Note tone="error">{errorMessage(create.error)}</Note>}
+              <Button type="submit" variant="primary" loading={create.isPending}>
+                Create token
+              </Button>
+            </>
+          }
+        />
         {created && (
           <div className="admin-tokens-new">
             <p>

@@ -6,6 +6,7 @@ import { Button, Card, Facts, Field, Note, PageHeader, TextInput } from '../../u
 import { useFolderChoices } from '../admin/groupsQueries'
 import { TokenPermissions } from './TokenPermissions'
 import { defaultPermissions, grantOptions } from './permissionChoices'
+import { permissionsToSend } from './permissionGroups'
 import { useConfirmDevice, useLookUpDeviceRequest } from './queries'
 import './tokens.css'
 
@@ -81,11 +82,24 @@ export function ConfirmDevicePage() {
                 <Note tone="warning">
                   Only confirm a code your own terminal is showing right now. Someone who sends you a code is trying to sign in as you.
                 </Note>
-                <TokenPermissions value={permissions} onChange={setPermissions} options={grantOptions(me, false)} folders={folders} />
-                {confirm.isError && <Note tone="error">{errorMessage(confirm.error)}</Note>}
-                <Button variant="primary" loading={confirm.isPending} onClick={() => confirm.mutate({ user_code: code, ...permissions })}>
-                  Confirm this sign-in for the command line
-                </Button>
+                <TokenPermissions
+                  value={permissions}
+                  onChange={setPermissions}
+                  options={grantOptions(me, false)}
+                  folders={folders}
+                  actions={
+                    <>
+                      {confirm.isError && <Note tone="error">{errorMessage(confirm.error)}</Note>}
+                      <Button
+                        variant="primary"
+                        loading={confirm.isPending}
+                        onClick={() => confirm.mutate({ user_code: code, ...permissionsToSend(permissions) })}
+                      >
+                        Confirm this sign-in for the command line
+                      </Button>
+                    </>
+                  }
+                />
               </>
             )}
           </>
