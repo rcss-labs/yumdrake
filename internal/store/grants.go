@@ -39,9 +39,16 @@ var unscopedActions = map[string]bool{
 var folderlessActions = map[string]bool{"freeze": true, "lift_freeze": true}
 
 func validateGrant(g Grant) error {
-	switch {
-	case !grantActions[g.Action]:
+	if !grantActions[g.Action] {
 		return fmt.Errorf("%w: action %q cannot be granted", ErrInvalid, g.Action)
+	}
+	return validateGrantScope(g)
+}
+
+// validateGrantScope is the part of the grant rules that does not look at the
+// action's name: what the action may be limited to. Token grants share it.
+func validateGrantScope(g Grant) error {
+	switch {
 	case g.Label != "" && !spec.ValidLabel(g.Label):
 		return fmt.Errorf("%w: label %q is invalid: %s", ErrInvalid, g.Label, spec.LabelRule)
 	case g.Label != "" && g.Environment != "":

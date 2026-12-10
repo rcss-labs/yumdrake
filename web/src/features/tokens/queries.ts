@@ -2,7 +2,15 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { api } from '../../api/client'
 import type { ApiError } from '../../api/error'
 import { useApiGet, useApiMutation } from '../../api/hooks'
-import type { CreatedToken, CreateTokenRequest, DeviceLoginConfirmRequest, DeviceLoginRequestInfo, TokensResponse } from '../../api/types'
+import type {
+  ApiToken,
+  CreatedToken,
+  CreateTokenRequest,
+  DeviceLoginConfirmRequest,
+  DeviceLoginRequestInfo,
+  TokenPermissions,
+  TokensResponse,
+} from '../../api/types'
 
 export function useTokens() {
   return useApiGet<TokensResponse>(['tokens'], '/api/v1/tokens')
@@ -13,6 +21,15 @@ export function useCreateToken() {
     invalidate: [['tokens']],
     // The result holds the one-time plaintext: drop it from the mutation cache as soon as nothing observes it.
     gcTime: 0,
+  })
+}
+
+/** PATCH one of the person's own tokens: the permissions are replaced whole. */
+export function useUpdateTokenPermissions() {
+  const queryClient = useQueryClient()
+  return useMutation<ApiToken, ApiError, { id: number } & TokenPermissions>({
+    mutationFn: ({ id, ...permissions }) => api<ApiToken>('PATCH', `/api/v1/tokens/${id}`, permissions),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['tokens'] }),
   })
 }
 

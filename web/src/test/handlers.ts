@@ -28,6 +28,7 @@ import type {
   AwsCredentialInput,
   AwsCredentialView,
   CreatedToken,
+  Grant,
   ErrorBody,
   Freeze,
   GithubConnection,
@@ -52,6 +53,7 @@ import type {
   ScheduleDetail,
   ScheduleFiring,
   Selection,
+  TokenPermissions,
 } from '../api/types'
 import { buildJobDefinition, createMockState, knownPassword, mePresets } from './fixtures'
 import type { MockState, StoredJob } from './fixtures'
@@ -157,6 +159,55 @@ function fields(body: unknown): Fields {
 }
 const text = (value: unknown): string => (typeof value === 'string' ? value : '')
 const whole = (value: unknown): number => (typeof value === 'number' && Number.isFinite(value) ? value : 0)
+
+/** The permissions of a token request. Like the server, all three fields must be given and a full token holds no grants. */
+function tokenPermissions(request: Fields): TokenPermissions | Response {
+  if (request.access !== 'full' && request.access !== 'limited') {
+    return invalid('access must be "full" or "limited"')
+  }
+  if (typeof request.read_only !== 'boolean') {
+    return invalid('read_only is required')
+  }
+  if (!Array.isArray(request.grants)) {
+    return invalid('grants is required')
+  }
+  if (request.access === 'full' && request.grants.length > 0) {
+    return invalid('a full token takes no grants')
+  }
+  return { access: request.access, read_only: request.read_only, grants: request.grants as Grant[] }
+}
+
+/** Replaces the permissions of the token with this id, wherever it is stored. */
+function replaceTokenPermissions(id: string, permissions: TokenPermissions): { ownerId: number } | null {
+  for (const [ownerId, owned] of Object.entries(state.tokens)) {
+    const found = owned.find((token) => String(token.id) === id)
+    if (found) {
+      Object.assign(found, permissions)
+      return { ownerId: Number(ownerId) }
+    }
+  }
+  return null
+}
+
+/** Mints a token for `ownerId` with the plaintext the real server would show once. */
+function storeNewToken(ownerId: number, name: string, ttlDays: number, permissions: TokenPermissions): CreatedToken {
+  const days = Math.min(ttlDays || 90, 365)
+  const id = takeId('token')
+  const created: CreatedToken = {
+    id,
+    name,
+    created_at: now(),
+    expires_at: new Date(Date.parse(now()) + days * 86_400_000).toISOString(),
+    last_used_at: null,
+    ...permissions,
+    plaintext: `ymd_mock${String(id).padStart(4, '0')}abcdefghijklmnopqrstuvwxyz0123456789`,
+  }
+  const { plaintext: _plaintext, ...stored } = created
+  void _plaintext
+  state.tokens[ownerId] = [...(state.tokens[ownerId] ?? []), stored]
+  recordAudit('token.create', 'token', id, { name })
+  return created
+}
 
 function takeId(prefix: string): number {
   const id = state.nextId[prefix] ?? 1
@@ -1744,6 +1795,50 @@ export const handlers: HttpHandler[] = [
     return notFound('token')
   }),
 
+  route('PATCH', '/api/v1/admin/tokens/:id', manageAccess, ({ me, params, body }) => {
+    if (!me?.admin) {
+      return errorResponse(403, 'forbidden', 'only an administrator may change token permissions')
+    }
+    const permissions = tokenPermissions(fields(body))
+    if (permissions instanceof Response) {
+      return permissions
+    }
+    const owned = Object.entries(state.tokens).find(([, tokens]) => tokens.some((token) => String(token.id) === params.id))
+    if (!owned) {
+      return notFound('token')
+    }
+    if (state.users.find((user) => user.id === Number(owned[0]))?.source !== 'service') {
+      return errorResponse(403, 'forbidden', 'only the permissions of a service account token can be changed here')
+    }
+    replaceTokenPermissions(params.id ?? '', permissions)
+    recordAudit('token.update', 'token', params.id, { owner_id: Number(owned[0]), by_admin: true })
+    const token = owned[1].find((candidate) => String(candidate.id) === params.id)
+    return json(token)
+  }),
+
+  route('POST', '/api/v1/admin/users/:id/tokens', manageAccess, ({ me, params, body }) => {
+    if (!me?.admin) {
+      return errorResponse(403, 'forbidden', 'only an administrator may change token permissions')
+    }
+    const owner = state.users.find((user) => String(user.id) === params.id)
+    if (!owner) {
+      return notFound('user')
+    }
+    if (owner.source !== 'service') {
+      return invalid('tokens can only be made here for a service account')
+    }
+    const request = fields(body)
+    const name = text(request.name).trim()
+    const permissions = tokenPermissions(request)
+    if (name === '') {
+      return invalid('name is required')
+    }
+    if (permissions instanceof Response) {
+      return permissions
+    }
+    return json(storeNewToken(owner.id, name, whole(request.ttl_days), permissions), 201)
+  }),
+
   // The caller's own tokens
   route('GET', '/api/v1/tokens', 'session', ({ me }) => json({ tokens: state.tokens[me?.id ?? 0] ?? [] })),
 
@@ -1753,22 +1848,26 @@ export const handlers: HttpHandler[] = [
     if (name === '') {
       return invalid('name is required')
     }
-    const days = Math.min(whole(request.ttl_days) || 90, 365)
-    const id = takeId('token')
-    const created: CreatedToken = {
-      id,
-      name,
-      created_at: now(),
-      expires_at: new Date(Date.parse(now()) + days * 86_400_000).toISOString(),
-      last_used_at: null,
-      plaintext: `ymd_mock${String(id).padStart(4, '0')}abcdefghijklmnopqrstuvwxyz0123456789`,
+    const permissions = tokenPermissions(request)
+    if (permissions instanceof Response) {
+      return permissions
     }
-    const { plaintext: _plaintext, ...stored } = created
-    void _plaintext
-    const userId = me?.id ?? 0
-    state.tokens[userId] = [...(state.tokens[userId] ?? []), stored]
-    recordAudit('token.create', 'token', id, { name })
-    return json(created, 201)
+    return json(storeNewToken(me?.id ?? 0, name, whole(request.ttl_days), permissions), 201)
+  }),
+
+  route('PATCH', '/api/v1/tokens/:id', 'session', ({ me, params, body }) => {
+    const own = state.tokens[me?.id ?? 0] ?? []
+    const token = own.find((candidate) => String(candidate.id) === params.id)
+    if (!token) {
+      return notFound('token')
+    }
+    const permissions = tokenPermissions(fields(body))
+    if (permissions instanceof Response) {
+      return permissions
+    }
+    Object.assign(token, permissions)
+    recordAudit('token.update', 'token', params.id)
+    return json(token)
   }),
 
   route('DELETE', '/api/v1/tokens/:id', 'session', ({ me, params }) => {
@@ -1816,7 +1915,12 @@ export const handlers: HttpHandler[] = [
     if (!device) {
       return notFound('code')
     }
+    const permissions = tokenPermissions(fields(body))
+    if (permissions instanceof Response) {
+      return permissions
+    }
     device.confirmedBy = me
+    device.permissions = permissions
     recordAudit('cli.login.confirm', 'user', me?.id ?? 0)
     return noContent()
   }),
@@ -1834,7 +1938,7 @@ export const handlers: HttpHandler[] = [
     const id = takeId('token')
     const expiresAt = new Date(Date.parse(now()) + 90 * 86_400_000).toISOString()
     const owner = device.confirmedBy.id
-    state.tokens[owner] = [...(state.tokens[owner] ?? []), { id, name: 'yumdrake CLI', created_at: now(), expires_at: expiresAt, last_used_at: null }]
+    state.tokens[owner] = [...(state.tokens[owner] ?? []), { id, name: 'yumdrake CLI', created_at: now(), expires_at: expiresAt, last_used_at: null, ...(device.permissions ?? { access: 'full', read_only: false, grants: [] }) }]
     return json({ status: 'complete', token: `ymd_mockcli${String(id).padStart(4, '0')}abcdefghijklmnopqrstuvwxyz0123456789`, token_id: id, expires_at: expiresAt })
   }),
 

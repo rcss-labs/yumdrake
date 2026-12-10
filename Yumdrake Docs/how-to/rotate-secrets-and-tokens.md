@@ -21,7 +21,8 @@ Tokens look like `ymd_...`. They are shown once, stored only as a SHA-256 hash, 
 
 1. Create the new token: run `yumdrake login` on the machine (it saves the new token but does not revoke the old one), or create a token on the **CLI** page of the web application.
 2. Revoke the old one on the **CLI** page, or run `yumdrake logout` on the machine that holds it. `logout` revokes that machine's token on the server and removes it from the config file.
-3. Creating and revoking tokens needs a browser session: a token cannot renew itself. A token can only revoke itself.
+3. Creating and revoking tokens needs a browser session: a token cannot renew itself. A token can only revoke itself, even when it is read-only.
+4. When you create the new token, choose what it may do: **limited** to the permissions you pick (the default; with none it can only view), or **full access** (it acts as you), and whether it is **read-only**. Give a token only what the machine needs. You can change this later on the same page without replacing the token; the change applies to its next request. A token made before token permissions existed is full access until you edit it.
 
 To revoke someone else's token (a leaked token, a colleague who left), an administrator with `manage_access` opens **Admin, CLI tokens**. It lists every token that is not revoked with its owner, when it was last used and when it expires; search by owner or token name and press **Revoke**. The token stops working at once and the audit log records `token.revoke` with the owner. A token cannot do this: it needs a browser session.
 
@@ -29,7 +30,7 @@ A person's tokens are revoked at once when the person is **disabled**; enabling 
 
 ## Service account tokens
 
-1. A global admin mints a new token for the service user ([Manage users, groups and permissions](manage-users-groups-and-permissions.md#a-token-for-a-service-account)). Choose a lifetime; the default is 90 days.
+1. A global admin mints a new token for the service user ([Manage users, groups and permissions](manage-users-groups-and-permissions.md#a-token-for-a-service-account)). Choose a lifetime (the default is 90 days) and what the token may do. A new token is limited, so pick the permissions the pipeline needs, or choose full access.
 2. Put the new token in the pipeline's secret store and run the pipeline once.
 3. Revoke the old token. Disabling the service user revokes every token it has, which is the right move if a token leaked.
 

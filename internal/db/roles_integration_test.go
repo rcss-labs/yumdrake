@@ -51,11 +51,11 @@ func TestRunnerRoleCannotForgeTokens(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Control: the owner can still mint a token, so a refusal below is about the role.
-	if _, _, err := auth.NewToken(ctx, owner, userID, "control", time.Hour, time.Now()); err != nil {
+	if _, _, err := auth.NewToken(ctx, owner, userID, "control", time.Hour, time.Now(), store.TokenPermissions{FullAccess: true}); err != nil {
 		t.Fatalf("control: owner token: %v", err)
 	}
 
-	_, _, err := auth.NewToken(ctx, runner, userID, "forged", time.Hour, time.Now())
+	_, _, err := auth.NewToken(ctx, runner, userID, "forged", time.Hour, time.Now(), store.TokenPermissions{FullAccess: true})
 	wantPrivilegeError(t, err, "runner minting a token")
 	// A plain insert too: one that returns nothing is refused by INSERT alone.
 	_, err = runner.Exec(ctx, `INSERT INTO api_tokens (user_id, name, hash) VALUES ($1, 'forged', '\x01')`, userID)
@@ -108,7 +108,7 @@ func TestServiceRolesCannotDisableAuditTrigger(t *testing.T) {
 
 // neverRunner lists the tables the runner must have no privilege on at all.
 var neverRunner = []string{
-	"users", "groups", "group_members", "idp_group_mappings", "grants", "api_tokens", "approvals",
+	"users", "groups", "group_members", "idp_group_mappings", "grants", "api_tokens", "api_token_grants", "approvals",
 	"audit_log", "instance_settings", "freezes", "notifications", "job_sources", "folders",
 	"password_resets", "schedules", "schedule_firings", "triggers", "trigger_firings", "trigger_webhook_seen",
 }
@@ -157,6 +157,7 @@ func TestRunnerRoleNeverListIsClosed(t *testing.T) {
 // new table needs a deliberate decision about both roles.
 var expectedPrivileges = map[string]struct{ orchestrator, runner string }{
 	"api_tokens":           {"SELECT INSERT UPDATE DELETE", ""},
+	"api_token_grants":     {"SELECT INSERT UPDATE DELETE", ""},
 	"approvals":            {"SELECT INSERT UPDATE DELETE", ""},
 	"audit_log":            {"SELECT INSERT", ""},
 	"aws_accounts":         {"SELECT INSERT UPDATE DELETE", ""}, // runner: columns only, checked below

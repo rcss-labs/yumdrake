@@ -1,9 +1,14 @@
-import { useState } from 'react'
+import { useState, type FormEvent } from 'react'
 import { errorMessage } from '../../api/client'
 import { useMe } from '../../auth/session'
-import type { AdminToken } from '../../api/types'
-import { Button, Card, ConfirmDialog, DataTable, EmptyState, ErrorState, Loading, Note, SearchBox, Tag, Time, type DataColumn } from '../../ui'
-import { useAdminTokens, useRevokeAnyToken } from './tokensQueries'
+import type { AdminToken, CreatedToken, TokenPermissions as Permissions } from '../../api/types'
+import { Button, Card, ConfirmDialog, DataTable, EmptyState, ErrorState, Field, Loading, Note, SearchBox, Select, Tag, TextInput, Time, type DataColumn } from '../../ui'
+import { TokenPermissions } from '../tokens/TokenPermissions'
+import { TokenPermissionsEditor } from '../tokens/TokenPermissionsEditor'
+import { defaultPermissions, grantOptions, summarizeToken } from '../tokens/permissionChoices'
+import { useFolderChoices } from './groupsQueries'
+import { useAdminTokens, useCreateServiceToken, useRevokeAnyToken, useUpdateAnyTokenPermissions } from './tokensQueries'
+import { useUsers } from './usersQueries'
 import './admintokens.css'
 
 function matches(token: AdminToken, query: string): boolean {
@@ -14,10 +19,110 @@ function matches(token: AdminToken, query: string): boolean {
   return [token.name, token.owner.name, token.owner.email].some((value) => value.toLowerCase().includes(needle))
 }
 
+const LIFETIMES = [
+  { days: 30, label: '30 days' },
+  { days: 90, label: '90 days' },
+  { days: 180, label: '180 days' },
+  { days: 365, label: '365 days' },
+]
+
+// The plaintext lives only in this component's state: it is never cached, stored or put in a URL.
+function CreateServiceTokenForm() {
+  const users = useUsers()
+  const create = useCreateServiceToken()
+  const folders = useFolderChoices().data?.folders ?? []
+  const [userId, setUserId] = useState('')
+  const [name, setName] = useState('')
+  const [days, setDays] = useState('90')
+  const [permissions, setPermissions] = useState<Permissions>(defaultPermissions)
+  const [errors, setErrors] = useState<{ account?: string; name?: string }>({})
+  const [created, setCreated] = useState<CreatedToken | null>(null)
+
+  const accounts = (users.data?.users ?? []).filter((user) => user.source === 'service' && !user.disabled)
+  if (accounts.length === 0) {
+    return null
+  }
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault()
+    const found = {
+      account: userId === '' ? 'Choose a service account' : undefined,
+      name: name.trim() === '' ? 'Enter a name for the token' : undefined,
+    }
+    setErrors(found)
+    if (found.account || found.name) {
+      return
+    }
+    setCreated(null)
+    create.mutate(
+      { userId: Number(userId), name: name.trim(), ttl_days: Number(days), ...permissions },
+      {
+        onSuccess: (token) => {
+          setCreated(token)
+          setName('')
+          setPermissions(defaultPermissions())
+        },
+      },
+    )
+  }
+
+  return (
+    <Card>
+      <form className="admin-tokens-form" onSubmit={submit} noValidate aria-label="Create a service account token">
+        <h2>Create a service account token</h2>
+        <div className="admin-tokens-fields">
+          <Field label="Service account" error={errors.account}>
+            <Select value={userId} onChange={(event) => setUserId(event.target.value)}>
+              <option value="">Choose an account</option>
+              {accounts.map((account) => (
+                <option key={account.id} value={account.id}>
+                  {account.name}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label="Token name" error={errors.name}>
+            <TextInput value={name} onChange={(event) => setName(event.target.value)} autoComplete="off" />
+          </Field>
+          <Field label="Expires after">
+            <Select value={days} onChange={(event) => setDays(event.target.value)}>
+              {LIFETIMES.map((option) => (
+                <option key={option.days} value={option.days}>
+                  {option.label}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        </div>
+        <TokenPermissions value={permissions} onChange={setPermissions} options={grantOptions(undefined, true)} folders={folders} />
+        {create.isError && <Note tone="error">{errorMessage(create.error)}</Note>}
+        <div>
+          <Button type="submit" variant="primary" loading={create.isPending}>
+            Create token
+          </Button>
+        </div>
+        {created && (
+          <div className="admin-tokens-new">
+            <p>
+              Token <strong>{created.name}</strong> was created. This is the only time the token is shown.
+            </p>
+            <code className="mono admin-tokens-value" data-testid="new-service-token-value">
+              {created.plaintext}
+            </code>
+          </div>
+        )}
+      </form>
+    </Card>
+  )
+}
+
 export function TokensSection() {
   const me = useMe()
   const tokens = useAdminTokens()
   const revoke = useRevokeAnyToken()
+  const update = useUpdateAnyTokenPermissions()
+  const folders = useFolderChoices().data?.folders ?? []
+  const [editingId, setEditingId] = useState<number | null>(null)
   const [query, setQuery] = useState('')
   const [confirming, setConfirming] = useState<AdminToken | null>(null)
 
@@ -46,6 +151,7 @@ export function TokensSection() {
       ),
     },
     { key: 'name', header: 'Token name', render: (token) => <span className="mono">{token.name}</span> },
+    { key: 'permissions', header: 'Permissions', render: (token) => summarizeToken(token, folders) },
     { key: 'created', header: 'Created', render: (token) => <Time iso={token.created_at} className="admin-tokens-nowrap" /> },
     { key: 'used', header: 'Last used', render: (token) => <Time iso={token.last_used_at} className="admin-tokens-nowrap" /> },
     {
@@ -62,12 +168,20 @@ export function TokensSection() {
       key: 'actions',
       header: <span className="ui-visually-hidden">Actions</span>,
       // Only an administrator may revoke an administrator's token; the server refuses anyone else.
-      render: (token) =>
-        me.admin || !token.owner.admin ? (
-          <Button size="sm" variant="danger" aria-label={`Revoke ${token.name} of ${token.owner.name}`} onClick={() => setConfirming(token)}>
-            Revoke
-          </Button>
-        ) : null,
+      render: (token) => (
+        <span className="admin-tokens-actions">
+          {me.admin && token.owner.source === 'service' && (
+            <Button size="sm" aria-label={`Edit permissions of ${token.name} of ${token.owner.name}`} onClick={() => setEditingId(token.id)}>
+              Edit permissions
+            </Button>
+          )}
+          {(me.admin || !token.owner.admin) && (
+            <Button size="sm" variant="danger" aria-label={`Revoke ${token.name} of ${token.owner.name}`} onClick={() => setConfirming(token)}>
+              Revoke
+            </Button>
+          )}
+        </span>
+      ),
     },
   ]
 
@@ -80,20 +194,38 @@ export function TokensSection() {
     revoke.mutate(id)
   }
 
+  const editing = all.find((token) => token.id === editingId)
+
   return (
     <div className="admin-tokens">
       {all.length > 0 && <SearchBox label="Search tokens" value={query} onChange={setQuery} />}
       {revoke.isError && <Note tone="error">{errorMessage(revoke.error)}</Note>}
+      {editing && (
+        <TokenPermissionsEditor
+          key={editing.id}
+          token={editing}
+          options={grantOptions(me, true)}
+          folders={folders}
+          saving={update.isPending}
+          error={update.error}
+          onSave={(permissions) => update.mutate({ id: editing.id, ...permissions }, { onSuccess: () => setEditingId(null) })}
+          onCancel={() => {
+            update.reset()
+            setEditingId(null)
+          }}
+        />
+      )}
       <Card flush>
         <DataTable
           label="CLI tokens"
           columns={columns}
           rows={rows}
           rowKey={(token) => token.id}
-          minWidth={880}
+          minWidth={1040}
           empty={<EmptyState title={all.length === 0 ? 'No active tokens.' : 'No tokens match.'} />}
         />
       </Card>
+      {me.admin && <CreateServiceTokenForm />}
       <ConfirmDialog
         open={confirming !== null}
         title={`Revoke ${confirming?.name ?? ''} of ${confirming?.owner.name ?? ''}?`}

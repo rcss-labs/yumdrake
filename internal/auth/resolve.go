@@ -42,6 +42,29 @@ func Resolve(ctx context.Context, db store.DBTX, userID int64, via string) (Prin
 	return p, nil
 }
 
+// ResolveToken builds the Principal for a request made with tok: the owner's
+// principal, limited as the token says. A full-access token acts as its owner.
+// A limited token never carries the owner's admin flag (Admin stays false, so
+// no handler that reads it is fooled); Can and CanSomewhere still use it for
+// the "the owner could do it" half. Errors are those of Resolve.
+func ResolveToken(ctx context.Context, db store.DBTX, tok store.Token) (Principal, error) {
+	p, err := Resolve(ctx, db, tok.UserID, "token")
+	if err != nil {
+		return Principal{}, err
+	}
+	p.TokenID = tok.ID
+	p.Token = &TokenScope{Full: tok.FullAccess, ReadOnly: tok.ReadOnly, Grants: tok.Grants}
+	if tok.FullAccess {
+		p.Token.Grants = nil
+		return p, nil
+	}
+	p.ownerAdmin, p.Admin = p.Admin, false
+	if p.Token.inherited, err = inheritedGrants(ctx, db, tok.Grants); err != nil {
+		return Principal{}, fmt.Errorf("resolve token principal: %w", err)
+	}
+	return p, nil
+}
+
 // inheritedGrants returns, for each grant limited to a folder, a copy of it for
 // every folder below that folder. This is where a grant on a folder is made to
 // cover the folders inside it.

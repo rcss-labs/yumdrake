@@ -55,10 +55,96 @@ type tokenResponse struct {
 	CreatedAt  time.Time  `json:"created_at"`
 	LastUsedAt *time.Time `json:"last_used_at"`
 	ExpiresAt  *time.Time `json:"expires_at"`
+	// Access is "full" (acts as its owner) or "limited" (only what Grants allow, and only
+	// where the owner may too). Grants is always an array and empty for a full token.
+	Access   string      `json:"access"`
+	ReadOnly bool        `json:"read_only"`
+	Grants   []grantView `json:"grants"`
+}
+
+const (
+	accessFull    = "full"
+	accessLimited = "limited"
+)
+
+func accessName(full bool) string {
+	if full {
+		return accessFull
+	}
+	return accessLimited
+}
+
+func grantViews(grants []store.Grant) []grantView {
+	out := make([]grantView, 0, len(grants))
+	for _, g := range grants {
+		out = append(out, grantView{Action: g.Action, Label: g.Label, Environment: g.Environment, FolderID: g.FolderID})
+	}
+	return out
 }
 
 func tokenView(t store.Token) tokenResponse {
-	return tokenResponse{ID: t.ID, Name: t.Name, CreatedAt: t.CreatedAt, LastUsedAt: t.LastUsedAt, ExpiresAt: t.ExpiresAt}
+	return tokenResponse{ID: t.ID, Name: t.Name, CreatedAt: t.CreatedAt, LastUsedAt: t.LastUsedAt, ExpiresAt: t.ExpiresAt,
+		Access: accessName(t.FullAccess), ReadOnly: t.ReadOnly, Grants: grantViews(t.Grants)}
+}
+
+// permissionsDetail is what the audit log keeps of a token's permissions.
+func permissionsDetail(perms store.TokenPermissions) map[string]any {
+	return map[string]any{"access": accessName(perms.FullAccess), "read_only": perms.ReadOnly, "grants": grantViews(perms.Grants)}
+}
+
+// TokenPermissionFields are the permission fields of a request that makes or
+// changes a token. The name is exported so that the text check of request
+// bodies looks inside it.
+type TokenPermissionFields struct {
+	Access   *string      `json:"access"`
+	ReadOnly *bool        `json:"read_only"`
+	Grants   *[]grantView `json:"grants"`
+}
+
+// tokenPermissionsFrom checks the permission fields and returns the permissions
+// they ask for, or a message for a 400. A field that is not given is the
+// default (limited, not read-only, no grants) unless required is set, when
+// all three must be given: a change replaces the whole of what the token may do.
+//
+// The owner is deliberately not asked to hold the grants now: a limited token
+// may do only what its owner may as well as what its grants say, so a grant the
+// owner lacks does nothing, and one the owner is given later takes effect then.
+func tokenPermissionsFrom(f TokenPermissionFields, required bool) (store.TokenPermissions, string) {
+	if required && (f.Access == nil || f.ReadOnly == nil || f.Grants == nil) {
+		return store.TokenPermissions{}, "access, read_only and grants are all required"
+	}
+	var perms store.TokenPermissions
+	switch {
+	case f.Access == nil || *f.Access == accessLimited:
+	case *f.Access == accessFull:
+		perms.FullAccess = true
+	default:
+		return store.TokenPermissions{}, `access must be "full" or "limited"`
+	}
+	if f.ReadOnly != nil {
+		perms.ReadOnly = *f.ReadOnly
+	}
+	var wanted []store.Grant
+	if f.Grants != nil {
+		for _, g := range *f.Grants {
+			if g.Environment != "" && !environmentPattern.MatchString(g.Environment) {
+				return store.TokenPermissions{}, "environment must be an environment name: lower case letters, digits and hyphens, at most 63 characters"
+			}
+			wanted = append(wanted, store.Grant{Action: g.Action, Label: g.Label, Environment: g.Environment, FolderID: g.FolderID})
+		}
+	}
+	if perms.FullAccess {
+		if len(wanted) > 0 {
+			return store.TokenPermissions{}, `grants cannot be given with access "full": a full token acts as its owner`
+		}
+		return perms, ""
+	}
+	grants, err := store.ValidateTokenGrants(wanted, auth.KnownAction)
+	if err != nil {
+		return store.TokenPermissions{}, err.Error()
+	}
+	perms.Grants = grants
+	return perms, ""
 }
 
 func (s *server) listTokens(w http.ResponseWriter, r *http.Request) {
@@ -90,6 +176,7 @@ func (s *server) createToken(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Name          string `json:"name"`
 		ExpiresInDays int    `json:"ttl_days"`
+		TokenPermissionFields
 	}
 	if !decodeBody(w, r, &req) {
 		return
@@ -103,7 +190,16 @@ func (s *server) createToken(w http.ResponseWriter, r *http.Request) {
 		invalid(w, fmt.Sprintf("ttl_days must be between 0 (the default, 90) and %d", maxTokenDays))
 		return
 	}
-	plaintext, created, err := s.issueToken(r, principal, name, time.Duration(req.ExpiresInDays)*24*time.Hour)
+	perms, problem := tokenPermissionsFrom(req.TokenPermissionFields, false)
+	if problem != "" {
+		invalid(w, problem)
+		return
+	}
+	plaintext, created, err := s.issueToken(r, principal, name, time.Duration(req.ExpiresInDays)*24*time.Hour, perms)
+	if errors.Is(err, store.ErrInvalidReference) {
+		invalid(w, "a grant names a folder that does not exist")
+		return
+	}
 	if err != nil {
 		s.internalError(w, r, err)
 		return
@@ -137,6 +233,7 @@ func (s *server) createServiceToken(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Name          string `json:"name"`
 		ExpiresInDays int    `json:"ttl_days"`
+		TokenPermissionFields
 	}
 	if !decodeBody(w, r, &req) {
 		return
@@ -148,6 +245,11 @@ func (s *server) createServiceToken(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.ExpiresInDays < 0 || req.ExpiresInDays > maxTokenDays {
 		invalid(w, fmt.Sprintf("ttl_days must be between 0 (the default, 90) and %d", maxTokenDays))
+		return
+	}
+	perms, problem := tokenPermissionsFrom(req.TokenPermissionFields, false)
+	if problem != "" {
+		invalid(w, problem)
 		return
 	}
 	var plaintext string
@@ -163,11 +265,11 @@ func (s *server) createServiceToken(w http.ResponseWriter, r *http.Request) {
 		if user.Disabled {
 			return audit.Event{}, fmt.Errorf("%w: no token is minted for a disabled account", store.ErrInvalid)
 		}
-		plaintext, created, err = auth.NewToken(ctx, tx, id, name, time.Duration(req.ExpiresInDays)*24*time.Hour, s.Now())
+		plaintext, created, err = auth.NewToken(ctx, tx, id, name, time.Duration(req.ExpiresInDays)*24*time.Hour, s.Now(), perms)
 		if err != nil {
 			return audit.Event{}, err
 		}
-		detail := map[string]any{"name": name, "user_id": id, "email": user.Email}
+		detail := map[string]any{"name": name, "user_id": id, "email": user.Email, "permissions": permissionsDetail(perms)}
 		if created.ExpiresAt != nil {
 			detail["expires_at"] = created.ExpiresAt.UTC().Format(time.RFC3339)
 		}
@@ -175,6 +277,10 @@ func (s *server) createServiceToken(w http.ResponseWriter, r *http.Request) {
 	})
 	if errors.Is(err, store.ErrInvalid) {
 		writeError(w, http.StatusUnprocessableEntity, codeInvalid, "tokens are minted here only for enabled service accounts")
+		return
+	}
+	if errors.Is(err, store.ErrInvalidReference) {
+		invalid(w, "a grant names a folder that does not exist")
 		return
 	}
 	if err != nil {
@@ -191,7 +297,7 @@ func (s *server) createServiceToken(w http.ResponseWriter, r *http.Request) {
 // issueToken creates a token for principal and its audit entry in one
 // transaction, attributed to principal (who need not be the request's caller:
 // the device sign-in issues it for the user who confirmed).
-func (s *server) issueToken(r *http.Request, principal auth.Principal, name string, ttl time.Duration) (string, store.Token, error) {
+func (s *server) issueToken(r *http.Request, principal auth.Principal, name string, ttl time.Duration, perms store.TokenPermissions) (string, store.Token, error) {
 	ctx := r.Context()
 	tx, err := s.Pool.Begin(ctx)
 	if err != nil {
@@ -199,12 +305,12 @@ func (s *server) issueToken(r *http.Request, principal auth.Principal, name stri
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	now := s.Now()
-	plaintext, created, err := auth.NewToken(ctx, tx, principal.UserID, name, ttl, now)
+	plaintext, created, err := auth.NewToken(ctx, tx, principal.UserID, name, ttl, now, perms)
 	if err != nil {
 		return "", store.Token{}, err
 	}
 	// The detail names the token, never its secret.
-	detail := map[string]any{"name": name}
+	detail := map[string]any{"name": name, "permissions": permissionsDetail(perms)}
 	if created.ExpiresAt != nil {
 		detail["expires_at"] = created.ExpiresAt.UTC().Format(time.RFC3339)
 	}
@@ -243,6 +349,92 @@ func (s *server) revokeToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// updateToken replaces what one of the caller's own tokens may do, from a
+// browser session only: a token that could widen itself would make its limits
+// pointless. Someone else's, an unknown and a revoked token are alike a 404.
+// The very next request made with the token is judged by the new permissions.
+func (s *server) updateToken(w http.ResponseWriter, r *http.Request) {
+	principal, _ := PrincipalFrom(r.Context())
+	if principal.Via != viaSession {
+		writeError(w, http.StatusForbidden, codeForbidden, messageTokensNeedSession)
+		return
+	}
+	id, ok := pathID(r)
+	if !ok {
+		notFound(w, "token")
+		return
+	}
+	s.changeTokenPermissions(w, r, id, principal.UserID, false)
+}
+
+// updateServiceToken is updateToken for a token of a service account, by an
+// administrator: such a token has no browser session to be edited from.
+func (s *server) updateServiceToken(w http.ResponseWriter, r *http.Request) {
+	principal, _ := PrincipalFrom(r.Context())
+	if principal.Via != viaSession {
+		writeError(w, http.StatusForbidden, codeForbidden, messageTokensNeedSession)
+		return
+	}
+	if !principal.Admin {
+		s.writeAccessError(w, r, errAdminRequired, "token")
+		return
+	}
+	id, ok := pathID(r)
+	if !ok {
+		notFound(w, "token")
+		return
+	}
+	s.changeTokenPermissions(w, r, id, 0, true)
+}
+
+// changeTokenPermissions reads the three permission fields of the body (all
+// required) and applies them to the token. ownerID limits it to one owner's
+// tokens (zero: any owner); serviceOnly refuses, and rolls back, a token whose
+// owner is not a service account.
+func (s *server) changeTokenPermissions(w http.ResponseWriter, r *http.Request, id, ownerID int64, serviceOnly bool) {
+	var req TokenPermissionFields
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	perms, problem := tokenPermissionsFrom(req, true)
+	if problem != "" {
+		invalid(w, problem)
+		return
+	}
+	var updated store.Token
+	err := s.auditedWrite(r, func(ctx context.Context, tx pgx.Tx) (audit.Event, error) {
+		before, after, err := store.SetTokenPermissions(ctx, tx, id, ownerID, perms)
+		if err != nil {
+			return audit.Event{}, err
+		}
+		detail := map[string]any{"name": after.Name, "before": permissionsDetail(before.TokenPermissions), "after": permissionsDetail(after.TokenPermissions)}
+		if serviceOnly {
+			owner, err := store.UserByID(ctx, tx, after.UserID)
+			if err != nil {
+				return audit.Event{}, err
+			}
+			if owner.Source != "service" {
+				return audit.Event{}, fmt.Errorf("%w: only the tokens of service accounts are changed here", store.ErrInvalid)
+			}
+			detail["user_id"], detail["email"] = owner.ID, owner.Email
+		}
+		updated = after
+		return audit.Event{Action: "token.update", TargetType: "token", TargetID: idString(id), Detail: detail}, nil
+	})
+	switch {
+	case errors.Is(err, store.ErrInvalid) && serviceOnly:
+		writeError(w, http.StatusUnprocessableEntity, codeInvalid, "only the tokens of service accounts are changed here")
+		return
+	case errors.Is(err, store.ErrInvalidReference):
+		invalid(w, "a grant names a folder that does not exist")
+		return
+	case err != nil:
+		s.writeAccessError(w, r, err, "token")
+		return
+	}
+	writeJSON(w, http.StatusOK, tokenView(updated))
 }
 
 // ---- every user's tokens, for administrators ----
@@ -397,6 +589,13 @@ type deviceRecord struct {
 	// UserCode ties the record to the code typed at the confirm page, so a
 	// code repointed at another sign-in confirms nothing.
 	UserCode string `json:"user_code"`
+	// Access, ReadOnly and Grants are what the person chose at confirmation for
+	// the token the CLI will receive; they are set only on a confirmed record.
+	// A record without Access (confirmed by an earlier version) is limited
+	// with no grants.
+	Access   string      `json:"access,omitempty"`
+	ReadOnly bool        `json:"read_only,omitempty"`
+	Grants   []grantView `json:"grants,omitempty"`
 }
 
 // parseDeviceRecord reads the value stored under key; ok is false for anything
@@ -655,6 +854,7 @@ func (s *server) confirmDeviceLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	var req struct {
 		UserCode string `json:"user_code"`
+		TokenPermissionFields
 	}
 	if !decodeBody(w, r, &req) {
 		return
@@ -662,6 +862,11 @@ func (s *server) confirmDeviceLogin(w http.ResponseWriter, r *http.Request) {
 	userCode, ok := normalizeUserCode(req.UserCode)
 	if !ok {
 		invalid(w, "user_code must be 8 letters and digits")
+		return
+	}
+	perms, problem := tokenPermissionsFrom(req.TokenPermissionFields, false)
+	if problem != "" {
+		invalid(w, problem)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), valkeyTimeout)
@@ -691,6 +896,7 @@ func (s *server) confirmDeviceLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	confirmed := meta
 	confirmed.State, confirmed.UserID = deviceConfirmed, principal.UserID
+	confirmed.Access, confirmed.ReadOnly, confirmed.Grants = accessName(perms.FullAccess), perms.ReadOnly, grantViews(perms.Grants)
 	value, err := s.encodeDeviceRecord(s.deviceKey(hash), confirmed)
 	if err != nil {
 		s.internalError(w, r, err)
@@ -708,7 +914,7 @@ func (s *server) confirmDeviceLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := s.recordAudit(r.Context(), s.Pool, r, audit.Event{
 		Action: "cli_login.confirm", TargetType: "user", TargetID: idString(principal.UserID),
-		Detail: map[string]any{"requested_from": meta.RequestedFrom, "user_agent": meta.UserAgent}}); err != nil {
+		Detail: map[string]any{"requested_from": meta.RequestedFrom, "user_agent": meta.UserAgent, "permissions": permissionsDetail(perms)}}); err != nil {
 		// Do not leave an approval nobody can see in the log.
 		_ = s.Valkey.Do(ctx, b.Del().Key(s.deviceKey(hash)).Build()).Error()
 		_ = s.Valkey.Do(ctx, b.Zrem().Key(s.devicePendingKey()).Member(hash).Build()).Error()
@@ -893,7 +1099,18 @@ func (s *server) pollDeviceLogin(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
-	plaintext, created, err := s.issueToken(r, principal, "yumdrake CLI", 0)
+	perms := store.TokenPermissions{FullAccess: record.Access == accessFull, ReadOnly: record.ReadOnly}
+	if !perms.FullAccess {
+		for _, g := range record.Grants {
+			perms.Grants = append(perms.Grants, store.Grant{Action: g.Action, Label: g.Label, Environment: g.Environment, FolderID: g.FolderID})
+		}
+	}
+	plaintext, created, err := s.issueToken(r, principal, "yumdrake CLI", 0, perms)
+	if errors.Is(err, store.ErrInvalidReference) {
+		// A folder chosen at confirmation is gone: nothing is issued, and the person starts again.
+		writeError(w, http.StatusBadRequest, "expired_token", "the device code is unknown or has expired")
+		return
+	}
 	if err != nil {
 		s.internalError(w, r, err)
 		return

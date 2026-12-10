@@ -58,7 +58,7 @@ No response contains a token, a private key, a password or ciphertext, except th
 | `POST /api/v1/cli/login` | open | Starts a device sign-in for the CLI. |
 | `POST /api/v1/cli/login/token` | open | The CLI polls for the token. |
 | `GET /api/v1/cli/login/request` | `view` | Shows who started the sign-in behind a code (`?user_code=`). Session only; counts against the confirm limit; does not use the code up. |
-| `POST /api/v1/cli/login/confirm` | `view` | A signed-in browser user confirms a code. Session only. |
+| `POST /api/v1/cli/login/confirm` | `view` | A signed-in browser user confirms a code, and chooses what the CLI's token may do. Session only. |
 
 The open routes that need no sign-in should be rate limited at your proxy.
 
@@ -76,6 +76,15 @@ Response `200`: the user, as for `GET /api/v1/me`, and the cookie. Errors: `401`
 ```
 
 `source` is `local`, `service` or `saml`. The web application shows the change password form only to `local` users.
+
+Called with a token, the answer also has the token's own permissions:
+
+```json
+{"token": {"id": 7, "access": "limited", "read_only": false,
+           "grants": [{"action": "run", "label": "dev", "environment": "", "folder_id": 0}]}}
+```
+
+`access` is `full` or `limited`; `grants` is empty for a full token. `admin` is `false` for a limited token, even when its owner is an administrator, and `grants` at the top level stays the owner's. With a session there is no `token` field.
 
 ### POST /api/v1/me/password
 
@@ -137,7 +146,7 @@ Each refusal of a permitted action is audited as `user.password_reset_refused`.
 
 A signed-in browser user first looks up who is asking with `GET /api/v1/cli/login/request?user_code=ABCD-EFGH`: `{"requested_from": "203.0.113.7", "user_agent": "yumdrake/1.2", "started_seconds_ago": 42}` (`requested_from` and `user_agent` are empty strings when unknown; an unknown code is `404`). It is session only and does not use the code up.
 
-The same user then confirms with `POST /api/v1/cli/login/confirm` and `{"user_code": "ABCD-EFGH"}` (any letter case; spaces and hyphens are ignored). `204`. The audit entry `cli_login.confirm` records the requester's address and user agent. Lookups and confirms together are limited to 10 attempts per 10 minutes per session; more are `429`.
+The same user then confirms with `POST /api/v1/cli/login/confirm` and `{"user_code": "ABCD-EFGH"}` (any letter case; spaces and hyphens are ignored). The body may also have `access`, `read_only` and `grants`, which describe the token the CLI will receive; they mean what they mean for `POST /api/v1/tokens` below, with the same defaults (a limited token with no grants, so it can only view). They are kept in the pending sign-in and applied when the token is issued. `204`. The audit entry `cli_login.confirm` records the requester's address and user agent and the permissions chosen. Lookups and confirms together are limited to 10 attempts per 10 minutes per session; more are `429`.
 
 The CLI polls `POST /api/v1/cli/login/token` with `{"device_code": "..."}`, no faster than every `interval` seconds (`429` otherwise). While waiting: `{"status": "pending", "interval": 5}`. When confirmed, once: `{"status": "complete", "token": "ymd_...", "token_id": 7, "expires_at": "..."}`. An unknown or expired code is `400` with `error.code` `expired_token`.
 
@@ -145,14 +154,28 @@ The CLI polls `POST /api/v1/cli/login/token` with `{"device_code": "..."}`, no f
 
 | Method and path | Permission | Does |
 | --- | --- | --- |
-| `GET /api/v1/tokens` | `view` | Your own tokens: `{"tokens": [{"id", "name", "created_at", "last_used_at", "expires_at"}]}`. Revoked tokens are not listed. |
+| `GET /api/v1/tokens` | `view` | Your own tokens: `{"tokens": [{"id", "name", "created_at", "last_used_at", "expires_at", "access", "read_only", "grants"}]}`. Revoked tokens are not listed. |
 | `POST /api/v1/tokens` | `view`, session only | Creates a token. |
+| `PATCH /api/v1/tokens/{id}` | `view`, session only | Replaces what one of your tokens may do. `200` with the token. |
 | `DELETE /api/v1/tokens/{id}` | `view` | Revokes one of your tokens. `204`. |
 | `POST /api/v1/admin/users/{id}/tokens` | Global admin, session only | Mints a token for a `service` user. |
-| `GET /api/v1/admin/tokens` | `manage_access`, session only | Every token of every user that is not revoked, newest first: `{"tokens": [{"id", "name", "created_at", "last_used_at", "expires_at", "expired", "owner": {"id", "name", "email", "source"}}]}`. `source` is `local`, `service` or `saml`; `expired` is true for a token past its expiry that nobody revoked. `[]` when there are none. |
+| `PATCH /api/v1/admin/tokens/{id}` | Global admin, session only | Replaces what the token of a `service` user may do. |
+| `GET /api/v1/admin/tokens` | `manage_access`, session only | Every token of every user that is not revoked, newest first: `{"tokens": [{"id", "name", "created_at", "last_used_at", "expires_at", "access", "read_only", "grants", "expired", "owner": {"id", "name", "email", "source"}}]}`. `source` is `local`, `service` or `saml`; `expired` is true for a token past its expiry that nobody revoked. `[]` when there are none. |
 | `DELETE /api/v1/admin/tokens/{id}` | `manage_access`, session only | Revokes any user's token. `204`; `404` for an unknown or already revoked token; `403` for a caller who is not a global admin when the owner is in an admin group or in a group holding more than the caller does. Audited as `token.revoke` with `{"owner_id", "by_admin": true}`. |
 
 `POST /api/v1/tokens` takes `{"name": "ci", "ttl_days": 90}`. The name is required and at most 100 characters. `ttl_days` is 0 (the default, 90 days) to 365. `201`, with the token fields and `"plaintext": "ymd_..."`, which is shown only here. A request made with a token answers `403` "Sign in with your browser to manage tokens". A token may revoke only itself.
+
+Every token in an answer has `access`, `read_only` and `grants`:
+
+- `access` is `full` (the token acts as its owner) or `limited` (it may do something only when its owner may too and one of its `grants` covers it).
+- `read_only` is true when the token is refused every request that is not `GET` or `HEAD` (`403` "This token is read-only"), except the token revoking itself: `POST /api/v1/auth/logout` and `DELETE /api/v1/tokens/{its own id}`.
+- `grants` is always an array, empty for a full token. Each is `{"action", "label", "environment", "folder_id"}`, as in `GET /api/v1/admin/grants`: an empty `label` or `environment` and a `folder_id` of 0 mean "any", and a grant on a folder covers the folders inside it.
+
+`POST /api/v1/tokens` and `POST /api/v1/admin/users/{id}/tokens` also take `access` (`"full"` or `"limited"`, default `"limited"`), `read_only` (default false) and `grants` (default `[]`). `grants` with `"access": "full"` is `400`. The same rules apply as for a group's grants: the action must be a known action other than `view` (everyone has it), a grant has a label or an environment (not both), `manage_jobs`, `manage_connections`, `manage_access`, `manage_secrets`, `view_audit`, `view_inventory`, `manage_inventory` and `view_secrets` cannot be limited to a label, environment or folder, `freeze` and `lift_freeze` cannot be limited to a folder, and the folder must exist. Repeated grants are stored once, and there are at most 100. A violation is `400`. The owner is not asked to hold the grants now: a grant the owner lacks does nothing until the owner holds it. Existing tokens made before this was introduced are `full`.
+
+`PATCH /api/v1/tokens/{id}` takes `{"access", "read_only", "grants"}`, all three required, and replaces the token's permissions. It answers `404` for a token that is not yours, unknown or revoked, and `403` to a request made with a token. The very next request made with the token is judged by the new permissions. It is audited as `token.update` with the permissions before and after.
+
+`PATCH /api/v1/admin/tokens/{id}` has the same body and answer, for the token of any `service` user; it needs a global admin and a browser session, and answers `422` for a token whose owner is not a service account.
 
 `POST /api/v1/admin/users/{id}/tokens` has the same body and answer. It needs a global admin (`manage_access` alone is not enough) and a browser session. It answers `422` unless the user is an enabled `service` user. It is audited with the token's id and name, never its value.
 

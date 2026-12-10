@@ -15,40 +15,204 @@ type Token struct {
 	LastUsedAt *time.Time
 	ExpiresAt  *time.Time
 	RevokedAt  *time.Time
+	TokenPermissions
 }
 
-const tokenColumns = "id, user_id, name, created_at, last_used_at, expires_at, revoked_at" //nolint:gosec // column names, not a credential
+// TokenPermissions is what a token may do. A full-access token acts as its
+// owner and has no grants of its own. A limited one may do only what its owner
+// may and one of Grants covers. ReadOnly refuses every request that is not a
+// read, whichever kind the token is. Grants hold no group: GroupID is zero.
+type TokenPermissions struct {
+	FullAccess bool
+	ReadOnly   bool
+	Grants     []Grant
+}
+
+// maxTokenGrants bounds the grants of one token.
+const maxTokenGrants = 100
+
+const tokenColumns = "id, user_id, name, created_at, last_used_at, expires_at, revoked_at, full_access, read_only" //nolint:gosec // column names, not a credential
 
 func scanToken(r rowScanner) (Token, error) {
 	var t Token
-	err := r.Scan(&t.ID, &t.UserID, &t.Name, &t.CreatedAt, &t.LastUsedAt, &t.ExpiresAt, &t.RevokedAt)
+	err := r.Scan(&t.ID, &t.UserID, &t.Name, &t.CreatedAt, &t.LastUsedAt, &t.ExpiresAt, &t.RevokedAt, &t.FullAccess, &t.ReadOnly)
 	return t, err
 }
 
-// CreateToken stores a token by its hash. A zero expiresAt means it does not
+const tokenGrantColumns = "id, token_id, action, label, environment, coalesce(folder_id, 0)"
+
+// loadTokenGrants fills Grants of every token in tokens, in the order of the
+// grants' ids. A full-access token has none.
+func loadTokenGrants(ctx context.Context, db DBTX, tokens []*Token) error {
+	byID := make(map[int64]*Token, len(tokens))
+	ids := make([]int64, 0, len(tokens))
+	for _, t := range tokens {
+		t.Grants = []Grant{}
+		byID[t.ID] = t
+		ids = append(ids, t.ID)
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	grants, err := queryGrants(ctx, db, "token grants", "SELECT "+tokenGrantColumns+" FROM api_token_grants WHERE token_id = ANY($1) ORDER BY id", ids)
+	if err != nil {
+		return err
+	}
+	for _, g := range grants {
+		// GroupID of a stored grant holds the token's id in this query; clear it.
+		owner := byID[g.GroupID]
+		g.GroupID = 0
+		owner.Grants = append(owner.Grants, g)
+	}
+	return nil
+}
+
+// ValidateTokenGrants checks the grants wanted for a token with the rules of a
+// group's grants (scope, label or environment, global-only actions) and
+// returns them with duplicates removed, in the order given. knownAction is the
+// caller's list of actions that may be held; "view" is refused here because
+// everyone has it. There are at most 100 grants. The error wraps ErrInvalid.
+func ValidateTokenGrants(grants []Grant, knownAction func(string) bool) ([]Grant, error) {
+	seen := map[Grant]bool{}
+	out := make([]Grant, 0, len(grants))
+	for _, g := range grants {
+		g.ID, g.GroupID = 0, 0
+		switch {
+		case g.Action == "view":
+			return nil, fmt.Errorf("%w: every signed-in user has view, so it is not a grant", ErrInvalid)
+		case !knownAction(g.Action):
+			return nil, fmt.Errorf("%w: action %q cannot be granted", ErrInvalid, g.Action)
+		}
+		if err := validateGrantScope(g); err != nil {
+			return nil, err
+		}
+		if !seen[g] {
+			seen[g] = true
+			out = append(out, g)
+		}
+	}
+	if len(out) > maxTokenGrants {
+		return nil, fmt.Errorf("%w: a token has at most %d grants", ErrInvalid, maxTokenGrants)
+	}
+	return out, nil
+}
+
+func insertTokenGrants(ctx context.Context, db DBTX, tokenID int64, grants []Grant) error {
+	for _, g := range grants {
+		var folder *int64
+		if g.FolderID != 0 {
+			folder = &g.FolderID
+		}
+		if _, err := db.Exec(ctx,
+			"INSERT INTO api_token_grants (token_id, action, label, environment, folder_id) VALUES ($1, $2, $3, $4, $5)",
+			tokenID, g.Action, g.Label, g.Environment, folder); err != nil {
+			return fmt.Errorf("add token grant: %w", mapError(err))
+		}
+	}
+	return nil
+}
+
+// CreateToken stores a token by its hash with the permissions given (the
+// grants are stored as they are: validate them with ValidateTokenGrants, and
+// pass none for a full-access token). A zero expiresAt means it does not
 // expire. ErrDuplicate for a hash already stored, ErrInvalidReference for an
-// unknown user.
-func CreateToken(ctx context.Context, db DBTX, userID int64, name string, hash []byte, expiresAt time.Time) (Token, error) {
+// unknown user or folder.
+func CreateToken(ctx context.Context, db DBTX, userID int64, name string, hash []byte, expiresAt time.Time, perms TokenPermissions) (Token, error) {
 	var expires *time.Time
 	if !expiresAt.IsZero() {
 		e := dbTime(expiresAt)
 		expires = &e
 	}
-	t, err := scanToken(db.QueryRow(ctx,
-		"INSERT INTO api_tokens (user_id, name, hash, expires_at) VALUES ($1, $2, $3, $4) RETURNING "+tokenColumns,
-		userID, name, hash, expires))
+	// A transaction (a savepoint inside the caller's), so a refused grant leaves no token behind.
+	tx, err := db.Begin(ctx)
+	if err != nil {
+		return Token{}, fmt.Errorf("create token: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	t, err := scanToken(tx.QueryRow(ctx,
+		"INSERT INTO api_tokens (user_id, name, hash, expires_at, full_access, read_only) VALUES ($1, $2, $3, $4, $5, $6) RETURNING "+tokenColumns,
+		userID, name, hash, expires, perms.FullAccess, perms.ReadOnly))
 	if err != nil {
 		return Token{}, fmt.Errorf("create token: %w", mapError(err))
+	}
+	if !perms.FullAccess {
+		if err := insertTokenGrants(ctx, tx, t.ID, perms.Grants); err != nil {
+			return Token{}, fmt.Errorf("create token: %w", err)
+		}
+	}
+	if err := loadTokenGrants(ctx, tx, []*Token{&t}); err != nil {
+		return Token{}, fmt.Errorf("create token: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Token{}, fmt.Errorf("create token: %w", err)
 	}
 	return t, nil
 }
 
-// TokenByHash finds a token including revoked and expired ones; the caller
-// decides what those mean. ErrNotFound when no token has the hash.
+// SetTokenPermissions replaces the permissions of a token that is not revoked
+// and belongs to ownerID (zero for any owner), and returns the token as it was
+// before and as it is now. ErrNotFound for an unknown, revoked or someone
+// else's token, so they cannot be told apart. The row is locked, so two
+// changes take turns.
+func SetTokenPermissions(ctx context.Context, db DBTX, id, ownerID int64, perms TokenPermissions) (before, after Token, err error) {
+	// A transaction (a savepoint inside the caller's): a grant that is refused leaves the old ones.
+	tx, err := db.Begin(ctx)
+	if err != nil {
+		return Token{}, Token{}, fmt.Errorf("set token permissions: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	before, err = scanToken(tx.QueryRow(ctx,
+		"SELECT "+tokenColumns+" FROM api_tokens WHERE id = $1 AND revoked_at IS NULL AND ($2::bigint = 0 OR user_id = $2) FOR UPDATE", id, ownerID))
+	if err != nil {
+		return Token{}, Token{}, fmt.Errorf("set token permissions: %w", mapError(err))
+	}
+	if err := loadTokenGrants(ctx, tx, []*Token{&before}); err != nil {
+		return Token{}, Token{}, fmt.Errorf("set token permissions: %w", err)
+	}
+	if _, err := tx.Exec(ctx, "DELETE FROM api_token_grants WHERE token_id = $1", id); err != nil {
+		return Token{}, Token{}, fmt.Errorf("set token permissions: %w", mapError(err))
+	}
+	if !perms.FullAccess {
+		if err := insertTokenGrants(ctx, tx, id, perms.Grants); err != nil {
+			return Token{}, Token{}, fmt.Errorf("set token permissions: %w", err)
+		}
+	}
+	after, err = scanToken(tx.QueryRow(ctx,
+		"UPDATE api_tokens SET full_access = $2, read_only = $3 WHERE id = $1 RETURNING "+tokenColumns, id, perms.FullAccess, perms.ReadOnly))
+	if err != nil {
+		return Token{}, Token{}, fmt.Errorf("set token permissions: %w", mapError(err))
+	}
+	if err := loadTokenGrants(ctx, tx, []*Token{&after}); err != nil {
+		return Token{}, Token{}, fmt.Errorf("set token permissions: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Token{}, Token{}, fmt.Errorf("set token permissions: %w", err)
+	}
+	return before, after, nil
+}
+
+// TokenByID returns a token of any owner, revoked ones included, with its
+// grants. ErrNotFound for an unknown id.
+func TokenByID(ctx context.Context, db DBTX, id int64) (Token, error) {
+	t, err := scanToken(db.QueryRow(ctx, "SELECT "+tokenColumns+" FROM api_tokens WHERE id = $1", id))
+	if err != nil {
+		return Token{}, fmt.Errorf("token by id: %w", mapError(err))
+	}
+	if err := loadTokenGrants(ctx, db, []*Token{&t}); err != nil {
+		return Token{}, fmt.Errorf("token by id: %w", err)
+	}
+	return t, nil
+}
+
+// TokenByHash finds a token (with its grants) including revoked and expired
+// ones; the caller decides what those mean. ErrNotFound when no token has the hash.
 func TokenByHash(ctx context.Context, db DBTX, hash []byte) (Token, error) {
 	t, err := scanToken(db.QueryRow(ctx, "SELECT "+tokenColumns+" FROM api_tokens WHERE hash = $1", hash))
 	if err != nil {
 		return Token{}, fmt.Errorf("token by hash: %w", mapError(err))
+	}
+	if err := loadTokenGrants(ctx, db, []*Token{&t}); err != nil {
+		return Token{}, fmt.Errorf("token by hash: %w", err)
 	}
 	return t, nil
 }
@@ -95,7 +259,15 @@ func ListTokens(ctx context.Context, db DBTX, userID int64) ([]Token, error) {
 		}
 		out = append(out, t)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	pointers := make([]*Token, len(out))
+	for i := range out {
+		pointers[i] = &out[i]
+	}
+	return out, loadTokenGrants(ctx, db, pointers)
 }
 
 // RevokeAllTokens revokes every token of the user that is not revoked yet and
@@ -119,7 +291,7 @@ type TokenWithOwner struct {
 // ListActiveTokensWithOwners returns every token that is not revoked (expired
 // ones included, so an administrator can still clear them), newest first.
 func ListActiveTokensWithOwners(ctx context.Context, db DBTX) ([]TokenWithOwner, error) {
-	rows, err := db.Query(ctx, `SELECT t.id, t.user_id, t.name, t.created_at, t.last_used_at, t.expires_at, t.revoked_at,
+	rows, err := db.Query(ctx, `SELECT t.id, t.user_id, t.name, t.created_at, t.last_used_at, t.expires_at, t.revoked_at, t.full_access, t.read_only,
 		u.name, u.email, u.source
 		FROM api_tokens t JOIN users u ON u.id = t.user_id
 		WHERE t.revoked_at IS NULL ORDER BY t.id DESC`)
@@ -130,13 +302,21 @@ func ListActiveTokensWithOwners(ctx context.Context, db DBTX) ([]TokenWithOwner,
 	var out []TokenWithOwner
 	for rows.Next() {
 		var t TokenWithOwner
-		if err := rows.Scan(&t.ID, &t.UserID, &t.Name, &t.CreatedAt, &t.LastUsedAt, &t.ExpiresAt, &t.RevokedAt,
+		if err := rows.Scan(&t.ID, &t.UserID, &t.Name, &t.CreatedAt, &t.LastUsedAt, &t.ExpiresAt, &t.RevokedAt, &t.FullAccess, &t.ReadOnly,
 			&t.OwnerName, &t.OwnerEmail, &t.OwnerSource); err != nil {
 			return nil, fmt.Errorf("scan token: %w", err)
 		}
 		out = append(out, t)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	pointers := make([]*Token, len(out))
+	for i := range out {
+		pointers[i] = &out[i].Token
+	}
+	return out, loadTokenGrants(ctx, db, pointers)
 }
 
 // RevokeTokenByID revokes any user's token that is not revoked yet and returns

@@ -78,7 +78,7 @@ yumdrake validate internal/spec/testdata/valid --job internal/spec/testdata/vali
 yumdrake login [--server URL] [--no-browser] [--with-token] [--insecure-http] [-o json]
 ```
 
-Signs in with a code you confirm in the browser, and saves the token. The command prints a URL (without the code) and an 8-character code on a line of its own, tries to open the browser, and waits for you to confirm. In the browser you type the code, check the address and client the page shows for the request, and then confirm. Only confirm a code your own terminal is showing. Codes expire after 10 minutes.
+Signs in with a code you confirm in the browser, and saves the token. The command prints a URL (without the code) and an 8-character code on a line of its own, tries to open the browser, and waits for you to confirm. In the browser you type the code, check the address and client the page shows for the request, choose what the token may do (full access, or limited to the permissions you pick; and whether it is read-only), and then confirm. Without a choice the token is limited and can only view. Only confirm a code your own terminal is showing. Codes expire after 10 minutes.
 
 | Option | Meaning |
 | --- | --- |
@@ -105,7 +105,7 @@ Revokes this machine's token on the server and removes it from the config file. 
 yumdrake whoami [-o json]
 ```
 
-Shows who you are signed in as and what you may do (your grants).
+Shows who you are signed in as and what you may do. For a token it also prints a `Token:` line: `full access (acts as you)` or `limited to the permissions below, and only where you may do them too`, with `read-only` added for a read-only token. For a limited token the permissions listed are the token's own, not yours. With `-o json` the output has a `token` object with `id`, `access` (`full` or `limited`), `read_only` and `grants`; a request made with a browser session has none.
 
 ## Looking around
 

@@ -26,7 +26,7 @@ func newClockHarness(t *testing.T, start time.Time) (*harness, func(time.Time)) 
 
 func (h *harness) tokenAt(userID int64, at time.Time) string {
 	h.t.Helper()
-	plaintext, _, err := auth.NewToken(context.Background(), h.pool, userID, "cli", 365*24*time.Hour, at)
+	plaintext, _, err := auth.NewToken(context.Background(), h.pool, userID, "cli", 365*24*time.Hour, at, store.TokenPermissions{FullAccess: true})
 	if err != nil {
 		h.t.Fatalf("NewToken: %v", err)
 	}

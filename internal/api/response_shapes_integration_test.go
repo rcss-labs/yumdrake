@@ -274,12 +274,13 @@ func TestPrincipalResponsesHaveTheWebContractShape(t *testing.T) {
 		sort.Strings(names)
 		return strings.Join(names, ",")
 	}
-	check := func(what string, raw []byte) {
+	// A request made with a token also says what the token may do; a sign-in does not.
+	check := func(what string, raw []byte, fields string) {
 		var body map[string]any
 		if err := json.Unmarshal(raw, &body); err != nil {
 			t.Fatalf("%s: decode: %v", what, err)
 		}
-		if got := keys(body); got != "admin,email,grants,id,name,source" {
+		if got := keys(body); got != fields {
 			t.Errorf("%s fields = %s", what, got)
 		}
 		if source, ok := body["source"].(string); !ok || source != "local" {
@@ -295,7 +296,7 @@ func TestPrincipalResponsesHaveTheWebContractShape(t *testing.T) {
 	}
 	rec := h.login(user.Email, testPassword)
 	h.expect(rec, http.StatusOK, "")
-	check("login", rec.Body.Bytes())
+	check("login", rec.Body.Bytes(), "admin,email,grants,id,name,source")
 	// A user with no grants gets [] and not null.
 	bare := h.newUser("nogrants")
 	bareToken, _ := h.newToken(bare.ID)
@@ -307,5 +308,10 @@ func TestPrincipalResponsesHaveTheWebContractShape(t *testing.T) {
 	token, _ := h.newToken(user.ID)
 	me := h.send(sent{method: "GET", path: "/api/v1/me", bearer: token})
 	h.expect(me, http.StatusOK, "")
-	check("/me", me.Body.Bytes())
+	check("/me", me.Body.Bytes(), "admin,email,grants,id,name,source,token")
+	var meBody map[string]any
+	_ = json.Unmarshal(me.Body.Bytes(), &meBody)
+	if got := keys(meBody["token"].(map[string]any)); got != "access,grants,id,read_only" {
+		t.Errorf("/me token fields = %s", got)
+	}
 }

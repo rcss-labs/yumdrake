@@ -49,7 +49,7 @@ func TestNewTokenFormatAndOnlyHashStored(t *testing.T) {
 	u := tokenUser(t, pool)
 	now := time.Now()
 
-	plaintext, tok, err := NewToken(ctx, pool, u.ID, "ci", time.Hour, now)
+	plaintext, tok, err := NewToken(ctx, pool, u.ID, "ci", time.Hour, now, store.TokenPermissions{FullAccess: true})
 	if err != nil {
 		t.Fatalf("NewToken: %v", err)
 	}
@@ -77,7 +77,7 @@ func TestNewTokenFormatAndOnlyHashStored(t *testing.T) {
 		t.Fatalf("plaintext or raw secret stored: count %d, err %v", leaks, err)
 	}
 	// Two tokens differ.
-	other, _, err := NewToken(ctx, pool, u.ID, "ci2", time.Hour, now)
+	other, _, err := NewToken(ctx, pool, u.ID, "ci2", time.Hour, now, store.TokenPermissions{FullAccess: true})
 	if err != nil || other == plaintext {
 		t.Fatalf("second token equal to first or failed: %v", err)
 	}
@@ -103,7 +103,7 @@ func TestTTLDefaultAndCap(t *testing.T) {
 		"short ttl is kept":           {time.Minute, time.Minute},
 		"just above the cap is clamp": {365*day + time.Nanosecond, 365 * day},
 	} {
-		_, tok, err := NewToken(ctx, pool, u.ID, name, c.ttl, now)
+		_, tok, err := NewToken(ctx, pool, u.ID, name, c.ttl, now, store.TokenPermissions{FullAccess: true})
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
@@ -112,7 +112,7 @@ func TestTTLDefaultAndCap(t *testing.T) {
 		}
 	}
 
-	if _, _, err := NewToken(ctx, pool, u.ID, "negative", -time.Second, now); !errors.Is(err, ErrInvalidTTL) {
+	if _, _, err := NewToken(ctx, pool, u.ID, "negative", -time.Second, now, store.TokenPermissions{FullAccess: true}); !errors.Is(err, ErrInvalidTTL) {
 		t.Fatalf("negative ttl error = %v, want ErrInvalidTTL", err)
 	}
 	if list, err := store.ListTokens(ctx, pool, u.ID); err != nil || len(list) != 7 {
@@ -127,15 +127,15 @@ func TestVerifyToken(t *testing.T) {
 	u := tokenUser(t, pool)
 	now := time.Now().Truncate(time.Microsecond)
 
-	valid, _, err := NewToken(ctx, pool, u.ID, "valid", time.Hour, now)
+	valid, _, err := NewToken(ctx, pool, u.ID, "valid", time.Hour, now, store.TokenPermissions{FullAccess: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	expired, _, err := NewToken(ctx, pool, u.ID, "expired", time.Minute, now)
+	expired, _, err := NewToken(ctx, pool, u.ID, "expired", time.Minute, now, store.TokenPermissions{FullAccess: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	revoked, revokedRow, err := NewToken(ctx, pool, u.ID, "revoked", time.Hour, now)
+	revoked, revokedRow, err := NewToken(ctx, pool, u.ID, "revoked", time.Hour, now, store.TokenPermissions{FullAccess: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +196,7 @@ func TestVerifyTokenTouchesLastUsedAtAtMostOncePerMinute(t *testing.T) {
 	pool := newTokenPool(t)
 	u := tokenUser(t, pool)
 	now := time.Now().Truncate(time.Microsecond)
-	plaintext, row, err := NewToken(ctx, pool, u.ID, "touch", 24*time.Hour, now)
+	plaintext, row, err := NewToken(ctx, pool, u.ID, "touch", 24*time.Hour, now, store.TokenPermissions{FullAccess: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -236,7 +236,7 @@ func TestVerifyTokenDatabaseFailureIsNotABadToken(t *testing.T) {
 	pool := newTokenPool(t)
 	u := tokenUser(t, pool)
 	now := time.Now()
-	plaintext, _, err := NewToken(context.Background(), pool, u.ID, "x", time.Hour, now)
+	plaintext, _, err := NewToken(context.Background(), pool, u.ID, "x", time.Hour, now, store.TokenPermissions{FullAccess: true})
 	if err != nil {
 		t.Fatal(err)
 	}

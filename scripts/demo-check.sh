@@ -409,9 +409,10 @@ go build -o "$cli" ./cmd/yumdrake || abort "the CLI did not build"
 pass "the CLI builds"
 
 # A token made through the session API, as the web app's token page does. It is handed to the CLI
-# through the environment and never printed.
+# through the environment and never printed. It has full access (acts as the deployer): a token is
+# limited, and so cannot start a run, unless it asks for more.
 token="$(curl -fsS -b "$deployer_jar" -H "Origin: $base_url" -H 'Content-Type: application/json' \
-	-d '{"name":"demo-check","ttl_days":1}' "$base_url/api/v1/tokens" | json_field plaintext)" ||
+	-d '{"name":"demo-check","ttl_days":1,"access":"full"}' "$base_url/api/v1/tokens" | json_field plaintext)" ||
 	abort "the deployer could not create a CLI token"
 cli_run() {
 	# HOME is empty so that no real config file is read or written.

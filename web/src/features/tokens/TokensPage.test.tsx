@@ -3,8 +3,10 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from '../../App'
 import { renderApp } from '../../test/render'
-import { delayNext, failNext, mockState, requests, viewerMe } from '../../test/server'
+import { delayNext, failNext, mockState, qaMe, requests, viewerMe } from '../../test/server'
+import type { ApiToken } from '../../api/types'
 import { chooseOption } from '../../test/select'
+import { GRANTABLE_ACTIONS } from '../admin/grantWords'
 
 const tokenRequests = (method: string) => requests.filter((request) => request.method === method && request.path.startsWith('/api/v1/tokens'))
 
@@ -27,6 +29,7 @@ describe('the CLI tokens page', () => {
     const table = await screen.findByRole('table', { name: 'Your CLI tokens' })
     expect(within(table).getAllByRole('columnheader').map((header) => header.textContent)).toEqual([
       'Name',
+      'Permissions',
       'Created',
       'Last used',
       'Expires',
@@ -41,7 +44,7 @@ describe('the CLI tokens page', () => {
     ['was never used', { id: 7, name: 'ci', created_at: '2026-11-01T10:00:00Z', expires_at: '2027-01-30T10:00:00Z', last_used_at: null }],
     ['does not expire', { id: 8, name: 'forever', created_at: '2026-11-01T10:00:00Z', expires_at: null, last_used_at: '2026-11-02T10:00:00Z' }],
   ])('says Never for a token that %s', async (_reason, token) => {
-    mockState().tokens[1] = [token]
+    mockState().tokens[1] = [{ ...token, access: 'full', read_only: false, grants: [] }]
     renderApp(<App />, { route: '/cli' })
     const row = (await screen.findByText(token.name)).closest('tr')!
     expect(within(row).getByText('Never')).toBeInTheDocument()
@@ -68,7 +71,7 @@ describe('the CLI tokens page', () => {
     await createToken('build box')
 
     const post = tokenRequests('POST')[0]
-    expect(post?.body).toEqual({ name: 'build box', ttl_days: 30 })
+    expect(post?.body).toEqual({ name: 'build box', ttl_days: 30, access: 'limited', read_only: false, grants: [] })
     const value = await screen.findByTestId('new-token-value')
     expect(value).toHaveTextContent(/^ymd_mock/)
     expect(value).toHaveClass('mono')
@@ -161,5 +164,154 @@ describe('the CLI tokens page', () => {
   it('works for a person with no grants', async () => {
     renderApp(<App />, { route: '/cli', me: viewerMe })
     expect(await screen.findByRole('button', { name: 'Create token' })).toBeInTheDocument()
+  })
+
+  describe('permissions', () => {
+    const patches = () => tokenRequests('PATCH')
+    const dev = (action: 'run' | 'view_logs') => ({ action, label: 'dev', environment: '', folder_id: 0 })
+    const stored = (id: number, name: string, change: Partial<ApiToken>): ApiToken => ({
+      id,
+      name,
+      created_at: '2026-11-01T10:00:00Z',
+      expires_at: null,
+      last_used_at: null,
+      access: 'limited',
+      read_only: false,
+      grants: [],
+      ...change,
+    })
+
+    it('starts the create form limited, not read only, with nothing ticked, and says what that means', async () => {
+      renderApp(<App />, { route: '/cli', me: qaMe })
+      expect(await screen.findByRole('radio', { name: /^Limited/ })).toBeChecked()
+      expect(screen.getByRole('radio', { name: /^Full access/ })).not.toBeChecked()
+      expect(screen.getByRole('checkbox', { name: 'Read only' })).not.toBeChecked()
+      expect(screen.getByRole('checkbox', { name: 'Read only' })).toHaveAccessibleDescription('Can look, never change anything')
+      expect(screen.getByText('Nothing is ticked, so this token can only view.')).toBeInTheDocument()
+      for (const box of screen.getAllByRole('checkbox', { name: /—/ })) {
+        expect(box).not.toBeChecked()
+      }
+    })
+
+    it('offers a person their own grants with their scope, and sends the ticked ones', async () => {
+      renderApp(<App />, { route: '/cli', me: qaMe })
+      await userEvent.type(await screen.findByLabelText('Token name'), 'ci')
+      const options = (await screen.findAllByRole('checkbox', { name: /—/ })).map((box) => box.closest('label')?.textContent)
+      expect(options).toEqual(['Run jobs — Label dev', 'View logs — Label dev'])
+      await userEvent.click(screen.getByRole('checkbox', { name: 'Run jobs — Label dev' }))
+      expect(screen.queryByText('Nothing is ticked, so this token can only view.')).not.toBeInTheDocument()
+      await userEvent.click(screen.getByRole('button', { name: 'Create token' }))
+      await screen.findByTestId('new-token-value')
+      expect(tokenRequests('POST')[0]?.body).toEqual({ name: 'ci', ttl_days: 90, access: 'limited', read_only: false, grants: [dev('run')] })
+    })
+
+    it('sends no grants for a full token, and the read only flag as chosen', async () => {
+      renderApp(<App />, { route: '/cli', me: qaMe })
+      await userEvent.click(await screen.findByRole('checkbox', { name: 'Run jobs — Label dev' }))
+      await userEvent.click(screen.getByRole('radio', { name: /^Full access/ }))
+      expect(screen.queryByRole('checkbox', { name: /—/ })).not.toBeInTheDocument()
+      await userEvent.click(screen.getByRole('checkbox', { name: 'Read only' }))
+      await createToken('reader')
+      await screen.findByTestId('new-token-value')
+      expect(tokenRequests('POST')[0]?.body).toEqual({ name: 'reader', ttl_days: 90, access: 'full', read_only: true, grants: [] })
+    })
+
+    it('offers an administrator every action except view, unscoped', async () => {
+      renderApp(<App />, { route: '/cli' })
+      const boxes = await screen.findAllByRole('checkbox', { name: /^(?!Read only)/ })
+      expect(boxes).toHaveLength(GRANTABLE_ACTIONS.length)
+      expect(screen.getByRole('checkbox', { name: 'Run jobs — Any environment' })).toBeInTheDocument()
+      expect(screen.getByRole('checkbox', { name: 'Manage access' })).toBeInTheDocument()
+      expect(screen.queryByRole('checkbox', { name: /^View( —|$)/ })).not.toBeInTheDocument()
+    })
+
+    it('says a person with no grants can only view', async () => {
+      renderApp(<App />, { route: '/cli', me: viewerMe })
+      expect(await screen.findByText('You have no permissions to give, so a limited token can only view.')).toBeInTheDocument()
+    })
+
+    it.each([
+      ['Full access', { access: 'full', read_only: false, grants: [] }],
+      ['Read only', { access: 'full', read_only: true, grants: [] }],
+      ['View only', { access: 'limited', read_only: false, grants: [] }],
+      ['Limited: Run jobs (dev), View logs (dev)', { access: 'limited', read_only: false, grants: [dev('run'), dev('view_logs')] }],
+      ['Limited, read only: Run jobs (dev)', { access: 'limited', read_only: true, grants: [dev('run')] }],
+      [
+        'Limited: Run jobs (dev), Cancel runs, View logs (dev), and 1 more',
+        {
+          access: 'limited',
+          read_only: false,
+          grants: [dev('run'), { action: 'cancel', label: '', environment: '', folder_id: 0 }, dev('view_logs'), { action: 'approve', label: '', environment: 'prod-01', folder_id: 4 }],
+        },
+      ],
+    ] as const)('summarises a token as "%s"', async (summary, change) => {
+      mockState().tokens[1] = [stored(9, 'summary', { ...change, grants: [...change.grants] })]
+      renderApp(<App />, { route: '/cli' })
+      const row = (await screen.findByText('summary')).closest('tr')!
+      expect(within(row).getByText(summary)).toBeInTheDocument()
+    })
+
+    it('names a folder in a grant by its path', async () => {
+      mockState().tokens[1] = [stored(9, 'folders', { grants: [{ action: 'run', label: '', environment: '', folder_id: 4 }] })]
+      renderApp(<App />, { route: '/cli' })
+      const row = (await screen.findByText('folders')).closest('tr')!
+      expect(await within(row).findByText('Limited: Run jobs (Backend / Payments)')).toBeInTheDocument()
+    })
+
+    it('opens the editor filled in and saves the replacement with a PATCH', async () => {
+      renderApp(<App />, { route: '/cli', me: qaMe })
+      await userEvent.click(await screen.findByRole('button', { name: 'Edit permissions of omer laptop' }))
+      const form = await screen.findByRole('form', { name: 'Edit permissions of omer laptop' })
+      expect(within(form).getByRole('radio', { name: /^Limited/ })).toBeChecked()
+      expect(within(form).getByRole('checkbox', { name: 'Run jobs — Label dev' })).toBeChecked()
+      expect(within(form).getByRole('checkbox', { name: 'View logs — Label dev' })).not.toBeChecked()
+      await userEvent.click(within(form).getByRole('checkbox', { name: 'View logs — Label dev' }))
+      await userEvent.click(within(form).getByRole('checkbox', { name: 'Read only' }))
+      await userEvent.click(within(form).getByRole('button', { name: 'Save permissions' }))
+
+      await waitFor(() => expect(patches()).toHaveLength(1))
+      expect(patches()[0]?.path).toBe('/api/v1/tokens/2')
+      expect(patches()[0]?.body).toEqual({ access: 'limited', read_only: true, grants: [dev('run'), dev('view_logs')] })
+      await waitFor(() => expect(screen.queryByRole('form', { name: 'Edit permissions of omer laptop' })).not.toBeInTheDocument())
+      expect(await screen.findByText('Limited, read only: Run jobs (dev), View logs (dev)')).toBeInTheDocument()
+    })
+
+    it('can switch a token to full access when editing', async () => {
+      renderApp(<App />, { route: '/cli', me: qaMe })
+      await userEvent.click(await screen.findByRole('button', { name: 'Edit permissions of omer laptop' }))
+      const form = screen.getByRole('form', { name: 'Edit permissions of omer laptop' })
+      await userEvent.click(within(form).getByRole('radio', { name: /^Full access/ }))
+      await userEvent.click(within(form).getByRole('button', { name: 'Save permissions' }))
+      await waitFor(() => expect(patches()).toHaveLength(1))
+      expect(patches()[0]?.body).toEqual({ access: 'full', read_only: false, grants: [] })
+    })
+
+    it('keeps a held grant the person no longer has, ticked, so saving does not drop it', async () => {
+      const approve = { action: 'approve', label: 'prod', environment: '', folder_id: 0 } as const
+      mockState().tokens[3] = [stored(2, 'omer laptop', { grants: [dev('run'), approve] })]
+      renderApp(<App />, { route: '/cli', me: qaMe })
+      await userEvent.click(await screen.findByRole('button', { name: 'Edit permissions of omer laptop' }))
+      expect(await screen.findByRole('checkbox', { name: 'Approve runs — Label prod' })).toBeChecked()
+      await userEvent.click(screen.getByRole('button', { name: 'Save permissions' }))
+      await waitFor(() => expect(patches()).toHaveLength(1))
+      expect(patches()[0]?.body).toEqual({ access: 'limited', read_only: false, grants: [dev('run'), approve] })
+    })
+
+    it('shows the server error in the editor and leaves it open', async () => {
+      renderApp(<App />, { route: '/cli', me: qaMe })
+      await userEvent.click(await screen.findByRole('button', { name: 'Edit permissions of omer laptop' }))
+      failNext('PATCH', '/api/v1/tokens/2', 500, 'internal', 'Could not save the permissions.')
+      await userEvent.click(screen.getByRole('button', { name: 'Save permissions' }))
+      expect(await screen.findByText('Could not save the permissions.')).toBeInTheDocument()
+      expect(screen.getByRole('form', { name: 'Edit permissions of omer laptop' })).toBeInTheDocument()
+    })
+
+    it('closes the editor on Cancel without sending anything', async () => {
+      renderApp(<App />, { route: '/cli', me: qaMe })
+      await userEvent.click(await screen.findByRole('button', { name: 'Edit permissions of omer laptop' }))
+      await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+      expect(screen.queryByRole('form', { name: 'Edit permissions of omer laptop' })).not.toBeInTheDocument()
+      expect(patches()).toEqual([])
+    })
   })
 })

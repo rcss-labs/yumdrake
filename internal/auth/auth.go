@@ -45,6 +45,10 @@ var knownActions = map[Action]bool{
 	Freeze: true, LiftFreeze: true,
 }
 
+// KnownAction reports whether name is an action this program knows. It is what
+// a grant on a token is checked against, so a typo can never be stored.
+func KnownAction(name string) bool { return knownActions[Action(name)] }
+
 // impliedBy maps an action to the stronger action that includes it. It is the
 // only place the implication lives, so every check (Can, CanSomewhere, the
 // grant-delegation rule that uses Can) agrees.
@@ -72,11 +76,17 @@ type Principal struct {
 	UserID int64
 	Email  string
 	Name   string
-	Admin  bool
+	// Admin is whether the caller has administrator power right now. A limited
+	// token never has it, even when its owner does: the owner's admin power is
+	// kept in ownerAdmin, which only Can and CanSomewhere read.
+	Admin bool
+	// Grants are the owner's grants, whatever the token's own limits are.
 	Grants []store.Grant
 	Via    string // "session" or "token"
 	// TokenID is the token that made the request (zero for a session).
 	TokenID int64
+	// Token is what the token that made the request may do; nil for a session.
+	Token *TokenScope
 	// Source is where the account comes from: "saml", "local" or "service".
 	Source string
 	// LastSignInAt is the user's last SSO sign-in (nil when they never signed in that way).
@@ -85,15 +95,65 @@ type Principal struct {
 	// the grant's folder, so a grant on a folder covers its whole subtree. Resolve
 	// fills it; it is never shown or stored.
 	inherited []store.Grant
+	// ownerAdmin is the owner's admin flag when Admin is withheld from a limited token.
+	ownerAdmin bool
+}
+
+// TokenScope is the permissions of the token behind a request.
+type TokenScope struct {
+	// Full is true for a token that acts as its owner.
+	Full bool
+	// ReadOnly is true for a token that may only read.
+	ReadOnly bool
+	// Grants are the token's own grants (none for a full-access token).
+	Grants []store.Grant
+	// inherited is Grants copied to the folders below each grant's folder.
+	inherited []store.Grant
+}
+
+// Limited reports whether the request is made by a token that may do only what
+// its own grants allow, in addition to what its owner may do.
+func (p Principal) Limited() bool { return p.Token != nil && !p.Token.Full }
+
+// covers reports whether one of the token's own grants gives a on t.
+func (ts *TokenScope) covers(a Action, t Target) bool {
+	for _, grants := range [][]store.Grant{ts.Grants, ts.inherited} {
+		for _, g := range grants {
+			if grantIsFor(g, a) && grantCovers(g, t) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// coversSomewhere is covers for any target.
+func (ts *TokenScope) coversSomewhere(a Action) bool {
+	for _, grants := range [][]store.Grant{ts.Grants, ts.inherited} {
+		for _, g := range grants {
+			if grantIsFor(g, a) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Can reports whether the principal may perform a on t. An unknown action is
-// refused for everyone.
+// refused for everyone. A limited token needs both its owner's permission and
+// one of its own grants: its grants alone never exceed what the owner holds,
+// and the owner's admin power does not reach past them.
 func (p Principal) Can(a Action, t Target) bool {
 	if !knownActions[a] {
 		return false
 	}
-	if p.Admin || a == View {
+	if a == View {
+		return true
+	}
+	if p.Limited() && !p.Token.covers(a, t) {
+		return false
+	}
+	if p.Admin || p.ownerAdmin {
 		return true
 	}
 	for _, grants := range [][]store.Grant{p.Grants, p.inherited} {
@@ -113,7 +173,13 @@ func (p Principal) CanSomewhere(a Action) bool {
 	if !knownActions[a] {
 		return false
 	}
-	if p.Admin || a == View {
+	if a == View {
+		return true
+	}
+	if p.Limited() && !p.Token.coversSomewhere(a) {
+		return false
+	}
+	if p.Admin || p.ownerAdmin {
 		return true
 	}
 	for _, grants := range [][]store.Grant{p.Grants, p.inherited} {

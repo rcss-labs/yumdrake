@@ -1,8 +1,13 @@
 import { useState, type FormEvent } from 'react'
 import { errorMessage } from '../../api/client'
-import type { ApiToken, CreatedToken } from '../../api/types'
+import type { ApiToken, CreatedToken, TokenPermissions as Permissions } from '../../api/types'
+import { useMe } from '../../auth/session'
 import { Button, Card, CodeBlock, DataTable, EmptyState, ErrorState, Field, Loading, Note, PageHeader, Select, TextInput, type DataColumn } from '../../ui'
-import { useCreateToken, useRevokeToken, useTokens } from './queries'
+import { useFolderChoices } from '../admin/groupsQueries'
+import { TokenPermissions } from './TokenPermissions'
+import { TokenPermissionsEditor } from './TokenPermissionsEditor'
+import { useCreateToken, useRevokeToken, useTokens, useUpdateTokenPermissions } from './queries'
+import { defaultPermissions, grantOptions, summarizeToken } from './permissionChoices'
 import './tokens.css'
 
 const CLI_USAGE = [
@@ -56,9 +61,12 @@ type CopyState = 'idle' | 'copied' | 'failed'
 // The plaintext lives only in this component's state: it is never cached, stored or put in a URL.
 function CreateTokenCard() {
   const create = useCreateToken()
+  const me = useMe()
+  const folders = useFolderChoices().data?.folders ?? []
   const [name, setName] = useState('')
   const [days, setDays] = useState('90')
   const [nameError, setNameError] = useState<string>()
+  const [permissions, setPermissions] = useState<Permissions>(defaultPermissions)
   const [created, setCreated] = useState<CreatedToken | null>(null)
   const [copy, setCopy] = useState<CopyState>('idle')
 
@@ -72,11 +80,12 @@ function CreateTokenCard() {
     setCreated(null)
     setCopy('idle')
     create.mutate(
-      { name: name.trim(), ttl_days: Number(days) },
+      { name: name.trim(), ttl_days: Number(days), ...permissions },
       {
         onSuccess: (token) => {
           setCreated(token)
           setName('')
+          setPermissions(defaultPermissions())
         },
       },
     )
@@ -107,6 +116,7 @@ function CreateTokenCard() {
             ))}
           </Select>
         </Field>
+        <TokenPermissions value={permissions} onChange={setPermissions} options={grantOptions(me, false)} folders={folders} />
         <Button type="submit" variant="primary" loading={create.isPending}>
           Create token
         </Button>
@@ -135,7 +145,11 @@ function CreateTokenCard() {
 function TokenList() {
   const tokens = useTokens()
   const revoke = useRevokeToken()
+  const update = useUpdateTokenPermissions()
+  const me = useMe()
+  const folders = useFolderChoices().data?.folders ?? []
   const [confirming, setConfirming] = useState<ApiToken | null>(null)
+  const [editingId, setEditingId] = useState<number | null>(null)
 
   if (tokens.isPending) {
     return <Loading />
@@ -146,6 +160,7 @@ function TokenList() {
 
   const columns: DataColumn<ApiToken>[] = [
     { key: 'name', header: 'Name', render: (token) => <span className="mono">{token.name}</span> },
+    { key: 'permissions', header: 'Permissions', render: (token) => summarizeToken(token, folders) },
     { key: 'created', header: 'Created', render: (token) => <span className="tokens-nowrap">{formatDay(token.created_at)}</span> },
     {
       key: 'used',
@@ -158,15 +173,37 @@ function TokenList() {
       header: <span className="ui-visually-hidden">Actions</span>,
       className: 'tokens-actions',
       render: (token) => (
-        <Button size="sm" variant="danger" aria-label={`Revoke ${token.name}`} onClick={() => setConfirming(token)}>
-          Revoke
-        </Button>
+        <>
+          <Button size="sm" aria-label={`Edit permissions of ${token.name}`} onClick={() => setEditingId(token.id)}>
+            Edit permissions
+          </Button>{' '}
+          <Button size="sm" variant="danger" aria-label={`Revoke ${token.name}`} onClick={() => setConfirming(token)}>
+            Revoke
+          </Button>
+        </>
       ),
     },
   ]
 
+  const editing = tokens.data.tokens.find((token) => token.id === editingId)
+
   return (
     <>
+      {editing && (
+        <TokenPermissionsEditor
+          key={editing.id}
+          token={editing}
+          options={grantOptions(me, false)}
+          folders={folders}
+          saving={update.isPending}
+          error={update.error}
+          onSave={(permissions) => update.mutate({ id: editing.id, ...permissions }, { onSuccess: () => setEditingId(null) })}
+          onCancel={() => {
+            update.reset()
+            setEditingId(null)
+          }}
+        />
+      )}
       {confirming && (
         <div className="tokens-revoke" role="group" aria-label={`Revoke ${confirming.name}?`}>
           <p>Anything using this token stops working straight away. This cannot be undone.</p>
@@ -190,7 +227,7 @@ function TokenList() {
         columns={columns}
         rows={tokens.data.tokens}
         rowKey={(token) => token.id}
-        minWidth={640}
+        minWidth={820}
         empty={
           <EmptyState title="You have no CLI tokens">
             Run &quot;yumdrake login&quot; in a terminal, or create a token below for a script.

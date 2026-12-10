@@ -35,6 +35,7 @@ type fakeServer struct {
 	revokeAuth      string
 	revokeCode      int
 	meCode          int
+	meToken         map[string]any // the "token" entry of /me; none for a session
 	meAuth          string
 	pollReplies     []int
 	retryAfter      string // Retry-After header on the scripted replies
@@ -95,11 +96,15 @@ func newFakeServer(t *testing.T) *fakeServer {
 			writeTestJSON(w, f.meCode, errBody("unauthorized", "authentication required"))
 			return
 		}
-		writeTestJSON(w, 200, map[string]any{"id": 1, "email": "ada@example.com", "name": "Ada Lovelace", "admin": false,
+		me := map[string]any{"id": 1, "email": "ada@example.com", "name": "Ada Lovelace", "admin": false,
 			"grants": []map[string]any{
 				{"action": "run", "label": "", "environment": "dev-01", "folder_id": 0},
 				{"action": "approve", "label": "prod", "environment": "", "folder_id": 0},
-			}})
+			}}
+		if f.meToken != nil {
+			me["token"] = f.meToken
+		}
+		writeTestJSON(w, 200, me)
 	})
 	mux.HandleFunc("POST /api/v1/auth/logout", func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
@@ -457,6 +462,69 @@ func TestWhoamiText(t *testing.T) {
 		}
 	}
 	assertNoToken(t, stdout, stderr)
+}
+
+func TestWhoamiSaysWhatTheTokenMayDo(t *testing.T) {
+	cases := map[string]struct {
+		token map[string]any
+		want  []string
+		not   []string
+	}{
+		"limited and read-only": {
+			token: map[string]any{"id": 41, "access": "limited", "read_only": true,
+				"grants": []map[string]any{{"action": "run", "label": "dev", "environment": "", "folder_id": 0}}},
+			want: []string{"Token: limited", "read-only", "Can start runs in environments labelled dev"},
+			// The owner's own grants are not what this token may do.
+			not: []string{"dev-01", "approve", "full access"},
+		},
+		"limited with no grants": {
+			token: map[string]any{"id": 41, "access": "limited", "read_only": false, "grants": []map[string]any{}},
+			want:  []string{"Token: limited", "Can view jobs and runs"},
+			not:   []string{"start runs", "dev-01", "read-only"},
+		},
+		"full": {
+			token: map[string]any{"id": 41, "access": "full", "read_only": false, "grants": []map[string]any{}},
+			want:  []string{"Token: full access (acts as you)", "dev-01", "approve"},
+			not:   []string{"read-only", "limited"},
+		},
+		"full and read-only": {
+			token: map[string]any{"id": 41, "access": "full", "read_only": true, "grants": []map[string]any{}},
+			want:  []string{"Token: full access", "read-only"},
+		},
+		"a session": {want: []string{"dev-01"}, not: []string{"Token:"}},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			srv := newFakeServer(t)
+			srv.meToken = tc.token
+			h := newHarness(t)
+			h.seed(t, cli.Config{Server: srv.URL, Token: testToken, TokenID: 41})
+			code, stdout, stderr := h.run("whoami")
+			if code != 0 {
+				t.Fatalf("exit %d: %s", code, stderr)
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(stdout, want) {
+					t.Errorf("stdout lacks %q:\n%s", want, stdout)
+				}
+			}
+			for _, not := range tc.not {
+				if strings.Contains(stdout, not) {
+					t.Errorf("stdout has %q:\n%s", not, stdout)
+				}
+			}
+			assertNoToken(t, stdout, stderr)
+			// The JSON form carries the token's permissions as the server sent them.
+			code, stdout, stderr = h.run("whoami", "-o", "json")
+			var doc map[string]any
+			if code != 0 || json.Unmarshal([]byte(stdout), &doc) != nil {
+				t.Fatalf("json: exit %d %q %q", code, stdout, stderr)
+			}
+			if _, has := doc["token"]; has != (tc.token != nil) {
+				t.Errorf("token in the JSON = %v, want %v: %s", has, tc.token != nil, stdout)
+			}
+		})
+	}
 }
 
 func TestWhoamiJSONIsOneDocument(t *testing.T) {
