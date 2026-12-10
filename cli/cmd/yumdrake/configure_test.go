@@ -311,7 +311,7 @@ func TestConfigureInteractiveAsksWhetherToMakeASecondProfileCurrent(t *testing.T
 func TestConfigureInteractiveStopsOnInterruptWhileWaitingForAnAnswer(t *testing.T) {
 	h := newHarness(t)
 	reader, writer := io.Pipe()
-	defer writer.Close()
+	defer func() { _ = writer.Close() }()
 	h.stdinTerminal, h.stdinReader = true, reader
 	ctx, cancel := context.WithCancel(context.Background())
 	time.AfterFunc(50*time.Millisecond, cancel)

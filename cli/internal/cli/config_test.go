@@ -58,7 +58,7 @@ func TestWriteConfigFileWritesVersion2AndAnOldFileIsRewrittenOnSave(t *testing.T
 	if err := WriteConfigFile(path, file); err != nil {
 		t.Fatal(err)
 	}
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(path) //nolint:gosec // a path inside the test's own temporary directory
 	if err != nil {
 		t.Fatal(err)
 	}
