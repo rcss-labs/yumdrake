@@ -23,6 +23,11 @@ Sign in with a code you confirm in the browser, and save the token in the
 config file (mode 0600). With --with-token the token is read from standard
 input instead; the token is never accepted as an argument.
 
+When you confirm the code in the browser you choose what the token may do:
+full access (it acts as you), or only the permissions you pick, and whether it
+may only read. Without a choice the token is limited and can only view. Run
+yumdrake whoami to see what your token may do.
+
   --server URL    the Yumdrake server (else YUMDRAKE_SERVER, else the config file)
   --no-browser    do not try to open the browser
   --with-token    read a token from standard input
@@ -48,7 +53,11 @@ Example:
 
 const whoamiHelp = `usage: yumdrake whoami [-o json]
 
-Show who you are signed in as and what you may do.
+Show who you are signed in as and what you may do. For a token it also says
+what the token itself may do: a full-access token acts as you, a limited one
+only does what its own permissions allow (and only where you may too), and a
+read-only one cannot change anything. Permissions are chosen when the token is
+made, in the browser.
 
 Example:
   yumdrake whoami
@@ -66,6 +75,17 @@ type meResponse struct {
 	Name   string      `json:"name"`
 	Admin  bool        `json:"admin"`
 	Grants []grantView `json:"grants"`
+	// Token is what the token behind this request may do; the server leaves it out for a browser session.
+	Token *tokenScope `json:"token,omitempty"`
+}
+
+// tokenScope is the permissions of an API token: access is "full" (acts as its
+// owner) or "limited" (only its own grants, and only where the owner may too).
+type tokenScope struct {
+	ID       int64       `json:"id"`
+	Access   string      `json:"access"`
+	ReadOnly bool        `json:"read_only"`
+	Grants   []grantView `json:"grants"`
 }
 
 type grantView struct {
@@ -320,6 +340,9 @@ func whoami(args []string, stdout, stderr io.Writer, e env) int {
 		return exitOK
 	}
 	_, _ = fmt.Fprintf(stdout, "Name:  %s\nEmail: %s\n", me.Name, me.Email)
+	if line := tokenLine(me); line != "" {
+		_, _ = fmt.Fprintln(stdout, line)
+	}
 	_, _ = fmt.Fprintln(stdout, "Permissions:")
 	for _, line := range permissionLines(me) {
 		_, _ = fmt.Fprintf(stdout, "  %s\n", line)
@@ -342,13 +365,17 @@ var actionWords = map[string]string{
 	"view_audit":         "read the audit log",
 }
 
-// permissionLines describes a person's access in words.
+// permissionLines describes the access of whoever is signed in, in words. For a
+// limited token that is what the token's own grants allow, not the owner's.
 func permissionLines(me meResponse) []string {
-	if me.Admin {
+	grants := me.Grants
+	if me.Token != nil && me.Token.Access != "full" {
+		grants = me.Token.Grants
+	} else if me.Admin {
 		return []string{"Administrator: can do everything everywhere"}
 	}
 	lines := []string{"Can " + actionWords["view"] + " (everyone can)"}
-	for _, g := range me.Grants {
+	for _, g := range grants {
 		words, ok := actionWords[g.Action]
 		if !ok {
 			words = g.Action
@@ -366,6 +393,21 @@ func permissionLines(me meResponse) []string {
 		lines = append(lines, fmt.Sprintf("Can %s %s", words, scope))
 	}
 	return lines
+}
+
+// tokenLine says in words what kind of token is signed in, or "" for a session.
+func tokenLine(me meResponse) string {
+	if me.Token == nil {
+		return ""
+	}
+	line := "Token: limited to the permissions below, and only where you may do them too"
+	if me.Token.Access == "full" {
+		line = "Token: full access (acts as you)"
+	}
+	if me.Token.ReadOnly {
+		line += "; read-only (it cannot change anything)"
+	}
+	return line
 }
 
 // isWebURL guards the browser opener: only http and https URLs are opened,

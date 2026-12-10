@@ -67,6 +67,12 @@ Open **Admin, Users**, find the user and choose **Create reset link**. The link 
 
 A global admin signs in to the browser and, from the user's row, mints a token for a `service` user. The token is shown once. Pipelines use it as `YUMDRAKE_TOKEN`; see [Deploy from the CLI or a pipeline](deploy-from-the-cli-or-a-pipeline.md).
 
+A new token is **limited**: it has permissions of its own and can do something only when its service user may do it too. Choose them when you mint it (the same actions and scopes as a group's grants), or choose **full access**, which acts as the service user. You can also make it **read-only**, so it can only read. A global admin can change these later under **Admin, CLI tokens** for tokens of service accounts; the change applies to the token's next request. See [Token rules](../security.md#token-rules).
+
+### What a person's token may do
+
+Every person has the permissions of their groups. A token they make for themselves on the **CLI** page, or by confirming `yumdrake login`, is limited to the permissions they choose for it and never exceeds their own. A limited token of an administrator is not an administrator: it has only the permissions listed on it. Tokens that existed before this was introduced are full access until their owner edits them.
+
 ## Groups and grants
 
 Open **Admin, Groups and permissions**.

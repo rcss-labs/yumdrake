@@ -287,9 +287,11 @@ var sessionOnlyRoutes = map[string]bool{
 	"POST /api/v1/cli/login/confirm":   true,
 	"GET /api/v1/cli/login/request":    true,
 	"POST /api/v1/tokens":              true,
+	"PATCH /api/v1/tokens/{id}":        true,
 	"DELETE /api/v1/tokens/{id}":       true,
 	"POST /api/v1/me/password":         true,
 	"GET /api/v1/admin/tokens":         true,
+	"PATCH /api/v1/admin/tokens/{id}":  true,
 	"DELETE /api/v1/admin/tokens/{id}": true,
 }
 
@@ -330,6 +332,7 @@ func TestEveryRouteEnforcesItsAction(t *testing.T) {
 		"GET /api/v1/admin/users":                      auth.ManageAccess,
 		"POST /api/v1/admin/users":                     auth.ManageAccess,
 		"POST /api/v1/admin/users/{id}/tokens":         auth.ManageAccess,
+		"PATCH /api/v1/admin/tokens/{id}":              auth.ManageAccess,
 		"POST /api/v1/admin/users/{id}/password-reset": auth.ManageAccess,
 		"GET /api/v1/admin/tokens":                     auth.ManageAccess,
 		"DELETE /api/v1/admin/tokens/{id}":             auth.ManageAccess,
@@ -348,6 +351,7 @@ func TestEveryRouteEnforcesItsAction(t *testing.T) {
 		"GET /api/v1/admin/audit":                      auth.ViewAudit,
 		"GET /api/v1/tokens":                           auth.View,
 		"POST /api/v1/tokens":                          auth.View,
+		"PATCH /api/v1/tokens/{id}":                    auth.View,
 		"DELETE /api/v1/tokens/{id}":                   auth.View,
 		"POST /api/v1/cli/login/confirm":               auth.View,
 		"GET /api/v1/cli/login/request":                auth.View,

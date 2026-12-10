@@ -35,7 +35,8 @@ Commands:
   logout
       Revoke the token on the server and remove it from the config file.
   whoami [-o json]
-      Show who you are signed in as and what you may do.
+      Show who you are signed in as, what you may do, and what your token may do
+      (full access or limited, read-only or not).
   jobs list [--folder NAME] | jobs show JOB
       List jobs, or show a job's groups, steps and problems.
   versions JOB --env ENV [--group G | --service S] | versions running [--service S] [--env E]

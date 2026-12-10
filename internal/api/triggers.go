@@ -143,7 +143,7 @@ func (w triggerWorld) view(p auth.Principal, declared spec.Trigger) triggerView 
 		// The file changed and the sync has not got to the row yet: it is off as far as anyone is concerned.
 		view.State, view.OffReason = "off", "the trigger's definition changed in the job's file; switch it on again to accept the change"
 	}
-	view.CanManage = p.UserID == row.OwnerID || p.Can(auth.ManageSchedules, w.target(declared.Environment))
+	view.CanManage = ownsTrigger(p, row.OwnerID) || p.Can(auth.ManageSchedules, w.target(declared.Environment))
 	if declared.On == spec.TriggerWebhook {
 		view.FireURL = fmt.Sprintf("%s/api/v1/triggers/%d/fire", w.publicURL, row.ID)
 	}
@@ -339,6 +339,13 @@ func (s *server) firstLook(ctx context.Context, job spec.Job, declared spec.Trig
 	return baseline, "", nil
 }
 
+// ownsTrigger reports whether p may manage the trigger as its owner. A limited
+// token is not let through on that: it may do only what its own grants say, so
+// it needs manage_schedules like anyone else.
+func ownsTrigger(p auth.Principal, ownerID int64) bool {
+	return p.UserID == ownerID && !p.Limited()
+}
+
 // triggerToManage finds the switched-on trigger and checks the caller owns it
 // or holds manage_schedules for its target.
 func (s *server) triggerToManage(w http.ResponseWriter, r *http.Request) (triggerWorld, store.Trigger, auth.Principal, bool) {
@@ -351,7 +358,7 @@ func (s *server) triggerToManage(w http.ResponseWriter, r *http.Request) (trigge
 		writeError(w, http.StatusConflict, codeConflict, "the trigger was never switched on")
 		return triggerWorld{}, store.Trigger{}, principal, false
 	}
-	if principal.UserID != row.OwnerID && !principal.Can(auth.ManageSchedules, world.target(row.Environment)) {
+	if !ownsTrigger(principal, row.OwnerID) && !principal.Can(auth.ManageSchedules, world.target(row.Environment)) {
 		forbidden(w)
 		return triggerWorld{}, store.Trigger{}, principal, false
 	}

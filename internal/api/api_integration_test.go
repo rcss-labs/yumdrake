@@ -183,7 +183,7 @@ func (h *harness) newUser(label string) store.User {
 
 func (h *harness) newToken(userID int64) (plaintext string, tok store.Token) {
 	h.t.Helper()
-	plaintext, tok, err := auth.NewToken(context.Background(), h.pool, userID, "test", time.Hour, time.Now())
+	plaintext, tok, err := auth.NewToken(context.Background(), h.pool, userID, "test", time.Hour, time.Now(), store.TokenPermissions{FullAccess: true})
 	if err != nil {
 		h.t.Fatalf("NewToken: %v", err)
 	}

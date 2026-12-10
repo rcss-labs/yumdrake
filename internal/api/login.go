@@ -51,12 +51,23 @@ type principalResponse struct {
 	Admin  bool        `json:"admin"`
 	Source string      `json:"source"`
 	Grants []grantView `json:"grants"`
+	// Token is what the token behind the request may do; absent for a session.
+	// Admin and Grants above stay the owner's own, except that Admin is false for
+	// a limited token: that is what the request can rely on.
+	Token *meToken `json:"token,omitempty"`
+}
+
+type meToken struct {
+	ID       int64       `json:"id"`
+	Access   string      `json:"access"`
+	ReadOnly bool        `json:"read_only"`
+	Grants   []grantView `json:"grants"`
 }
 
 func principalView(p auth.Principal) principalResponse {
-	out := principalResponse{ID: p.UserID, Email: p.Email, Name: p.Name, Admin: p.Admin, Source: p.Source, Grants: []grantView{}}
-	for _, g := range p.Grants {
-		out.Grants = append(out.Grants, grantView{Action: g.Action, Label: g.Label, Environment: g.Environment, FolderID: g.FolderID})
+	out := principalResponse{ID: p.UserID, Email: p.Email, Name: p.Name, Admin: p.Admin, Source: p.Source, Grants: grantViews(p.Grants)}
+	if p.Token != nil {
+		out.Token = &meToken{ID: p.TokenID, Access: accessName(p.Token.Full), ReadOnly: p.Token.ReadOnly, Grants: grantViews(p.Token.Grants)}
 	}
 	return out
 }

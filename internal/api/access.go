@@ -1040,6 +1040,7 @@ func (s *server) accessRoutes() []routeDef {
 		{"PATCH /api/v1/admin/users/{id}", auth.ManageAccess, s.updateUser},
 		{"DELETE /api/v1/admin/users/{id}", auth.ManageAccess, s.deleteUser},
 		{"POST /api/v1/admin/users/{id}/tokens", auth.ManageAccess, s.createServiceToken},
+		{"PATCH /api/v1/admin/tokens/{id}", auth.ManageAccess, s.updateServiceToken},
 		{"POST /api/v1/admin/users/{id}/password-reset", auth.ManageAccess, s.createPasswordReset},
 		{"GET /api/v1/admin/groups", auth.ManageAccess, s.listGroups},
 		{"POST /api/v1/admin/groups", auth.ManageAccess, s.createGroup},
@@ -1058,6 +1059,7 @@ func (s *server) accessRoutes() []routeDef {
 		{"GET /api/v1/tokens", auth.View, s.listTokens},
 		{"POST /api/v1/me/password", auth.View, s.changePassword},
 		{"POST /api/v1/tokens", auth.View, s.createToken},
+		{"PATCH /api/v1/tokens/{id}", auth.View, s.updateToken},
 		{"DELETE /api/v1/tokens/{id}", auth.View, s.revokeToken},
 		// Session principals only: the handler answers 403 to a bearer token.
 		{"POST /api/v1/cli/login/confirm", auth.View, s.confirmDeviceLogin},

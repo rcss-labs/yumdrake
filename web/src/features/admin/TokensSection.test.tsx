@@ -2,9 +2,11 @@ import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { App } from '../../App'
+import { chooseOption } from '../../test/select'
 import { renderApp } from '../../test/render'
 import { accessManagerMe, adminMe, failNext, mockState, requests } from '../../test/server'
 import type { Me } from '../../api/types'
+import { GRANTABLE_ACTIONS } from './grantWords'
 
 async function openTokens(me: Me = adminMe) {
   const user = userEvent.setup()
@@ -96,5 +98,114 @@ describe('the CLI tokens section', () => {
     await user.click(screen.getByRole('button', { name: 'Revoke omer laptop of Omer Katz' }))
     await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Revoke token' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('token not found')
+  })
+
+  describe('permissions', () => {
+    const patches = () => requests.filter((r) => r.method === 'PATCH' && r.path.startsWith('/api/v1/admin/tokens/'))
+    const serviceTokenPosts = () => requests.filter((r) => r.method === 'POST' && r.path === '/api/v1/admin/users/4/tokens')
+
+    it('summarises what each token can do', async () => {
+      await openTokens()
+      expect(within(rowOf('laptop cli')).getByText('Full access')).toBeInTheDocument()
+      expect(within(rowOf('omer laptop')).getByText('Limited: Run jobs (dev)')).toBeInTheDocument()
+      expect(within(rowOf('ci deploy')).getByText('View only')).toBeInTheDocument()
+      expect(within(rowOf('old pipeline')).getByText('Full access')).toBeInTheDocument()
+    })
+
+    it('summarises a read only token', async () => {
+      mockState().tokens[1] = [{ ...mockState().tokens[1]![0]!, read_only: true }]
+      await openTokens()
+      expect(within(rowOf('laptop cli')).getByText('Read only')).toBeInTheDocument()
+    })
+
+    it('offers Edit permissions on service account tokens only', async () => {
+      await openTokens()
+      expect(within(rowOf('ci deploy')).getByRole('button', { name: 'Edit permissions of ci deploy of ci-pipeline' })).toBeInTheDocument()
+      expect(within(rowOf('laptop cli')).queryByRole('button', { name: /Edit permissions/ })).not.toBeInTheDocument()
+      expect(within(rowOf('omer laptop')).queryByRole('button', { name: /Edit permissions/ })).not.toBeInTheDocument()
+    })
+
+    it('offers no edit to someone who is not an administrator', async () => {
+      await openTokens(accessManagerMe)
+      expect(screen.queryByRole('button', { name: /Edit permissions/ })).not.toBeInTheDocument()
+      expect(screen.queryByRole('form', { name: 'Create a service account token' })).not.toBeInTheDocument()
+    })
+
+    it('edits a service account token with every action on offer and saves with a PATCH', async () => {
+      const user = await openTokens()
+      await user.click(screen.getByRole('button', { name: 'Edit permissions of ci deploy of ci-pipeline' }))
+      const form = await screen.findByRole('form', { name: 'Edit permissions of ci deploy' })
+      expect(within(form).getAllByRole('checkbox', { name: /^(?!Read only)/ })).toHaveLength(GRANTABLE_ACTIONS.length)
+      await user.click(within(form).getByRole('checkbox', { name: 'Run jobs — Any environment' }))
+      await user.click(within(form).getByRole('checkbox', { name: 'Read only' }))
+      await user.click(within(form).getByRole('button', { name: 'Save permissions' }))
+
+      await waitFor(() => expect(patches()).toHaveLength(1))
+      expect(patches()[0]?.path).toBe('/api/v1/admin/tokens/3')
+      expect(patches()[0]?.body).toEqual({
+        access: 'limited',
+        read_only: true,
+        grants: [{ action: 'run', label: '', environment: '', folder_id: 0 }],
+      })
+      expect(await within(rowOf('ci deploy')).findByText('Limited, read only: Run jobs')).toBeInTheDocument()
+    })
+
+    it('keeps a held scoped grant ticked when editing', async () => {
+      const held = { action: 'run', label: 'prod', environment: '', folder_id: 4 } as const
+      mockState().tokens[4]![0]!.grants = [held]
+      const user = await openTokens()
+      await user.click(screen.getByRole('button', { name: 'Edit permissions of ci deploy of ci-pipeline' }))
+      expect(await screen.findByRole('checkbox', { name: 'Run jobs — Label prod, Folder Backend / Payments' })).toBeChecked()
+      await user.click(screen.getByRole('button', { name: 'Save permissions' }))
+      await waitFor(() => expect(patches()).toHaveLength(1))
+      expect(patches()[0]?.body).toEqual({ access: 'limited', read_only: false, grants: [held] })
+    })
+
+    it('says why when saving fails', async () => {
+      const user = await openTokens()
+      await user.click(screen.getByRole('button', { name: 'Edit permissions of ci deploy of ci-pipeline' }))
+      failNext('PATCH', '/api/v1/admin/tokens/3', 500, 'internal', 'Could not save the permissions.')
+      await user.click(screen.getByRole('button', { name: 'Save permissions' }))
+      expect(await screen.findByText('Could not save the permissions.')).toBeInTheDocument()
+    })
+
+    it('creates a service account token with the chosen permissions and shows the value once', async () => {
+      const user = await openTokens()
+      const form = await screen.findByRole('form', { name: 'Create a service account token' })
+      await chooseOption(user, within(form).getByLabelText('Service account'), 'ci-pipeline')
+      await user.type(within(form).getByLabelText('Token name'), 'nightly')
+      await user.click(within(form).getByRole('checkbox', { name: 'Run jobs — Any environment' }))
+      await user.click(within(form).getByRole('button', { name: 'Create token' }))
+
+      expect(await screen.findByTestId('new-service-token-value')).toHaveTextContent(/^ymd_mock/)
+      expect(serviceTokenPosts()[0]?.body).toEqual({
+        name: 'nightly',
+        ttl_days: 90,
+        access: 'limited',
+        read_only: false,
+        grants: [{ action: 'run', label: '', environment: '', folder_id: 0 }],
+      })
+      expect(await screen.findByRole('row', { name: /nightly/ })).toBeInTheDocument()
+    })
+
+    it('sends no grants for a full service account token', async () => {
+      const user = await openTokens()
+      const form = await screen.findByRole('form', { name: 'Create a service account token' })
+      await chooseOption(user, within(form).getByLabelText('Service account'), 'ci-pipeline')
+      await user.type(within(form).getByLabelText('Token name'), 'full one')
+      await user.click(within(form).getByRole('radio', { name: /^Full access/ }))
+      await user.click(within(form).getByRole('button', { name: 'Create token' }))
+      await screen.findByTestId('new-service-token-value')
+      expect(serviceTokenPosts()[0]?.body).toMatchObject({ access: 'full', read_only: false, grants: [] })
+    })
+
+    it('asks for an account and a name before sending anything', async () => {
+      const user = await openTokens()
+      const form = await screen.findByRole('form', { name: 'Create a service account token' })
+      await user.click(within(form).getByRole('button', { name: 'Create token' }))
+      expect(await within(form).findByText('Choose a service account')).toBeInTheDocument()
+      expect(within(form).getByText('Enter a name for the token')).toBeInTheDocument()
+      expect(serviceTokenPosts()).toEqual([])
+    })
   })
 })

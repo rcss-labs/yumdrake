@@ -382,14 +382,14 @@ func TestTokenLifecycle(t *testing.T) {
 
 	hash := []byte{1, 2, 3, 4}
 	expires := nanosecondNow().Add(24 * time.Hour)
-	tok, err := CreateToken(ctx, pool, u.ID, "ci", hash, expires)
+	tok, err := CreateToken(ctx, pool, u.ID, "ci", hash, expires, TokenPermissions{FullAccess: true})
 	if err != nil {
 		t.Fatalf("CreateToken: %v", err)
 	}
 	if tok.ID == 0 || tok.ExpiresAt == nil || !tok.ExpiresAt.Equal(micro(expires)) || tok.RevokedAt != nil || tok.LastUsedAt != nil {
 		t.Fatalf("token = %+v", tok)
 	}
-	if _, err := CreateToken(ctx, pool, u.ID, "dup", hash, expires); !errors.Is(err, ErrDuplicate) {
+	if _, err := CreateToken(ctx, pool, u.ID, "dup", hash, expires, TokenPermissions{FullAccess: true}); !errors.Is(err, ErrDuplicate) {
 		t.Fatalf("duplicate hash = %v, want ErrDuplicate", err)
 	}
 	found, err := TokenByHash(ctx, pool, hash)
@@ -442,12 +442,12 @@ func TestListActiveTokensWithOwnersAndRevokeByID(t *testing.T) {
 	svc, _ := CreateLocalUser(ctx, pool, "tokens-svc@example.com", "svc", "service", "")
 	person, _ := CreateLocalUser(ctx, pool, "tokens-person@example.com", "person", "local", "h")
 	expires := nanosecondNow().Add(24 * time.Hour)
-	first, err := CreateToken(ctx, pool, svc.ID, "ci", []byte{21, 1}, expires)
+	first, err := CreateToken(ctx, pool, svc.ID, "ci", []byte{21, 1}, expires, TokenPermissions{FullAccess: true})
 	if err != nil {
 		t.Fatalf("CreateToken: %v", err)
 	}
-	second, _ := CreateToken(ctx, pool, person.ID, "laptop", []byte{21, 2}, time.Time{})
-	gone, _ := CreateToken(ctx, pool, person.ID, "old", []byte{21, 3}, expires)
+	second, _ := CreateToken(ctx, pool, person.ID, "laptop", []byte{21, 2}, time.Time{}, TokenPermissions{FullAccess: true})
+	gone, _ := CreateToken(ctx, pool, person.ID, "old", []byte{21, 3}, expires, TokenPermissions{FullAccess: true})
 	if err := RevokeToken(ctx, pool, gone.ID, person.ID, nanosecondNow()); err != nil {
 		t.Fatalf("RevokeToken: %v", err)
 	}
@@ -581,5 +581,98 @@ func TestUpsertSAMLUserReportsWhetherItCreated(t *testing.T) {
 	_, created, err = UpsertSAMLUserCreated(ctx, pool, "Created-Flag@example.com", "B", time.Now())
 	if err != nil || created {
 		t.Fatalf("second upsert: created = %v, %v; want false", created, err)
+	}
+}
+
+func TestTokenPermissionsAreStoredReadAndReplaced(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := newPool(t)
+	owner, err := CreateLocalUser(ctx, pool, "perm-owner@example.com", "Owner", "local", "h")
+	if err != nil {
+		t.Fatalf("CreateLocalUser: %v", err)
+	}
+	other, err := CreateLocalUser(ctx, pool, "perm-other@example.com", "Other", "local", "h")
+	if err != nil {
+		t.Fatalf("CreateLocalUser: %v", err)
+	}
+	folder, err := CreateFolder(ctx, pool, "perm-folder")
+	if err != nil {
+		t.Fatalf("CreateFolder: %v", err)
+	}
+	grants := []Grant{{Action: "run", Label: "dev"}, {Action: "cancel", FolderID: folder.ID}}
+	created, err := CreateToken(ctx, pool, owner.ID, "scoped", []byte{31, 1}, time.Time{}, TokenPermissions{ReadOnly: true, Grants: grants})
+	if err != nil {
+		t.Fatalf("CreateToken: %v", err)
+	}
+	if created.FullAccess || !created.ReadOnly || len(created.Grants) != 2 || created.Grants[1].FolderID != folder.ID || created.Grants[0].GroupID != 0 {
+		t.Fatalf("created = %+v", created)
+	}
+	byHash, err := TokenByHash(ctx, pool, []byte{31, 1})
+	if err != nil || len(byHash.Grants) != 2 || byHash.Grants[0].Label != "dev" {
+		t.Fatalf("TokenByHash = %+v, %v", byHash, err)
+	}
+	// A full-access token keeps no grants even when handed some.
+	full, err := CreateToken(ctx, pool, owner.ID, "full", []byte{31, 2}, time.Time{}, TokenPermissions{FullAccess: true, Grants: grants})
+	if err != nil || !full.FullAccess || len(full.Grants) != 0 {
+		t.Fatalf("full token = %+v, %v", full, err)
+	}
+	if _, err := CreateToken(ctx, pool, owner.ID, "bad folder", []byte{31, 3}, time.Time{}, TokenPermissions{Grants: []Grant{{Action: "run", FolderID: 999999}}}); !errors.Is(err, ErrInvalidReference) {
+		t.Errorf("a grant on an unknown folder: %v, want ErrInvalidReference", err)
+	}
+
+	listed, err := ListTokens(ctx, pool, owner.ID)
+	if err != nil || len(listed) != 2 || len(listed[1].Grants) != 2 || listed[0].Grants == nil {
+		t.Fatalf("ListTokens = %+v, %v", listed, err)
+	}
+	withOwners, err := ListActiveTokensWithOwners(ctx, pool)
+	if err != nil || len(withOwners) != 2 || len(withOwners[1].Grants) != 2 || !withOwners[0].FullAccess {
+		t.Fatalf("ListActiveTokensWithOwners = %+v, %v", withOwners, err)
+	}
+
+	before, after, err := SetTokenPermissions(ctx, pool, created.ID, owner.ID, TokenPermissions{Grants: []Grant{{Action: "approve"}}})
+	if err != nil {
+		t.Fatalf("SetTokenPermissions: %v", err)
+	}
+	if len(before.Grants) != 2 || !before.ReadOnly || len(after.Grants) != 1 || after.Grants[0].Action != "approve" || after.ReadOnly || after.FullAccess {
+		t.Errorf("before = %+v, after = %+v", before, after)
+	}
+	if _, _, err := SetTokenPermissions(ctx, pool, created.ID, owner.ID, TokenPermissions{FullAccess: true}); err != nil {
+		t.Fatalf("to full: %v", err)
+	}
+	if got, err := TokenByID(ctx, pool, created.ID); err != nil || !got.FullAccess || len(got.Grants) != 0 {
+		t.Errorf("after widening to full = %+v, %v; want no grants kept", got, err)
+	}
+	// Someone else's token, any owner (zero) and a revoked token.
+	if _, _, err := SetTokenPermissions(ctx, pool, created.ID, other.ID, TokenPermissions{}); !errors.Is(err, ErrNotFound) {
+		t.Errorf("another user's token: %v, want ErrNotFound", err)
+	}
+	if _, _, err := SetTokenPermissions(ctx, pool, created.ID, 0, TokenPermissions{}); err != nil {
+		t.Errorf("any owner: %v", err)
+	}
+	if err := RevokeToken(ctx, pool, created.ID, owner.ID, time.Now()); err != nil {
+		t.Fatalf("RevokeToken: %v", err)
+	}
+	if _, _, err := SetTokenPermissions(ctx, pool, created.ID, owner.ID, TokenPermissions{}); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a revoked token: %v, want ErrNotFound", err)
+	}
+	if _, _, err := SetTokenPermissions(ctx, pool, 999999, 0, TokenPermissions{}); !errors.Is(err, ErrNotFound) {
+		t.Errorf("an unknown token: %v, want ErrNotFound", err)
+	}
+	// A failed replacement leaves the old grants.
+	kept, err := CreateToken(ctx, pool, owner.ID, "kept", []byte{31, 4}, time.Time{}, TokenPermissions{Grants: grants})
+	if err != nil {
+		t.Fatalf("CreateToken: %v", err)
+	}
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("Begin: %v", err)
+	}
+	if _, _, err := SetTokenPermissions(ctx, tx, kept.ID, owner.ID, TokenPermissions{Grants: []Grant{{Action: "run", FolderID: 999999}}}); !errors.Is(err, ErrInvalidReference) {
+		t.Errorf("replacement with an unknown folder: %v, want ErrInvalidReference", err)
+	}
+	_ = tx.Rollback(ctx)
+	if got, err := TokenByID(ctx, pool, kept.ID); err != nil || len(got.Grants) != 2 {
+		t.Errorf("after the rolled-back replacement = %+v, %v; want the old grants", got, err)
 	}
 }

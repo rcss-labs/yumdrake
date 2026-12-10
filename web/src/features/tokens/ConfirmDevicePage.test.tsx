@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { App } from '../../App'
 import { renderApp } from '../../test/render'
-import { failNext, mockState, requests } from '../../test/server'
+import { failNext, mockState, qaMe, requests } from '../../test/server'
 
 const confirmRequests = () => requests.filter((request) => request.path === '/api/v1/cli/login/confirm')
 const lookupRequests = () => requests.filter((request) => request.path === '/api/v1/cli/login/request')
@@ -75,7 +75,7 @@ describe('the device confirm page', () => {
 
     expect(await screen.findByText(/You can return to the terminal/)).toBeInTheDocument()
     expect(confirmRequests()).toHaveLength(1)
-    expect(confirmRequests()[0]?.body).toEqual({ user_code: 'KQ7M2X11' })
+    expect(confirmRequests()[0]?.body).toEqual({ user_code: 'KQ7M2X11', access: 'limited', read_only: false, grants: [] })
     expect(screen.queryByRole('button', { name: CONFIRM_LABEL })).not.toBeInTheDocument()
     expect(mockState().devices['device-code-1']?.confirmedBy).not.toBeNull()
   })
@@ -107,5 +107,44 @@ describe('the device confirm page', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('That code has expired. Run the sign-in again.')
     expect(screen.queryByText(/You can return to the terminal/)).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: CONFIRM_LABEL })).toBeEnabled()
+  })
+
+  it('shows the permission choices only after the lookup, limited by default', async () => {
+    startDevice()
+    renderApp(<App />, { route: '/cli/confirm' })
+    expect(screen.queryByRole('radio', { name: /^Limited/ })).not.toBeInTheDocument()
+    await lookUp('KQ7M2X11')
+    expect(await screen.findByRole('radio', { name: /^Limited/ })).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: 'Read only' })).not.toBeChecked()
+    expect(screen.getByText('Nothing is ticked, so this token can only view.')).toBeInTheDocument()
+  })
+
+  it('sends the chosen permissions with the confirmation', async () => {
+    startDevice()
+    renderApp(<App />, { route: '/cli/confirm', me: qaMe })
+    await lookUp('KQ7M2X11')
+    await userEvent.click(await screen.findByRole('checkbox', { name: 'Run jobs — Label dev' }))
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Read only' }))
+    await userEvent.click(screen.getByRole('button', { name: CONFIRM_LABEL }))
+
+    expect(await screen.findByText(/You can return to the terminal/)).toBeInTheDocument()
+    expect(confirmRequests()[0]?.body).toEqual({
+      user_code: 'KQ7M2X11',
+      access: 'limited',
+      read_only: true,
+      grants: [{ action: 'run', label: 'dev', environment: '', folder_id: 0 }],
+    })
+    expect(mockState().devices['device-code-1']?.permissions?.read_only).toBe(true)
+  })
+
+  it('sends a full token with no grants when full access is chosen', async () => {
+    startDevice()
+    renderApp(<App />, { route: '/cli/confirm', me: qaMe })
+    await lookUp('KQ7M2X11')
+    await userEvent.click(await screen.findByRole('checkbox', { name: 'Run jobs — Label dev' }))
+    await userEvent.click(screen.getByRole('radio', { name: /^Full access/ }))
+    await userEvent.click(screen.getByRole('button', { name: CONFIRM_LABEL }))
+    await screen.findByText(/You can return to the terminal/)
+    expect(confirmRequests()[0]?.body).toEqual({ user_code: 'KQ7M2X11', access: 'full', read_only: false, grants: [] })
   })
 })

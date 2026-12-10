@@ -93,10 +93,12 @@ var errSignedOut = errors.New("event stream: no longer signed in")
 // only peeked at, so an open stream does not keep an idle session alive.
 func (s *server) recheck(ctx context.Context, cred streamCredential) (auth.Principal, error) {
 	var userID int64
+	var tok store.Token
 	via := viaSession
 	if cred.token != "" {
 		via = viaToken
-		tok, err := auth.VerifyTokenRecord(ctx, s.Pool, cred.token, s.Now())
+		var err error
+		tok, err = auth.VerifyTokenRecord(ctx, s.Pool, cred.token, s.Now())
 		switch {
 		case errors.Is(err, auth.ErrBadToken):
 			return auth.Principal{}, errSignedOut
@@ -116,7 +118,14 @@ func (s *server) recheck(ctx context.Context, cred streamCredential) (auth.Princ
 		}
 		userID = sess.UserID
 	}
-	principal, err := auth.Resolve(ctx, s.Pool, userID, via)
+	var principal auth.Principal
+	var err error
+	if via == viaToken {
+		// The token's own grants are read again too: editing them takes effect on an open stream.
+		principal, err = auth.ResolveToken(ctx, s.Pool, tok)
+	} else {
+		principal, err = auth.Resolve(ctx, s.Pool, userID, via)
+	}
 	switch {
 	case errors.Is(err, auth.ErrDisabled), errors.Is(err, store.ErrNotFound):
 		return auth.Principal{}, errSignedOut

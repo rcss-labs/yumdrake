@@ -39,12 +39,12 @@ func hashTokenSecret(secret []byte) []byte {
 	return sum[:]
 }
 
-// NewToken creates an API token for userID and returns its plaintext, which
+// NewToken creates an API token for userID with the given permissions and returns its plaintext, which
 // exists only in the return value: ymd_ followed by the base64url of 32 random
 // bytes. Only the SHA-256 of those bytes is stored. A zero ttl means 90 days, a
 // ttl above 365 days is reduced to 365 days, and a negative ttl is
 // ErrInvalidTTL (rather than silently becoming the default).
-func NewToken(ctx context.Context, db store.DBTX, userID int64, name string, ttl time.Duration, now time.Time) (string, store.Token, error) {
+func NewToken(ctx context.Context, db store.DBTX, userID int64, name string, ttl time.Duration, now time.Time, perms store.TokenPermissions) (string, store.Token, error) {
 	switch {
 	case ttl < 0:
 		return "", store.Token{}, ErrInvalidTTL
@@ -57,7 +57,7 @@ func NewToken(ctx context.Context, db store.DBTX, userID int64, name string, ttl
 	if _, err := rand.Read(secret); err != nil {
 		return "", store.Token{}, fmt.Errorf("generate token: %w", err)
 	}
-	tok, err := store.CreateToken(ctx, db, userID, name, hashTokenSecret(secret), now.Add(ttl))
+	tok, err := store.CreateToken(ctx, db, userID, name, hashTokenSecret(secret), now.Add(ttl), perms)
 	if err != nil {
 		return "", store.Token{}, fmt.Errorf("create token: %w", err)
 	}

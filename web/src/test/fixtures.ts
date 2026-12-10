@@ -6,6 +6,7 @@ import type {
   AdminGroup,
   AdminUser,
   ApiToken,
+  TokenPermissions,
   AuditEntry,
   ApiLogGap,
   ApiLogLine,
@@ -649,6 +650,8 @@ export const ssoFixture: SsoSettings = {
   entity_id_default: 'https://yumdrake.example.com/saml/metadata',
 }
 
+const fullToken = { access: 'full' as const, read_only: false, grants: [] }
+
 export const tokensFixture: Record<number, ApiToken[]> = {
   1: [
     {
@@ -657,12 +660,24 @@ export const tokensFixture: Record<number, ApiToken[]> = {
       created_at: t('2026-11-01T10:00:00Z'),
       expires_at: t('2027-01-30T10:00:00Z'),
       last_used_at: t('2026-11-26T12:00:00Z'),
+      ...fullToken,
     },
   ],
-  3: [{ id: 2, name: 'omer laptop', created_at: t('2026-11-05T10:00:00Z'), expires_at: t('2027-02-03T10:00:00Z'), last_used_at: null }],
+  3: [
+    {
+      id: 2,
+      name: 'omer laptop',
+      created_at: t('2026-11-05T10:00:00Z'),
+      expires_at: t('2027-02-03T10:00:00Z'),
+      last_used_at: null,
+      access: 'limited',
+      read_only: false,
+      grants: [{ action: 'run', label: 'dev', environment: '', folder_id: 0 }],
+    },
+  ],
   4: [
-    { id: 3, name: 'ci deploy', created_at: t('2026-11-10T10:00:00Z'), expires_at: null, last_used_at: t('2026-11-27T11:50:00Z') },
-    { id: 4, name: 'old pipeline', created_at: t('2026-06-01T10:00:00Z'), expires_at: t('2026-09-01T10:00:00Z'), last_used_at: t('2026-08-30T10:00:00Z') },
+    { id: 3, name: 'ci deploy', created_at: t('2026-11-10T10:00:00Z'), expires_at: null, last_used_at: t('2026-11-27T11:50:00Z'), access: 'limited', read_only: false, grants: [] },
+    { id: 4, name: 'old pipeline', created_at: t('2026-06-01T10:00:00Z'), expires_at: t('2026-09-01T10:00:00Z'), last_used_at: t('2026-08-30T10:00:00Z'), ...fullToken },
   ],
 }
 
@@ -822,6 +837,8 @@ export interface PendingDevice {
   userAgent: string
   /** Milliseconds since the epoch. */
   startedAt: number
+  /** What the person chose when confirming; the token minted afterwards carries it. */
+  permissions?: TokenPermissions
 }
 
 export interface MockState {

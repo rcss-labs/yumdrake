@@ -662,7 +662,7 @@ func TestAdminListsEveryActiveToken(t *testing.T) {
 	if err := store.RevokeToken(context.Background(), h.pool, revoked.ID, person.ID, time.Now()); err != nil {
 		t.Fatalf("RevokeToken: %v", err)
 	}
-	_, expired, err := auth.NewToken(context.Background(), h.pool, person.ID, "stale", time.Hour, time.Now().Add(-48*time.Hour))
+	_, expired, err := auth.NewToken(context.Background(), h.pool, person.ID, "stale", time.Hour, time.Now().Add(-48*time.Hour), store.TokenPermissions{FullAccess: true})
 	if err != nil {
 		t.Fatalf("NewToken: %v", err)
 	}

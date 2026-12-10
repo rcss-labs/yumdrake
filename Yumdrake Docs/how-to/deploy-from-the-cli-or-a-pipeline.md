@@ -14,16 +14,16 @@ On a workstation, sign in with the browser:
 yumdrake login --server https://yumdrake.example.com
 ```
 
-It prints a code, opens the browser, and waits until you confirm the code there. The token is saved in `~/.config/yumdrake/config.json` (or under `XDG_CONFIG_HOME`) with mode 0600. `yumdrake whoami` shows who you are and what you may do.
+It prints a code, opens the browser, and waits until you confirm the code there. On the confirm page you choose what the token may do: **full access** (it acts as you) or **limited** to the permissions you pick, and whether it is **read-only**. Without a choice the token is limited and can only view, so choose at least `run` and `view_logs` for a token that deploys. The token is saved in `~/.config/yumdrake/config.json` (or under `XDG_CONFIG_HOME`) with mode 0600. `yumdrake whoami` shows who you are, what you may do, and what the token may do.
 
-You can also create a token in the web application, on the **CLI** page, with a name and a lifetime (default 90 days, at most 365). The token is shown once. Creating and revoking tokens needs a browser session: a token cannot create another token.
+You can also create a token in the web application, on the **CLI** page, with a name, a lifetime (default 90 days, at most 365) and the same choice of permissions. The token is shown once. You can change a token's permissions there later; the change applies to its next request. Creating, editing and revoking tokens needs a browser session: a token cannot create or widen another token. Tokens made before token permissions existed are full access until you edit them.
 
 ## A token for a pipeline
 
 Use a **service account** rather than a person:
 
 1. A global admin adds a user with sign-in kind `service` ([Manage users, groups and permissions](manage-users-groups-and-permissions.md)) and gives its group only the grants the pipeline needs, for example `run` and `view_logs` on label `dev`.
-2. The admin mints a token for that user from the browser and puts it in the pipeline's secret store.
+2. The admin mints a token for that user from the browser and puts it in the pipeline's secret store. A new token is limited: give it the same permissions (a token can do only what both the service user and the token's own permissions allow), or choose full access. A pipeline that only reads, such as one that waits for a deploy or lists versions, can get a read-only token.
 3. The pipeline sets two environment variables:
 
 ```sh
@@ -33,7 +33,7 @@ export YUMDRAKE_TOKEN=...   # from the secret store, never in the repository
 
 `YUMDRAKE_TOKEN` wins over the config file. The token is sent only over HTTPS: plain `http://` to a host other than `localhost` is refused unless you set `YUMDRAKE_INSECURE_HTTP=1` or pass `--insecure-http`.
 
-Tokens look like `ymd_...`, are stored on the server only as a hash, and carry their owner's permissions. Disabling the user revokes them. See [Rotate secrets and tokens](rotate-secrets-and-tokens.md).
+Tokens look like `ymd_...`, are stored on the server only as a hash, and do only what both their owner and their own permissions allow (a full-access token acts as its owner). A read-only token is refused every request that is not a read, with `403` "This token is read-only". Disabling the user revokes them. See [Rotate secrets and tokens](rotate-secrets-and-tokens.md).
 
 ## Deploy
 

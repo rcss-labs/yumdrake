@@ -826,6 +826,16 @@ export interface SsoTestResult {
 
 // ---- Tokens and CLI sign-in --------------------------------------------------
 
+export type TokenAccess = "full" | "limited";
+
+/** What a token may do: sent whole when a token is created, confirmed or edited. */
+export interface TokenPermissions {
+  access: TokenAccess;
+  read_only: boolean;
+  /** Must be empty when access is `full`. */
+  grants: Grant[];
+}
+
 export interface ApiToken {
   id: number;
   name: string;
@@ -833,6 +843,12 @@ export interface ApiToken {
   /** Null for a token that does not expire. */
   expires_at: string | null;
   last_used_at: string | null;
+  /** `full` acts as its owner; `limited` only through its grants (none: the basic lists everyone sees). */
+  access: TokenAccess;
+  /** The server refuses every change made with the token, whatever its grants. */
+  read_only: boolean;
+  /** Always an array; empty for a full token. */
+  grants: Grant[];
 }
 
 export interface TokensResponse {
@@ -857,11 +873,14 @@ export interface AdminTokensResponse {
   tokens: AdminToken[];
 }
 
-export interface CreateTokenRequest {
+export interface CreateTokenRequest extends TokenPermissions {
   name: string;
   /** Lifetime in days; the server defaults to 90 and caps at 365. */
   ttl_days?: number;
 }
+
+/** PATCH /api/v1/tokens/{id} and /api/v1/admin/tokens/{id}: a full replacement of the permissions. */
+export type UpdateTokenPermissionsRequest = TokenPermissions;
 
 /** The plaintext is shown once, on creation. */
 export interface CreatedToken extends ApiToken {
@@ -887,7 +906,7 @@ export interface DeviceLoginRequestInfo {
 }
 
 /** POST /api/v1/cli/login/confirm (signed in). */
-export interface DeviceLoginConfirmRequest {
+export interface DeviceLoginConfirmRequest extends TokenPermissions {
   user_code: string;
 }
 

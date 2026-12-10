@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/rcss-labs/yumdrake/internal/auth"
@@ -24,6 +25,7 @@ const (
 	messageSSOExpired         = "Sign in again with SSO: yumdrake login"
 	messageTokenRevokesItself = "A token can only revoke itself"
 	messageTokensNeedSession  = "Sign in with your browser to manage tokens"
+	messageTokenReadOnly      = "This token is read-only" //nolint:gosec // a message, not a credential
 	viaSession                = "session"
 	viaToken                  = "token"
 )
@@ -67,8 +69,30 @@ func (s *server) authenticate(next http.Handler) http.Handler {
 		if !ok {
 			return
 		}
+		// One place decides for every route, so a route added later cannot forget it.
+		if principal.Token != nil && principal.Token.ReadOnly && !readOnlyMayProceed(r, principal) {
+			writeError(w, http.StatusForbidden, codeForbidden, messageTokenReadOnly)
+			return
+		}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), principalKey{}, principal)))
 	})
+}
+
+// readOnlyMayProceed reports whether a request made with a read-only token is
+// served: reads are, and so is the token giving up its own power (the CLI's
+// logout, and revoking itself by id), which only ends access. Every other
+// method is refused whatever the route does. No GET route changes state.
+func readOnlyMayProceed(r *http.Request, p auth.Principal) bool {
+	switch r.Method {
+	case http.MethodGet, http.MethodHead:
+		return true
+	case http.MethodPost:
+		return r.URL.Path == "/api/v1/auth/logout"
+	case http.MethodDelete:
+		id, err := strconv.ParseInt(strings.TrimPrefix(r.URL.Path, "/api/v1/tokens/"), 10, 64)
+		return strings.HasPrefix(r.URL.Path, "/api/v1/tokens/") && err == nil && id == p.TokenID
+	}
+	return false
 }
 
 func (s *server) authenticateToken(w http.ResponseWriter, r *http.Request, token string) (auth.Principal, bool) {
@@ -83,7 +107,7 @@ func (s *server) authenticateToken(w http.ResponseWriter, r *http.Request, token
 		writeError(w, http.StatusServiceUnavailable, codeUnavailable, "authentication is temporarily unavailable")
 		return auth.Principal{}, false
 	}
-	principal, err := auth.Resolve(r.Context(), s.Pool, tok.UserID, viaToken)
+	principal, err := auth.ResolveToken(r.Context(), s.Pool, tok)
 	switch {
 	case errors.Is(err, auth.ErrDisabled), errors.Is(err, store.ErrNotFound):
 		unauthorized(w)
@@ -92,7 +116,6 @@ func (s *server) authenticateToken(w http.ResponseWriter, r *http.Request, token
 		s.internalError(w, r, err)
 		return auth.Principal{}, false
 	}
-	principal.TokenID = tok.ID
 	// Memberships from the identity provider are refreshed only at SSO sign-in,
 	// so a SAML user's token works only for a while after the last one.
 	if principal.Source == "saml" && (principal.LastSignInAt == nil || s.Now().Sub(*principal.LastSignInAt) > s.TokenSSOMaxAge) {
