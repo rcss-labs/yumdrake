@@ -1861,7 +1861,7 @@ When Yumdrake reads the job, the include is replaced by the steps of the file, s
 - `when` on the include goes onto every step of the file that has no `when`; a step that has its own gets both, joined with `and`. It is refused, naming the step, when that would mix `and` with `or`. A param can give a whole `when` or part of one in the steps file.
 - A problem in an included step is reported at the include's line in the job, naming the file and the step: `include "shared/deploy-and-verify.yaml", step "verify": ...`.
 
-When someone changes a steps file, every job that includes it is read again. If the file is broken, each of those jobs shows the problem and keeps its last good version, as for a job file with a mistake. `yumdrake validate --job` reads the steps files from the folder of the job file. For a step-by-step example see [Share steps between jobs](share-steps-between-jobs.md).
+When someone changes a steps file, every job that includes it is read again. If the file is broken, each of those jobs shows the problem and keeps its last good version, as for a job file with a mistake. `yumdrake-validate --job` reads the steps files from the folder of the job file. For a step-by-step example see [Share steps between jobs](share-steps-between-jobs.md).
 
 ### Optional: max_parallel
 
@@ -2604,7 +2604,7 @@ steps:
 Check the files on your own computer before you push them. The `yumdrake` command line does this without connecting to anything:
 
 ```sh
-yumdrake validate ./yumdrake-config --job ./yumdrake-config/jobs/deploy-shop.yaml
+yumdrake-validate ./yumdrake-config --job ./yumdrake-config/jobs/deploy-shop.yaml
 ```
 
 The first argument is the folder that holds `accounts.yaml` and `services`. Add `--job <file>` once for each job file. The command prints every problem with its file and line, like this:

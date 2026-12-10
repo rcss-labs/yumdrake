@@ -4,8 +4,7 @@ import (
 	"encoding/json"
 	"time"
 
-	stepmf "github.com/rcss-labs/yumdrake/internal/manifest"
-	"github.com/rcss-labs/yumdrake/internal/spec"
+	"github.com/rcss-labs/yumdrake/cli/internal/apispec"
 )
 
 // The shapes below are the JSON of the server's /api/v1 routes (internal/api),
@@ -40,10 +39,10 @@ type lastRun struct {
 
 type jobDetail struct {
 	jobSummary
-	Definition     *spec.Job     `json:"definition"`
-	Source         string        `json:"source"`
-	Problems       spec.Problems `json:"problems"`
-	ProblemsCommit string        `json:"problems_commit"`
+	Definition     *apispec.Job     `json:"definition"`
+	Source         string           `json:"source"`
+	Problems       apispec.Problems `json:"problems"`
+	ProblemsCommit string           `json:"problems_commit"`
 }
 
 type runSummary struct {
@@ -249,8 +248,8 @@ type runningRow struct {
 }
 
 type runningMatrix struct {
-	Environments []spec.Environment `json:"environments"`
-	Rows         []runningRow       `json:"rows"`
+	Environments []apispec.Environment `json:"environments"`
+	Rows         []runningRow          `json:"rows"`
 }
 
 // approvalItem is a row of GET /approvals (Plan 7).
@@ -289,7 +288,7 @@ type manifestService struct {
 	TargetTaskDefinition   string           `json:"target_task_definition"`
 	Config                 []manifestConfig `json:"config"`
 	// Steps is what the plan resolved for the generic-action steps that cover the service.
-	Steps []stepmf.StepPlan `json:"steps"`
+	Steps []apispec.StepPlan `json:"steps"`
 }
 
 type manifestConfig struct {

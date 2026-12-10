@@ -11,15 +11,15 @@ import (
 
 const validTree = "../../internal/spec/testdata/valid"
 
-func runCLI(t *testing.T, args ...string) (code int, stdout, stderr string) {
+func runValidate(t *testing.T, args ...string) (code int, stdout, stderr string) {
 	t.Helper()
 	var out, errOut bytes.Buffer
 	code = run(args, &out, &errOut)
 	return code, out.String(), errOut.String()
 }
 
-func TestValidateValidTreeExits0(t *testing.T) {
-	code, stdout, stderr := runCLI(t, "validate", validTree, "--job", validTree+"/jobs/deploy-backend.yaml")
+func TestValidTreeExits0(t *testing.T) {
+	code, stdout, stderr := runValidate(t, validTree, "--job", validTree+"/jobs/deploy-backend.yaml")
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0; stderr: %s", code, stderr)
 	}
@@ -31,7 +31,7 @@ func TestValidateValidTreeExits0(t *testing.T) {
 	}
 }
 
-func TestValidateInvalidTreeExits1AndPrintsFileLine(t *testing.T) {
+func TestInvalidTreeExits1AndPrintsFileLine(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "inventory")
 	if err := os.CopyFS(dir, os.DirFS(validTree)); err != nil {
 		t.Fatal(err)
@@ -41,7 +41,7 @@ func TestValidateInvalidTreeExits1AndPrintsFileLine(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	code, stdout, stderr := runCLI(t, "validate", dir)
+	code, stdout, stderr := runValidate(t, dir)
 	if code != 1 {
 		t.Fatalf("exit code = %d, want 1", code)
 	}
@@ -53,9 +53,9 @@ func TestValidateInvalidTreeExits1AndPrintsFileLine(t *testing.T) {
 	}
 }
 
-func TestValidateMissingDirectoryExits1(t *testing.T) {
+func TestMissingDirectoryExits1(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "nope")
-	code, stdout, stderr := runCLI(t, "validate", missing)
+	code, stdout, stderr := runValidate(t, missing)
 	if code != 1 {
 		t.Fatalf("exit code = %d, want 1", code)
 	}
@@ -70,14 +70,13 @@ func TestValidateMissingDirectoryExits1(t *testing.T) {
 func TestUsageErrorsExit2(t *testing.T) {
 	cases := map[string][]string{
 		"no arguments":            {},
-		"unknown command":         {"frobnicate"},
-		"validate without a dir":  {"validate"},
-		"validate with bad flag":  {"validate", "--bogus", "dir"},
-		"job flag without a file": {"validate", "dir", "--job"},
+		"bad flag":                {"--bogus", "dir"},
+		"job flag without a file": {"dir", "--job"},
+		"two directories":         {"one", "two"},
 	}
 	for name, args := range cases {
 		t.Run(name, func(t *testing.T) {
-			code, stdout, stderr := runCLI(t, args...)
+			code, stdout, stderr := runValidate(t, args...)
 			if code != 2 {
 				t.Errorf("exit code = %d, want 2", code)
 			}
@@ -92,7 +91,7 @@ func TestUsageErrorsExit2(t *testing.T) {
 }
 
 func TestHelpExits0WithUsageOnStdout(t *testing.T) {
-	code, stdout, _ := runCLI(t, "-h")
+	code, stdout, _ := runValidate(t, "-h")
 	if code != 0 {
 		t.Errorf("exit code = %d, want 0", code)
 	}
@@ -101,7 +100,7 @@ func TestHelpExits0WithUsageOnStdout(t *testing.T) {
 	}
 }
 
-func TestValidateFollowsAnIncludeInTheJobsFolder(t *testing.T) {
+func TestFollowsAnIncludeInTheJobsFolder(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "inventory")
 	if err := os.CopyFS(dir, os.DirFS(validTree)); err != nil {
 		t.Fatal(err)
@@ -125,7 +124,7 @@ func TestValidateFollowsAnIncludeInTheJobsFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if code, _, stderr := runCLI(t, "validate", dir, "--job", jobFile); code != 0 {
+	if code, _, stderr := runValidate(t, dir, "--job", jobFile); code != 0 {
 		t.Fatalf("exit code = %d, want 0; stderr: %s", code, stderr)
 	}
 
@@ -133,7 +132,7 @@ func TestValidateFollowsAnIncludeInTheJobsFolder(t *testing.T) {
 	if err := os.WriteFile(stepsFile, []byte(strings.Replace(steps, "backends", "nowhere", 1)), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	code, _, stderr := runCLI(t, "validate", dir, "--job", jobFile)
+	code, _, stderr := runValidate(t, dir, "--job", jobFile)
 	if code != 1 || !strings.Contains(stderr, `include "steps/roll.yaml", step "config": step "roll-config" uses group "nowhere"`) {
 		t.Fatalf("exit code = %d, stderr: %s", code, stderr)
 	}

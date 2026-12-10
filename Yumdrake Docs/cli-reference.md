@@ -1,8 +1,8 @@
 # CLI reference
 
-`yumdrake` is the command line tool. One command, `validate`, works offline. All the others talk to the Yumdrake server and need you to be signed in.
+`yumdrake` is the command line tool. It talks to the Yumdrake server and needs you to be signed in. Checking YAML offline is a separate tool, `yumdrake-validate`, described [at the end](#yumdrake-validate).
 
-Build it with `make web-install` (once) and `make build`, which writes `bin/yumdrake`. `make cli-dist` builds archives for Linux and macOS (amd64 and arm64) and Windows (amd64) into `dist/`, with `checksums.txt`.
+The CLI is its own Go module in `cli/`. Build it alone with `cd cli && go build -o ../bin/yumdrake ./cmd/yumdrake`, or with `make build`, which also builds the server and `yumdrake-validate` (and needs `make web-install` once). `make cli-dist` builds archives for Linux and macOS (amd64 and arm64) into `dist/`, with `checksums.txt`.
 
 Every command takes `-h` for its help and an example.
 
@@ -41,7 +41,7 @@ Environment variables win over the file:
 | Code | Meaning |
 | --- | --- |
 | `0` | Success. For a run: it succeeded. |
-| `1` | A run failed, or a check of a plan failed, or `validate` found problems. |
+| `1` | A run failed, or a check of a plan failed, or `yumdrake-validate` found problems. |
 | `2` | Usage or configuration error. |
 | `3` | The run partially succeeded. |
 | `4` | The run was cancelled, rejected, expired or invalidated. |
@@ -51,24 +51,6 @@ Environment variables win over the file:
 | `130` | Interrupted with Ctrl-C while the command was asking or waiting. |
 
 A run that is `resolving`, `queued`, `running` or `cancelling` when a command returns counts as `0`: nothing is wrong yet.
-
-## yumdrake validate
-
-```
-yumdrake validate <inventory-dir> [--job <file>]...
-```
-
-Checks `accounts.yaml`, every `.yaml` file under `services/` (in folders at any depth) and any job files, with no network and no sign-in.
-
-- Each problem goes to standard error as `file:line: message`, sorted by file and line.
-- Standard output shows `OK: 5 environments, 2 services, 1 jobs` or `FAILED: N problems`.
-- Exit `0` if valid, `1` if problems were found or the directory is missing, `2` on a usage error.
-- The directory may come before or after `--job`. `--job` may be repeated.
-- A job that includes a steps file is read with it: the file is looked for from the folder of the job file, and a path that leaves that folder is a problem. See [Share steps between jobs](how-to/share-steps-between-jobs.md).
-
-```sh
-yumdrake validate internal/spec/testdata/valid --job internal/spec/testdata/valid/jobs/deploy-backend.yaml
-```
 
 ## Signing in
 
@@ -353,3 +335,23 @@ Prints the version of the tool.
 ## Server commands
 
 The two services have their own small command sets. They are described in [Operations](operations.md#orchestrator-and-runner-commands).
+
+## yumdrake-validate
+
+```
+yumdrake-validate <inventory-dir> [--job <file>]...
+```
+
+A separate program, built from the Yumdrake repository with `make build` (it writes `bin/yumdrake-validate`). It uses the server's own schema code, so it is not part of the `yumdrake` CLI: `yumdrake validate` only prints a pointer here and exits `2`.
+
+Checks `accounts.yaml`, every `.yaml` file under `services/` (in folders at any depth) and any job files, with no network and no sign-in.
+
+- Each problem goes to standard error as `file:line: message`, sorted by file and line.
+- Standard output shows `OK: 5 environments, 2 services, 1 jobs` or `FAILED: N problems`.
+- Exit `0` if valid, `1` if problems were found or the directory is missing, `2` on a usage error.
+- The directory may come before or after `--job`. `--job` may be repeated.
+- A job that includes a steps file is read with it: the file is looked for from the folder of the job file, and a path that leaves that folder is a problem. See [Share steps between jobs](how-to/share-steps-between-jobs.md).
+
+```sh
+bin/yumdrake-validate internal/spec/testdata/valid --job internal/spec/testdata/valid/jobs/deploy-backend.yaml
+```

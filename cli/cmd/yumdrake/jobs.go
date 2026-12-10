@@ -11,8 +11,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/rcss-labs/yumdrake/internal/cli"
-	"github.com/rcss-labs/yumdrake/internal/spec"
+	"github.com/rcss-labs/yumdrake/cli/internal/apispec"
+	"github.com/rcss-labs/yumdrake/cli/internal/cli"
 )
 
 const jobsUsage = `usage: yumdrake jobs <command>
@@ -363,11 +363,11 @@ func jobsShow(args []string, stdout, stderr io.Writer, e env) int {
 		// asks for, then what runs whatever the outcome.
 		blocks := []struct {
 			title string
-			steps []spec.Step
+			steps []apispec.Step
 		}{
 			{"If the run fails", def.FailureSteps()},
-			{"When the run succeeds", def.StepsOfPhase(spec.PhaseOnSuccess)},
-			{"In every case", def.StepsOfPhase(spec.PhaseAlways)},
+			{"When the run succeeds", def.StepsOfPhase(apispec.PhaseOnSuccess)},
+			{"In every case", def.StepsOfPhase(apispec.PhaseAlways)},
 		}
 		for _, block := range blocks {
 			restores := block.title == "If the run fails" && def.RestoresOnFailure()
@@ -392,7 +392,7 @@ func jobsShow(args []string, stdout, stderr io.Writer, e env) int {
 	if len(detail.Problems) > 0 {
 		s.printf("\nProblems:\n")
 		for _, p := range detail.Problems {
-			s.printf("  %s\n", strings.TrimSpace(spec.Problems{p}.Error()))
+			s.printf("  %s\n", strings.TrimSpace(apispec.Problems{p}.Error()))
 		}
 	}
 	return exitOK
@@ -400,7 +400,7 @@ func jobsShow(args []string, stdout, stderr io.Writer, e env) int {
 
 // printNotify says which events the job sends and, for a webhook, its host:
 // the path and query can hold a token, so they are never printed.
-func printNotify(s *session, def *spec.Job) {
+func printNotify(s *session, def *apispec.Job) {
 	if def.SlackChannel == "" && def.Webhook == nil {
 		return
 	}
@@ -689,7 +689,7 @@ func describeCell(c runningCell) string {
 
 // describeInput says in one line what an input takes: its default, whether it
 // is required and what it is limited to.
-func describeInput(input spec.Input) string {
+func describeInput(input apispec.Input) string {
 	var parts []string
 	if input.Default != nil {
 		parts = append(parts, "default "+*input.Default)
@@ -698,7 +698,7 @@ func describeInput(input spec.Input) string {
 		parts = append(parts, "required")
 	}
 	switch input.Type {
-	case spec.InputInteger:
+	case apispec.InputInteger:
 		switch {
 		case input.Min != nil && input.Max != nil:
 			parts = append(parts, fmt.Sprintf("%d to %d", *input.Min, *input.Max))
@@ -707,14 +707,14 @@ func describeInput(input spec.Input) string {
 		case input.Max != nil:
 			parts = append(parts, fmt.Sprintf("at most %d", *input.Max))
 		}
-	case spec.InputText:
+	case apispec.InputText:
 		if input.MaxLength > 0 {
 			parts = append(parts, fmt.Sprintf("up to %d characters", input.MaxLength))
 		}
 		if input.Pattern != "" {
 			parts = append(parts, "matching "+input.Pattern)
 		}
-	case spec.InputChoice:
+	case apispec.InputChoice:
 		parts = append(parts, "one of "+strings.Join(input.Options, ", "))
 	}
 	return strings.Join(parts, ", ")

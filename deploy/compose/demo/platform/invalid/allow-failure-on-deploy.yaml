@@ -1,5 +1,5 @@
 # expect: allow_failure is not allowed on ecs-deploy steps
-# A job file that must be refused (scripts/demo-new-features.sh checks the message with `yumdrake validate`). It is not registered in the demo.
+# A job file that must be refused (scripts/demo-new-features.sh checks the message with `yumdrake-validate`). It is not registered in the demo.
 apiVersion: yumdrake/v1
 kind: Job
 job: inv-allow-failure-on-deploy

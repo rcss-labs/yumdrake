@@ -9,7 +9,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/rcss-labs/yumdrake/internal/cli"
+	"github.com/rcss-labs/yumdrake/cli/internal/cli"
 )
 
 // recorded is one request the fake server saw.
@@ -104,8 +104,8 @@ func jobDetailFixture() map[string]any {
 	detail["definition"] = map[string]any{
 		"id": "roll-backends", "title": "Roll backends", "labels": []string{"dev", "prod"},
 		"groups": []map[string]any{
-			{"id": "backends", "label": "Backends", "services": []string{"billing", "orders"}},
-			{"id": "workers", "label": "Workers", "services": []string{"mailer"}},
+			{"id": "backends", "label": "Backends", "services": []string{"billing", "orders"}, "needs_version": true},
+			{"id": "workers", "label": "Workers", "services": []string{"mailer"}, "needs_version": true},
 		},
 		"approval": map[string]any{"labels": []string{"prod"}, "expires": 86400000000000},
 		"steps": []map[string]any{

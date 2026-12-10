@@ -6,27 +6,27 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/rcss-labs/yumdrake/internal/cli"
-	"github.com/rcss-labs/yumdrake/internal/spec"
+	"github.com/rcss-labs/yumdrake/cli/internal/apispec"
+	"github.com/rcss-labs/yumdrake/cli/internal/cli"
 )
 
-func selectionJob() spec.Job {
-	return spec.Job{ID: "roll", Groups: []spec.Group{
-		{ID: "backends", Services: []string{"billing", "orders"}},
-		{ID: "workers", Services: []string{"mailer", "billing"}},
-	}, Steps: []spec.Step{
+func selectionJob() apispec.Job {
+	return apispec.Job{ID: "roll", Groups: []apispec.Group{
+		{ID: "backends", Services: []string{"billing", "orders"}, NeedsVersion: true},
+		{ID: "workers", Services: []string{"mailer", "billing"}, NeedsVersion: true},
+	}, Steps: []apispec.Step{
 		{Name: "roll-backends", Use: "ecs-deploy", Group: "backends"},
 		{Name: "roll-workers", Use: "ecs-deploy", Group: "workers"},
 	}}
 }
 
 // mixedSelectionJob adds "ops", a group that only restarts and verifies, so it takes no version.
-func mixedSelectionJob() spec.Job {
+func mixedSelectionJob() apispec.Job {
 	job := selectionJob()
-	job.Groups = append(job.Groups, spec.Group{ID: "ops", Services: []string{"cache", "billing"}})
+	job.Groups = append(job.Groups, apispec.Group{ID: "ops", Services: []string{"cache", "billing"}})
 	job.Steps = append(job.Steps,
-		spec.Step{Name: "restart-ops", Use: "ecs-restart", Group: "ops"},
-		spec.Step{Name: "check-ops", Use: "verify", Group: "ops"})
+		apispec.Step{Name: "restart-ops", Use: "ecs-restart", Group: "ops"},
+		apispec.Step{Name: "check-ops", Use: "verify", Group: "ops"})
 	return job
 }
 
@@ -68,9 +68,9 @@ func TestBuildSelectionVersionlessGroup(t *testing.T) {
 			}
 		}
 	})
-	t.Run("a group with copy-config and a restart still needs a version", func(t *testing.T) {
+	t.Run("a group the server says needs a version still needs one beside a restart", func(t *testing.T) {
 		job := mixedSelectionJob()
-		job.Steps = append(job.Steps, spec.Step{Name: "config-ops", Use: "copy-config", Group: "ops"})
+		job.Groups[2].NeedsVersion = true
 		_, err := buildSelection(job, nil, []string{"ops"}, false, latest)
 		if err == nil || !strings.Contains(err.Error(), "--set ops=VERSION") {
 			t.Errorf("err = %v", err)

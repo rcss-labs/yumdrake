@@ -7,7 +7,8 @@ Yumdrake is free software under the MIT License. By contributing you agree that 
 | Path | Holds |
 | --- | --- |
 | `cmd/orchestrator`, `cmd/runner` | The two services. |
-| `cmd/yumdrake` | The CLI. |
+| `cmd/yumdrake-validate` | The offline YAML checker. It uses the server's own `internal/spec`. |
+| `cli/` | The `yumdrake` command line tool: its own Go module (`cli/go.mod`) that imports nothing from the server, so it is built, tested and released on its own. |
 | `cmd/yumdrake-demo` | The helper that seeds the demo. |
 | `internal/` | The code: `api`, `engine`, `store`, `spec`, `steps`, `runner`, `config`, and more. |
 | `web/` | The React and TypeScript web application, built with Vite. |
@@ -33,7 +34,7 @@ git clone https://github.com/rcss-labs/yumdrake.git
 cd yumdrake
 make web-install     # once per clone
 make dev-up          # PostgreSQL, Valkey and Floci, waits until healthy
-make build           # bin/yumdrake, bin/yumdrake-orchestrator, bin/yumdrake-runner
+make build           # bin/yumdrake, bin/yumdrake-validate, bin/yumdrake-orchestrator, bin/yumdrake-runner
 ```
 
 `make dev-up` publishes PostgreSQL on `localhost:5432` (database, user and password `yumdrake`), Valkey on `localhost:6379` and Floci, a local AWS emulator for STS, IAM, ECR, ECS, S3 and KMS, on `localhost:4577`. `make dev-down` stops them and deletes their volumes.
@@ -68,10 +69,11 @@ Run `make help` for the list.
 
 | Target | Does |
 | --- | --- |
-| `build` | Builds the web application, embeds it, and builds the three binaries into `bin/`. |
-| `cli-dist` | Cross-compiles the CLI into `dist/` with checksums. |
-| `lint` | `gofmt`, `go vet` and `golangci-lint`. |
-| `test` | Unit tests with the race detector. |
+| `build` | Builds the web application, embeds it, and builds the four binaries into `bin/`. The CLI is built from the `cli/` module. |
+| `cli-dist` | Cross-compiles the CLI (module `cli/`) for Linux and macOS, amd64 and arm64, into `dist/` with checksums. |
+| `lint` | `gofmt`, `go vet` and `golangci-lint` for the server module (not `cli/`). |
+| `test` | Unit tests of the server module with the race detector (not `cli/`). |
+| `cli-lint`, `cli-test` | The same checks and tests inside the `cli/` module. |
 | `dev-up`, `dev-down` | Start and stop local PostgreSQL, Valkey and Floci. |
 | `test-integration` | Integration tests against the local services. |
 | `test-floci` | Integration and Floci tests (needs Docker for ECS and ECR). |

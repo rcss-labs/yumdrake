@@ -8,7 +8,7 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/rcss-labs/yumdrake/internal/cli"
+	"github.com/rcss-labs/yumdrake/cli/internal/cli"
 )
 
 const triggersUsage = `usage: yumdrake triggers <command>

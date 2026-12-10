@@ -405,7 +405,7 @@ fi
 
 # --- a deployment, through the CLI ------------------------------------------
 cli="$work_dir/yumdrake"
-go build -o "$cli" ./cmd/yumdrake || abort "the CLI did not build"
+(cd cli && go build -o "$cli" ./cmd/yumdrake) || abort "the CLI did not build"
 pass "the CLI builds"
 
 # A token made through the session API, as the web app's token page does. It is handed to the CLI

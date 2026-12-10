@@ -16,7 +16,7 @@ Yumdrake has four parts:
 
 - The **orchestrator** serves the web application and the HTTP API, reads your YAML from GitHub, plans runs and keeps the state in PostgreSQL.
 - One or more **runners** do the work: they read ECS, ECR, S3 and GitHub to build a plan, then write config files and update ECS services. Runners hold the only credentials that can change an environment.
-- The **`yumdrake` CLI** talks to the API. It also checks YAML offline with `yumdrake validate`.
+- The **`yumdrake` CLI** talks to the API. It also checks YAML offline with `yumdrake-validate`.
 - **PostgreSQL** holds everything durable. **Valkey** holds sessions, sign-in counters, version caches and wake-up signals; losing it does not lose data.
 
 ## The model

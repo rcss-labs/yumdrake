@@ -16,8 +16,9 @@ It can be run again at any time: every job leaves the demo in a state the next r
   --floci    the demo's local AWS (default http://localhost:18766)
   --helper   the helper's control port (default http://localhost:18481)
 
-Needs python3 and the AWS CLI (it talks only to the demo's local AWS, never to a real account), and bin/yumdrake for the
-file checks (go build -o bin/yumdrake ./cmd/yumdrake). The whole run takes about 40 minutes (the trigger section
+Needs python3 and the AWS CLI (it talks only to the demo's local AWS, never to a real account), and bin/yumdrake-validate (file checks) and
+bin/yumdrake (command line checks); the script builds both (go build -o bin/yumdrake-validate ./cmd/yumdrake-validate;
+cd cli && go build -o ../bin/yumdrake ./cmd/yumdrake). The whole run takes about 40 minutes (the trigger section
 waits for a poll, the log-check section for two watch windows).
 
 Exit codes: 0 every check passed, 1 a check failed, 2 usage error or a missing tool.
@@ -43,8 +44,9 @@ for tool in python3 aws; do
 	command -v "$tool" >/dev/null 2>&1 || { echo "demo-new-features: $tool is required" >&2; exit 2; }
 done
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# The file checks run this checkout's own `yumdrake validate`: build it again so it is never an older one.
+# The file checks run this checkout's own yumdrake-validate and the command line checks its yumdrake: build them again so they are never older ones.
 if command -v go >/dev/null 2>&1; then
-	(cd "$here/.." && go build -o bin/yumdrake ./cmd/yumdrake) || { echo "demo-new-features: could not build bin/yumdrake" >&2; exit 1; }
+	(cd "$here/.." && go build -o bin/yumdrake-validate ./cmd/yumdrake-validate) || { echo "demo-new-features: could not build bin/yumdrake-validate" >&2; exit 1; }
+	(cd "$here/../cli" && go build -o ../bin/yumdrake ./cmd/yumdrake) || { echo "demo-new-features: could not build bin/yumdrake" >&2; exit 1; }
 fi
 exec python3 -I "$here/demo_new_features.py" "$base" ${pass_args[@]+"${pass_args[@]}"}

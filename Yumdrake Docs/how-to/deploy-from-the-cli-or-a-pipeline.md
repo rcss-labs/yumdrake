@@ -4,7 +4,7 @@ The `yumdrake` command line tool does what the web application does: plan, appro
 
 ## Get the tool
 
-Build it from a checkout: `make web-install` once, then `make build` produces `bin/yumdrake`. `make cli-dist` builds archives for Linux, macOS and Windows (amd64 and arm64 for the first two, amd64 for Windows) in `dist/`, with a `checksums.txt`.
+Build it from a checkout: the CLI is its own Go module in `cli/`, so `cd cli && go build -o ../bin/yumdrake ./cmd/yumdrake` builds it alone, and `make build` (after `make web-install` once) builds it together with the server and `yumdrake-validate`. `make cli-dist` builds archives for Linux and macOS (amd64 and arm64) in `dist/`, with a `checksums.txt`.
 
 ## A token for a person
 
@@ -101,8 +101,8 @@ The step fails when the exit code is not 0.
 
 ## Check your YAML in CI
 
-`yumdrake validate` works offline with no token:
+`yumdrake-validate` works offline with no token. It is a separate program from `yumdrake`, built with `make build` into `bin/yumdrake-validate`:
 
 ```sh
-yumdrake validate ./inventory --job ./jobs/deploy-backend.yaml
+yumdrake-validate ./inventory --job ./jobs/deploy-backend.yaml
 ```

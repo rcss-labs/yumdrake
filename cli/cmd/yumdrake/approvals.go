@@ -7,7 +7,7 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/rcss-labs/yumdrake/internal/cli"
+	"github.com/rcss-labs/yumdrake/cli/internal/cli"
 )
 
 const approvalsUsage = `usage: yumdrake approvals <command>

@@ -17,8 +17,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/rcss-labs/yumdrake/internal/cli"
-	stepmf "github.com/rcss-labs/yumdrake/internal/manifest"
+	"github.com/rcss-labs/yumdrake/cli/internal/apispec"
+	"github.com/rcss-labs/yumdrake/cli/internal/cli"
 )
 
 const selectionHelp = `Choosing what to deploy:
@@ -339,7 +339,7 @@ func (s *session) printPlan(p *planned) int {
 }
 
 // describeRetry is what follows a step's sentence when the step may be tried again.
-func describeRetry(step stepmf.StepPlan) string {
+func describeRetry(step apispec.StepPlan) string {
 	if step.Retry == nil {
 		return ""
 	}
@@ -353,12 +353,12 @@ func describeRetry(step stepmf.StepPlan) string {
 // describeStep says in a sentence what a generic-action step will do for a
 // service, with the placeholders filled in, the accounts it uses and what the
 // plan pinned or found, and when it may be tried again.
-func describeStep(step stepmf.StepPlan) string {
+func describeStep(step apispec.StepPlan) string {
 	return describeAction(step) + describeFillIn(step) + describeRetry(step) + describeAllowFailure(step)
 }
 
 // describeAllowFailure says a step's failure does not fail the run.
-func describeAllowFailure(step stepmf.StepPlan) string {
+func describeAllowFailure(step apispec.StepPlan) string {
 	if !step.AllowFailure {
 		return ""
 	}
@@ -367,7 +367,7 @@ func describeAllowFailure(step stepmf.StepPlan) string {
 
 // describeFillIn says which fields of a step read an output of an earlier step:
 // their values are not known until the run gets there.
-func describeFillIn(step stepmf.StepPlan) string {
+func describeFillIn(step apispec.StepPlan) string {
 	if len(step.FillIn) == 0 {
 		return ""
 	}
@@ -380,7 +380,7 @@ func shownOutputs(text string) string {
 	return strings.NewReplacer("{{", "{", "}}", "}").Replace(text)
 }
 
-func describeAction(step stepmf.StepPlan) string {
+func describeAction(step apispec.StepPlan) string {
 	if step.Unreadable {
 		return "the plan could not read what this step works on; see the failed checks"
 	}
@@ -530,7 +530,7 @@ func describeAction(step stepmf.StepPlan) string {
 
 // describeLambdaDeploy says where the package comes from, which function it
 // goes to and what Restore can do about it.
-func describeLambdaDeploy(step stepmf.StepPlan) string {
+func describeLambdaDeploy(step apispec.StepPlan) string {
 	if step.Lambda == nil {
 		return "deploy a Lambda function"
 	}
@@ -559,7 +559,7 @@ func describeLambdaDeploy(step stepmf.StepPlan) string {
 }
 
 // describeLambdaInvoke says which function is called, with what, and what counts as an answer.
-func describeLambdaInvoke(step stepmf.StepPlan) string {
+func describeLambdaInvoke(step apispec.StepPlan) string {
 	if step.Lambda == nil {
 		return "call a Lambda function"
 	}
@@ -581,7 +581,7 @@ func describeLambdaInvoke(step stepmf.StepPlan) string {
 // describeHTTPRequest says exactly what is sent (never a secret value), what
 // must come back and that the request is sent once, in the words of the web
 // plan panel.
-func describeHTTPRequest(step stepmf.StepPlan) string {
+func describeHTTPRequest(step apispec.StepPlan) string {
 	const indent = "\n      "
 	lines := []string{step.Method + " " + step.URL}
 	names := make([]string, 0, len(step.Headers))
@@ -592,7 +592,7 @@ func describeHTTPRequest(step stepmf.StepPlan) string {
 	for _, name := range names {
 		lines = append(lines, name+": "+step.Headers[name])
 	}
-	secrets := append([]stepmf.PlannedSecret(nil), step.Secrets...)
+	secrets := append([]apispec.PlannedSecret(nil), step.Secrets...)
 	sort.Slice(secrets, func(i, j int) bool { return secrets[i].Env < secrets[j].Env })
 	for _, secret := range secrets {
 		lines = append(lines, secret.Env+" ← secret "+secret.Name)
@@ -613,7 +613,7 @@ func describeHTTPRequest(step stepmf.StepPlan) string {
 }
 
 // describeWorkflow says which workflow is started where, with which inputs.
-func describeWorkflow(step stepmf.StepPlan) string {
+func describeWorkflow(step apispec.StepPlan) string {
 	names := make([]string, 0, len(step.Inputs))
 	for name := range step.Inputs {
 		names = append(names, name)
@@ -641,7 +641,7 @@ func plural(n int, one, many string) string {
 	return fmt.Sprintf("%d %s", n, many)
 }
 
-func describeInstances(step stepmf.StepPlan) string {
+func describeInstances(step apispec.StepPlan) string {
 	verb := map[string]string{"stop": "Stop", "start": "Start", "reboot": "Reboot"}[step.Do]
 	if verb == "" {
 		return step.Use
@@ -657,7 +657,7 @@ func describeInstances(step stepmf.StepPlan) string {
 	return text + "\n      " + notRestored
 }
 
-func describeDatabases(step stepmf.StepPlan) string {
+func describeDatabases(step apispec.StepPlan) string {
 	verb := map[string]string{"stop": "Stop", "start": "Start", "reboot": "Reboot", "snapshot": "Take a snapshot of"}[step.Do]
 	if verb == "" {
 		return step.Use
@@ -683,7 +683,7 @@ func describeDatabases(step stepmf.StepPlan) string {
 }
 
 // describeDatabase names one database with its kind, engine and state, and says what the step will do with it.
-func describeDatabase(do string, database stepmf.PinnedDatabase) string {
+func describeDatabase(do string, database apispec.PinnedDatabase) string {
 	name := database.ID + " (" + database.Kind
 	if database.Engine != "" {
 		name += ", " + database.Engine
@@ -692,7 +692,7 @@ func describeDatabase(do string, database stepmf.PinnedDatabase) string {
 	return fmt.Sprintf("%s, %s: %s", name, database.State, databaseAction(do, database))
 }
 
-func databaseAction(do string, database stepmf.PinnedDatabase) string {
+func databaseAction(do string, database apispec.PinnedDatabase) string {
 	switch do {
 	case "stop":
 		switch database.State {
@@ -723,7 +723,7 @@ func databaseAction(do string, database stepmf.PinnedDatabase) string {
 // describeSSMCommand words an ssm-command step: how many instances run the
 // command at once and for how long, each instance with its platform and ping
 // status, the command lines as written and the env entries as written.
-func describeSSMCommand(step stepmf.StepPlan) string {
+func describeSSMCommand(step apispec.StepPlan) string {
 	text := fmt.Sprintf("Run a command on %s (%d at a time, timeout %s)", plural(len(step.Instances), "EC2 instance", "EC2 instances"), step.MaxConcurrency, step.CommandTimeout)
 	for _, instance := range step.Instances {
 		name := instance.ID
@@ -747,7 +747,7 @@ func describeSSMCommand(step stepmf.StepPlan) string {
 }
 
 // ruleKind is how a rule says when it fires.
-func ruleKind(rule stepmf.PinnedRule) string {
+func ruleKind(rule apispec.PinnedRule) string {
 	if rule.Schedule != "" {
 		return rule.Schedule
 	}
@@ -757,7 +757,7 @@ func ruleKind(rule stepmf.PinnedRule) string {
 // describeRules lists the rules of an events-rule step with what happens to
 // each. The words follow the executor: disable acts on enabled rules, enable
 // only on rules that carry the yumdrake:resume tag.
-func describeRules(step stepmf.StepPlan) string {
+func describeRules(step apispec.StepPlan) string {
 	verb := map[string]string{"disable": "Disable", "enable": "Enable"}[step.Do]
 	if verb == "" {
 		return step.Use
@@ -803,7 +803,7 @@ func sizeList(min, max, desired *int32) string {
 // describeRunTask words an ecs-run-task step: the command as a list (JSON, so
 // the item boundaries are plain), the container and the revision it runs. A
 // step with an entrypoint runs a one-off revision registered for it.
-func describeRunTask(step stepmf.StepPlan) string {
+func describeRunTask(step apispec.StepPlan) string {
 	command, _ := json.Marshal(step.Command)
 	name := step.TaskDefinition
 	if i := strings.LastIndex(name, "task-definition/"); i >= 0 {
@@ -826,7 +826,7 @@ func describeRunTask(step stepmf.StepPlan) string {
 
 // describeLogCheck words a log-check step: the limit, the watch, where the log
 // groups come from and what reaches the run log.
-func describeLogCheck(step stepmf.StepPlan) string {
+func describeLogCheck(step apispec.StepPlan) string {
 	limit := "any line matches"
 	if step.MaxMatches > 0 {
 		limit = "more than " + plural(step.MaxMatches, "line", "lines") + " match"
@@ -850,7 +850,7 @@ func describeLogCheck(step stepmf.StepPlan) string {
 	return fmt.Sprintf("watch the log for %s and fail if %s %q\n      %s\n      The first 5 matching lines are copied into the run log, which everyone who can see the run can read.", step.Watch, limit, step.Pattern, where)
 }
 
-func describeGroups(step stepmf.StepPlan) string {
+func describeGroups(step apispec.StepPlan) string {
 	var lines []string
 	for _, group := range step.Groups {
 		now := sizeList(&group.Min, &group.Max, &group.Desired)
@@ -886,7 +886,7 @@ func describeGroups(step stepmf.StepPlan) string {
 	return strings.Join(lines, "\n      ") + "\n      " + notRestored
 }
 
-func describePinned(step stepmf.StepPlan) string {
+func describePinned(step apispec.StepPlan) string {
 	if step.Source == nil {
 		return "nothing pinned"
 	}
@@ -1253,7 +1253,7 @@ func runsCancel(args []string, stdout, stderr io.Writer, e env) int {
 
 // describeRecord is the plan line of a route53-record step: the zone, then the
 // weights or the alias target now and after, or that the record already is as wanted.
-func describeRecord(step stepmf.StepPlan) string {
+func describeRecord(step apispec.StepPlan) string {
 	pin := step.Route53
 	if pin == nil {
 		return "change the weights or alias target of a record in a hosted zone"
@@ -1276,7 +1276,7 @@ func describeRecord(step stepmf.StepPlan) string {
 
 // describeRestoreRecord is the plan line of a restore-route53-record step: the
 // record it puts back and the run and step it undoes, then the same change lines.
-func describeRestoreRecord(step stepmf.StepPlan) string {
+func describeRestoreRecord(step apispec.StepPlan) string {
 	pin := step.Route53
 	if pin == nil {
 		return "point the record back at its previous weights or alias target"
@@ -1292,14 +1292,14 @@ func describeRestoreRecord(step stepmf.StepPlan) string {
 // recordChangeLines says what a route53-record pin changes: the alias target
 // before and after, or each set of a weighted record in set identifier order,
 // changed sets as "before -> after" and the others as unchanged.
-func recordChangeLines(pin stepmf.PlannedRecord) []string {
+func recordChangeLines(pin apispec.PlannedRecord) []string {
 	if pin.Mode == "alias" {
 		if len(pin.Changes) == 0 {
 			return nil
 		}
 		return []string{fmt.Sprintf("alias %s -> %s", aliasNameOf(pin.Changes[0].Before), aliasNameOf(pin.Changes[0].After))}
 	}
-	changed := make(map[string]stepmf.RecordChange, len(pin.Changes))
+	changed := make(map[string]apispec.RecordChange, len(pin.Changes))
 	for _, change := range pin.Changes {
 		changed[change.Before.SetIdentifier] = change
 	}
@@ -1325,14 +1325,14 @@ func weightOf(weight *int64) string {
 	return itoa(*weight)
 }
 
-func aliasNameOf(record stepmf.Route53Record) string {
+func aliasNameOf(record apispec.Route53Record) string {
 	if record.AliasTarget == nil {
 		return "-"
 	}
 	return record.AliasTarget.DNSName
 }
 
-func aliasTargetAfter(changes []stepmf.RecordChange) string {
+func aliasTargetAfter(changes []apispec.RecordChange) string {
 	if len(changes) == 0 {
 		return ""
 	}
@@ -1341,7 +1341,7 @@ func aliasTargetAfter(changes []stepmf.RecordChange) string {
 
 // describeOrigin is the plan line of a cf-origin step: the behaviour, the
 // origin it uses now and the one it is switched to.
-func describeOrigin(step stepmf.StepPlan) string {
+func describeOrigin(step apispec.StepPlan) string {
 	pin := step.CFOrigin
 	if pin == nil {
 		return fmt.Sprintf("switch a behaviour of %s to another origin", step.Distribution)

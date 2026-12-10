@@ -38,7 +38,7 @@ Start with **Admin, System health** (it lists problems in words) and the run's l
 
 | Symptom | Likely cause and fix |
 | --- | --- |
-| The inventory is "rejected" | A problem in your YAML. The page lists each with file and line. Run `yumdrake validate`. The last good inventory stays active. |
+| The inventory is "rejected" | A problem in your YAML. The page lists each with file and line. Run `yumdrake-validate`. The last good inventory stays active. |
 | A job cannot run, "has problems or was never read" | The job file has problems, or the inventory is missing. Open the job to see them. |
 | A sync error next to a source | GitHub could not be reached or refused the token. Check **Admin, GitHub**. |
 | `service "x" must equal the file name` | The file `services/x.yaml` has a different `name`. |

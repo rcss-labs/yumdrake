@@ -4,18 +4,18 @@ import (
 	"strings"
 	"testing"
 
-	stepmf "github.com/rcss-labs/yumdrake/internal/manifest"
+	"github.com/rcss-labs/yumdrake/cli/internal/apispec"
 )
 
 func TestDescribeEventsRuleStepsNameEachRuleAndWhatHappensToIt(t *testing.T) {
-	rules := []stepmf.PinnedRule{
+	rules := []apispec.PinnedRule{
 		{Name: "nightly-report", State: "ENABLED", Schedule: "cron(0 2 * * ? *)"},
 		{Name: "on-upload", State: "ENABLED"},
 		{Name: "paused-by-hand", State: "DISABLED", Schedule: "rate(1 day)"},
 		{Name: "paused-by-us", State: "DISABLED", Schedule: "rate(1 day)", Resume: true},
 	}
-	disable := describeStep(stepmf.StepPlan{Name: "stop-cron", Use: "events-rule", Do: "disable", Bus: "default", Rules: rules, ManagedRules: []string{"aws-managed"},
-		UnsupportedRules: []stepmf.UnsupportedRule{{Name: "trail", State: "ENABLED_WITH_ALL_CLOUDTRAIL_MANAGEMENT_EVENTS"}}})
+	disable := describeStep(apispec.StepPlan{Name: "stop-cron", Use: "events-rule", Do: "disable", Bus: "default", Rules: rules, ManagedRules: []string{"aws-managed"},
+		UnsupportedRules: []apispec.UnsupportedRule{{Name: "trail", State: "ENABLED_WITH_ALL_CLOUDTRAIL_MANAGEMENT_EVENTS"}}})
 	for _, fragment := range []string{
 		"Disable 4 EventBridge rules on bus default",
 		"nightly-report, enabled, cron(0 2 * * ? *): will be disabled and tagged yumdrake:resume",
@@ -30,7 +30,7 @@ func TestDescribeEventsRuleStepsNameEachRuleAndWhatHappensToIt(t *testing.T) {
 			t.Errorf("disable text lacks %q:\n%s", fragment, disable)
 		}
 	}
-	enable := describeStep(stepmf.StepPlan{Name: "start-cron", Use: "events-rule", Do: "enable", Bus: "custom-bus", Rules: rules})
+	enable := describeStep(apispec.StepPlan{Name: "start-cron", Use: "events-rule", Do: "enable", Bus: "custom-bus", Rules: rules})
 	for _, fragment := range []string{
 		"Enable 4 EventBridge rules on bus custom-bus",
 		"paused-by-us, disabled, rate(1 day): will be enabled and its tag removed",

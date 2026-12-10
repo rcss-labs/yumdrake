@@ -1,35 +1,31 @@
-// Command yumdrake is the offline command line tool: it validates inventory
-// and job YAML without a database or network.
+// Command yumdrake is the command line tool of a Yumdrake server: it signs in,
+// lists jobs, plans, runs and restores deployments and follows runs through the
+// server's API.
 package main
 
 import (
-	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"os"
 	"strings"
 
-	"github.com/rcss-labs/yumdrake/internal/spec"
-	"github.com/rcss-labs/yumdrake/internal/version"
+	"github.com/rcss-labs/yumdrake/cli/internal/version"
 )
 
-// Exit codes: 0 valid, 1 problems found, 2 usage error.
+// Exit codes of the CLI's own handling; the full list is in the usage text.
 const (
-	exitOK      = 0
-	exitProblem = 1
-	exitUsage   = 2
+	exitOK    = 0
+	exitUsage = 2
 	// exitInterrupted is the usual 128+SIGINT.
 	exitInterrupted = 130
 )
 
+// validateMovedText is what the retired validate command prints: the check needs the server's schema code, so it is a separate tool.
+const validateMovedText = "yumdrake: validate has moved to yumdrake-validate, which is built from the Yumdrake repository (make build)\n"
+
 const usageText = `usage: yumdrake <command>
 
 Commands:
-  validate <inventory-dir> [--job <file>]...
-      Check accounts.yaml, services/*.yaml and any job files.
-      Prints problems as file:line: message on stderr and a summary on stdout.
-      Exit 0 when valid, 1 when problems are found, 2 on a usage error.
   login [--server URL] [--no-browser] [--with-token]
       Sign in through the browser and save the token (mode 0600).
   logout
@@ -91,7 +87,8 @@ func runEnv(args []string, stdout, stderr io.Writer, e env) int {
 		_, _ = fmt.Fprintln(stdout, version.String())
 		return exitOK
 	case "validate":
-		return validate(args[1:], stdout, stderr)
+		_, _ = fmt.Fprint(stderr, validateMovedText)
+		return exitUsage
 	case "login":
 		return login(args[1:], stdout, stderr, e)
 	case "logout":
@@ -125,43 +122,3 @@ type stringList []string
 
 func (l *stringList) String() string     { return strings.Join(*l, ",") }
 func (l *stringList) Set(v string) error { *l = append(*l, v); return nil }
-
-func validate(args []string, stdout, stderr io.Writer) int {
-	var jobs stringList
-	flags := flag.NewFlagSet("validate", flag.ContinueOnError)
-	flags.SetOutput(io.Discard)
-	flags.Var(&jobs, "job", "job file to validate (repeatable)")
-
-	// The directory may come before or after --job, so parse again after each positional.
-	var positional []string
-	for {
-		if err := flags.Parse(args); err != nil {
-			if errors.Is(err, flag.ErrHelp) {
-				_, _ = fmt.Fprint(stdout, usageText)
-				return exitOK
-			}
-			_, _ = fmt.Fprintf(stderr, "yumdrake: %v\n\n%s", err, usageText)
-			return exitUsage
-		}
-		if flags.NArg() == 0 {
-			break
-		}
-		positional = append(positional, flags.Arg(0))
-		args = flags.Args()[1:]
-	}
-	if len(positional) != 1 {
-		_, _ = fmt.Fprintf(stderr, "yumdrake: validate needs exactly one inventory directory\n\n%s", usageText)
-		return exitUsage
-	}
-
-	inv, loadedJobs, problems := spec.LoadDir(positional[0], jobs)
-	for _, problem := range problems {
-		_, _ = fmt.Fprintln(stderr, spec.Problems{problem}.Error())
-	}
-	if len(problems) > 0 {
-		_, _ = fmt.Fprintf(stdout, "FAILED: %d problems\n", len(problems))
-		return exitProblem
-	}
-	_, _ = fmt.Fprintf(stdout, "OK: %d environments, %d services, %d jobs\n", len(inv.Environments), len(inv.Services), len(loadedJobs))
-	return exitOK
-}

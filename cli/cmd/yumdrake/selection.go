@@ -5,8 +5,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/rcss-labs/yumdrake/internal/cli"
-	"github.com/rcss-labs/yumdrake/internal/spec"
+	"github.com/rcss-labs/yumdrake/cli/internal/apispec"
+	"github.com/rcss-labs/yumdrake/cli/internal/cli"
 )
 
 // selectionGroup is one group's choice in the body of POST /jobs/{id}/runs.
@@ -29,7 +29,7 @@ const takesNoVersion = "group %q takes no version: none of its steps deploys a v
 //     useLatest is set: then latest(group) gives its newest common version.
 //   - A group that takes no version (job.GroupNeedsVersion is false) is selected
 //     without --set; --set for it is an error and --latest skips it.
-func buildSelection(job spec.Job, sets, only []string, useLatest bool, latest func(group string) (string, error)) (map[string]selectionGroup, error) {
+func buildSelection(job apispec.Job, sets, only []string, useLatest bool, latest func(group string) (string, error)) (map[string]selectionGroup, error) {
 	var problems []string
 	problem := func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) }
 

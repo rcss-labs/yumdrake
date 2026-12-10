@@ -5,13 +5,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	stepmf "github.com/rcss-labs/yumdrake/internal/manifest"
 	"io"
 	"net/http"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/rcss-labs/yumdrake/cli/internal/apispec"
 )
 
 // ---- fixtures for the plan, run and watch flow ----
@@ -723,125 +724,125 @@ func TestDescribeChangeOfAVersionlessServiceHasNoArrow(t *testing.T) {
 func TestDescribeStepSaysWhatEachGenericStepWillDoInPlainWords(t *testing.T) {
 	cases := []struct {
 		name string
-		step stepmf.StepPlan
+		step apispec.StepPlan
 		want []string
 	}{
-		{"get an object", stepmf.StepPlan{Name: "pull", Use: "s3-action", Do: "get", From: "s3://builds/1.2.3/site.zip", FromAccount: "555566667777", To: "in",
-			Source: &stepmf.PinnedSource{Count: 1, TotalSize: 2048, Objects: []stepmf.PinnedObject{{Key: "1.2.3/site.zip", ETag: `"abc"`, Size: 2048}}}},
+		{"get an object", apispec.StepPlan{Name: "pull", Use: "s3-action", Do: "get", From: "s3://builds/1.2.3/site.zip", FromAccount: "555566667777", To: "in",
+			Source: &apispec.PinnedSource{Count: 1, TotalSize: 2048, Objects: []apispec.PinnedObject{{Key: "1.2.3/site.zip", ETag: `"abc"`, Size: 2048}}}},
 			[]string{"copy s3://builds/1.2.3/site.zip", "account 555566667777", `workspace as "in"`, "1 object, 2.0 KiB"}},
-		{"get a prefix", stepmf.StepPlan{Name: "pull", Use: "s3-action", Do: "get", From: "s3://builds/1.2.3/", FromAccount: "555566667777", To: "in",
-			Source: &stepmf.PinnedSource{Prefix: true, Count: 42, TotalSize: 3 << 20}},
+		{"get a prefix", apispec.StepPlan{Name: "pull", Use: "s3-action", Do: "get", From: "s3://builds/1.2.3/", FromAccount: "555566667777", To: "in",
+			Source: &apispec.PinnedSource{Prefix: true, Count: 42, TotalSize: 3 << 20}},
 			[]string{"42 objects, 3.0 MiB", "under s3://builds/1.2.3/"}},
-		{"put", stepmf.StepPlan{Name: "save", Use: "s3-action", Do: "put", From: "dist", To: "s3://site/live/", ToAccount: "666677778888"},
+		{"put", apispec.StepPlan{Name: "save", Use: "s3-action", Do: "put", From: "dist", To: "s3://site/live/", ToAccount: "666677778888"},
 			[]string{`workspace "dist"`, "s3://site/live/", "account 666677778888"}},
-		{"delete shows the count", stepmf.StepPlan{Name: "clean", Use: "s3-action", Do: "delete", Target: "s3://site/old/", Account: "111122223333", MaxObjects: 10,
-			Matched: &stepmf.Matched{Count: 4, TotalSize: 40}},
+		{"delete shows the count", apispec.StepPlan{Name: "clean", Use: "s3-action", Do: "delete", Target: "s3://site/old/", Account: "111122223333", MaxObjects: 10,
+			Matched: &apispec.Matched{Count: 4, TotalSize: 40}},
 			[]string{"delete s3://site/old/", "4 objects, 40 B", "at most 10", "account 111122223333"}},
-		{"check out a branch", stepmf.StepPlan{Name: "checkout", Use: "git-checkout", Repo: "example-org/example-app", Ref: "release/1.2", Commit: "0123456789abcdef0123456789abcdef01234567", To: "app"},
+		{"check out a branch", apispec.StepPlan{Name: "checkout", Use: "git-checkout", Repo: "example-org/example-app", Ref: "release/1.2", Commit: "0123456789abcdef0123456789abcdef01234567", To: "app"},
 			[]string{"check out example-org/example-app@release/1.2", "commit 0123456789ab", `workspace as "app"`}},
-		{"promote", stepmf.StepPlan{Name: "promote", Use: "ecr-promote", From: "apps/api", FromAccount: "555566667777", FromRegion: "eu-central-1", To: "111122223333.dkr.ecr.eu-west-1.amazonaws.com/api",
+		{"promote", apispec.StepPlan{Name: "promote", Use: "ecr-promote", From: "apps/api", FromAccount: "555566667777", FromRegion: "eu-central-1", To: "111122223333.dkr.ecr.eu-west-1.amazonaws.com/api",
 			Digest: "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", Bytes: 3 << 20, Outcome: "copy", Tag: "stable"},
 			[]string{"copy apps/api", "account 555566667777", "eu-central-1", "sha256:0123456789ab", "3.0 MiB", "111122223333.dkr.ecr.eu-west-1.amazonaws.com/api", "stable"}},
-		{"run-code", stepmf.StepPlan{Name: "build", Use: "run-code", Image: "node:20.11-alpine", Path: "in", Keep: []string{"in/dist"}, Env: map[string]string{"API_URL": "https://api.prod.example.com"},
+		{"run-code", apispec.StepPlan{Name: "build", Use: "run-code", Image: "node:20.11-alpine", Path: "in", Keep: []string{"in/dist"}, Env: map[string]string{"API_URL": "https://api.prod.example.com"},
 			CPU: 2048, Memory: 4096, Cache: true, CodeSHA256: "0123456789abcdef0123456789abcdef"},
 			[]string{"node:20.11-alpine", `in "in"`, "keep in/dist", "API_URL=https://api.prod.example.com", "2048 cpu units", "4096 MiB", "cache on", "code sha256 0123456789ab"}},
-		{"publish", stepmf.StepPlan{Name: "publish", Use: "s3-publish", From: "in/dist", To: "s3://site/live/", ToAccount: "666677778888", Last: []string{"*.html"}},
+		{"publish", apispec.StepPlan{Name: "publish", Use: "s3-publish", From: "in/dist", To: "s3://site/live/", ToAccount: "666677778888", Last: []string{"*.html"}},
 			[]string{`workspace "in/dist"`, "s3://site/live/", "known after the build"}},
-		{"restore of a site", stepmf.StepPlan{Name: "restore-publish-publish", Use: "restore-publish", To: "s3://site/live/", ToAccount: "666677778888",
-			Restore: &stepmf.RestorePublish{SourceRun: 7, PutBack: 4, Remove: 2, LeftAlone: 1}},
+		{"restore of a site", apispec.StepPlan{Name: "restore-publish-publish", Use: "restore-publish", To: "s3://site/live/", ToAccount: "666677778888",
+			Restore: &apispec.RestorePublish{SourceRun: 7, PutBack: 4, Remove: 2, LeftAlone: 1}},
 			[]string{"put the site at s3://site/live/ back as run #7 found it", "account 666677778888", "4 files put back, 2 removed, 1 left alone because they changed since"}},
-		{"invalidation", stepmf.StepPlan{Name: "inv", Use: "cf-invalidation", Distribution: "arn:aws:cloudfront::666677778888:distribution/E1", Paths: []string{"/*"}},
+		{"invalidation", apispec.StepPlan{Name: "inv", Use: "cf-invalidation", Distribution: "arn:aws:cloudfront::666677778888:distribution/E1", Paths: []string{"/*"}},
 			[]string{"invalidate /*", "arn:aws:cloudfront::666677778888:distribution/E1"}},
-		{"url check", stepmf.StepPlan{Name: "check", Use: "verify", URL: "https://x.example.com/", ExpectStatus: 200, ExpectText: "Welcome"},
+		{"url check", apispec.StepPlan{Name: "check", Use: "verify", URL: "https://x.example.com/", ExpectStatus: 200, ExpectText: "Welcome"},
 			[]string{"https://x.example.com/", "200", `"Welcome"`}},
-		{"health check", stepmf.StepPlan{Name: "check", Use: "verify", URL: "https://api.dev-02.example.com/health", Health: true, ExpectStatus: 204, ExpectText: "ok"},
+		{"health check", apispec.StepPlan{Name: "check", Use: "verify", URL: "https://api.dev-02.example.com/health", Health: true, ExpectStatus: 204, ExpectText: "ok"},
 			[]string{"check the health address https://api.dev-02.example.com/health", "answers 204", `"ok"`}},
-		{"slack message", stepmf.StepPlan{Name: "tell", Use: "slack-message", Channel: "#support", Text: "site 1.2.3 is going to prod"},
+		{"slack message", apispec.StepPlan{Name: "tell", Use: "slack-message", Channel: "#support", Text: "site 1.2.3 is going to prod"},
 			[]string{`post to #support: "site 1.2.3 is going to prod"`}},
-		{"slack message with a value that Slack would have escaped", stepmf.StepPlan{Name: "tell", Use: "slack-message", Channel: "#support",
+		{"slack message with a value that Slack would have escaped", apispec.StepPlan{Name: "tell", Use: "slack-message", Channel: "#support",
 			Text: "hi &lt;!channel&gt;", TextShown: "hi <!channel>"},
 			[]string{`post to #support: "hi <!channel>"`}},
-		{"fields filled in during the run", stepmf.StepPlan{Name: "tell", Use: "slack-message", Channel: "#d", Text: "built {steps.build.bundle} {{kept}}", FillIn: []string{"text"}},
+		{"fields filled in during the run", apispec.StepPlan{Name: "tell", Use: "slack-message", Channel: "#d", Text: "built {steps.build.bundle} {{kept}}", FillIn: []string{"text"}},
 			[]string{`post to #d: "built {steps.build.bundle} {kept}"`, "text is filled in during the run"}},
-		{"retry", stepmf.StepPlan{Name: "check", Use: "verify", URL: "https://x.example.com/", ExpectStatus: 200, Retry: &stepmf.PlannedRetry{Attempts: 3, Wait: 30 * time.Second}},
+		{"retry", apispec.StepPlan{Name: "check", Use: "verify", URL: "https://x.example.com/", ExpectStatus: 200, Retry: &apispec.PlannedRetry{Attempts: 3, Wait: 30 * time.Second}},
 			[]string{"https://x.example.com/", "tried up to 3 times in all", "waiting 30s before each new try"}},
-		{"retry without a wait", stepmf.StepPlan{Name: "check", Use: "verify", URL: "https://x.example.com/", ExpectStatus: 200, Retry: &stepmf.PlannedRetry{Attempts: 2}},
+		{"retry without a wait", apispec.StepPlan{Name: "check", Use: "verify", URL: "https://x.example.com/", ExpectStatus: 200, Retry: &apispec.PlannedRetry{Attempts: 2}},
 			[]string{"tried up to 2 times in all", "without waiting"}},
-		{"allowed to fail", stepmf.StepPlan{Name: "warm", Use: "verify", URL: "https://x.example.com/", ExpectStatus: 200, AllowFailure: true},
+		{"allowed to fail", apispec.StepPlan{Name: "warm", Use: "verify", URL: "https://x.example.com/", ExpectStatus: 200, AllowFailure: true},
 			[]string{"https://x.example.com/", "if it fails the run goes on, and the steps that need it run anyway"}},
-		{"unreadable", stepmf.StepPlan{Name: "pull", Use: "s3-action", Do: "get", Unreadable: true}, []string{"could not read"}},
-		{"stop instances", stepmf.StepPlan{Name: "night", Use: "ec2-action", Do: "stop", Instances: []stepmf.PinnedInstance{
+		{"unreadable", apispec.StepPlan{Name: "pull", Use: "s3-action", Do: "get", Unreadable: true}, []string{"could not read"}},
+		{"stop instances", apispec.StepPlan{Name: "night", Use: "ec2-action", Do: "stop", Instances: []apispec.PinnedInstance{
 			{ID: "i-0abc", Name: "jumphost-1", State: "running"}, {ID: "i-0abd", Name: "jumphost-2", State: "running"}, {ID: "i-0abe", State: "stopped"}}},
 			[]string{"Stop 3 EC2 instances", "i-0abc jumphost-1, running", "i-0abe, stopped", "Not covered by Restore."}},
-		{"reboot one instance", stepmf.StepPlan{Name: "r", Use: "ec2-action", Do: "reboot", Instances: []stepmf.PinnedInstance{{ID: "i-0abc", Name: "jumphost-1", State: "running"}}},
+		{"reboot one instance", apispec.StepPlan{Name: "r", Use: "ec2-action", Do: "reboot", Instances: []apispec.PinnedInstance{{ID: "i-0abc", Name: "jumphost-1", State: "running"}}},
 			[]string{"Reboot 1 EC2 instance", "Not covered by Restore."}},
-		{"stop a group", stepmf.StepPlan{Name: "n", Use: "asg-action", Do: "stop", Groups: []stepmf.PinnedGroup{{Name: "workers-dev", Min: 1, Max: 4, Desired: 2}}},
+		{"stop a group", apispec.StepPlan{Name: "n", Use: "asg-action", Do: "stop", Groups: []apispec.PinnedGroup{{Name: "workers-dev", Min: 1, Max: 4, Desired: 2}}},
 			[]string{"Stop Auto Scaling group workers-dev (now min 1, max 4, desired 2)", "Not covered by Restore."}},
-		{"set a group", stepmf.StepPlan{Name: "n", Use: "asg-action", Do: "set", Set: &stepmf.GroupSizes{Min: i32(2), Max: i32(6), Desired: i32(4)},
-			Groups: []stepmf.PinnedGroup{{Name: "workers-dev", Min: 1, Max: 4, Desired: 2}}},
+		{"set a group", apispec.StepPlan{Name: "n", Use: "asg-action", Do: "set", Set: &apispec.GroupSizes{Min: i32(2), Max: i32(6), Desired: i32(4)},
+			Groups: []apispec.PinnedGroup{{Name: "workers-dev", Min: 1, Max: 4, Desired: 2}}},
 			[]string{"Set workers-dev to min 2, max 6, desired 4 (now min 1, max 4, desired 2)", "Not covered by Restore."}},
-		{"start a group at the recorded sizes", stepmf.StepPlan{Name: "n", Use: "asg-action", Do: "start",
-			Groups: []stepmf.PinnedGroup{{Name: "workers-dev", Recorded: &stepmf.GroupSizes{Min: i32(1), Max: i32(4), Desired: i32(2)}}}},
+		{"start a group at the recorded sizes", apispec.StepPlan{Name: "n", Use: "asg-action", Do: "start",
+			Groups: []apispec.PinnedGroup{{Name: "workers-dev", Recorded: &apispec.GroupSizes{Min: i32(1), Max: i32(4), Desired: i32(2)}}}},
 			[]string{"Start workers-dev at the recorded sizes (min 1, max 4, desired 2)", "Not covered by Restore."}},
-		{"start a group that already runs is left alone", stepmf.StepPlan{Name: "n", Use: "asg-action", Do: "start", Count: 3,
-			Groups: []stepmf.PinnedGroup{{Name: "workers-dev", Min: 1, Max: 4, Desired: 2}}},
+		{"start a group that already runs is left alone", apispec.StepPlan{Name: "n", Use: "asg-action", Do: "start", Count: 3,
+			Groups: []apispec.PinnedGroup{{Name: "workers-dev", Min: 1, Max: 4, Desired: 2}}},
 			[]string{"Leave workers-dev alone: nothing was recorded and it already wants 2 instances"}},
-		{"scale a service", stepmf.StepPlan{Name: "size", Use: "ecs-scale", Set: &stepmf.GroupSizes{Min: i32(2), Desired: i32(6)}},
+		{"scale a service", apispec.StepPlan{Name: "size", Use: "ecs-scale", Set: &apispec.GroupSizes{Min: i32(2), Desired: i32(6)}},
 			[]string{"set the service to min 2, desired 6", "Not covered by Restore."}},
-		{"run a task as it is", stepmf.StepPlan{Name: "migrate", Use: "ecs-run-task", Command: []string{"./manage", "migrate", "a b"}, Container: "app",
+		{"run a task as it is", apispec.StepPlan{Name: "migrate", Use: "ecs-run-task", Command: []string{"./manage", "migrate", "a b"}, Container: "app",
 			TaskDefinition: "arn:aws:ecs:eu-west-1:111122223333:task-definition/web:5"},
 			[]string{`run ["./manage","migrate","a b"] in container "app"`, "task definition web:5 as it is now", "Not covered by Restore."}},
-		{"run a task from a new revision", stepmf.StepPlan{Name: "migrate", Use: "ecs-run-task", Command: []string{"./manage"}, Container: "app", NewRevision: true,
+		{"run a task from a new revision", apispec.StepPlan{Name: "migrate", Use: "ecs-run-task", Command: []string{"./manage"}, Container: "app", NewRevision: true,
 			Image: "111122223333.dkr.ecr.eu-west-1.amazonaws.com/web@sha256:abc", TaskDefinition: "arn:aws:ecs:eu-west-1:111122223333:task-definition/web:5"},
 			[]string{"a new revision of web:5 with image 111122223333.dkr.ecr.eu-west-1.amazonaws.com/web@sha256:abc"}},
-		{"run a task with another entrypoint", stepmf.StepPlan{Name: "migrate", Use: "ecs-run-task", Command: []string{"run", "migrations"}, Entrypoint: []string{"poetry"}, Container: "app",
+		{"run a task with another entrypoint", apispec.StepPlan{Name: "migrate", Use: "ecs-run-task", Command: []string{"run", "migrations"}, Entrypoint: []string{"poetry"}, Container: "app",
 			TaskDefinition: "arn:aws:ecs:eu-west-1:111122223333:task-definition/web:5"},
 			[]string{`run ["run","migrations"] in container "app"`, `Entrypoint: ["poetry"]`, "a one-off task definition revision is registered for this task", "a copy of web:5"}},
-		{"run a task with another entrypoint from a new revision", stepmf.StepPlan{Name: "migrate", Use: "ecs-run-task", Command: []string{"run"}, Entrypoint: []string{"poetry"}, Container: "app", NewRevision: true,
+		{"run a task with another entrypoint from a new revision", apispec.StepPlan{Name: "migrate", Use: "ecs-run-task", Command: []string{"run"}, Entrypoint: []string{"poetry"}, Container: "app", NewRevision: true,
 			Image: "111122223333.dkr.ecr.eu-west-1.amazonaws.com/web@sha256:abc", TaskDefinition: "arn:aws:ecs:eu-west-1:111122223333:task-definition/web:5"},
 			[]string{`Entrypoint: ["poetry"]`, "a one-off task definition revision is registered for this task", "a new revision of web:5 with image 111122223333.dkr.ecr.eu-west-1.amazonaws.com/web@sha256:abc"}},
-		{"watch a log for any match", stepmf.StepPlan{Name: "w", Use: "log-check", Pattern: "?ERROR ?panic", Watch: 5 * time.Minute,
-			LogGroups: []stepmf.LogGroup{{Group: "/yumdrake/web", Region: "eu-central-1"}}},
+		{"watch a log for any match", apispec.StepPlan{Name: "w", Use: "log-check", Pattern: "?ERROR ?panic", Watch: 5 * time.Minute,
+			LogGroups: []apispec.LogGroup{{Group: "/yumdrake/web", Region: "eu-central-1"}}},
 			[]string{`watch the log for 5m0s and fail if any line matches "?ERROR ?panic"`, "Log group: /yumdrake/web (eu-central-1)", "first 5 matching lines are copied into the run log"}},
-		{"watch a log with a limit and groups from the task definition", stepmf.StepPlan{Name: "w", Use: "log-check", Pattern: "ERROR", MaxMatches: 5, Watch: time.Minute,
-			LogsFromTaskDefinition: true, LogGroups: []stepmf.LogGroup{{Group: "/ecs/web", Region: "eu-west-1"}}},
+		{"watch a log with a limit and groups from the task definition", apispec.StepPlan{Name: "w", Use: "log-check", Pattern: "ERROR", MaxMatches: 5, Watch: time.Minute,
+			LogsFromTaskDefinition: true, LogGroups: []apispec.LogGroup{{Group: "/ecs/web", Region: "eu-west-1"}}},
 			[]string{"fail if more than 5 lines match", "read from the service's task definition when the step starts", "found there now: /ecs/web (eu-west-1)"}},
-		{"watch a log whose task definition shows no group yet", stepmf.StepPlan{Name: "w", Use: "log-check", Pattern: "ERROR", Watch: time.Minute, LogsFromTaskDefinition: true},
+		{"watch a log whose task definition shows no group yet", apispec.StepPlan{Name: "w", Use: "log-check", Pattern: "ERROR", Watch: time.Minute, LogsFromTaskDefinition: true},
 			[]string{"none found there now; the step fails if there is still none when it starts"}},
-		{"refresh a group", stepmf.StepPlan{Name: "n", Use: "asg-action", Do: "refresh", Groups: []stepmf.PinnedGroup{{Name: "workers-dev"}}},
+		{"refresh a group", apispec.StepPlan{Name: "n", Use: "asg-action", Do: "refresh", Groups: []apispec.PinnedGroup{{Name: "workers-dev"}}},
 			[]string{"Refresh the instances of workers-dev", "Not covered by Restore."}},
-		{"stop RDS databases", stepmf.StepPlan{Name: "night", Use: "rds-action", Do: "stop", Databases: []stepmf.PinnedDatabase{
-			{ID: "orders", Kind: stepmf.DatabaseCluster, Engine: "aurora-postgresql", State: "available"},
-			{ID: "billing", Kind: stepmf.DatabaseInstance, State: "stopped"}},
-			LeftOut: []stepmf.LeftOutMember{{ID: "orders-1", Cluster: "orders"}}},
+		{"stop RDS databases", apispec.StepPlan{Name: "night", Use: "rds-action", Do: "stop", Databases: []apispec.PinnedDatabase{
+			{ID: "orders", Kind: apispec.DatabaseCluster, Engine: "aurora-postgresql", State: "available"},
+			{ID: "billing", Kind: apispec.DatabaseInstance, State: "stopped"}},
+			LeftOut: []apispec.LeftOutMember{{ID: "orders-1", Cluster: "orders"}}},
 			[]string{"Stop 2 RDS databases", "\n      orders (cluster, aurora-postgresql), available: will be stopped",
 				"\n      billing (instance), stopped: already stopped; left alone",
 				"\n      orders-1 is part of cluster orders; handled through the cluster",
 				"\n      RDS starts a stopped database again by itself after 7 days; run this job at least weekly to keep it stopped.",
 				"\n      Not covered by Restore; a job with do: start starts the databases again."}},
-		{"stop RDS databases that are stopping or not yet available", stepmf.StepPlan{Name: "night", Use: "rds-action", Do: "stop", Databases: []stepmf.PinnedDatabase{
-			{ID: "a", Kind: stepmf.DatabaseInstance, State: "stopping"},
-			{ID: "b", Kind: stepmf.DatabaseInstance, State: "backing-up"}}},
+		{"stop RDS databases that are stopping or not yet available", apispec.StepPlan{Name: "night", Use: "rds-action", Do: "stop", Databases: []apispec.PinnedDatabase{
+			{ID: "a", Kind: apispec.DatabaseInstance, State: "stopping"},
+			{ID: "b", Kind: apispec.DatabaseInstance, State: "backing-up"}}},
 			[]string{"\n      a (instance), stopping: already stopping; left alone",
 				"\n      b (instance), backing-up: will be stopped once it is available"}},
-		{"start RDS databases", stepmf.StepPlan{Name: "morning", Use: "rds-action", Do: "start", Databases: []stepmf.PinnedDatabase{
-			{ID: "a", Kind: stepmf.DatabaseInstance, Engine: "postgres", State: "stopped"},
-			{ID: "b", Kind: stepmf.DatabaseCluster, Engine: "aurora-mysql", State: "stopping"},
-			{ID: "c", Kind: stepmf.DatabaseInstance, State: "available"}}},
+		{"start RDS databases", apispec.StepPlan{Name: "morning", Use: "rds-action", Do: "start", Databases: []apispec.PinnedDatabase{
+			{ID: "a", Kind: apispec.DatabaseInstance, Engine: "postgres", State: "stopped"},
+			{ID: "b", Kind: apispec.DatabaseCluster, Engine: "aurora-mysql", State: "stopping"},
+			{ID: "c", Kind: apispec.DatabaseInstance, State: "available"}}},
 			[]string{"Start 3 RDS databases", "\n      a (instance, postgres), stopped: will be started",
 				"\n      b (cluster, aurora-mysql), stopping: will be started once it is stopped",
 				"\n      c (instance), available: already running; left alone",
 				"\n      Not covered by Restore; a job with do: start starts the databases again."}},
-		{"start one RDS database", stepmf.StepPlan{Name: "morning", Use: "rds-action", Do: "start", Databases: []stepmf.PinnedDatabase{
-			{ID: "d", Kind: stepmf.DatabaseInstance, State: "stopped"}}},
+		{"start one RDS database", apispec.StepPlan{Name: "morning", Use: "rds-action", Do: "start", Databases: []apispec.PinnedDatabase{
+			{ID: "d", Kind: apispec.DatabaseInstance, State: "stopped"}}},
 			[]string{"Start 1 RDS database"}},
-		{"reboot an RDS database", stepmf.StepPlan{Name: "r", Use: "rds-action", Do: "reboot", Databases: []stepmf.PinnedDatabase{
-			{ID: "orders", Kind: stepmf.DatabaseCluster, Engine: "aurora-postgresql", State: "available"}}},
+		{"reboot an RDS database", apispec.StepPlan{Name: "r", Use: "rds-action", Do: "reboot", Databases: []apispec.PinnedDatabase{
+			{ID: "orders", Kind: apispec.DatabaseCluster, Engine: "aurora-postgresql", State: "available"}}},
 			[]string{"Reboot 1 RDS database", "\n      orders (cluster, aurora-postgresql), available: will be rebooted", "Not covered by Restore."}},
-		{"snapshot RDS databases", stepmf.StepPlan{Name: "snap", Use: "rds-action", Do: "snapshot", Databases: []stepmf.PinnedDatabase{
-			{ID: "orders", Kind: stepmf.DatabaseCluster, Engine: "aurora-postgresql", State: "available", Snapshot: "yumdrake-7-orders", Snapshots: 1},
-			{ID: "billing", Kind: stepmf.DatabaseInstance, State: "available", Snapshot: "yumdrake-7-billing", Snapshots: 3}},
-			LeftOut: []stepmf.LeftOutMember{{ID: "orders-1", Cluster: "orders"}}},
+		{"snapshot RDS databases", apispec.StepPlan{Name: "snap", Use: "rds-action", Do: "snapshot", Databases: []apispec.PinnedDatabase{
+			{ID: "orders", Kind: apispec.DatabaseCluster, Engine: "aurora-postgresql", State: "available", Snapshot: "yumdrake-7-orders", Snapshots: 1},
+			{ID: "billing", Kind: apispec.DatabaseInstance, State: "available", Snapshot: "yumdrake-7-billing", Snapshots: 3}},
+			LeftOut: []apispec.LeftOutMember{{ID: "orders-1", Cluster: "orders"}}},
 			[]string{"Take a snapshot of 2 RDS databases",
 				"\n      orders (cluster, aurora-postgresql), available: snapshot yumdrake-7-orders",
 				"\n      1 snapshot taken by Yumdrake exists for orders",
@@ -865,34 +866,34 @@ func TestDescribeStepSaysWhatEachGenericStepWillDoInPlainWords(t *testing.T) {
 func i32(n int32) *int32 { return &n }
 
 func TestDescribeStepSaysWhatTheLambdaStepsWillDo(t *testing.T) {
-	deployed := &stepmf.PlannedLambda{Function: "orders-fn", Region: "eu-west-1", PackageType: "Zip", CodeSHA256: "abc=", Alias: "live", AliasVersion: "7", Restorable: true}
+	deployed := &apispec.PlannedLambda{Function: "orders-fn", Region: "eu-west-1", PackageType: "Zip", CodeSHA256: "abc=", Alias: "live", AliasVersion: "7", Restorable: true}
 	cases := []struct {
 		name string
-		step stepmf.StepPlan
+		step apispec.StepPlan
 		want []string
 	}{
-		{"zip in S3", stepmf.StepPlan{Name: "d", Use: "lambda-deploy", From: "s3://builds/orders/1.zip", Lambda: deployed,
-			Source: &stepmf.PinnedSource{Count: 1, Objects: []stepmf.PinnedObject{{Key: "orders/1.zip", ETag: `"e"`, VersionID: "v9"}}}},
+		{"zip in S3", apispec.StepPlan{Name: "d", Use: "lambda-deploy", From: "s3://builds/orders/1.zip", Lambda: deployed,
+			Source: &apispec.PinnedSource{Count: 1, Objects: []apispec.PinnedObject{{Key: "orders/1.zip", ETag: `"e"`, VersionID: "v9"}}}},
 			[]string{"Deploy s3://builds/orders/1.zip (version v9) to function orders-fn in eu-west-1", "alias live is moved from version 7", "Restore points the alias back"}},
-		{"workspace folder", stepmf.StepPlan{Name: "d", Use: "lambda-deploy", From: "src/dist", Lambda: deployed},
+		{"workspace folder", apispec.StepPlan{Name: "d", Use: "lambda-deploy", From: "src/dist", Lambda: deployed},
 			[]string{`workspace "src/dist" (zipped when the step runs, at most 50 MB)`}},
-		{"image without alias", stepmf.StepPlan{Name: "d", Use: "lambda-deploy", Lambda: &stepmf.PlannedLambda{Function: "orders-fn", Region: "eu-west-1", PackageType: "Image", Image: "1.dkr.ecr.eu-west-1.amazonaws.com/orders@sha256:abc"}},
+		{"image without alias", apispec.StepPlan{Name: "d", Use: "lambda-deploy", Lambda: &apispec.PlannedLambda{Function: "orders-fn", Region: "eu-west-1", PackageType: "Image", Image: "1.dkr.ecr.eu-west-1.amazonaws.com/orders@sha256:abc"}},
 			[]string{"container image 1.dkr.ecr.eu-west-1.amazonaws.com/orders@sha256:abc", "a version is published, but no alias is moved", "Not covered by Restore."}},
-		{"invoke", stepmf.StepPlan{Name: "i", Use: "lambda-invoke", Payload: `{"a":1}`, Qualifier: "live", ExpectText: "ok", Lambda: &stepmf.PlannedLambda{Function: "orders-fn", Region: "eu-west-1"}},
+		{"invoke", apispec.StepPlan{Name: "i", Use: "lambda-invoke", Payload: `{"a":1}`, Qualifier: "live", ExpectText: "ok", Lambda: &apispec.PlannedLambda{Function: "orders-fn", Region: "eu-west-1"}},
 			[]string{"Call function orders-fn:live in eu-west-1 with {\"a\":1}", `must contain "ok"`, "never repeated", "Not covered by Restore."}},
-		{"invoke without payload", stepmf.StepPlan{Name: "i", Use: "lambda-invoke", Lambda: &stepmf.PlannedLambda{Function: "orders-fn", Region: "eu-west-1"}},
+		{"invoke without payload", apispec.StepPlan{Name: "i", Use: "lambda-invoke", Lambda: &apispec.PlannedLambda{Function: "orders-fn", Region: "eu-west-1"}},
 			[]string{"Call function orders-fn in eu-west-1 with {};"}},
-		{"origin switch", stepmf.StepPlan{Name: "switch", Use: "cf-origin", Distribution: "arn:aws:cloudfront::666677778888:distribution/E1", CFOrigin: &stepmf.PlannedOrigin{Behaviour: "/app/*", Now: "blue", Target: "green", ETag: "E2"}},
+		{"origin switch", apispec.StepPlan{Name: "switch", Use: "cf-origin", Distribution: "arn:aws:cloudfront::666677778888:distribution/E1", CFOrigin: &apispec.PlannedOrigin{Behaviour: "/app/*", Now: "blue", Target: "green", ETag: "E2"}},
 			[]string{"switch behaviour /app/* of arn:aws:cloudfront::666677778888:distribution/E1 from origin blue to origin green", "wait until the distribution is deployed", "Restore points it back"}},
-		{"origin already used", stepmf.StepPlan{Name: "switch", Use: "cf-origin", Distribution: "arn:aws:cloudfront::666677778888:distribution/E1", CFOrigin: &stepmf.PlannedOrigin{Behaviour: "default", Now: "green", Target: "green", Unchanged: true}},
+		{"origin already used", apispec.StepPlan{Name: "switch", Use: "cf-origin", Distribution: "arn:aws:cloudfront::666677778888:distribution/E1", CFOrigin: &apispec.PlannedOrigin{Behaviour: "default", Now: "green", Target: "green", Unchanged: true}},
 			[]string{`the behaviour already uses origin "green"`, "the step changes nothing", "Not covered by Restore."}},
-		{"origin restore", stepmf.StepPlan{Name: "restore-cf-origin-switch", Use: "restore-cf-origin", Distribution: "arn:aws:cloudfront::666677778888:distribution/E1", RestoreCFOrigin: &stepmf.RestoreCFOrigin{SourceRun: 7, SourceStep: "switch", Behaviour: "/app/*", BackTo: "blue", SetOrigin: "green"}},
+		{"origin restore", apispec.StepPlan{Name: "restore-cf-origin-switch", Use: "restore-cf-origin", Distribution: "arn:aws:cloudfront::666677778888:distribution/E1", RestoreCFOrigin: &apispec.RestoreCFOrigin{SourceRun: 7, SourceStep: "switch", Behaviour: "/app/*", BackTo: "blue", SetOrigin: "green"}},
 			[]string{"point behaviour /app/* of arn:aws:cloudfront::666677778888:distribution/E1 back at origin blue (run #7 switched it to origin green)", "left as it is"}},
-		{"workflow", stepmf.StepPlan{Name: "e2e", Use: "github-workflow", Repo: "example-org/e2e", Workflow: "smoke.yml", Ref: "release/1.2", Inputs: map[string]string{"version": "1.2.3", "env": "prod"}},
+		{"workflow", apispec.StepPlan{Name: "e2e", Use: "github-workflow", Repo: "example-org/e2e", Workflow: "smoke.yml", Ref: "release/1.2", Inputs: map[string]string{"version": "1.2.3", "env": "prod"}},
 			[]string{"Start workflow smoke.yml of example-org/e2e at release/1.2", "env=prod, version=1.2.3", "never started twice", "Not covered by Restore."}},
-		{"workflow without inputs", stepmf.StepPlan{Name: "e2e", Use: "github-workflow", Repo: "example-org/e2e", Workflow: "smoke.yml", Ref: "main"},
+		{"workflow without inputs", apispec.StepPlan{Name: "e2e", Use: "github-workflow", Repo: "example-org/e2e", Workflow: "smoke.yml", Ref: "main"},
 			[]string{"at main with no inputs"}},
-		{"restore", stepmf.StepPlan{Name: "restore-lambda-d", Use: "restore-lambda", RestoreLambda: &stepmf.RestoreLambda{SourceRun: 7, Function: "orders-fn", Region: "eu-west-1", Alias: "live", BackTo: "7", SetVersion: "8"}},
+		{"restore", apispec.StepPlan{Name: "restore-lambda-d", Use: "restore-lambda", RestoreLambda: &apispec.RestoreLambda{SourceRun: 7, Function: "orders-fn", Region: "eu-west-1", Alias: "live", BackTo: "7", SetVersion: "8"}},
 			[]string{"point alias live of function orders-fn in eu-west-1 back at version 7 (run #7 moved it to version 8)", "left as it is"}},
 	}
 	for _, tc := range cases {
@@ -908,10 +909,10 @@ func TestDescribeStepSaysWhatTheLambdaStepsWillDo(t *testing.T) {
 }
 
 func TestDescribeStepSaysWhatAnHTTPRequestSendsAndThatItIsSentOnce(t *testing.T) {
-	step := stepmf.StepPlan{
+	step := apispec.StepPlan{
 		Name: "status-page", Use: "http-request", Method: "POST", URL: "https://status.example.com/api/maintenance",
 		Headers: map[string]string{"X-Source": "yumdrake-prod", "X-Alpha": "1"},
-		Secrets: []stepmf.PlannedSecret{
+		Secrets: []apispec.PlannedSecret{
 			{Env: "X-Api-Key", Name: "partner_key", ARN: "arn:aws:secretsmanager:eu-west-1:111111111111:secret:y"},
 			{Env: "Authorization", Name: "status_page_token", ARN: "arn:aws:secretsmanager:eu-west-1:111111111111:secret:x"},
 		},
@@ -931,7 +932,7 @@ func TestDescribeStepSaysWhatAnHTTPRequestSendsAndThatItIsSentOnce(t *testing.T)
 		t.Errorf("describeStep = %q, want %q", got, want)
 	}
 
-	bare := stepmf.StepPlan{Name: "close", Use: "http-request", Method: "DELETE", URL: "https://status.example.com/w", ExpectStatus: 200}
+	bare := apispec.StepPlan{Name: "close", Use: "http-request", Method: "DELETE", URL: "https://status.example.com/w", ExpectStatus: 200}
 	got := describeStep(bare)
 	for _, fragment := range []string{"DELETE https://status.example.com/w", "No body is sent.", "Expected: status 200.", "Sent once; an unanswered request is never repeated."} {
 		if !strings.Contains(got, fragment) {
@@ -939,19 +940,19 @@ func TestDescribeStepSaysWhatAnHTTPRequestSendsAndThatItIsSentOnce(t *testing.T)
 		}
 	}
 
-	later := stepmf.StepPlan{Name: "close", Use: "http-request", Method: "PUT", URL: "https://x.example.com/w", Body: `{"id":"{steps.build.id}"}`, FillIn: []string{"body"}, ExpectStatus: 200}
+	later := apispec.StepPlan{Name: "close", Use: "http-request", Method: "PUT", URL: "https://x.example.com/w", Body: `{"id":"{steps.build.id}"}`, FillIn: []string{"body"}, ExpectStatus: 200}
 	if got := describeStep(later); !strings.Contains(got, `Body: {"id":"{steps.build.id}"}`) {
 		t.Errorf("describeStep = %q, want the output shown as written", got)
 	}
 
-	nested := stepmf.StepPlan{Name: "close", Use: "http-request", Method: "POST", URL: "https://x.example.com/w", Body: `{"a":{"id":"{steps.b.id}"}}`, FillIn: []string{"body"}, ExpectStatus: 200}
+	nested := apispec.StepPlan{Name: "close", Use: "http-request", Method: "POST", URL: "https://x.example.com/w", Body: `{"a":{"id":"{steps.b.id}"}}`, FillIn: []string{"body"}, ExpectStatus: 200}
 	if got := describeStep(nested); !strings.Contains(got, `Body: {"a":{"id":"{steps.b.id}"}}`) {
 		t.Errorf("describeStep = %q, want every brace of the nested body kept", got)
 	}
 }
 
 func TestDescribeRunTaskWithoutEntrypointIsUnchanged(t *testing.T) {
-	got := describeStep(stepmf.StepPlan{Name: "migrate", Use: "ecs-run-task", Command: []string{"./manage"}, Container: "app",
+	got := describeStep(apispec.StepPlan{Name: "migrate", Use: "ecs-run-task", Command: []string{"./manage"}, Container: "app",
 		TaskDefinition: "arn:aws:ecs:eu-west-1:111122223333:task-definition/web:5"})
 	want := "run [\"./manage\"] in container \"app\"\n      Runs task definition web:5 as it is now\n      " + notRestored
 	if got != want {
@@ -966,55 +967,55 @@ func TestDescribeRecordWeights(t *testing.T) {
 	const publicZone = "zone example.com (Z0123456789ABCDEFGHIJ, public, account 111122223333)"
 	cases := []struct {
 		name string
-		step stepmf.StepPlan
+		step apispec.StepPlan
 		want string
 	}{
 		{"public zone, changed and unchanged sets in set identifier order",
-			stepmf.StepPlan{Name: "shift", Use: "route53-record", Route53: &stepmf.PlannedRecord{Zone: "Z0123456789ABCDEFGHIJ", ZoneName: "example.com", Account: "111122223333", Name: "app.example.com", Type: "A", Mode: "weights",
-				Changes: []stepmf.RecordChange{
-					{Before: stepmf.Route53Record{SetIdentifier: "blue", Weight: route53Weight(100)}, After: stepmf.Route53Record{SetIdentifier: "blue", Weight: route53Weight(0)}},
-					{Before: stepmf.Route53Record{SetIdentifier: "green", Weight: route53Weight(0)}, After: stepmf.Route53Record{SetIdentifier: "green", Weight: route53Weight(100)}},
+			apispec.StepPlan{Name: "shift", Use: "route53-record", Route53: &apispec.PlannedRecord{Zone: "Z0123456789ABCDEFGHIJ", ZoneName: "example.com", Account: "111122223333", Name: "app.example.com", Type: "A", Mode: "weights",
+				Changes: []apispec.RecordChange{
+					{Before: apispec.Route53Record{SetIdentifier: "blue", Weight: route53Weight(100)}, After: apispec.Route53Record{SetIdentifier: "blue", Weight: route53Weight(0)}},
+					{Before: apispec.Route53Record{SetIdentifier: "green", Weight: route53Weight(0)}, After: apispec.Route53Record{SetIdentifier: "green", Weight: route53Weight(100)}},
 				},
 				SetIdentifiers: []string{"blue", "canary", "green"},
-				Others:         []stepmf.RecordWeight{{SetIdentifier: "canary", Weight: 5}}}},
+				Others:         []apispec.RecordWeight{{SetIdentifier: "canary", Weight: 5}}}},
 			publicZone + "\n      blue 100 -> 0\n      canary 5 unchanged\n      green 0 -> 100"},
 		{"private zone says so",
-			stepmf.StepPlan{Name: "shift", Use: "route53-record", Route53: &stepmf.PlannedRecord{Zone: "Z9", ZoneName: "corp.internal", Private: true, Account: "111122223333", Name: "api.corp.internal", Type: "A", Mode: "weights",
-				Changes:        []stepmf.RecordChange{{Before: stepmf.Route53Record{SetIdentifier: "a", Weight: route53Weight(50)}, After: stepmf.Route53Record{SetIdentifier: "a", Weight: route53Weight(50)}}},
+			apispec.StepPlan{Name: "shift", Use: "route53-record", Route53: &apispec.PlannedRecord{Zone: "Z9", ZoneName: "corp.internal", Private: true, Account: "111122223333", Name: "api.corp.internal", Type: "A", Mode: "weights",
+				Changes:        []apispec.RecordChange{{Before: apispec.Route53Record{SetIdentifier: "a", Weight: route53Weight(50)}, After: apispec.Route53Record{SetIdentifier: "a", Weight: route53Weight(50)}}},
 				SetIdentifiers: []string{"a"}}},
 			"zone corp.internal (Z9, private, account 111122223333)\n      a 50 -> 50"},
 		{"alias record moves to another target",
-			stepmf.StepPlan{Name: "point", Use: "route53-record", Route53: &stepmf.PlannedRecord{
+			apispec.StepPlan{Name: "point", Use: "route53-record", Route53: &apispec.PlannedRecord{
 				Zone: "Z0123456789ABCDEFGHIJ", ZoneName: "example.com", Account: "111122223333", Name: "app.example.com", Type: "A", Mode: "alias",
-				Changes: []stepmf.RecordChange{{
-					Before: stepmf.Route53Record{AliasTarget: &stepmf.Route53Alias{DNSName: "blue-lb.eu-west-1.elb.amazonaws.com."}},
-					After:  stepmf.Route53Record{AliasTarget: &stepmf.Route53Alias{DNSName: "green-lb.eu-west-1.elb.amazonaws.com."}},
+				Changes: []apispec.RecordChange{{
+					Before: apispec.Route53Record{AliasTarget: &apispec.Route53Alias{DNSName: "blue-lb.eu-west-1.elb.amazonaws.com."}},
+					After:  apispec.Route53Record{AliasTarget: &apispec.Route53Alias{DNSName: "green-lb.eu-west-1.elb.amazonaws.com."}},
 				}},
 			}},
 			publicZone + "\n      alias blue-lb.eu-west-1.elb.amazonaws.com. -> green-lb.eu-west-1.elb.amazonaws.com."},
 		{"weights that are already in place",
-			stepmf.StepPlan{Name: "shift", Use: "route53-record", Route53: &stepmf.PlannedRecord{
+			apispec.StepPlan{Name: "shift", Use: "route53-record", Route53: &apispec.PlannedRecord{
 				Zone: "Z0123456789ABCDEFGHIJ", ZoneName: "example.com", Account: "111122223333", Name: "app.example.com", Type: "A", Mode: "weights", Unchanged: true,
-				SetIdentifiers: []string{"blue", "green"}, Others: []stepmf.RecordWeight{{SetIdentifier: "blue", Weight: 100}, {SetIdentifier: "green", Weight: 0}},
+				SetIdentifiers: []string{"blue", "green"}, Others: []apispec.RecordWeight{{SetIdentifier: "blue", Weight: 100}, {SetIdentifier: "green", Weight: 0}},
 			}},
 			publicZone + "\n      the record already has these weights"},
 		{"alias that already points at the target",
-			stepmf.StepPlan{Name: "point", Use: "route53-record", Route53: &stepmf.PlannedRecord{
+			apispec.StepPlan{Name: "point", Use: "route53-record", Route53: &apispec.PlannedRecord{
 				Zone: "Z0123456789ABCDEFGHIJ", ZoneName: "example.com", Account: "111122223333", Name: "app.example.com", Type: "A", Mode: "alias", Unchanged: true,
-				Changes: []stepmf.RecordChange{{
-					Before: stepmf.Route53Record{AliasTarget: &stepmf.Route53Alias{DNSName: "green-lb.eu-west-1.elb.amazonaws.com."}},
-					After:  stepmf.Route53Record{AliasTarget: &stepmf.Route53Alias{DNSName: "green-lb.eu-west-1.elb.amazonaws.com."}},
+				Changes: []apispec.RecordChange{{
+					Before: apispec.Route53Record{AliasTarget: &apispec.Route53Alias{DNSName: "green-lb.eu-west-1.elb.amazonaws.com."}},
+					After:  apispec.Route53Record{AliasTarget: &apispec.Route53Alias{DNSName: "green-lb.eu-west-1.elb.amazonaws.com."}},
 				}},
 			}},
 			publicZone + "\n      the record already points at \"green-lb.eu-west-1.elb.amazonaws.com.\""},
 		{"restore puts the record back",
-			stepmf.StepPlan{Name: "back", Use: "restore-route53-record",
-				Route53: &stepmf.PlannedRecord{Name: "app.example.com", Type: "A", Mode: "weights", SetIdentifiers: []string{"blue", "green"},
-					Changes: []stepmf.RecordChange{
-						{Before: stepmf.Route53Record{SetIdentifier: "blue", Weight: route53Weight(0)}, After: stepmf.Route53Record{SetIdentifier: "blue", Weight: route53Weight(100)}},
-						{Before: stepmf.Route53Record{SetIdentifier: "green", Weight: route53Weight(100)}, After: stepmf.Route53Record{SetIdentifier: "green", Weight: route53Weight(0)}},
+			apispec.StepPlan{Name: "back", Use: "restore-route53-record",
+				Route53: &apispec.PlannedRecord{Name: "app.example.com", Type: "A", Mode: "weights", SetIdentifiers: []string{"blue", "green"},
+					Changes: []apispec.RecordChange{
+						{Before: apispec.Route53Record{SetIdentifier: "blue", Weight: route53Weight(0)}, After: apispec.Route53Record{SetIdentifier: "blue", Weight: route53Weight(100)}},
+						{Before: apispec.Route53Record{SetIdentifier: "green", Weight: route53Weight(100)}, After: apispec.Route53Record{SetIdentifier: "green", Weight: route53Weight(0)}},
 					}},
-				RestoreRoute53: &stepmf.RestoreRoute53Source{SourceRun: 12, SourceStep: "shift"}},
+				RestoreRoute53: &apispec.RestoreRoute53Source{SourceRun: 12, SourceStep: "shift"}},
 			"puts record app.example.com back as before run #12 step shift\n      blue 0 -> 100\n      green 100 -> 0"},
 	}
 	for _, tc := range cases {
@@ -1027,23 +1028,23 @@ func TestDescribeRecordWeights(t *testing.T) {
 }
 
 func TestDescribeStepSSMCommand(t *testing.T) {
-	instances := []stepmf.PinnedInstance{
+	instances := []apispec.PinnedInstance{
 		{ID: "i-0abc", Name: "jump-1", State: "running", Platform: "Linux", PingStatus: "Online"},
 		{ID: "i-0abd", Name: "jump-2", State: "running", Platform: "Linux", PingStatus: "ConnectionLost"},
 		{ID: "i-0abe", State: "running", Platform: "Linux", PingStatus: "Online"},
 	}
 	cases := []struct {
 		name string
-		step stepmf.StepPlan
+		step apispec.StepPlan
 		want []string
 	}{
-		{"plural headline", stepmf.StepPlan{Name: "run", Use: "ssm-command", Instances: instances,
+		{"plural headline", apispec.StepPlan{Name: "run", Use: "ssm-command", Instances: instances,
 			Shell: "uptime", MaxConcurrency: 1, CommandTimeout: 10 * time.Minute},
 			[]string{"Run a command on 3 EC2 instances (1 at a time, timeout 10m0s)", "i-0abc jump-1, running, Linux, ping Online", "uptime", "Runs as root on each instance. Not restorable."}},
-		{"singular headline", stepmf.StepPlan{Name: "run", Use: "ssm-command", Instances: instances[:1],
+		{"singular headline", apispec.StepPlan{Name: "run", Use: "ssm-command", Instances: instances[:1],
 			Shell: "uptime", MaxConcurrency: 1, CommandTimeout: 10 * time.Minute},
 			[]string{"Run a command on 1 EC2 instance (1 at a time, timeout 10m0s)"}},
-		{"multi-line command and env", stepmf.StepPlan{Name: "run", Use: "ssm-command", Instances: instances[:1],
+		{"multi-line command and env", apispec.StepPlan{Name: "run", Use: "ssm-command", Instances: instances[:1],
 			Shell: "echo $HOME\nprintf '%s' \"$NAME\"\n", Env: map[string]string{"NAME": "it's `x`", "ENV": "prod"},
 			MaxConcurrency: 2, CommandTimeout: 30 * time.Minute},
 			[]string{"(2 at a time, timeout 30m0s)", "\n      echo $HOME\n      printf '%s' \"$NAME\"\n", "\n      ENV=prod\n      NAME=it's `x`\n", "Runs as root on each instance. Not restorable."}},

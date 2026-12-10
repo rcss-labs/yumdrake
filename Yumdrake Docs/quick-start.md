@@ -51,7 +51,7 @@ Open "Stop services" in the folder Operations, choose `qa`, and tick only `worke
 ### The same thing from the command line
 
 ```sh
-make build                      # builds bin/yumdrake (needs Node once: make web-install)
+make build                      # builds bin/yumdrake and the rest (needs Node once: make web-install)
 export YUMDRAKE_SERVER=http://localhost:18280
 bin/yumdrake login
 bin/yumdrake run deploy-all --env dev --set all=1.4.2 --watch
@@ -132,7 +132,7 @@ Sign in at your public URL, then open **Admin**:
 Check your YAML before you push it:
 
 ```sh
-yumdrake validate ./inventory --job ./jobs/deploy-backend.yaml
+yumdrake-validate ./inventory --job ./jobs/deploy-backend.yaml
 ```
 
 ### 6. Deploy
