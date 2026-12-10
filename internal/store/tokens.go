@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"time"
 )
@@ -37,6 +38,39 @@ func scanToken(r rowScanner) (Token, error) {
 	var t Token
 	err := r.Scan(&t.ID, &t.UserID, &t.Name, &t.CreatedAt, &t.LastUsedAt, &t.ExpiresAt, &t.RevokedAt, &t.FullAccess, &t.ReadOnly)
 	return t, err
+}
+
+// tokenWithGrantsColumns selects a token (from api_tokens aliased t) and its
+// grants, as a JSON array in the order of the grants' ids, in one statement so
+// the flags and the grants come from one snapshot.
+const tokenWithGrantsColumns = "t.id, t.user_id, t.name, t.created_at, t.last_used_at, t.expires_at, t.revoked_at, t.full_access, t.read_only, " + //nolint:gosec // column names, not a credential
+	`coalesce((SELECT json_agg(json_build_object('id', g.id, 'action', g.action, 'label', g.label, 'environment', g.environment, 'folder_id', coalesce(g.folder_id, 0)) ORDER BY g.id)
+		FROM api_token_grants g WHERE g.token_id = t.id), '[]'::json)`
+
+// scanTokenWithGrants scans the columns of tokenWithGrantsColumns, then the
+// extra destinations given (columns the caller selected after them).
+func scanTokenWithGrants(r rowScanner, extra ...any) (Token, error) {
+	var t Token
+	var grantsJSON []byte
+	dest := append([]any{&t.ID, &t.UserID, &t.Name, &t.CreatedAt, &t.LastUsedAt, &t.ExpiresAt, &t.RevokedAt, &t.FullAccess, &t.ReadOnly, &grantsJSON}, extra...)
+	if err := r.Scan(dest...); err != nil {
+		return Token{}, err
+	}
+	var stored []struct {
+		ID          int64  `json:"id"`
+		Action      string `json:"action"`
+		Label       string `json:"label"`
+		Environment string `json:"environment"`
+		FolderID    int64  `json:"folder_id"`
+	}
+	if err := json.Unmarshal(grantsJSON, &stored); err != nil {
+		return Token{}, fmt.Errorf("token grants: %w", err)
+	}
+	t.Grants = make([]Grant, 0, len(stored))
+	for _, g := range stored {
+		t.Grants = append(t.Grants, Grant{ID: g.ID, Action: g.Action, Label: g.Label, Environment: g.Environment, FolderID: g.FolderID})
+	}
+	return t, nil
 }
 
 const tokenGrantColumns = "id, token_id, action, label, environment, coalesce(folder_id, 0)" //nolint:gosec // column names, not a credential
@@ -194,12 +228,9 @@ func SetTokenPermissions(ctx context.Context, db DBTX, id, ownerID int64, perms 
 // TokenByID returns a token of any owner, revoked ones included, with its
 // grants. ErrNotFound for an unknown id.
 func TokenByID(ctx context.Context, db DBTX, id int64) (Token, error) {
-	t, err := scanToken(db.QueryRow(ctx, "SELECT "+tokenColumns+" FROM api_tokens WHERE id = $1", id))
+	t, err := scanTokenWithGrants(db.QueryRow(ctx, "SELECT "+tokenWithGrantsColumns+" FROM api_tokens t WHERE t.id = $1", id))
 	if err != nil {
 		return Token{}, fmt.Errorf("token by id: %w", mapError(err))
-	}
-	if err := loadTokenGrants(ctx, db, []*Token{&t}); err != nil {
-		return Token{}, fmt.Errorf("token by id: %w", err)
 	}
 	return t, nil
 }
@@ -207,12 +238,9 @@ func TokenByID(ctx context.Context, db DBTX, id int64) (Token, error) {
 // TokenByHash finds a token (with its grants) including revoked and expired
 // ones; the caller decides what those mean. ErrNotFound when no token has the hash.
 func TokenByHash(ctx context.Context, db DBTX, hash []byte) (Token, error) {
-	t, err := scanToken(db.QueryRow(ctx, "SELECT "+tokenColumns+" FROM api_tokens WHERE hash = $1", hash))
+	t, err := scanTokenWithGrants(db.QueryRow(ctx, "SELECT "+tokenWithGrantsColumns+" FROM api_tokens t WHERE t.hash = $1", hash))
 	if err != nil {
 		return Token{}, fmt.Errorf("token by hash: %w", mapError(err))
-	}
-	if err := loadTokenGrants(ctx, db, []*Token{&t}); err != nil {
-		return Token{}, fmt.Errorf("token by hash: %w", err)
 	}
 	return t, nil
 }
@@ -246,14 +274,14 @@ func RevokeToken(ctx context.Context, db DBTX, id, userID int64, at time.Time) e
 
 // ListTokens returns the user's tokens, newest first.
 func ListTokens(ctx context.Context, db DBTX, userID int64) ([]Token, error) {
-	rows, err := db.Query(ctx, "SELECT "+tokenColumns+" FROM api_tokens WHERE user_id = $1 ORDER BY id DESC", userID)
+	rows, err := db.Query(ctx, "SELECT "+tokenWithGrantsColumns+" FROM api_tokens t WHERE t.user_id = $1 ORDER BY t.id DESC", userID)
 	if err != nil {
 		return nil, fmt.Errorf("list tokens: %w", err)
 	}
 	defer rows.Close()
 	var out []Token
 	for rows.Next() {
-		t, err := scanToken(rows)
+		t, err := scanTokenWithGrants(rows)
 		if err != nil {
 			return nil, fmt.Errorf("scan token: %w", err)
 		}
@@ -262,12 +290,7 @@ func ListTokens(ctx context.Context, db DBTX, userID int64) ([]Token, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	rows.Close()
-	pointers := make([]*Token, len(out))
-	for i := range out {
-		pointers[i] = &out[i]
-	}
-	return out, loadTokenGrants(ctx, db, pointers)
+	return out, nil
 }
 
 // RevokeAllTokens revokes every token of the user that is not revoked yet and
@@ -291,8 +314,7 @@ type TokenWithOwner struct {
 // ListActiveTokensWithOwners returns every token that is not revoked (expired
 // ones included, so an administrator can still clear them), newest first.
 func ListActiveTokensWithOwners(ctx context.Context, db DBTX) ([]TokenWithOwner, error) {
-	rows, err := db.Query(ctx, `SELECT t.id, t.user_id, t.name, t.created_at, t.last_used_at, t.expires_at, t.revoked_at, t.full_access, t.read_only,
-		u.name, u.email, u.source
+	rows, err := db.Query(ctx, "SELECT "+tokenWithGrantsColumns+`, u.name, u.email, u.source
 		FROM api_tokens t JOIN users u ON u.id = t.user_id
 		WHERE t.revoked_at IS NULL ORDER BY t.id DESC`)
 	if err != nil {
@@ -301,22 +323,18 @@ func ListActiveTokensWithOwners(ctx context.Context, db DBTX) ([]TokenWithOwner,
 	defer rows.Close()
 	var out []TokenWithOwner
 	for rows.Next() {
-		var t TokenWithOwner
-		if err := rows.Scan(&t.ID, &t.UserID, &t.Name, &t.CreatedAt, &t.LastUsedAt, &t.ExpiresAt, &t.RevokedAt, &t.FullAccess, &t.ReadOnly,
-			&t.OwnerName, &t.OwnerEmail, &t.OwnerSource); err != nil {
+		var entry TokenWithOwner
+		token, err := scanTokenWithGrants(rows, &entry.OwnerName, &entry.OwnerEmail, &entry.OwnerSource)
+		if err != nil {
 			return nil, fmt.Errorf("scan token: %w", err)
 		}
-		out = append(out, t)
+		entry.Token = token
+		out = append(out, entry)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	rows.Close()
-	pointers := make([]*Token, len(out))
-	for i := range out {
-		pointers[i] = &out[i].Token
-	}
-	return out, loadTokenGrants(ctx, db, pointers)
+	return out, nil
 }
 
 // RevokeTokenByID revokes any user's token that is not revoked yet and returns

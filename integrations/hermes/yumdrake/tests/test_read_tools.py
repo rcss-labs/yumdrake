@@ -320,3 +320,17 @@ def test_unauthorized_says_to_sign_in_again(server, ctx):
     message = ctx.call("yumdrake_queue")["error"]
     assert "invalid or expired" in message and "YUMDRAKE_TOKEN" in message
 
+
+
+def test_a_token_echoed_in_a_job_name_never_reaches_the_model_in_an_error(server, ctx):
+    jobs = {"jobs": [{**JOBS["jobs"][0], "job_id": f"leak-{TOKEN}"}]}
+    server.routes["GET /api/v1/jobs"] = (200, jobs)
+    result = ctx.call("yumdrake_job", job="something-else-entirely")
+    assert "unknown job" in result["error"]
+    assert TOKEN not in json.dumps(result) and "[redacted]" in result["error"]
+
+
+def test_a_token_echoed_in_an_api_error_message_is_redacted(server, ctx):
+    server.routes["GET /api/v1/queue"] = (400, {"error": {"code": "bad", "message": f"bad credentials {TOKEN}"}})
+    result = ctx.call("yumdrake_queue")
+    assert TOKEN not in json.dumps(result)

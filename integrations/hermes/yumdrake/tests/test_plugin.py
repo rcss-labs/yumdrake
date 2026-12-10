@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 import yumdrake
-from conftest import PLUGIN_DIR, FakeContext
+from conftest import PLUGIN_DIR, TOKEN, FakeContext
 
 READ_TOOLS = {"yumdrake_whoami", "yumdrake_jobs", "yumdrake_job", "yumdrake_runs", "yumdrake_run", "yumdrake_run_log",
               "yumdrake_approvals", "yumdrake_queue", "yumdrake_schedules", "yumdrake_freezes"}
@@ -91,6 +91,47 @@ def test_tools_still_register_on_an_older_hermes_without_hooks_or_skills(monkeyp
     old = OldContext()
     yumdrake.register(old)
     assert set(old.tools) == READ_TOOLS | WRITE_TOOLS
+    refused = json.loads(old.tools["yumdrake_cancel_run"]["handler"]({"run_id": 1}))
+    assert "cannot ask for confirmation" in refused["error"]
+
+
+class NoHookContext(FakeContext):
+    """A Hermes whose register_hook is missing or broken."""
+
+    def __init__(self, config, *, missing: bool) -> None:
+        super().__init__(config)
+        self.missing = missing
+
+    def __getattribute__(self, name):
+        if name == "register_hook" and object.__getattribute__(self, "missing"):
+            raise AttributeError(name)
+        return super().__getattribute__(name)
+
+    def register_hook(self, name, fn):
+        raise RuntimeError("hooks are broken")
+
+
+@pytest.mark.parametrize("missing", [True, False], ids=["no register_hook", "register_hook raises"])
+def test_write_tools_refuse_when_confirmation_is_wanted_but_the_hook_could_not_be_registered(server, monkeypatch, missing):
+    monkeypatch.setenv("YUMDRAKE_TOKEN", TOKEN)
+    ctx = NoHookContext({"server_url": server.url}, missing=missing)
+    yumdrake.register(ctx)
+    for tool in sorted(WRITE_TOOLS):
+        error = ctx.call(tool, run_id=15, job="deploy-api", environment="dev-01")["error"]
+        assert "cannot ask for confirmation" in error and "confirm_changes" in error and "false" in error
+    assert server.requests == []
+    server.routes["GET /api/v1/queue"] = (200, {"queue": []})
+    assert "error" not in ctx.call("yumdrake_queue")
+
+
+@pytest.mark.parametrize("missing", [True, False], ids=["no register_hook", "register_hook raises"])
+def test_write_tools_run_without_the_hook_when_confirm_changes_is_off(server, monkeypatch, missing):
+    monkeypatch.setenv("YUMDRAKE_TOKEN", TOKEN)
+    ctx = NoHookContext({"server_url": server.url, "confirm_changes": False}, missing=missing)
+    yumdrake.register(ctx)
+    server.routes["POST /api/v1/runs/15/cancel"] = (200, {"id": 15, "state": "canceled"})
+    assert "cannot ask for confirmation" not in json.dumps(ctx.call("yumdrake_cancel_run", run_id=15))
+    assert server.paths() == ["POST /api/v1/runs/15/cancel"]
 
 
 def test_tools_register_even_if_a_new_register_tool_keyword_is_unknown():

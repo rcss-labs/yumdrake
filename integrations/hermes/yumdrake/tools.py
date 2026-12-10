@@ -186,6 +186,8 @@ class Toolbox:
         except (TypeError, ValueError):
             self.timeout = DEFAULT_TIMEOUT
         self.confirm_changes = as_bool(settings.get("confirm_changes"), default=True)
+        # register() clears this when the approval hook could not be installed.
+        self.can_ask_for_confirmation = True
 
     # -- plumbing
 
@@ -199,21 +201,27 @@ class Toolbox:
     def client(self, timeout: float | None = None) -> YumdrakeClient:
         return YumdrakeClient(resolve(self.settings), timeout or self.timeout)
 
-    def _safe(self, fn: Callable[[Mapping[str, Any]], Any]) -> Callable[..., str]:
+    def _safe(self, fn: Callable[[Mapping[str, Any]], Any], *, changes_state: bool = False) -> Callable[..., str]:
         def handler(args: Any = None, **kwargs: Any) -> str:
             try:
+                if changes_state and self.confirm_changes and not self.can_ask_for_confirmation:
+                    raise ToolError("This Hermes cannot ask for confirmation, so this tool will not change anything. The operator may "
+                                    "set confirm_changes to false to allow unconfirmed changes (the token's own limits still apply).")
                 if not isinstance(args, dict):
                     raise ToolError("The arguments must be an object.")
                 return self._scrub(_dumps(fn(args)))
             except (ToolError, CredentialError) as err:
-                return _dumps({"error": str(err)})
+                return self._error(str(err))
             except ApiError as err:
-                return _dumps({"error": err.message})
+                return self._error(err.message)
             except Exception as err:  # a handler must never raise into Hermes
                 log.exception("yumdrake: unexpected error in a tool")
-                return _dumps({"error": f"Unexpected error in the Yumdrake plugin: {self._scrub(str(err))}"})
+                return self._error(f"Unexpected error in the Yumdrake plugin: {err}")
 
         return handler
+
+    def _error(self, message: str) -> str:
+        return _dumps({"error": self._scrub(message)})
 
     def _scrub(self, text: str) -> str:
         try:

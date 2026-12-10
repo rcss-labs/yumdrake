@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from . import client, credentials, shaping, tools
-from .tools import HANDLERS, SCHEMAS, TOOLSET, Toolbox
+from .tools import HANDLERS, SCHEMAS, TOOLSET, WRITE_TOOLS, Toolbox
 
 log = logging.getLogger(__name__)
 
@@ -34,18 +34,21 @@ def register(ctx: Any) -> None:
     """Hermes entry point: register the tools, the approval hook and the bundled skill."""
     toolbox = Toolbox(_read_settings(ctx))
     for name, schema in SCHEMAS.items():
-        handler = toolbox._safe(getattr(toolbox, HANDLERS[name]))
+        handler = toolbox._safe(getattr(toolbox, HANDLERS[name]), changes_state=name in WRITE_TOOLS)
         try:
             ctx.register_tool(name=name, toolset=TOOLSET, schema=schema, handler=handler, check_fn=toolbox.available)
         except TypeError:  # a Hermes that does not know check_fn: the tools stay visible and say what is missing
             ctx.register_tool(name=name, toolset=TOOLSET, schema=schema, handler=handler)
 
     register_hook = getattr(ctx, "register_hook", None)
-    if register_hook is not None:
-        try:
-            register_hook("pre_tool_call", toolbox.pre_tool_call)
-        except Exception:
-            log.warning("yumdrake: this Hermes cannot register the approval hook; write tools will not ask first")
+    try:
+        if register_hook is None:
+            raise AttributeError("register_hook")
+        register_hook("pre_tool_call", toolbox.pre_tool_call)
+    except Exception:
+        toolbox.can_ask_for_confirmation = False
+        if toolbox.confirm_changes:
+            log.warning("yumdrake: this Hermes cannot register the approval hook; write tools are refused while confirm_changes is on")
     register_skill = getattr(ctx, "register_skill", None)
     if register_skill is not None and SKILL_PATH.exists():
         try:

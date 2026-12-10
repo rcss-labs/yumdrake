@@ -20,8 +20,8 @@ Do not hand the agent your own login. Create a token just for it:
 
 1. In Yumdrake, sign in with a browser and open the **CLI** page (the tokens page). Create a token named for the agent, for example `hermes`, with a short lifetime.
 2. Leave its access **Limited** (the default) and choose:
-   - **Read-only**, to let the agent look and report but never change anything. Start here.
-   - Or a few grants: for example `view_logs` on the labels it should read logs for. To let it start runs, add `run` on one environment label such as `dev`; add `cancel` or `approve` only if you want it to do those.
+   - **Read-only**, to let the agent look and report but never change anything. Start here. A read-only token is refused every change whatever grants it has; add `view_logs` grants if it should read logs.
+   - Or, to let it act, leave **Read-only** unticked and tick a few grants: for example `view_logs` on the labels it should read logs for, `run` on one environment label such as `dev` to let it start runs, and `cancel` or `approve` only if you want it to do those.
 3. Copy the token (it is shown once).
 
 A limited token can do something only when its owner may do it **and** one of its own grants covers it. A token with no grants can only view. A full-access token acts as its owner with all of their power: do not use one for an agent unless you mean to. Do not reuse the token that `yumdrake login` saved on your machine unless you mean the agent to act as you; the plugin will pick that file up if nothing else is configured (see below).
@@ -48,7 +48,7 @@ Settings (in `plugins.yumdrake` of the Hermes config, or through `hermes plugins
 | `token` (secret, env `YUMDRAKE_TOKEN`) | empty | The API token. |
 | `allow_insecure_http` | `false` | Plain `http://` to anything but localhost is refused, because the token would travel unencrypted. Turn on only for a network you trust. `YUMDRAKE_INSECURE_HTTP=1` does the same, as for the CLI. |
 | `timeout_seconds` | `30` | Time limit for each request. |
-| `confirm_changes` | `true` | Send every changing tool through Hermes' human-approval prompt. |
+| `confirm_changes` | `true` | Send every changing tool through Hermes' human-approval prompt. If this Hermes cannot register the approval hook, the changing tools refuse to run and say so; set this to `false` to allow unconfirmed changes (the token's own limits still apply). Read tools are unaffected. |
 
 ## Tools
 
@@ -67,7 +67,7 @@ Read (they never change anything):
 | `yumdrake_schedules` | `GET /api/v1/schedules` | Scheduled runs. |
 | `yumdrake_freezes` | `GET /api/v1/freezes` | Active and recent freezes. |
 
-Write (each goes through the approval prompt while `confirm_changes` is on):
+Write (each goes through the approval prompt while `confirm_changes` is on; if Hermes cannot show that prompt, they are refused instead):
 
 | Tool | Calls |
 | --- | --- |
