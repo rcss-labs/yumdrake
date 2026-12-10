@@ -1,0 +1,58 @@
+name: yumdrake
+version: "0.1.0"
+manifest_version: 2
+description: "Use Yumdrake from a Hermes agent with a personal API token: read jobs, runs, logs, approvals, the queue, schedules and freezes, and start, cancel, approve, reject or re-run runs. Write tools ask a human first, and the token's own limits are the real boundary."
+author: Yumdrake
+license: MIT
+homepage: https://github.com/rcss-labs/yumdrake/tree/main/integrations/hermes/yumdrake
+tags:
+  - yumdrake
+  - deploy
+  - devops
+  - ci-cd
+provides_tools:
+  - yumdrake_whoami
+  - yumdrake_jobs
+  - yumdrake_job
+  - yumdrake_runs
+  - yumdrake_run
+  - yumdrake_run_log
+  - yumdrake_approvals
+  - yumdrake_queue
+  - yumdrake_schedules
+  - yumdrake_freezes
+  - yumdrake_start_run
+  - yumdrake_cancel_run
+  - yumdrake_approve_run
+  - yumdrake_reject_run
+  - yumdrake_rerun_failed
+provides_hooks:
+  - pre_tool_call
+config_schema:
+  server_url:
+    type: str
+    label: Yumdrake server URL
+    description: "Address of your Yumdrake, for example https://yumdrake.example.com. Empty means YUMDRAKE_SERVER or the file written by `yumdrake login`."
+    default: ""
+    required: false
+  token:
+    type: secret
+    env: YUMDRAKE_TOKEN
+    label: Yumdrake API token
+    description: "A personal token created on the CLI page of Yumdrake. Prefer a dedicated limited or read-only token. Empty means YUMDRAKE_TOKEN or the file written by `yumdrake login`."
+    required: false
+  allow_insecure_http:
+    type: bool
+    label: Allow plain http:// to a remote server
+    description: "Off by default: the token would travel unencrypted. http://localhost is always allowed."
+    default: false
+  timeout_seconds:
+    type: int
+    label: Request timeout (seconds)
+    description: "How long each request to Yumdrake may take."
+    default: 30
+  confirm_changes:
+    type: bool
+    label: Ask a human before changing anything
+    description: "Send start, cancel, approve, reject and re-run through Hermes' human-approval prompt. The token's own limits apply either way."
+    default: true
