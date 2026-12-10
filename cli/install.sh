@@ -84,7 +84,7 @@ normalize_version() {
 # (the API lists newest first) release whose tag starts with cli-v and that is neither a draft nor a
 # pre-release. Needs no jq: the JSON is split into one key per line.
 newest_cli_tag() {
-	tr ',{}' '\n\n\n' | awk '
+	tr ',{}' '[\n*]' | awk '
 		/"tag_name"[[:space:]]*:/ { tag = $0; sub(/.*"tag_name"[[:space:]]*:[[:space:]]*"/, "", tag); sub(/".*/, "", tag); skip = 0 }
 		/"draft"[[:space:]]*:[[:space:]]*true/ { skip = 1 }
 		/"prerelease"[[:space:]]*:/ {
@@ -95,7 +95,7 @@ newest_cli_tag() {
 
 # asset_id NAME: reads one release (JSON) on standard input and prints the API id of the asset called NAME.
 asset_id() {
-	tr ',{}' '\n\n\n' | awk -v want="$1" '
+	tr ',{}' '[\n*]' | awk -v want="$1" '
 		/"url"[[:space:]]*:[[:space:]]*".*\/releases\/assets\// { id = $0; sub(/.*\/releases\/assets\//, "", id); sub(/".*/, "", id) }
 		/"name"[[:space:]]*:/ { n = $0; sub(/.*"name"[[:space:]]*:[[:space:]]*"/, "", n); sub(/".*/, "", n); if (n == want && id != "") { print id; exit } }'
 }

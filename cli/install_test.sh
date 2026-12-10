@@ -17,6 +17,7 @@ expect_eq() { # NAME WANT GOT
 
 # --- Pure functions ---
 # shellcheck source=install.sh
+# shellcheck source=/dev/null
 YUMDRAKE_INSTALL_SOURCED=1 source "$installer"
 
 expect_eq "os linux" linux "$(normalize_os Linux)"
