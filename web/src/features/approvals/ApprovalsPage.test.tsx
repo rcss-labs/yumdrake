@@ -1,8 +1,9 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { App } from '../../App'
+import { AssistantContext, type AssistantApi } from '../assistant/context'
 import { renderApp } from '../../test/render'
 import { adminMe, failNext, jobManagerMe, mockState, requests, server } from '../../test/server'
 
@@ -114,5 +115,17 @@ describe('the approvals page', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(await screen.findByText('Nothing is waiting for approval')).toBeInTheDocument()
     expect(screen.queryByRole('article')).not.toBeInTheDocument()
+  })
+
+  it('reports its page to the assistant', async () => {
+    const api: AssistantApi = { status: undefined, visible: false, open: vi.fn(), setPage: vi.fn(), focus: null, setFocus: vi.fn() }
+    renderApp(
+      <AssistantContext.Provider value={api}>
+        <App />
+      </AssistantContext.Provider>,
+      { route, me: adminMe },
+    )
+    await screen.findByRole('article', { name: /Yael Barak wants to run/ })
+    expect(api.setPage).toHaveBeenCalledWith({ page: 'approval' })
   })
 })
