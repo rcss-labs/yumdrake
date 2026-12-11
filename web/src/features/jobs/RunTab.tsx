@@ -1,14 +1,16 @@
 import { useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { errorMessage } from '../../api/client'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { api, errorMessage } from '../../api/client'
+import { ApiError } from '../../api/error'
 import { useCan } from '../../api/hooks'
-import type { CreateRunRequest, EnvironmentSummary, JobDetail, JobGroup, JobVersions, Selection } from '../../api/types'
+import type { CreateRunRequest, EnvironmentSummary, JobDetail, JobGroup, JobVersions, RunDetail, Selection } from '../../api/types'
 import { Button, Card, ConfirmDialog, ErrorState, Loading, Note, ProblemList } from '../../ui'
+import { CARD_HEADER } from '../assistant/cardModel'
 import { FreezeBanner } from '../freezes/FreezeBanner'
 import { useInventory } from '../inventory/queries'
-import { useJobVersions } from '../runs/queries'
+import { runsKey, useJobVersions } from '../runs/queries'
 import { RunRefText } from '../runs/RunRefText'
-import { useCreateRun } from './runQueries'
 import { InputsEditor } from './InputsEditor'
 import { answersOf, defaultValues, inputProblems, missingRequired, type InputValues } from './inputsModel'
 import { SelectionEditor } from './SelectionEditor'
@@ -36,21 +38,37 @@ function refusalsOf(groups: JobGroup[], data: JobVersions, selection: Selection)
   return refusals
 }
 
+/** POST /api/v1/jobs/{id}/runs as useCreateRun does, plus the assistant card header when a proposed run is started from its card. */
+function useStartRun(jobId: string, assistantCard: string | null) {
+  const queryClient = useQueryClient()
+  return useMutation<RunDetail, ApiError, CreateRunRequest>({
+    mutationFn: (request) =>
+      api<RunDetail>(
+        'POST',
+        `/api/v1/jobs/${encodeURIComponent(jobId)}/runs`,
+        request,
+        assistantCard === null ? undefined : { headers: { [CARD_HEADER]: assistantCard } },
+      ),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: runsKey }),
+  })
+}
+
 interface RunFormProps {
   job: JobDetail
   groups: JobGroup[]
   environment: EnvironmentSummary
   environments: EnvironmentSummary[]
   onEnvironment(name: string): void
+  assistantCard: string | null
 }
 
-function RunForm({ job, groups, environment, environments, onEnvironment }: RunFormProps) {
+function RunForm({ job, groups, environment, environments, onEnvironment, assistantCard }: RunFormProps) {
   const canDo = useCan()
   const navigate = useNavigate()
   // Choices outlive a change of environment, and the previous environment's lists stay on screen until the
   // new ones arrive; a choice the new environment does not have falls back to the default.
   const versionsQuery = useJobVersions(job.job_id, environment.name, { keepPrevious: true })
-  const create = useCreateRun(job.job_id)
+  const create = useStartRun(job.job_id, assistantCard)
   const [choices, setChoices] = useState<Choices>(emptyChoices)
   const [confirming, setConfirming] = useState(false)
   const inputs = job.definition?.inputs ?? []
@@ -232,6 +250,7 @@ export function RunTab({ job }: { job: JobDetail }) {
   const labels = definition.labels ?? []
   const environments = inventory.data.environments.filter((environment) => labels.includes(environment.label))
   const requested = searchParams.get('env')
+  const assistantCard = searchParams.get('assistant_card')
   const environment = environments.find((candidate) => candidate.name === requested) ?? environments[0]
   if (!environment) {
     return <Note>No environment in the inventory has a label this job permits.</Note>
@@ -255,6 +274,7 @@ export function RunTab({ job }: { job: JobDetail }) {
       environment={environment}
       environments={environments}
       onEnvironment={chooseEnvironment}
+      assistantCard={assistantCard}
     />
   )
 }

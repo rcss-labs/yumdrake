@@ -1,3 +1,5 @@
+import { canSomewhere } from "../../auth/permissions";
+import { useMe } from "../../auth/session";
 import { errorMessage } from "../../api/client";
 import type { JobDefinition, JobDetail, JobStep } from "../../api/types";
 import {
@@ -8,6 +10,8 @@ import {
   Note,
   ProblemList,
 } from "../../ui";
+import { useAssistant } from "../assistant/context";
+import { S } from "../assistant/strings";
 import { formatAgo, shortCommit } from "./jobFormat";
 import { useSyncJob } from "./jobQueries";
 import { StepList } from "./StepList";
@@ -66,6 +70,9 @@ function notifyFacts(definition: JobDefinition): string[] {
 
 export function DefinitionTab({ job, routeId, canSync }: DefinitionTabProps) {
   const sync = useSyncJob(routeId);
+  const assistant = useAssistant();
+  const me = useMe();
+  const canAskAssistant = assistant.visible && canSomewhere(me, "use_assistant");
   const definition = job.definition;
   const groups = definition?.groups ?? [];
   const steps = definition?.steps ?? [];
@@ -132,6 +139,19 @@ export function DefinitionTab({ job, routeId, canSync }: DefinitionTabProps) {
         <Note tone="warning">
           The last read from GitHub failed, so the stored version is shown.{" "}
           {job.sync_error}
+          {canAskAssistant && (
+            <Button
+              size="sm"
+              onClick={() =>
+                assistant.open({
+                  task: "explain_sync",
+                  context: { page: "job", job_id: job.id },
+                })
+              }
+            >
+              {S.explainSync}
+            </Button>
+          )}
         </Note>
       )}
       {job.pending_folder !== "" && (

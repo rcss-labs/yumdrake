@@ -7,6 +7,7 @@ import { adminMe, delayNext, failNext, mockState, qaMe, requests, server, viewer
 import { renderApp } from '../../test/render'
 import { JobPage } from './JobPage'
 import { chooseOption, optionLabels, selectedValue } from '../../test/select'
+import { CARD_HEADER } from '../assistant/cardModel'
 
 const jobAddressOf: Record<number, string> = { 1: 'deploy-backend', 2: 'deploy-billing', 3: 'deploy-portal', 4: 'release-platform' }
 
@@ -49,6 +50,37 @@ const portalGroup = () => screen.findByRole('checkbox', { name: /Portal services
 // No version is chosen for the person: a test that plans a run picks one first.
 const pickBackend = async () => chooseOption(userEvent, await screen.findByRole('combobox', { name: 'Backend services version' }), '1.9.4')
 const pickVersion = (group: string, tag: string) => chooseOption(userEvent, screen.getByRole('combobox', { name: `${group} version` }), tag)
+
+describe('the assistant card on the Run tab', () => {
+  // Records the card header of each run the Run tab starts on the backend job.
+  function recordStarts(): (string | null)[] {
+    const headers: (string | null)[] = []
+    server.use(
+      http.post('/api/v1/jobs/deploy-backend/runs', ({ request }) => {
+        headers.push(request.headers.get(CARD_HEADER))
+        return HttpResponse.json({ id: 110 })
+      }),
+    )
+    return headers
+  }
+
+  it('a card in the URL preselects the environment and sends the card header', async () => {
+    const headers = recordStarts()
+    renderRunTab(1, '&env=hetzner-02&assistant_card=card-7')
+    expect(selectedValue(await environmentSelect())).toBe('hetzner-02')
+    await pickBackend()
+    await userEvent.click(await planButton())
+    await waitFor(() => expect(headers).toEqual(['card-7']))
+  })
+
+  it('no card, no header', async () => {
+    const headers = recordStarts()
+    renderRunTab(1)
+    await pickBackend()
+    await userEvent.click(await planButton())
+    await waitFor(() => expect(headers).toEqual([null]))
+  })
+})
 
 describe('the Run tab', () => {
   it('lists only the environments whose label the job permits, each with its label', async () => {
