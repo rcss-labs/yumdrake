@@ -7,6 +7,7 @@ import type { AssistantAdminView, AssistantSettings } from '../../api/types'
 import { renderApp } from '../../test/render'
 import { adminMe, assistantStatusFixture, mockState, server } from '../../test/server'
 import { selectedValue } from '../../test/select'
+import { assistantUsageFixture } from '../../test/assistantUsageFixtures'
 import { BEDROCK_MODELS } from './assistantForm'
 
 const storedSettings: AssistantSettings = {
@@ -33,7 +34,14 @@ const storedView: AssistantAdminView = {
   labels: ['prod', 'staging'],
 }
 
-const available = { ...assistantStatusFixture, available: true, enabled: true, may_use: true }
+const available = {
+  ...assistantStatusFixture,
+  available: true,
+  enabled: true,
+  may_use: true,
+  provider: 'bedrock',
+  models: { fast: 'anthropic.claude-haiku-5-5', deep: 'anthropic.claude-sonnet-5-5' },
+}
 
 /** Serves the admin view and records every body the form sends. */
 function serve({ view = storedView, saveStatus = 200, saveError = '', testAnswer = { ok: true, reply: 'Hello', error: '' } } = {}) {
@@ -57,9 +65,30 @@ function serve({ view = storedView, saveStatus = 200, saveError = '', testAnswer
   return { saved, tested }
 }
 
-async function openSection() {
+/** Serves the usage screen's answer and records the period each request asked for. */
+function serveUsage(usage = assistantUsageFixture) {
+  const periods: Array<string | null> = []
+  server.use(
+    http.get('/api/v1/admin/assistant/usage', ({ request }) => {
+      periods.push(new URL(request.url).searchParams.get('period'))
+      return HttpResponse.json(usage)
+    }),
+  )
+  return periods
+}
+
+async function openShell(route = '/admin/assistant') {
   mockState().assistantStatus = available
-  const rendered = renderApp(<App />, { route: '/admin/assistant', me: adminMe })
+  const rendered = renderApp(<App />, { route, me: adminMe })
+  await screen.findByRole('tablist', { name: 'Assistant sections' })
+  return rendered
+}
+
+/** Opens the page, then its Settings tab. */
+async function openSection() {
+  serveUsage()
+  const rendered = await openShell()
+  await userEvent.click(screen.getByRole('tab', { name: 'Settings' }))
   await screen.findByLabelText('AWS region')
   return rendered
 }
@@ -137,5 +166,71 @@ describe('the assistant admin section', () => {
     serve()
     await openSection()
     expect(screen.getByText('Used this month: $12.50')).toBeInTheDocument()
+  })
+
+  it('starts on the Overview tab with the status and the period', async () => {
+    serve()
+    serveUsage()
+    await openShell()
+    expect(screen.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByText('Running')).toBeInTheDocument()
+    expect(screen.getByText('anthropic.claude-sonnet-5-5 via bedrock')).toBeInTheDocument()
+    expect(selectedValue(screen.getByLabelText('Period'))).toBe('this_month')
+  })
+
+  it('switching tabs keeps the choice in the address', async () => {
+    serve()
+    serveUsage()
+    const { location } = await openShell()
+    await userEvent.click(screen.getByRole('tab', { name: 'Usage' }))
+    expect(screen.getByRole('tab', { name: 'Usage' })).toHaveAttribute('aria-selected', 'true')
+    expect(new URLSearchParams(location().search).get('tab')).toBe('usage')
+    await userEvent.click(screen.getByRole('tab', { name: 'Settings' }))
+    expect(new URLSearchParams(location().search).get('tab')).toBe('settings')
+    expect(await screen.findByLabelText('AWS region')).toBeInTheDocument()
+  })
+
+  it('opens on the tab and the period the address names', async () => {
+    serve()
+    const periods = serveUsage()
+    await openShell('/admin/assistant?tab=usage&period=7d')
+    expect(screen.getByRole('tab', { name: 'Usage' })).toHaveAttribute('aria-selected', 'true')
+    expect(selectedValue(screen.getByLabelText('Period'))).toBe('7d')
+    await waitFor(() => expect(periods).toEqual(['7d']))
+  })
+
+  it('changing the period asks for that period and keeps it in the address', async () => {
+    serve()
+    const periods = serveUsage()
+    const { location } = await openShell()
+    await waitFor(() => expect(periods).toEqual(['this_month']))
+    await userEvent.click(screen.getByLabelText('Period'))
+    await userEvent.click(await screen.findByRole('option', { name: 'Last 30 days' }))
+    await waitFor(() => expect(periods).toEqual(['this_month', '30d']))
+    expect(new URLSearchParams(location().search).get('period')).toBe('30d')
+  })
+
+  it('shows the alerts above the Overview and Usage tabs only', async () => {
+    serve()
+    serveUsage()
+    await openShell()
+    expect(await screen.findByText(/21 errors happened on/)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('tab', { name: 'Usage' }))
+    expect(screen.getByText(/21 errors happened on/)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('tab', { name: 'Activity' }))
+    expect(screen.queryByText(/21 errors happened on/)).not.toBeInTheDocument()
+  })
+
+  it('"See those answers" opens Activity filtered to errors, "Change limits" opens Settings', async () => {
+    serve()
+    serveUsage()
+    const { location } = await openShell()
+    await userEvent.click(await screen.findByRole('button', { name: 'See those answers' }))
+    expect(screen.getByRole('tab', { name: 'Activity' })).toHaveAttribute('aria-selected', 'true')
+    expect(new URLSearchParams(location().search).get('outcome')).toBe('error')
+    await userEvent.click(screen.getByRole('tab', { name: 'Overview' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Change limits' }))
+    expect(screen.getByRole('tab', { name: 'Settings' })).toHaveAttribute('aria-selected', 'true')
+    expect(await screen.findByLabelText('AWS region')).toBeInTheDocument()
   })
 })
