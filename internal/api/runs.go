@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"time"
+	"unicode/utf8"
 
 	"github.com/rcss-labs/yumdrake/internal/auth"
 	"github.com/rcss-labs/yumdrake/internal/engine"
@@ -893,7 +894,26 @@ func intParam(w http.ResponseWriter, r *http.Request, name string, min int64) (v
 
 func (s *server) listRuns(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
-	filter := store.RunFilter{Environment: query.Get("environment"), Query: query.Get("q")}
+	filter := store.RunFilter{Environment: query.Get("environment"), Query: query.Get("q"), Service: query.Get("service")}
+	if label := query.Get("label"); label != "" {
+		if !spec.ValidLabel(label) {
+			invalid(w, fmt.Sprintf("unknown label %q", label))
+			return
+		}
+		filter.Label = label
+	}
+	if utf8.RuneCountInString(filter.Service) > 200 {
+		invalid(w, "service must be at most 200 characters")
+		return
+	}
+	if raw := query.Get("since"); raw != "" {
+		since, err := parseSince(raw, time.Now())
+		if err != nil {
+			invalid(w, "since must be an RFC 3339 time or a span such as 7d")
+			return
+		}
+		filter.Since = since
+	}
 	var ok bool
 	if filter.JobSourceID, _, ok = intParam(w, r, "job", 1); !ok {
 		return
