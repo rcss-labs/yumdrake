@@ -1,0 +1,21 @@
+{
+  "rows": [
+    {
+      "label": "staging",
+      "handles": [],
+      "fields": {
+        "name": "nightly", "on": "schedule", "state": "active",
+        "last_firing": {"fired_at": "2026-12-11T02:00:00Z"}, "poll_error": ""
+      }
+    },
+    {
+      "label": "production",
+      "handles": [],
+      "fields": {
+        "name": "release-hook", "on": "webhook", "state": "paused",
+        "last_firing": null, "poll_error": "git: branch main not found in rcss-labs/yumdrake-jobs"
+      }
+    }
+  ],
+  "notes": []
+}

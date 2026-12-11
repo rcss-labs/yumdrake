@@ -1,0 +1,19 @@
+{
+  "triggers": [
+    {
+      "id": 4, "name": "nightly", "on": "schedule", "group": "api", "match": "", "environment": "stg-eu",
+      "label": "staging", "secret": "", "allow_approval": false, "inputs": {}, "state": "active",
+      "off_reason": "", "pause_reason": "", "owner_id": 2, "owner_name": "Dana Example", "fire_url": "",
+      "next_look_at": "2026-12-12T02:00:00Z", "poll_error": "", "pending_version": "",
+      "last_firing": {"outcome": "fired", "reason": "", "detail": "", "fired_at": "2026-12-11T02:00:00Z", "run_id": 881},
+      "can_enable": true, "can_manage": true
+    },
+    {
+      "id": null, "name": "release-hook", "on": "webhook", "group": "api", "match": "main", "environment": "prod-eu",
+      "label": "production", "secret": "", "allow_approval": true, "inputs": {}, "state": "paused",
+      "off_reason": "", "pause_reason": "owner paused", "owner_id": null, "owner_name": "", "fire_url": "",
+      "next_look_at": null, "poll_error": "git: branch main not found in rcss-labs/yumdrake-jobs", "pending_version": "",
+      "last_firing": null, "can_enable": true, "can_manage": false
+    }
+  ]
+}
