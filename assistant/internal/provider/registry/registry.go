@@ -18,6 +18,7 @@ import (
 	"github.com/rcss-labs/yumdrake/assistant/internal/provider/keys"
 	"github.com/rcss-labs/yumdrake/assistant/internal/provider/openai"
 	"github.com/rcss-labs/yumdrake/assistant/internal/wire"
+	"golang.org/x/sync/singleflight"
 )
 
 const (
@@ -25,6 +26,7 @@ const (
 	openaiName     = "openai"
 	geminiName     = "gemini"
 	cacheTTL       = 5 * time.Minute
+	keyReadTimeout = 5 * time.Second
 	testTimeout    = 20 * time.Second
 	testMaxOutput  = 32
 	testReplyLimit = 80
@@ -47,14 +49,17 @@ type Deps struct {
 	AllowFake bool
 	Fake      provider.Provider
 	Build     Builders
+	// KeyTimeout bounds one key read; zero means five seconds.
+	KeyTimeout time.Duration
 }
 
 // Registry picks providers by name and caches them for five minutes.
 type Registry struct {
 	deps Deps
 
-	mu    sync.Mutex
-	cache map[string]cachedProvider
+	mu     sync.Mutex
+	cache  map[string]cachedProvider
+	builds singleflight.Group // one build per cache key, run outside mu
 }
 
 type cachedProvider struct {
@@ -92,13 +97,13 @@ func (r *Registry) For(ctx context.Context, name, model string, config map[strin
 		if err := bedrock.ValidateModelID(model); err != nil {
 			return nil, err
 		}
-		return r.cached("bedrock|"+region, func() (provider.Provider, error) {
+		return r.cached(ctx, "bedrock|"+region, func() (provider.Provider, error) {
 			return r.deps.Build.Bedrock(context.WithoutCancel(ctx), region, r.deps.AWS)
 		})
 	case anthropic.Name, openaiName, geminiName:
 		secret := config["key_secret"]
-		return r.cached(name+"|"+secret, func() (provider.Provider, error) {
-			key, err := r.deps.Keys.Get(ctx, name, secret)
+		return r.cached(ctx, name+"|"+secret, func() (provider.Provider, error) {
+			key, err := r.readKey(ctx, name, secret)
 			if err != nil {
 				return nil, err
 			}
@@ -121,19 +126,56 @@ func (r *Registry) For(ctx context.Context, name, model string, config map[strin
 	}
 }
 
-func (r *Registry) cached(key string, build func() (provider.Provider, error)) (provider.Provider, error) {
+// readKey reads a provider key with a bounded wait. It is detached from the caller's cancellation
+// because the build is shared by every turn waiting on the same cache key.
+func (r *Registry) readKey(ctx context.Context, name, secret string) (string, error) {
+	timeout := r.deps.KeyTimeout
+	if timeout <= 0 {
+		timeout = keyReadTimeout
+	}
+	readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+	defer cancel()
+	return r.deps.Keys.Get(readCtx, name, secret)
+}
+
+// cached returns the live provider for key, building it at most once at a time per key.
+// The build runs outside r.mu so a slow build never holds up other providers.
+func (r *Registry) cached(ctx context.Context, key string, build func() (provider.Provider, error)) (provider.Provider, error) {
+	if p, ok := r.lookup(key); ok {
+		return p, nil
+	}
+	result := r.builds.DoChan(key, func() (any, error) {
+		if p, ok := r.lookup(key); ok {
+			return p, nil
+		}
+		p, err := build()
+		if err != nil {
+			return nil, err
+		}
+		r.mu.Lock()
+		r.cache[key] = cachedProvider{p: p, expires: time.Now().Add(cacheTTL)}
+		r.mu.Unlock()
+		return p, nil
+	})
+	select {
+	case res := <-result:
+		if res.Err != nil {
+			return nil, res.Err
+		}
+		return res.Val.(provider.Provider), nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func (r *Registry) lookup(key string) (provider.Provider, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	now := time.Now()
-	if hit, ok := r.cache[key]; ok && now.Before(hit.expires) {
-		return hit.p, nil
+	hit, ok := r.cache[key]
+	if !ok || !time.Now().Before(hit.expires) {
+		return nil, false
 	}
-	p, err := build()
-	if err != nil {
-		return nil, err
-	}
-	r.cache[key] = cachedProvider{p: p, expires: now.Add(cacheTTL)}
-	return p, nil
+	return hit.p, true
 }
 
 // Test asks the named provider for one word and reports whether it answered. It implements server.Tester.
