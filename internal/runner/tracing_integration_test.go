@@ -202,6 +202,88 @@ func TestReleasedLegSpanSaysReleased(t *testing.T) {
 	}
 }
 
+// failLegUpdates makes the database refuse an update of a leg to the given
+// state, to the runner and the owner alike.
+func failLegUpdates(t *testing.T, h *harness, toState string) {
+	t.Helper()
+	ddl := fmt.Sprintf(`CREATE FUNCTION refuse_leg_state() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN RAISE EXCEPTION 'refused by the test'; END $$;
+		CREATE TRIGGER refuse_leg_state BEFORE UPDATE ON legs FOR EACH ROW
+		WHEN (NEW.state = '%s' AND OLD.state IS DISTINCT FROM NEW.state) EXECUTE FUNCTION refuse_leg_state()`, toState)
+	if _, err := h.pool.Exec(context.Background(), ddl); err != nil {
+		t.Fatalf("install trigger: %v", err)
+	}
+}
+
+func TestLegSpanSaysUnsettledWhenTheResultCannotBeStored(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.addLeg("billing")
+	failLegUpdates(t, h, "succeeded")
+	rec := &tracing.Recorder{}
+	rr := h.startTracedRunner(rec, runnerOptions{executors: map[string]Executor{
+		"ecs-deploy": execFunc(func(context.Context, Env, queue.Claimed) queue.Outcome { return succeed(`{}`) }),
+	}})
+	spans := waitForSpans(t, rec, "yumdrake.leg", 1)
+	if err := rr.stop(t); err != nil {
+		t.Fatalf("Run = %v", err)
+	}
+	if got := attr(t, spans[0], tracing.AttrLegOutcome); got != "unsettled" {
+		t.Errorf("outcome = %v, want unsettled", got)
+	}
+	if n := len(spansNamed(rec, "yumdrake.leg")); n != 1 {
+		t.Errorf("%d leg spans, want 1", n)
+	}
+}
+
+func TestLegSpanSaysUnsettledWhenTheReleaseFails(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.addLeg("billing")
+	failLegUpdates(t, h, "queued")
+	started := make(chan struct{})
+	rec := &tracing.Recorder{}
+	rr := h.startTracedRunner(rec, runnerOptions{shutdown: 100 * time.Millisecond, executors: map[string]Executor{
+		"ecs-deploy": execFunc(func(ctx context.Context, _ Env, _ queue.Claimed) queue.Outcome {
+			close(started)
+			<-ctx.Done()
+			return queue.Outcome{State: "cancelled"}
+		}),
+	}})
+	<-started
+	if err := rr.stop(t); err != nil {
+		t.Fatalf("Run = %v", err)
+	}
+	spans := spansNamed(rec, "yumdrake.leg")
+	if len(spans) != 1 || attr(t, spans[0], tracing.AttrLegOutcome) != "unsettled" {
+		t.Fatalf("spans = %+v, want one unsettled leg span", spans)
+	}
+}
+
+func TestLegSpanStartsAfterMarkRunning(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.addLeg("billing")
+	// Starting the leg takes a while; the span is the execution, not the wait.
+	if _, err := h.pool.Exec(context.Background(), `CREATE FUNCTION slow_start() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN PERFORM pg_sleep(0.6); RETURN NEW; END $$;
+		CREATE TRIGGER slow_start BEFORE UPDATE ON legs FOR EACH ROW
+		WHEN (NEW.state = 'running' AND OLD.state IS DISTINCT FROM NEW.state) EXECUTE FUNCTION slow_start()`); err != nil {
+		t.Fatalf("install trigger: %v", err)
+	}
+	rec := &tracing.Recorder{}
+	rr := h.startTracedRunner(rec, runnerOptions{executors: map[string]Executor{
+		"ecs-deploy": execFunc(func(context.Context, Env, queue.Claimed) queue.Outcome { return succeed(`{}`) }),
+	}})
+	spans := waitForSpans(t, rec, "yumdrake.leg", 1)
+	if err := rr.stop(t); err != nil {
+		t.Fatalf("Run = %v", err)
+	}
+	if d := spans[0].End.Sub(spans[0].Start); d > 300*time.Millisecond {
+		t.Errorf("span lasts %v: it started before MarkRunning returned", d)
+	}
+}
+
 func TestLeaseLostLegSpanSaysLeaseLost(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)

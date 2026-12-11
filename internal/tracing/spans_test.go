@@ -599,7 +599,12 @@ func TestSpansOnlyUseAllowedAttributeKeys(t *testing.T) {
 			if !allowed[a.Key] {
 				t.Errorf("span %q carries %q, which is not in AttributeKeys", s.Name, a.Key)
 			}
-			if strings.Contains(fmt.Sprint(a.Value), secretMarker) {
+			switch a.Value.(type) {
+			case string, int64, bool, float64:
+			default:
+				t.Errorf("span %q attribute %q has type %T, want string, int64, bool or float64", s.Name, a.Key, a.Value)
+			}
+			if strings.Contains(fmt.Sprintf("%s", a.Value), secretMarker) { //nolint:gosimple // %s prints []byte as text; Sprint prints numbers
 				t.Errorf("span %q carries the marker in %q", s.Name, a.Key)
 			}
 		}

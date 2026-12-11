@@ -465,6 +465,92 @@ func TestShutdownReturnsWithinItsDeadline(t *testing.T) {
 	}
 }
 
+func TestExporterReadsOnlyTheStartOfAResponse(t *testing.T) {
+	small := `{"partialSuccess":{"rejectedSpans":"5"}}`
+	// The report sits past the 1 MiB the exporter reads, so it is never seen.
+	huge := `{"padding":"` + strings.Repeat("x", 2*maxResponseRead) + `","partialSuccess":{"rejectedSpans":"5"}}`
+	for name, tc := range map[string]struct {
+		body    string
+		wantLog bool
+	}{"small body is read": {small, true}, "huge body is cut at the limit": {huge, false}} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.Copy(io.Discard, r.Body)
+				_, _ = io.WriteString(w, tc.body)
+			}))
+			defer srv.Close()
+			log, buf := testLogger()
+			o := testOptions(srv.URL)
+			o.Log = log
+			e := NewExporter(o)
+			e.Emit(span("a"))
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if err := e.Shutdown(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Contains(buf.String(), "rejected"); got != tc.wantLog {
+				t.Fatalf("rejected spans logged = %v, want %v:\n%s", got, tc.wantLog, buf.String())
+			}
+		})
+	}
+}
+
+func TestShutdownSendsABatchRunWasCutOffFrom(t *testing.T) {
+	var (
+		mu        sync.Mutex
+		delivered []string
+		calls     int
+	)
+	firstSeen := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body) // the server notices a closed connection once the body is read
+		mu.Lock()
+		calls++
+		first := calls == 1
+		mu.Unlock()
+		if first {
+			// Hold the first request until the exporter gives up on it.
+			close(firstSeen)
+			<-r.Context().Done()
+			return
+		}
+		var names []string
+		_ = json.Unmarshal(body, &names)
+		mu.Lock()
+		delivered = append(delivered, names...)
+		mu.Unlock()
+	}))
+	defer srv.Close()
+
+	o := testOptions(srv.URL)
+	o.Timeout = 30 * time.Second
+	o.BatchSize = 2
+	o.FlushEvery = time.Hour
+	e := NewExporter(o)
+	runDone := make(chan struct{})
+	go func() { defer close(runDone); e.Run(context.Background()) }()
+
+	e.Emit(span("a"))
+	e.Emit(span("b"))
+	select {
+	case <-firstSeen:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the first request never arrived")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := e.Shutdown(ctx); err != nil {
+		t.Fatalf("Shutdown: %v", err)
+	}
+	<-runDone
+	mu.Lock()
+	defer mu.Unlock()
+	if strings.Join(delivered, ",") != "a,b" {
+		t.Fatalf("delivered = %v (calls %d), want the interrupted batch a,b", delivered, calls)
+	}
+}
+
 func TestEmitAfterShutdownIsDropped(t *testing.T) {
 	rec := newRecorder(t)
 	log, buf := testLogger()
