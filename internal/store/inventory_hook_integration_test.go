@@ -38,7 +38,7 @@ func TestSetInventorySourceWithHookCommitsOrRollsBackTogether(t *testing.T) {
 	if got, _, _ := GetInventorySource(ctx, pool); got != second {
 		t.Fatalf("source after a good hook = %+v, want %+v", got, second)
 	}
-	entries, err := ListAudit(ctx, pool, 0, 10)
+	entries, err := ListAudit(ctx, pool, AuditFilter{Limit: 10})
 	if err != nil || len(entries) != 1 || entries[0].Action != "inventory.source_set" {
 		t.Fatalf("audit entries = %+v, %v; want the one written by the hook", entries, err)
 	}

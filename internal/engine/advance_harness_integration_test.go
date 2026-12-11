@@ -393,7 +393,7 @@ func (h *harness) runLines(runID int64) []string {
 
 func (h *harness) audits(action string) []store.AuditEntry {
 	h.t.Helper()
-	all, err := store.ListAudit(context.Background(), h.pool, 0, 500)
+	all, err := store.ListAudit(context.Background(), h.pool, store.AuditFilter{Limit: 500})
 	if err != nil {
 		h.t.Fatalf("ListAudit: %v", err)
 	}
