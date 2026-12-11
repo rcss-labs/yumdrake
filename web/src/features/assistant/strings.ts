@@ -96,6 +96,7 @@ export const S = {
     readAndExplain: 'Read and explain',
     suggestActions: 'Suggest actions',
     dataPolicyByLabel: 'Data policy by label',
+    anyOtherLabel: 'Any other label',
     bedrockOnly: 'Bedrock only',
     anyProvider: 'Any provider',
     nothing: 'Nothing',
