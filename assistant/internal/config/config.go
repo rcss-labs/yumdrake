@@ -82,6 +82,11 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	cfg.SharedKey = Secret(sharedKey)
 
+	// The Bedrock SDK prefers this variable over SigV4, which would bypass the task role.
+	if getenv("AWS_BEARER_TOKEN_BEDROCK") != "" {
+		problem("AWS_BEARER_TOKEN_BEDROCK must not be set: the assistant calls Bedrock only with its IAM role")
+	}
+
 	if !strings.HasSuffix(cfg.SecretsPrefix, "/") {
 		problem("YUMDRAKE_ASSISTANT_SECRETS_PREFIX must end in /")
 	}

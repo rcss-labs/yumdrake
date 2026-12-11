@@ -1,6 +1,7 @@
 package deploy
 
 import (
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -231,4 +232,27 @@ func TestOnlyTheMigrateTaskStillReadsTheMasterSecret(t *testing.T) {
 		t.Errorf("%s names the master secret", assistantTerraform)
 	}
 	TestTerraformOnlyTheMigrateTaskReadsTheMasterSecret(t)
+}
+
+// The Bedrock SDK reads AWS_BEARER_TOKEN_BEDROCK ahead of SigV4, so no shipped
+// deployment file may set it: Bedrock calls would bypass the task role.
+func TestNoDeploymentFileSetsBedrockBearerToken(t *testing.T) {
+	files := []string{"../compose.yaml"}
+	for _, pattern := range []string{"terraform/example/*.tf", "compose/*.yaml"} {
+		matches, err := filepath.Glob(filepath.FromSlash(pattern))
+		if err != nil {
+			t.Fatalf("glob %s: %v", pattern, err)
+		}
+		if len(matches) == 0 {
+			t.Fatalf("%s matches no files", pattern)
+		}
+		for _, match := range matches {
+			files = append(files, filepath.ToSlash(match))
+		}
+	}
+	for _, file := range files {
+		if strings.Contains(readFile(t, file), "AWS_BEARER_TOKEN_BEDROCK") {
+			t.Errorf("%s sets AWS_BEARER_TOKEN_BEDROCK", file)
+		}
+	}
 }
