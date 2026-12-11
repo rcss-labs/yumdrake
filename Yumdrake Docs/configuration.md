@@ -34,6 +34,7 @@ Set these identically on the orchestrator and on every runner, except where a ro
 | `YUMDRAKE_KMS_KEY_ID` | none | When mode is `kms` | Id, ARN or alias of the AWS KMS key that encrypts stored secrets. Up to 2048 characters, no spaces. |
 | `YUMDRAKE_AWS_ENDPOINT_URL` | empty (real AWS) | No | An `http://` or `https://` URL that every AWS call goes to, for an emulator such as Floci. |
 | `YUMDRAKE_GITHUB_API_URL` | `https://api.github.com` | No | An `http://` or `https://` URL with a host. Set it for GitHub Enterprise Server, or in tests. |
+| `YUMDRAKE_TRACES` | empty | No | Empty (off) or `otlp`. Set it on the orchestrator and on every runner. With `otlp`, the standard `OTEL_*` variables are read; see [OpenTelemetry variables](#opentelemetry-variables). |
 | `YUMDRAKE_WORKSPACE_BUCKET` | empty | No | S3 bucket in Yumdrake's own account where steps keep the files they pass to each other during a run (`s3-action get` and `put`, `git-checkout`, `run-code`, `s3-publish`). The runner uses it to move files; the orchestrator deletes a run's files when the run reaches a final state. Without it, a job with such a step fails its plan with "workspace configured". |
 | `YUMDRAKE_WORKSPACE_PREFIX` | empty | No | Key prefix in that bucket, for example `yumdrake/`; a missing trailing `/` is added. Files live under `<prefix>runs/<run id>/<service>/`. Needs the bucket. |
 | `YUMDRAKE_WORKSPACE_MAX_UNPACKED_BYTES` | `2147483648` | No | The most a folder kept in the workspace may unpack to. A larger archive fails the step. |
@@ -44,6 +45,22 @@ Add an S3 lifecycle rule to the workspace bucket that expires objects under `<pr
 The keys committed to the repository for the demo and the development stack are refused, for every one of the four local-key variables, unless `YUMDRAKE_ENV=dev`.
 
 The AWS SDK reads its own variables too (`AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_ENDPOINT_URL` and the rest of the default credential chain). The Compose files and the Terraform example set them for you.
+
+### OpenTelemetry variables
+
+The `OTEL_*` variables below are read only when `YUMDRAKE_TRACES=otlp`. They are read by the orchestrator and by each runner. Use the same sampler settings on all of them. The traces are described in [Operations](operations.md#tracing).
+
+| Variable | Rule |
+| --- | --- |
+| `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | The full address of the traces receiver, used as it is. |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | The base address. `/v1/traces` is added to it when the traces endpoint above is unset. One of the two is required; there is no default address. |
+| `OTEL_EXPORTER_OTLP_TRACES_PROTOCOL`, `OTEL_EXPORTER_OTLP_PROTOCOL` | Unset or `http/json`. Anything else is a configuration error that asks for an OTLP/HTTP receiver, on port 4318. |
+| `OTEL_EXPORTER_OTLP_TRACES_HEADERS`, `OTEL_EXPORTER_OTLP_HEADERS` | `name=value,name=value`, with the values percent-decoded. Held as secrets and never logged. With headers, the endpoint must be `https`, or loopback. |
+| `OTEL_EXPORTER_OTLP_TRACES_TIMEOUT`, `OTEL_EXPORTER_OTLP_TIMEOUT` | Milliseconds, from 1 to 60000. Default 10000. |
+| `OTEL_EXPORTER_OTLP_TRACES_COMPRESSION`, `OTEL_EXPORTER_OTLP_COMPRESSION` | Unset, `none` or `gzip`. |
+| `OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG` | `always_on` (the default), `always_off`, or `traceidratio` with a ratio in `OTEL_TRACES_SAMPLER_ARG`. The `parentbased_` forms are accepted and mean the same. |
+| `OTEL_SERVICE_NAME`, `OTEL_RESOURCE_ATTRIBUTES` | Resource attributes. The service name defaults to `yumdrake-orchestrator` or `yumdrake-runner`. |
+| `OTEL_SDK_DISABLED` | `true` turns tracing off, whatever `YUMDRAKE_TRACES` says. |
 
 ### Secrets
 
@@ -112,8 +129,10 @@ An administrator with `manage_connections` sets these instance-wide defaults in 
 | `YUMDRAKE_LOG_ARCHIVE_AFTER` | `1h` | No | How long a leg must have been settled before its log is archived. Used only when an archive is set. |
 | `YUMDRAKE_SLACK_API_URL` | `https://slack.com/api` | No | The Slack Web API base. Change it only in tests. |
 | `YUMDRAKE_NOTIFY_INTERVAL` | `5s` | No | How often the sender looks for notifications that are due. |
-| `YUMDRAKE_METRICS` | empty | No | Empty (off) or `emf`. `emf` writes CloudWatch embedded-metric-format lines to standard output every minute. |
-| `YUMDRAKE_METRICS_DIMENSIONS` | empty | No | `Name=value,Name=value`: dimensions added to every metric. At most 30 pairs; names are unique, match `[A-Za-z0-9_.-]{1,255}`, and may not be `_aws` or a metric name. Values are not empty and hold no comma. |
+| `YUMDRAKE_METRICS` | empty | No | A comma-separated list of `emf` and `prometheus`; empty turns both off. Strict: no spaces, no empty item, no repeated item, and case sensitive. `emf` writes CloudWatch embedded-metric-format lines to standard output every minute. `prometheus` serves `GET /metrics` on `YUMDRAKE_METRICS_ADDR`. `emf` alone behaves as before. |
+| `YUMDRAKE_METRICS_ADDR` | `:9464` | No | `host:port` where `/metrics` is served. Read only with `prometheus`. It must not use the port of `YUMDRAKE_HTTP_ADDR`, and it is not the API port: do not route it through the public load balancer. |
+| `YUMDRAKE_METRICS_TOKEN` | empty | No | The bearer token that `/metrics` requires, as `Authorization: Bearer <token>`. Compared in constant time. At least 32 characters. Read only with `prometheus`; a token without `prometheus` is a configuration error. A wrong or missing token gets `401` with no detail. |
+| `YUMDRAKE_METRICS_DIMENSIONS` | empty | No | `Name=value,Name=value`: dimensions added to every metric. At most 30 pairs; names are unique, match `[A-Za-z0-9_.-]{1,255}`, and may not be `_aws` or a metric name. Values are not empty and hold no comma. EMF only: Prometheus does not use it, so add labels in the scrape configuration. |
 
 ## Runner
 

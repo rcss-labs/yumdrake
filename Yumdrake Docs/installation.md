@@ -119,6 +119,10 @@ For Bedrock, set `AWS_REGION` in `.env` to the one region the assistant calls. F
 
 Then open **Admin, Assistant**, choose the provider and models, test them, and enable the assistant.
 
+### Metrics and traces
+
+Prometheus metrics and traces are off by default. `deploy/compose/compose.observability.yaml` is an optional overlay for local testing. It adds an OpenTelemetry Collector and Prometheus, with pinned tags. `compose.yaml` does not change and publishes no new port. What the settings mean is described in [Monitoring and metrics](operations.md#monitoring-and-metrics) and [Tracing](operations.md#tracing).
+
 ### Storage
 
 Everything Yumdrake keeps is on named volumes. The Compose project is `yumdrake-compose`, so a volume is `yumdrake-compose_<name>`.
@@ -211,7 +215,9 @@ It names no account, region, host name, certificate, VPC or identity provider. E
 | `runner_concurrency` | `8` | Becomes `YUMDRAKE_RUNNER_CONCURRENCY`. |
 | `runner_on_demand_count` | `2` | Runners on Fargate; every runner above this many runs on Fargate Spot. |
 | `runner_utilization_target` | `70` | Target of the `RunnerUtilization` metric (percent of the runners' slots in use) for runner scaling. |
-| `metrics_mode` | `emf` | Becomes `YUMDRAKE_METRICS`. The alarms and scaling need it. |
+| `metrics_mode` | `emf` | Becomes `YUMDRAKE_METRICS`, a list of `emf` and `prometheus`. The alarms and scaling need `emf` in it. See [Monitoring and metrics](operations.md#monitoring-and-metrics). |
+| `metrics_scrape_security_group_id` | empty | Optional. The security group that may reach `/metrics` on port 9464. Empty opens no port. |
+| `otlp_endpoint` | empty | Optional. Sets `YUMDRAKE_TRACES=otlp` and the OTLP endpoint on both services. Empty leaves tracing off. This variable sets no headers; see [Tracing](operations.md#tracing). |
 | `discovery_role_arns`, `deployment_role_arns` | `[]` | The only roles the orchestrator and the runner may assume. |
 | `log_archive_retention_days` | `365` | How long archived run logs are kept. |
 | `cloudwatch_log_retention_days` | `90` | How long service logs are kept in CloudWatch Logs. |
