@@ -14,7 +14,9 @@ No. The ECS cluster, service, task roles and buckets must exist. A deployment re
 
 ## Can it deploy automatically when I push a tag?
 
-Not on its own: there are no triggers. You can [schedule a run](how-to/schedule-a-run.md) for a time, once or weekly, but nothing starts a run because of a push or a tag. A pipeline can start a run with `yumdrake run ... --yes --watch` and a service account token. See [Deploy from the CLI or a pipeline](how-to/deploy-from-the-cli-or-a-pipeline.md).
+Yes, with a trigger. A `new-version` trigger starts a run when a new version of a group's services appears, for example after your pipeline pushes a tag to ECR and the tag matches the version pattern. A version that sorts older than the newest one does not start a run. A `webhook` trigger lets your pipeline start a run with a signed request. A person must switch each trigger on first, and its runs are started as that person. See [Start a run from a trigger](how-to/start-a-run-from-a-trigger.md).
+
+Without a trigger, you can [schedule a run](how-to/schedule-a-run.md) for a time, once or weekly. A pipeline can also start a run with `yumdrake run ... --yes --watch` and a service account token. See [Deploy from the CLI or a pipeline](how-to/deploy-from-the-cli-or-a-pipeline.md).
 
 ## Which labels exist? Can I add `staging`?
 
