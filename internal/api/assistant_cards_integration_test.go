@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -22,15 +23,25 @@ const (
 	otherCardID   = "33333333-3333-4333-8333-333333333333"
 )
 
+func runCardParams(environment string) json.RawMessage {
+	return json.RawMessage(fmt.Sprintf(`{"environment":%q}`, environment))
+}
+
 func cardPtr(v int64) *int64 { return &v }
 
 // addCard stores a card of the given kind for userID, created age ago.
 func (f *runFixture) addCard(id string, userID int64, kind string, runID, jobID *int64, age time.Duration) {
 	f.t.Helper()
+	f.addCardWithParams(id, userID, kind, runID, jobID, json.RawMessage(`{}`), age)
+}
+
+// addCardWithParams is addCard with the card's params, such as the environment a run card proposes.
+func (f *runFixture) addCardWithParams(id string, userID int64, kind string, runID, jobID *int64, params json.RawMessage, age time.Duration) {
+	f.t.Helper()
 	f.exec(`INSERT INTO assistant_requests (id, user_id, started_at, task, provider, model) VALUES ($1, $2, now(), 'ask', 'fake', 'fake') ON CONFLICT DO NOTHING`, cardRequestID, userID)
 	if err := store.InsertAssistantCard(context.Background(), f.pool, store.AssistantCard{
 		ID: id, RequestID: cardRequestID, UserID: userID, Kind: kind, RunID: runID, JobID: jobID,
-		Params: json.RawMessage(`{}`), CreatedAt: time.Now().Add(-age),
+		Params: params, CreatedAt: time.Now().Add(-age),
 	}); err != nil {
 		f.t.Fatalf("InsertAssistantCard: %v", err)
 	}
@@ -127,7 +138,7 @@ func TestConfirmedCardYieldsViaAssistant(t *testing.T) {
 func TestRunCardOnCreate(t *testing.T) {
 	f := newRunFixture(t)
 	_, userID := f.userWithID("owner", store.Grant{Action: "run"})
-	f.addCard(cardID, userID, store.CardRun, nil, cardPtr(f.jobID), time.Minute)
+	f.addCardWithParams(cardID, userID, store.CardRun, nil, cardPtr(f.jobID), runCardParams(devEnvironment), time.Minute)
 
 	code, got := f.sessionPost(userID, fmt.Sprintf("/api/v1/jobs/%d/runs", f.jobID), cardID, selectionBody(devEnvironment, false, "s1"))
 	if code != http.StatusCreated {
@@ -249,5 +260,82 @@ func TestFailedActionLeavesTheCardUnused(t *testing.T) {
 	}
 	if f.cardUsedAt(cardID) != nil {
 		t.Error("a refused re-run used the card")
+	}
+
+	// The card is released, not spent: once the run is final the same card still counts.
+	f.exec(`UPDATE runs SET state = 'partially_succeeded' WHERE id = $1`, running)
+	code, got = f.sessionPost(userID, runPath(running, "/rerun-failed"), cardID, map[string]any{})
+	if code != http.StatusCreated {
+		t.Fatalf("retry = %d %v, want 201", code, got)
+	}
+	if via := f.viaOfRun(int64(got["id"].(float64))); via != "assistant" {
+		t.Errorf("retry via = %q, want assistant", via)
+	}
+	if f.cardUsedAt(cardID) == nil {
+		t.Error("the card has no used_at after the retry succeeded")
+	}
+}
+
+func TestCardForAnotherEnvironmentIsNotUsed(t *testing.T) {
+	f := newRunFixture(t)
+	_, userID := f.userWithID("owner", store.Grant{Action: "run"})
+	f.addCardWithParams(cardID, userID, store.CardRun, nil, cardPtr(f.jobID), runCardParams(prodEnvironment), time.Minute)
+
+	code, got := f.sessionPost(userID, fmt.Sprintf("/api/v1/jobs/%d/runs", f.jobID), cardID, selectionBody(devEnvironment, false, "s1"))
+	if code != http.StatusCreated {
+		t.Fatalf("create run = %d %v, want 201", code, got)
+	}
+	id := int64(got["id"].(float64))
+	if via := f.viaOfRun(id); via != "web" {
+		t.Errorf("via = %q, want web", via)
+	}
+	if _, has := f.auditDetail("run.create", id)["assistant_card"]; has {
+		t.Error("the audit detail names a card proposed for another environment")
+	}
+	if f.cardUsedAt(cardID) != nil {
+		t.Error("a run in another environment used the card")
+	}
+}
+
+func TestConcurrentRequestsUseACardOnce(t *testing.T) {
+	f := newRunFixture(t)
+	_, userID := f.userWithID("owner", store.Grant{Action: "run"})
+	source := f.finishedRun("partially_succeeded")
+	f.addCard(cardID, userID, store.CardRerunFailed, cardPtr(source), nil, time.Minute)
+
+	const requests = 8
+	vias := make(chan string, requests)
+	var wg sync.WaitGroup
+	for range requests {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			code, got := f.sessionPost(userID, runPath(source, "/rerun-failed"), cardID, map[string]any{})
+			if code != http.StatusCreated {
+				t.Errorf("rerun-failed = %d %v, want 201", code, got)
+				return
+			}
+			vias <- f.viaOfRun(int64(got["id"].(float64)))
+		}()
+	}
+	wg.Wait()
+	close(vias)
+	assistant := 0
+	for via := range vias {
+		if via == "assistant" {
+			assistant++
+		} else if via != "web" {
+			t.Errorf("via = %q, want assistant or web", via)
+		}
+	}
+	if assistant != 1 {
+		t.Errorf("%d runs are via assistant, want exactly 1", assistant)
+	}
+	var audited int
+	if err := f.pool.QueryRow(context.Background(), `SELECT count(*) FROM audit_log WHERE action = 'run.create' AND detail->>'assistant_card' = $1`, cardID).Scan(&audited); err != nil {
+		t.Fatalf("count audit: %v", err)
+	}
+	if audited != 1 {
+		t.Errorf("%d audit entries name the card, want 1", audited)
 	}
 }

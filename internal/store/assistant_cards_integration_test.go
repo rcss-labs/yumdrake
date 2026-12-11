@@ -36,7 +36,7 @@ func cardTestRunCard(id string, userID int64, kind string, runID, jobID *int64, 
 
 func int64Ptr(v int64) *int64 { return &v }
 
-func TestAssistantCardUsable(t *testing.T) {
+func TestClaimAssistantCard(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	pool := newPool(t)
@@ -47,17 +47,14 @@ func TestAssistantCardUsable(t *testing.T) {
 	}
 
 	cases := []struct {
-		name    string
-		id      string
-		userID  int64
-		kind    string
-		runID   *int64
-		jobID   *int64
-		at      time.Time
-		wantOK  bool
-		wantErr bool
+		name   string
+		id     string
+		userID int64
+		kind   string
+		runID  *int64
+		at     time.Time
+		wantOK bool
 	}{
-		{name: "matching call", id: cardTestCardID, userID: 1, kind: CardRerunFailed, runID: int64Ptr(7), at: now, wantOK: true},
 		{name: "other user", id: cardTestCardID, userID: 2, kind: CardRerunFailed, runID: int64Ptr(7), at: now},
 		{name: "other kind", id: cardTestCardID, userID: 1, kind: CardCancel, runID: int64Ptr(7), at: now},
 		{name: "other run", id: cardTestCardID, userID: 1, kind: CardRerunFailed, runID: int64Ptr(8), at: now},
@@ -65,48 +62,62 @@ func TestAssistantCardUsable(t *testing.T) {
 		{name: "25 hours later", id: cardTestCardID, userID: 1, kind: CardRerunFailed, runID: int64Ptr(7), at: now.Add(25 * time.Hour)},
 		{name: "malformed id", id: "not-a-uuid", userID: 1, kind: CardRerunFailed, runID: int64Ptr(7), at: now},
 		{name: "unknown uuid", id: "44444444-4444-4444-8444-444444444444", userID: 1, kind: CardRerunFailed, runID: int64Ptr(7), at: now},
+		{name: "matching call", id: cardTestCardID, userID: 1, kind: CardRerunFailed, runID: int64Ptr(7), at: now, wantOK: true},
+		{name: "second claim of the same card", id: cardTestCardID, userID: 1, kind: CardRerunFailed, runID: int64Ptr(7), at: now},
 	}
 	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			got, err := AssistantCardUsable(ctx, pool, tc.id, tc.userID, tc.kind, tc.runID, tc.jobID, tc.at)
-			if err != nil {
-				t.Fatalf("AssistantCardUsable: %v", err)
-			}
-			if got != tc.wantOK {
-				t.Fatalf("usable = %v, want %v", got, tc.wantOK)
-			}
-		})
+		got, err := ClaimAssistantCard(ctx, pool, tc.id, tc.userID, tc.kind, tc.runID, nil, "", tc.at)
+		if err != nil {
+			t.Fatalf("%s: ClaimAssistantCard: %v", tc.name, err)
+		}
+		if got != tc.wantOK {
+			t.Errorf("%s: claimed = %v, want %v", tc.name, got, tc.wantOK)
+		}
 	}
 
-	if err := MarkAssistantCardUsed(ctx, pool, cardTestCardID, now); err != nil {
-		t.Fatalf("MarkAssistantCardUsed: %v", err)
+	if err := ReleaseAssistantCard(ctx, pool, cardTestCardID, now); err != nil {
+		t.Fatalf("ReleaseAssistantCard: %v", err)
 	}
-	got, err := AssistantCardUsable(ctx, pool, cardTestCardID, 1, CardRerunFailed, int64Ptr(7), nil, now)
-	if err != nil {
-		t.Fatalf("AssistantCardUsable after use: %v", err)
+	got, err := ClaimAssistantCard(ctx, pool, cardTestCardID, 1, CardRerunFailed, int64Ptr(7), nil, "", now)
+	if err != nil || !got {
+		t.Fatalf("claim after release = %v, %v; want true, nil", got, err)
 	}
-	if got {
-		t.Fatal("a used card is still usable")
+	// A release for another claim's time leaves the card claimed.
+	if err := ReleaseAssistantCard(ctx, pool, cardTestCardID, now.Add(-time.Second)); err != nil {
+		t.Fatalf("ReleaseAssistantCard: %v", err)
+	}
+	if got, _ := ClaimAssistantCard(ctx, pool, cardTestCardID, 1, CardRerunFailed, int64Ptr(7), nil, "", now); got {
+		t.Error("a release made at another time freed the card")
 	}
 }
 
-func TestAssistantCardUsableByJob(t *testing.T) {
+func TestClaimAssistantCardByJobAndEnvironment(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	pool := newPool(t)
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	insertCardTestRequest(t, pool, cardTestRequestID, 1, now)
-	if err := InsertAssistantCard(ctx, pool, cardTestRunCard(cardTestJobCardID, 1, CardRun, nil, int64Ptr(3), now)); err != nil {
+	card := cardTestRunCard(cardTestJobCardID, 1, CardRun, nil, int64Ptr(3), now)
+	card.Params = json.RawMessage(`{"environment":"staging"}`)
+	if err := InsertAssistantCard(ctx, pool, card); err != nil {
 		t.Fatalf("InsertAssistantCard: %v", err)
 	}
 
-	usable, err := AssistantCardUsable(ctx, pool, cardTestJobCardID, 1, CardRun, nil, int64Ptr(3), now)
-	if err != nil || !usable {
-		t.Fatalf("job 3: usable = %v, err = %v; want true, nil", usable, err)
-	}
-	usable, err = AssistantCardUsable(ctx, pool, cardTestJobCardID, 1, CardRun, nil, int64Ptr(4), now)
-	if err != nil || usable {
-		t.Fatalf("job 4: usable = %v, err = %v; want false, nil", usable, err)
+	for _, tc := range []struct {
+		name        string
+		jobID       int64
+		environment string
+		want        bool
+	}{
+		{"other job", 4, "staging", false},
+		{"other environment", 3, "prod-eu", false},
+		{"no environment", 3, "", false},
+		{"job and environment", 3, "staging", true},
+	} {
+		got, err := ClaimAssistantCard(ctx, pool, cardTestJobCardID, 1, CardRun, nil, int64Ptr(tc.jobID), tc.environment, now)
+		if err != nil || got != tc.want {
+			t.Errorf("%s: claimed = %v, err = %v; want %v, nil", tc.name, got, err, tc.want)
+		}
 	}
 }
 

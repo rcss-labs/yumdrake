@@ -77,7 +77,7 @@ func (s *server) rerunFailed(w http.ResponseWriter, r *http.Request) {
 	if !decodeOptionalBody(w, r, &req) {
 		return
 	}
-	ctx, via, settle := s.cardVia(r, principal, store.CardRerunFailed, &id, nil)
+	ctx, via, settle := s.cardVia(r, principal, store.CardRerunFailed, &id, nil, "")
 	run, err := s.Runs.CreateRerun(ctx, principal, id, via, req.Start)
 	settle(err == nil)
 	if err != nil {
