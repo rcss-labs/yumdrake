@@ -641,6 +641,53 @@ Takes the settings object and answers the saved settings. `400` with `invalid` f
 
 Takes `{"provider", "model", "config"}`, checked by the same rules as the settings. Answers `200` with `{"ok", "reply", "error"}`; `503` `assistant_unavailable` when the assistant cannot be reached.
 
+### Usage and activity
+
+These five routes feed the administrator's usage screens (see [The assistant's usage screens](operations.md#usage-and-activity) in the operations guide). They are for administrators only, with `manage_connections`: anyone else gets `403`, and so does a bearer token. When the assistant is not configured they answer `404`.
+
+| Method and path | Does |
+| --- | --- |
+| `GET /api/v1/admin/assistant/usage` | The period's totals, days, tasks, cards, reads, people, groups and alerts. |
+| `GET /api/v1/admin/assistant/usage/people/{id}` | One person's days and tasks in the period. |
+| `GET /api/v1/admin/assistant/usage/groups/{id}` | One group's days and tasks, and its members' spend (`member_costs`). Counts only the group's members. |
+| `GET /api/v1/admin/assistant/activity` | One page of answers, newest first. |
+| `GET /api/v1/admin/assistant/activity.csv` | Every answer in the period, as CSV. |
+
+Query parameters:
+
+- `period`: `this_month` (the default), `last_month`, `7d` (the last seven days, today included) or `30d` (the last thirty days, today included). Any other value is `400` with `invalid`. The usage routes and the activity routes take it.
+- `outcome` (activity only): how the answer ended: `open`, `done`, `error`, `cancelled`, `budget` or `timeout`. Any other value is `400`.
+- `user` (activity only): a user id. Only that person's answers are listed.
+- `before` (activity only): the `next` value of the previous page. Leave it out for the first page.
+- `limit` (activity only): the number of answers on a page. The default is 50 and the maximum is 500.
+
+`GET .../usage/groups/{id}` answers `404` for an unknown group. `{id}` must be a positive integer on both detail routes; anything else is `400`.
+
+The usage answer has these fields. Money is US dollars. `days` are `YYYY-MM-DD` in the installation's time zone.
+
+- `period`: `key`, `from` and `to`, both inclusive.
+- `monthly_cap_usd` and `daily_limit_units`: the current limits.
+- `projected_usd`: the projected month's spend. Set for `this_month` only; `null` otherwise.
+- `totals`: `answers`, `finished`, `cost_usd`, `units_in`, `units_out`, `active_people`, `granted_people`, `cost_per_answer_usd`, `units_per_answer`, `median_seconds` and `p90_seconds`.
+- `outcomes`: the count of each outcome.
+- `days`, one per day of the period: `day`, `answers`, `units` and `cost_usd`.
+- `tasks`: `task`, `answers` and `cost_usd`.
+- `cards`: one row per kind (`run`, `rerun_failed`, `cancel`): `kind`, `suggested` and `used`.
+- `reads`: `total`, `logs`, `runs`, `definitions` and `other`.
+- `people`: `user_id`, `name`, `email`, `groups`, `answers`, `cost_usd`, `units_today`, `limit_hits` and `last_at`.
+- `groups`: `group_id`, `name`, `members`, `active`, `answers`, `cost_usd`, `limit_hits` and `top_task`.
+- `alerts`: `kind` (`over_pace`, `error_burst` or `limit_reached`), `severity` (`warning` or `error`), and the fields that kind sets: `projected_usd`; `day` and `count`; or `user_id`, `name` and `count`.
+
+A person's or a group's answer has `period`, `days` and `tasks`. A group's answer also has `member_costs`, with the same fields as `people`.
+
+The activity answer has `items` and `next`. Each item has `request_id`, `user_id`, `name`, `started_at`, `ended_at` (`null` while open), `task`, `provider`, `model`, `run_id`, `job_id`, `reads`, `units`, `cost_usd`, `outcome` and `card_used` (the kind of the card that was used, or `""`). `next` is the cursor for `before=`, and `""` on the last page. The cursor is opaque: pass it back as it came.
+
+The CSV has a header row, then one row per answer in the period, newest first. Its columns are:
+
+`started_at, person, email, task, run_id, job_id, reads, units_in, units_out, cost_usd, seconds, outcome, card_used`
+
+The file is named `assistant-activity-<from>-<to>.csv`. It never holds the text of a question or an answer.
+
 ## Health and system endpoints
 
 The orchestrator also serves, on its HTTP port, `GET /healthz` (always `200` `{"status":"ok"}`) and `GET /readyz`. See [Operations](operations.md#health-endpoints).
