@@ -2409,3 +2409,129 @@ export interface AssistantAdminView {
   secrets_prefix: string;
   labels: string[];
 }
+
+/** ?period= of the assistant usage screens. */
+export type AssistantUsagePeriodKey = "this_month" | "last_month" | "7d" | "30d";
+
+/** Days are "YYYY-MM-DD" in the installation's time zone, both ends inclusive. */
+export interface AssistantUsagePeriod {
+  key: AssistantUsagePeriodKey;
+  from: string;
+  to: string;
+}
+
+export interface AssistantUsageDay {
+  day: string;
+  answers: number;
+  units: number;
+  cost_usd: number;
+}
+
+export interface AssistantTaskRow {
+  task: AssistantTask;
+  answers: number;
+  cost_usd: number;
+}
+
+export interface AssistantCardRow {
+  kind: "run" | "rerun_failed" | "cancel";
+  suggested: number;
+  used: number;
+}
+
+export interface AssistantPersonRow {
+  user_id: number;
+  name: string;
+  email: string;
+  groups: string[];
+  answers: number;
+  cost_usd: number;
+  units_today: number;
+  limit_hits: number;
+  last_at: string;
+}
+
+export interface AssistantGroupRow {
+  group_id: number;
+  name: string;
+  members: number;
+  active: number;
+  answers: number;
+  cost_usd: number;
+  limit_hits: number;
+  top_task: AssistantTask | "";
+}
+
+export interface AssistantAlert {
+  kind: "limit_reached" | "error_burst" | "over_pace";
+  severity: "warning" | "error";
+  user_id?: number;
+  name?: string;
+  day?: string;
+  count?: number;
+  projected_usd?: number;
+}
+
+export type AssistantOutcome = "open" | "done" | "error" | "cancelled" | "budget" | "timeout";
+
+/** GET /api/v1/admin/assistant/usage */
+export interface AssistantUsageView {
+  period: AssistantUsagePeriod;
+  monthly_cap_usd: number;
+  daily_limit_units: number;
+  /** Set for this_month only. */
+  projected_usd: number | null;
+  totals: {
+    answers: number;
+    finished: number;
+    cost_usd: number;
+    units_in: number;
+    units_out: number;
+    active_people: number;
+    granted_people: number;
+    cost_per_answer_usd: number;
+    units_per_answer: number;
+    median_seconds: number;
+    p90_seconds: number;
+  };
+  outcomes: Record<AssistantOutcome, number>;
+  days: AssistantUsageDay[];
+  tasks: AssistantTaskRow[];
+  cards: AssistantCardRow[];
+  reads: { total: number; logs: number; runs: number; definitions: number; other: number };
+  people: AssistantPersonRow[];
+  groups: AssistantGroupRow[];
+  alerts: AssistantAlert[];
+}
+
+/** GET /api/v1/admin/assistant/usage/people/{id} and .../usage/groups/{id}; member_costs for a group only. */
+export interface AssistantSubjectUsageView {
+  period: AssistantUsagePeriod;
+  days: AssistantUsageDay[];
+  tasks: AssistantTaskRow[];
+  member_costs?: AssistantPersonRow[];
+}
+
+export interface AssistantActivityItem {
+  request_id: string;
+  user_id: number;
+  name: string;
+  started_at: string;
+  ended_at: string | null;
+  task: AssistantTask;
+  provider: string;
+  model: string;
+  run_id?: number;
+  job_id?: number;
+  reads: number;
+  units: number;
+  cost_usd: number;
+  outcome: AssistantOutcome;
+  card_used: "" | "run" | "rerun_failed" | "cancel";
+}
+
+/** GET /api/v1/admin/assistant/activity; next is the ?before= cursor, "" on the last page. */
+export interface AssistantActivityView {
+  items: AssistantActivityItem[];
+  next: string;
+}
