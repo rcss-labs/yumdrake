@@ -60,11 +60,15 @@ The orchestrator and the runner serve:
 
 The orchestrator serves them on `YUMDRAKE_HTTP_ADDR` (`:8080`), the runner on `YUMDRAKE_HEALTH_ADDR` (`127.0.0.1:8081`). Point your load balancer's health check at the orchestrator's `/readyz`.
 
+With `prometheus` in `YUMDRAKE_METRICS`, the orchestrator also has a third listener, `YUMDRAKE_METRICS_ADDR` (`:9464`), that serves only `GET /metrics`; every other path there answers `404`. See [Prometheus](#prometheus).
+
 A runner that is up but cannot reach the database or Valkey fails readiness. A Valkey outage does not stop deployments (the engine's sweep timer alone moves runs), but sign-in with a password does stop: it answers `503`, while CLI tokens keep working.
 
 ## Monitoring and metrics
 
-With `YUMDRAKE_METRICS=emf` the orchestrator writes CloudWatch **embedded metric format** lines to standard output once a minute, in the namespace `Yumdrake`. On ECS with the `awslogs` driver, CloudWatch turns them into metrics. Anywhere else, ship standard output to something that understands the format, or leave metrics off. `YUMDRAKE_METRICS_DIMENSIONS` adds the same dimensions to every metric.
+`YUMDRAKE_METRICS` is a comma-separated list of `emf` and `prometheus`. Leave it empty to turn both off. Each item may appear once, with no spaces.
+
+With `emf` in `YUMDRAKE_METRICS`, the orchestrator writes CloudWatch **embedded metric format** lines to standard output once a minute, in the namespace `Yumdrake`. On ECS with the `awslogs` driver, CloudWatch turns them into metrics. Anywhere else, ship standard output to something that understands the format, or leave metrics off. `YUMDRAKE_METRICS_DIMENSIONS` adds the same dimensions to every metric.
 
 | Metric | Unit | Meaning |
 | --- | --- | --- |
@@ -84,6 +88,80 @@ With `YUMDRAKE_METRICS=emf` the orchestrator writes CloudWatch **embedded metric
 
 The **System health** page shows the same facts without CloudWatch; see [Read logs and the System health page](how-to/read-logs-and-system-health.md).
 
+### Prometheus
+
+With `prometheus` in `YUMDRAKE_METRICS`, the orchestrator serves Prometheus text format at `GET /metrics` on `YUMDRAKE_METRICS_ADDR` (`:9464`). Any Prometheus-compatible scraper can read it.
+
+The endpoint has 17 metric families. Each one is listed below, with its type, its labels and what it means.
+
+| Name | Type | Labels | Meaning |
+| --- | --- | --- | --- |
+| `yumdrake_build_info` | gauge | `version` | Always 1; the version of this orchestrator. |
+| `yumdrake_legs` | gauge | `state`: `queued`, `claimed`, `running` | Legs waiting for a runner or in a runner's hands, by state. |
+| `yumdrake_oldest_queued_leg_age_seconds` | gauge | none | How long the oldest queued leg has waited; 0 when none is queued. |
+| `yumdrake_runs` | gauge | `state`: the seven states that are not final | Runs that have not finished, by state. |
+| `yumdrake_runners_active` | gauge | none | Runners seen within the runner-gone time. |
+| `yumdrake_runner_slots` | gauge | none | Legs the active runners can execute at once. |
+| `yumdrake_runner_slots_busy` | gauge | none | Slots the active runners report as busy. |
+| `yumdrake_runner_utilization_ratio` | gauge | none | Legs queued or in flight divided by the active runners' slots. Above 1 while legs wait; 1 when legs wait and no runner is active. |
+| `yumdrake_notifications_pending` | gauge | none | Notifications waiting to be sent. |
+| `yumdrake_sync_age_seconds` | gauge | none | Age of the oldest last check among the inventory and the job sources that have been checked. Absent when none has. |
+| `yumdrake_runs_finished_total` | counter | `kind`, `state`, `environment` | Runs that reached a final state. A series appears once a run has finished with those labels. |
+| `yumdrake_run_duration_seconds` | histogram | `kind`: `deploy`, `restore` | Time from a run's start to its end, for runs that started. |
+| `yumdrake_lease_expirations_total` | counter | none | Leases that ran out before the runner finished or renewed. |
+| `yumdrake_log_persistence_failures_total` | counter | none | Log batches that could not be stored. |
+| `yumdrake_aws_throttles_total` | counter | none | Throttling answers AWS gave the orchestrator or a runner. |
+| `yumdrake_sync_failures_total` | counter | none | Checks of the inventory or a job source that failed. |
+| `yumdrake_notification_failures_total` | counter | none | Notifications given up on. |
+
+The histogram `yumdrake_run_duration_seconds` has these upper bounds, in seconds: 10, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 14400 and `+Inf`. Each `kind` has its own buckets, with the sum and the count.
+
+**Several replicas.** Every orchestrator replica reads the same numbers from PostgreSQL when it is scraped. So every replica reports the same cluster-wide values. Scrape one address, such as the service's internal DNS name, or aggregate with `max without (instance)`. Never use `sum` across replicas: it multiplies each value by the number of replicas.
+
+**Counters.** The counters and the histogram count from the upgrade that introduced them. Yumdrake does not backfill them from older runs or events. Their values are kept in PostgreSQL, so they survive restarts and failover. Pruning old events and deleting a job do not lower them. Use `rate()` or `increase()` on them.
+
+**Failures.** A scrape answers `503` when the data cannot be read from PostgreSQL. Stale data is never served. Each replica keeps a rendered scrape for 10 seconds, so several scrapers cause one read of the database.
+
+**Labels.** `YUMDRAKE_METRICS_DIMENSIONS` does not apply to Prometheus. It is an EMF setting only. Add labels such as a cluster name in the scrape configuration.
+
+A scrape configuration that scrapes one address:
+
+```yaml
+scrape_configs:
+  - job_name: yumdrake
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["yumdrake.internal:9464"]
+```
+
+When `YUMDRAKE_METRICS_TOKEN` is set, add an `authorization` block. Keep the token in a file that only Prometheus can read, not in the configuration:
+
+```yaml
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/yumdrake-metrics-token
+```
+
+Without a token, restrict the port at the network level. Do not expose it to the internet.
+
+The CloudWatch metrics map to these Prometheus series:
+
+| CloudWatch metric | Prometheus series | Note |
+| --- | --- | --- |
+| `QueueDepth` | `yumdrake_legs{state="queued"}` | The same gauge also has `claimed` and `running`. |
+| `OldestQueuedLegAge` | `yumdrake_oldest_queued_leg_age_seconds` | |
+| `ActiveRunners` | `yumdrake_runners_active` | |
+| `RunnerUtilization` | `yumdrake_runner_utilization_ratio` | A ratio, not a percent: 1 is 100 %. |
+| `ExpiredLeases` | `yumdrake_lease_expirations_total` | |
+| `RunsFinished` | `yumdrake_runs_finished_total` | One series per `kind`, `state` and `environment`. Add up the series you need. |
+| `RunsFailed` | `yumdrake_runs_finished_total` | Select the series with `state` `failed` or `partially_succeeded`. |
+| `RunDuration` | `yumdrake_run_duration_seconds` | A histogram: `_bucket`, `_sum` and `_count`. |
+| `SyncAge` | `yumdrake_sync_age_seconds` | Absent until a source has been checked. |
+| `LogPersistenceFailures` | `yumdrake_log_persistence_failures_total` | |
+| `AWSThrottles` | `yumdrake_aws_throttles_total` | |
+| `NotificationFailures` | `yumdrake_notification_failures_total` | |
+| `NotificationsPending` | `yumdrake_notifications_pending` | |
+
 ## Alarms
 
 The Terraform example creates five CloudWatch alarms on the `Yumdrake` namespace, each evaluated over 5 one-minute periods, sent to your SNS topic. Missing data counts as breaching, because it means the orchestrator is not emitting.
@@ -99,6 +177,83 @@ The Terraform example creates five CloudWatch alarms on the `Yumdrake` namespace
 Yumdrake waits out AWS throttling itself before a call fails: every AWS call is tried up to 10 times, waiting a random time (growing exponentially, at most 20 seconds) between tries, and one call may take up to 3 minutes in all. There is no client-side retry quota, so a burst of parallel deployments is not failed early. Each throttled answer still counts towards `AWSThrottles`, even when a retry then succeeds, so the alarm shows pressure on your quota, not failed calls. A step fails with the AWS error code (for example `ThrottlingException`) only after all tries were throttled.
 
 Consider adding alarms on `ExpiredLeases` (runners dying mid-step) and `SyncAge` (GitHub unreachable or credentials expired).
+
+With Prometheus, the same five checks are these expressions. Each one is the PromQL form of the CloudWatch alarm in the row above it:
+
+- `yumdrake_oldest_queued_leg_age_seconds > 300` for 5 minutes (`oldest-queued-leg-age`).
+- `yumdrake_runners_active < 1` for 5 minutes (`active-runners`).
+- `increase(yumdrake_log_persistence_failures_total[5m]) > 0` (`log-persistence-failures`).
+- `increase(yumdrake_notification_failures_total[5m]) > 0` (`notification-failures`).
+- `increase(yumdrake_aws_throttles_total[1m]) > 10` in 3 of 5 minutes (`aws-throttles`). PromQL has no "3 of 5" rule, so count the minutes that match.
+
+Also alert on `absent(yumdrake_build_info)`: it means the orchestrator is not reporting.
+
+## Tracing
+
+With `YUMDRAKE_TRACES=otlp`, the orchestrator and the runners send OpenTelemetry traces over OTLP/HTTP. Tracing is off by default. It sends one span per run, one per leg attempt and one per external change.
+
+Turn it on for the orchestrator and for every runner:
+
+1. Set `YUMDRAKE_TRACES=otlp`.
+2. Set `OTEL_EXPORTER_OTLP_ENDPOINT` to the base address of an OTLP/HTTP receiver, such as `http://collector.internal:4318`. Yumdrake adds `/v1/traces` to it. Or set `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` to the full address. One of the two is required. The other `OTEL_*` variables are listed in [OpenTelemetry variables](configuration.md#opentelemetry-variables).
+3. To send a share of the runs, set `OTEL_TRACES_SAMPLER=traceidratio` and `OTEL_TRACES_SAMPLER_ARG` to a ratio, such as `0.1`. Every run is sent by default. The decision is made per trace, so a run is kept or dropped whole. The orchestrator and every runner must use the same ratio.
+
+Tracing does not start from an `OTEL_EXPORTER_OTLP_ENDPOINT` alone. Without `YUMDRAKE_TRACES=otlp`, no `OTEL_*` variable is read.
+
+### Two traces per run
+
+A run has two traces. They are linked. Their ids are computed from the run's own records, so Yumdrake stores no trace id.
+
+| Trace | Root span | Contains |
+| --- | --- | --- |
+| Plan | The resolve leg's span, `yumdrake.leg resolve` | Planning. |
+| Execution | `yumdrake.run` | The revalidate and step legs, and under each leg, its external changes. |
+
+The execution root links to the resolve leg's span in the plan trace. It also links to the parent run and to the run that started it, when those runs still exist. The time a run waits for approval is not a span. It is the attributes `yumdrake.run.approval.wait_ms` and `yumdrake.run.approval.decision` on the execution root.
+
+Nothing is open while a run is in flight. The orchestrator writes the root span once, when the run reaches a final state, from the timestamps in PostgreSQL. A run that never ran (rejected, expired, invalidated or cancelled before it started) gets a root span with no length and its state.
+
+### Spans
+
+| Span | Written by | Covers | Parent | Status |
+| --- | --- | --- | --- | --- |
+| `yumdrake.run` | Orchestrator | The run, from its first queued step to its end. | None (root of the execution trace). | `OK` for `succeeded`; `ERROR` for `failed` and `partially_succeeded`; unset otherwise. |
+| `yumdrake.leg <action>` (`resolve`, `revalidate` or the step's `use`) | Runner | One attempt at a leg, from the moment it runs until it is settled, released or dropped. | None for `resolve` (root of the plan trace); the run's root span otherwise. | `OK` for `succeeded`; `ERROR` for `failed` and `unknown`, with the leg's short failure reason; unset for `cancelled`, `released`, `lease_lost` and `unsettled`. |
+| `yumdrake.operation <name>` | Runner | One external change, from just before it is made to after its result is recorded. | The leg span. | `OK` for `done`; `ERROR` for `failed` and `maybe_applied`. A change answered from an earlier attempt gets no span. |
+
+A runner that stops during an attempt loses that attempt's leg span. The next attempt has its own span, with `yumdrake.leg.attempt` 2 or higher.
+
+### Attributes
+
+Only the attributes below are sent. Each span has its own list.
+
+| Span | Attributes |
+| --- | --- |
+| `yumdrake.run` | `yumdrake.run.id`, `yumdrake.run.kind`, `yumdrake.run.state`, `yumdrake.run.via`, `yumdrake.job.id`, `yumdrake.environment`, `yumdrake.job.commit`, `yumdrake.inventory.commit`, `yumdrake.run.parent_id` (when set), `yumdrake.run.approval.required`, `yumdrake.run.approval.decision` and `yumdrake.run.approval.wait_ms` (when an approval was decided), `yumdrake.run.legs`, `yumdrake.run.legs_failed` |
+| `yumdrake.leg <action>` | `yumdrake.run.id`, `yumdrake.run.kind`, `yumdrake.job.id`, `yumdrake.environment`, `yumdrake.leg.id`, `yumdrake.leg.kind`, `yumdrake.leg.action`, `yumdrake.step.name` (step legs), `yumdrake.service`, `yumdrake.version` (when set), `yumdrake.leg.attempt`, `yumdrake.leg.try`, `yumdrake.leg.batch` (when not 0), `yumdrake.leg.generation`, `yumdrake.leg.outcome`, `yumdrake.leg.queue_wait_ms`, `yumdrake.runner.id` |
+| `yumdrake.operation <name>` | `yumdrake.run.id`, `yumdrake.leg.id`, `yumdrake.operation.name`, `yumdrake.operation.state` |
+
+The resource attributes are `service.name` (`yumdrake-orchestrator` or `yumdrake-runner`), `service.version`, and `service.instance.id` (the runner id, on runners). `OTEL_RESOURCE_ATTRIBUTES` adds more.
+
+The status message of a failed leg is its short failure reason, cut to 200 characters. It is the text Slack messages already carry.
+
+### What is never sent
+
+Spans never hold:
+
+- run inputs, selections, the plan or the job snapshot;
+- env-file values, log lines, the long failure text or the end reason of a run;
+- restore notes, user ids, names or e-mail addresses;
+- secret names or ARNs, AWS account ids or ARNs, or operation keys, intents and results;
+- HTTP headers, or any text of the assistant.
+
+### Limits
+
+- **OTLP/HTTP with JSON only.** Yumdrake does not send gRPC, `http/protobuf` or mutual TLS client certificates. A protocol other than `http/json` in the `OTEL_*` variables stops the service at start. A backend that accepts only gRPC needs an OpenTelemetry Collector in front of it.
+- **The root span arrives at the end of the run.** A trace viewer shows "root span missing" while the run is in flight. A run that waits in `needs_reconciliation` for a person has a root span that is as long as that wait.
+- **A missing root.** If the orchestrator stops after a run reaches its final state but before the root span is written, that run has no root span. Its leg spans exist.
+- **Clock differences.** Leg spans use the runner's clock and the root uses the stored timestamps. A small clock difference shows as a leg that starts slightly before or after its run.
+- **Queue and retries.** Spans are queued in memory (up to 2048) and sent in batches of up to 512 every 5 seconds. Export retries on `429`, `502`, `503` and `504`. When the queue is full, spans are dropped, and the log says so at most once a minute. Export never blocks a run.
 
 ## Logs and retention
 
