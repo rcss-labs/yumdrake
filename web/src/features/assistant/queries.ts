@@ -1,5 +1,5 @@
 import { useApiGet, useApiMutation } from '../../api/hooks'
-import type { AssistantAdminView, AssistantSettings, AssistantStatus } from '../../api/types'
+import type { AssistantAdminView, AssistantSettings, AssistantStatus, AssistantTestRequest } from '../../api/types'
 
 export const assistantKeys = {
   status: ['assistant', 'status'] as const,
@@ -23,5 +23,5 @@ export function useSaveAssistantSettings() {
 }
 
 export function useTestAssistant() {
-  return useApiMutation<{ ok: boolean; reply: string; error: string }, void>('POST', '/api/v1/admin/assistant/test')
+  return useApiMutation<{ ok: boolean; reply?: string; error?: string }, AssistantTestRequest>('POST', '/api/v1/admin/assistant/test')
 }
