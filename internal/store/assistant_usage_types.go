@@ -2,12 +2,8 @@ package store
 
 import (
 	"encoding/json"
-	"errors"
 	"time"
 )
-
-// errAssistantUsageTODO marks a usage query that its task has not written yet.
-var errAssistantUsageTODO = errors.New("store: assistant usage query not implemented")
 
 // AssistantPeriod is the half-open range [From, To) of the assistant's usage
 // screens; Zone is the time zone its days are counted in (the installation's
