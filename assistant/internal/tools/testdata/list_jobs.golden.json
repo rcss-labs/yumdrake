@@ -1,0 +1,23 @@
+{
+  "rows": [
+    {
+      "label": "",
+      "handles": ["job:12"],
+      "fields": {
+        "id": 12, "job_id": "billing-deploy", "title": "Billing deploy", "folder": "Backend/Payments",
+        "repo": "rcss-labs/yumdrake-jobs", "path": "jobs/billing.yaml", "labels": ["staging", "production"],
+        "synced_at": "2026-12-10T08:00:00Z", "checked_at": "2026-12-11T06:00:00Z", "sync_error": ""
+      }
+    },
+    {
+      "label": "",
+      "handles": ["job:15"],
+      "fields": {
+        "id": 15, "job_id": "web-release", "title": "Web release", "folder": "Frontend",
+        "repo": "rcss-labs/yumdrake-jobs", "path": "jobs/web.yaml", "labels": [],
+        "synced_at": null, "checked_at": "2026-12-11T06:00:00Z", "sync_error": "branch web-v2 not found"
+      }
+    }
+  ],
+  "notes": []
+}

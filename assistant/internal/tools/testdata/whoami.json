@@ -1,0 +1,11 @@
+{
+  "id": 7,
+  "email": "dana@example.test",
+  "name": "Dana Example",
+  "admin": false,
+  "source": "local",
+  "grants": [
+    {"action": "run_job", "label": "staging", "environment": "stg-eu", "folder_id": 0},
+    {"action": "view_logs", "label": "", "environment": "", "folder_id": 3}
+  ]
+}

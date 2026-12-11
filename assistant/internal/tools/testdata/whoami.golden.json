@@ -1,0 +1,18 @@
+{
+  "rows": [
+    {
+      "label": "",
+      "handles": [],
+      "fields": {
+        "name": "Dana Example",
+        "email": "dana@example.test",
+        "admin": false,
+        "grants": [
+          {"action": "run_job", "label": "staging", "environment": "stg-eu", "folder": 0},
+          {"action": "view_logs", "label": "", "environment": "", "folder": 3}
+        ]
+      }
+    }
+  ],
+  "notes": []
+}
