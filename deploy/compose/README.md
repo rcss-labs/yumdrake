@@ -104,6 +104,34 @@ application:
 2. Connect GitHub.
 3. Set the inventory source.
 
+## The assistant (optional)
+
+The assistant answers questions about runs and plans for people with the
+`use_assistant` grant. It is a separate service and is off by default, so an
+existing installation is unchanged until you opt in. To turn it on, add these to
+`.env`:
+
+- `COMPOSE_PROFILES=assistant` starts the `assistant` service.
+- `YUMDRAKE_ASSISTANT_DATABASE_PASSWORD` is the password of the assistant's
+  database role (`yumdrake_assistant`). Generate it as the other database
+  passwords are (`openssl rand -hex 24`). Only PostgreSQL, the `migrate` service
+  and the assistant see it.
+- `YUMDRAKE_ASSISTANT_SHARED_KEY` is the key the orchestrator and the assistant
+  share. Generate it with `openssl rand -base64 32`. Only those two services see
+  it.
+- `YUMDRAKE_ASSISTANT_URL=http://assistant:8090` tells the orchestrator where the
+  assistant is. The address stays on the Compose network; the assistant publishes
+  no port.
+
+Then run `docker compose up -d --wait`, as in section 3. The assistant starts
+after `migrate` and a healthy orchestrator, and applies its own database
+migrations when it starts. A model provider outside AWS takes its key in `.env`
+as `YUMDRAKE_ASSISTANT_ANTHROPIC_API_KEY`, `YUMDRAKE_ASSISTANT_OPENAI_API_KEY` or
+`YUMDRAKE_ASSISTANT_GEMINI_API_KEY`.
+
+The assistant does nothing until an administrator turns it on and grants
+`use_assistant`; see [Turn on the assistant](../../Yumdrake%20Docs/how-to/turn-on-the-assistant.md).
+
 ## Storage
 
 Everything Yumdrake keeps is on named volumes (project name `yumdrake-compose`, so
@@ -249,6 +277,15 @@ export YUMDRAKE_SERVER=http://localhost:18280
 bin/yumdrake login
 bin/yumdrake run deploy-all --env dev --set all=1.4.2 --watch
 ```
+
+The demo also runs the assistant with the `fake` provider. Its answers come from a
+script file (`deploy/compose/demo/assistant-scripts.json`), not from a model, so
+no provider key is needed. A question matching `Explain why this run failed`
+gets a scripted answer that reads the run's log; a question matching
+`Summarise this plan` gets a scripted risk note; any other question gets a short
+default answer. The demo turns the assistant on for its labels and grants
+`use_assistant` to the demo's operator group. The fake provider works only when
+`YUMDRAKE_ASSISTANT_ALLOW_FAKE=true`, which only the demo sets.
 
 Starting the demo seeds the local AWS and takes a few minutes after the images
 are built. The demo's Floci is published on `127.0.0.1:18566` (loopback only),

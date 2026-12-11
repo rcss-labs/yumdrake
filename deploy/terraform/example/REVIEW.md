@@ -39,11 +39,18 @@ no action, resource or principal wildcard.
 | 11l | run-code execution (not created here; policy in the `run_code_secrets_policy_json` output) | ReadJobSecretsForRunCodeTasks | `secretsmanager:GetSecretValue` | `secret:<job_secrets_prefix>*` in this account and region | same as 11k. ECS reads the value with it when a task starts |
 | 13 | orchestrator execution | ReadOwnSecretsAndRegistryCredentials | `secretsmanager:GetSecretValue` | the orchestrator's database-password and cache-password secrets, plus the registry secret if set | none |
 | 13a | runner execution | ReadOwnSecretsAndRegistryCredentials | `secretsmanager:GetSecretValue` | the runner's database-password and cache-password secrets, plus the registry secret if set | none |
-| 13b | migrate execution | ReadOwnSecretsAndRegistryCredentials | `secretsmanager:GetSecretValue` | the RDS-managed master secret, the two services' database-password secrets, plus the registry secret if set | none |
+| 13b | migrate execution | ReadOwnSecretsAndRegistryCredentials | `secretsmanager:GetSecretValue` | the RDS-managed master secret, the two services' database-password secrets, plus the registry secret if set; with `assistant_enabled`, also the `assistant-database` secret | none |
+| 13c | assistant execution (only with `assistant_enabled`) | ReadAssistantSecretsAndRegistryCredentials | `secretsmanager:GetSecretValue` | the `assistant-database` and `assistant-shared-key` secrets, plus the registry secret if set (the image pull, as the other roles) | none |
+| 73 | assistant task (only with `assistant_enabled`) | InvokeListedBedrockModels | `bedrock:InvokeModel`, `bedrock:InvokeModelWithResponseStream` | `arn:aws:bedrock:<region>::foundation-model/<id>` for each id in `assistant_bedrock_model_ids`; this region only | none. The ids are validated (`anthropic.` prefix, no `:` or `/`), so there is no inference-profile ARN and no wildcard |
+| 74 | assistant task (only with `assistant_enabled`) | ReadAssistantSecrets | `secretsmanager:GetSecretValue` | `secret:<assistant_secrets_prefix>*` in this account and region | `*`: the random suffix Secrets Manager adds to an ARN, as 11k |
 
 Only the migrate execution role (13b) can read the database owner's password: the
 orchestrator and runner roles (13, 13a) read their own service passwords and
 nothing else. The migrate task has no task role, because it calls no AWS API.
+
+The assistant task role holds only statements 73 and 74: no `sts:AssumeRole`, no
+S3, no KMS and no ECS action. Its execution role (13c) reads its own two secrets
+and nothing else.
 
 The orchestrator has no `sts:AssumeRole` on anything but discovery roles, no
 `kms:Decrypt` for `aws-deploy`, and no access to the config bucket or its key.
@@ -120,7 +127,7 @@ decrypt for the discovery, Slack or SAML purposes.
 | 71 | deployment | CreateDbClusterSnapshotsOfThisAccountNamedYumdrake (only with `enable_rds_actions`) | `rds:CreateDBClusterSnapshot` | `cluster:*` of this account and `cluster-snapshot:yumdrake-*` of this account | as 70, for clusters |
 | 72 | deployment | TagYumdrakeSnapshotsOfThisAccount (only with `enable_rds_actions`) | `rds:AddTagsToResource` | `snapshot:yumdrake-*` and `cluster-snapshot:yumdrake-*` of this account | `*` region and name: as 70. Needed only for the tags the create calls put on the snapshot; it does not reach any other resource |
 
-**Totals.** 86 statements (72 numbered, plus 13a, 13b and 11a to 11l). Statements 11a to 11l, 36 to 72 and the workspace bucket policy (20, repeated for the third bucket) exist only when the variable that
+**Totals.** 89 statements (74 numbered, plus 13a, 13b, 13c and 11a to 11l). Statements 11a to 11l, 13c, 36 to 74 and the workspace bucket policy (20, repeated for the third bucket) exist only when the variable that
 enables them is set. No statement has a `*` action except 14, 17 (the AWS
 default key statement) and 20 (a Deny). Resource `*` appears in 11e, 11h, 22, 26, 34, 35, 43, 45, 46, 48, 60, 63 and 67 (AWS
 offers no resource-level control) and in the six key-policy statements, where it
@@ -148,6 +155,11 @@ both the roles and the key policy.
 | No secret in any `.tf` or example file | Owner password generated and kept by RDS (`manage_master_user_password`), read by the migrate task alone (`PGPASSWORD`). The four service passwords (two database roles, two cache users) are generated as ephemeral values in `secrets.tf` and passed only to write-only arguments (`secret_string_wo`, `passwords_wo`), so they are in Secrets Manager and ElastiCache but not in any file, the plan or the Terraform state. The external ids are `sensitive` variables, passed through `TF_VAR_*`, not in the example file. No key, token or password anywhere |
 | Orchestrator can assume only discovery roles; cannot decrypt deployment secrets | Statements 2, 3, 4 and Deny 16 |
 | Runner can assume only deployment roles | Statement 7 |
+| The assistant is off unless `assistant_enabled` is true | `variables.tf` default `false`; every resource in `assistant.tf` and every assistant rule in `network.tf` is gated on it; the orchestrator's Service Connect block is absent when it is false |
+| The assistant has no load balancer and no public address | `assistant.tf`: no `load_balancer` block and no target group; reached only through Service Connect |
+| The assistant accepts connections from the orchestrator only | `network.tf`: ingress 8090 from the orchestrator's group only; egress 443, 5432 and 8080 only |
+| Bedrock access is limited to listed Anthropic models in this region | `variables.tf` validation of `assistant_bedrock_model_ids`; statement 73 builds the ARNs from `::foundation-model/` and the deployment's region |
+| The assistant's roles read only its own secrets | Statements 13c and 74; the migrate role also reads `assistant-database` (13b) |
 | `iam:PassRole` limited to named task and execution roles | Statement 32, with an ARN validation that refuses wildcards |
 | No `*` action or resource except where AWS requires it, each commented | Section 1 above, and a comment next to each in the code |
 | KMS separation by encryption-context `purpose` | `locals.tf` lists, statements 3, 4, 8, and Deny 16; the config-copies key is runner-only (Deny 19, statement 9) |
