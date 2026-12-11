@@ -26,7 +26,7 @@ func proposeTool(t *testing.T, api APIClient) Tool {
 	return tools[0]
 }
 
-func TestDefsAreValidSchemas(t *testing.T) {
+func TestProposeDefsAreValidSchemas(t *testing.T) {
 	for _, tool := range proposeTools(Deps{API: &recordingAPI{}}) {
 		var schema map[string]any
 		if err := json.Unmarshal(tool.Def().Schema, &schema); err != nil {

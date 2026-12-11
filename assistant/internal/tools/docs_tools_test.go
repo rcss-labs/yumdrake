@@ -213,7 +213,7 @@ func TestReadDocBadArguments(t *testing.T) {
 	}
 }
 
-func TestDefsAreValidSchemas(t *testing.T) {
+func TestDocDefsAreValidSchemas(t *testing.T) {
 	for _, tool := range docTools(Deps{Docs: newFakeDocs()}) {
 		def := tool.Def()
 		var schema map[string]any
