@@ -794,7 +794,7 @@ func (s *server) createRun(w http.ResponseWriter, r *http.Request) {
 		s.engineError(w, r, inputsErr)
 		return
 	}
-	ctx, via, settle := s.cardVia(r, principal, store.CardRun, nil, &jobID)
+	ctx, via, settle := s.cardVia(r, principal, store.CardRun, nil, &jobID, req.Environment)
 	run, err := s.Runs.CreateWithInputs(ctx, principal, jobID, req.Environment, selection, inputs, via, req.Start)
 	settle(err == nil)
 	if err != nil {
@@ -834,7 +834,7 @@ func (s *server) doRunAction(w http.ResponseWriter, r *http.Request, act func(ct
 func (s *server) startRun(w http.ResponseWriter, r *http.Request) { s.doRunAction(w, r, s.Runs.Start) }
 func (s *server) cancelRun(w http.ResponseWriter, r *http.Request) {
 	s.doRunAction(w, r, func(_ context.Context, p auth.Principal, runID int64) error {
-		ctx, _, settle := s.cardVia(r, p, store.CardCancel, &runID, nil)
+		ctx, _, settle := s.cardVia(r, p, store.CardCancel, &runID, nil, "")
 		err := s.Runs.Cancel(ctx, p, runID)
 		settle(err == nil)
 		return err
