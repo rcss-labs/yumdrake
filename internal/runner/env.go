@@ -11,6 +11,7 @@ import (
 
 	"github.com/rcss-labs/yumdrake/internal/queue"
 	"github.com/rcss-labs/yumdrake/internal/store"
+	"github.com/rcss-labs/yumdrake/internal/tracing"
 )
 
 // ErrAmbiguous is returned by Env.Do, with the stored operation, when an
@@ -113,12 +114,16 @@ func fnMayHaveApplied(ctx context.Context, err error) bool {
 
 // legEnv implements Env for one claimed leg.
 type legEnv struct {
-	q     *queue.Queue
-	sink  LineSink
-	leg   store.Leg // as claimed
-	log   *slog.Logger
-	mu    sync.Mutex
-	resum []byte // last checkpoint, kept current by Checkpoint
+	q    *queue.Queue
+	sink LineSink
+	leg  store.Leg // as claimed
+	// claimed and tracer are for the operation spans of Do; the claimed value
+	// is the queue's, the same one the leg span is built from.
+	claimed queue.Claimed
+	tracer  tracing.Tracer
+	log     *slog.Logger
+	mu      sync.Mutex
+	resum   []byte // last checkpoint, kept current by Checkpoint
 
 	// onLogFailure is called once, with the sink's error, the first time a log
 	// line is refused for good. The runner uses it to stop the leg.
@@ -126,8 +131,8 @@ type legEnv struct {
 	onLogFailure func(err error)
 }
 
-func newLegEnv(q *queue.Queue, sink LineSink, leg store.Leg, log *slog.Logger) *legEnv {
-	return &legEnv{q: q, sink: sink, leg: leg, log: log, resum: leg.Resume}
+func newLegEnv(q *queue.Queue, sink LineSink, claimed queue.Claimed, log *slog.Logger, tracer tracing.Tracer) *legEnv {
+	return &legEnv{q: q, sink: sink, leg: claimed.Leg, claimed: claimed, tracer: tracer, log: log, resum: claimed.Leg.Resume}
 }
 
 func (e *legEnv) Log(level, text string) {
@@ -230,6 +235,7 @@ func (e *legEnv) Do(ctx context.Context, name, key string, intent any, fn func()
 		return op, fmt.Errorf("do %q: %w", key, err)
 	}
 
+	opStart := time.Now()
 	result, fnErr := fn()
 
 	// Record the outcome even when the leg's context ended during fn: the
@@ -238,19 +244,23 @@ func (e *legEnv) Do(ctx context.Context, name, key string, intent any, fn func()
 	if fnErr != nil && fnMayHaveApplied(ctx, fnErr) {
 		// Cut short, not refused: the change may have gone through. Leave the
 		// operation intended so the next attempt gets ErrAmbiguous and checks.
+		e.emitOperationSpan(name, "maybe_applied", opStart)
 		return op, fmt.Errorf("do %q: %w", key, fnErr)
 	}
 	if fnErr != nil {
 		failure, _ := json.Marshal(map[string]string{"error": fnErr.Error()})
 		if err := e.finishWithRetry(recordCtx, op.ID, false, failure); err != nil {
+			e.emitOperationSpan(name, "maybe_applied", opStart)
 			return op, fmt.Errorf("do %q: %w (change failed with: %s)", key, err, fnErr.Error())
 		}
 		op.State = "failed"
+		e.emitOperationSpan(name, "failed", opStart)
 		return op, fnErr
 	}
 	resultJSON, err := json.Marshal(result)
 	if err != nil {
 		// fn succeeded: the change is in place and its result cannot be recorded.
+		e.emitOperationSpan(name, "maybe_applied", opStart)
 		return op, fmt.Errorf("do %q: encode result: %w: %w", key, ErrMaybeApplied, err)
 	}
 	if err := e.finishWithRetry(recordCtx, op.ID, true, resultJSON); err != nil {
@@ -258,9 +268,11 @@ func (e *legEnv) Do(ctx context.Context, name, key string, intent any, fn func()
 		// let the executor call the leg failed and release the run's locks over
 		// an applied change; ErrMaybeApplied makes it an unknown outcome, and the
 		// operation stays intended so the next attempt reconciles it.
+		e.emitOperationSpan(name, "maybe_applied", opStart)
 		return op, fmt.Errorf("do %q: the change was made but its result could not be recorded: %w: %w", key, ErrMaybeApplied, err)
 	}
 	op.State, op.Result = "done", resultJSON
+	e.emitOperationSpan(name, "done", opStart)
 	return op, nil
 }
 

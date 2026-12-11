@@ -288,7 +288,8 @@ func (r *Runner) runLeg(parent context.Context, claimed queue.Claimed) {
 		}
 		return
 	}
-	env := newLegEnv(r.q, r.sink, leg, log)
+	start := time.Now()
+	env := newLegEnv(r.q, r.sink, claimed, log, r.tracer)
 	env.onLogFailure = func(error) { cancel(errLogUnavailable) }
 	// A leg whose cancel was requested before it started does not run (spec 7.9),
 	// but only a leg with no operation in the intended state, whatever its
@@ -300,7 +301,18 @@ func (r *Runner) runLeg(parent context.Context, claimed queue.Claimed) {
 	// claim and now is seen; one that lands later reaches the executor through
 	// Env.CancelRequested.
 	if requested, err := r.q.CancelRequested(ctx, leg.ID); err == nil && requested && r.hasNoIntendedOperation(ctx, leg, log) {
-		r.settleCancelledBeforeStart(ctx, leg, log)
+		err := r.settleCancelledBeforeStart(ctx, leg, log)
+		switch {
+		case err == nil:
+			r.emitLegSpan(claimed, start, "cancelled", "")
+			if r.onSettled != nil {
+				r.onSettled(leg.RunID)
+			}
+		case errors.Is(err, queue.ErrLeaseLost):
+			r.emitLegSpan(claimed, start, "lease_lost", "")
+		default:
+			r.emitLegSpan(claimed, start, "unsettled", "")
+		}
 		return
 	}
 	if leg.Attempt > 1 {
@@ -329,22 +341,32 @@ func (r *Runner) runLeg(parent context.Context, claimed queue.Claimed) {
 	if errors.Is(cause, errShutdown) && outcome.State != "succeeded" {
 		if err := r.q.Release(settle, leg.ID, leg.Generation); err != nil {
 			log.Warn("could not release the leg", "error", err.Error())
+			if errors.Is(err, queue.ErrLeaseLost) {
+				r.emitLegSpan(claimed, start, "lease_lost", "")
+			} else {
+				r.emitLegSpan(claimed, start, "unsettled", "")
+			}
 			return
 		}
 		log.Info("leg released for another attempt")
+		r.emitLegSpan(claimed, start, "released", "")
 		return
 	}
 	err := r.completeWithRetry(settle, leg.ID, leg.Generation, outcome)
 	if errors.Is(err, queue.ErrLeaseLost) {
 		log.Warn("lease lost; result dropped", "state", outcome.State, "failure", outcome.FailureShort)
+		r.emitLegSpan(claimed, start, "lease_lost", "")
 		return
 	}
 	if err != nil {
 		// Not settled: the lease runs out and the leg is swept to another attempt.
 		log.Error("could not complete the leg", "error", err.Error())
+		r.emitLegSpan(claimed, start, "unsettled", "")
 		return
 	}
 	log.Info("leg settled", "state", outcome.State)
+	// Before onSettled: the orchestrator's root span must not be exported ahead of its children.
+	r.emitLegSpan(claimed, start, outcome.State, outcome.FailureShort)
 	if r.onSettled != nil {
 		r.onSettled(leg.RunID)
 	}
@@ -392,7 +414,9 @@ func (r *Runner) logUnavailableOutcome(ctx context.Context, leg store.Leg, log *
 }
 
 // settleCancelledBeforeStart completes a leg as cancelled without running it.
-func (r *Runner) settleCancelledBeforeStart(ctx context.Context, leg store.Leg, log *slog.Logger) {
+// It returns the error that kept the leg from settling; the caller notifies
+// onSettled after a nil return, once the leg's span is out.
+func (r *Runner) settleCancelledBeforeStart(ctx context.Context, leg store.Leg, log *slog.Logger) error {
 	settle, cancel := context.WithTimeout(context.WithoutCancel(ctx), settleTimeout)
 	defer cancel()
 	outcome := queue.Outcome{State: "cancelled", FailureShort: "cancelled before it started"}
@@ -400,12 +424,10 @@ func (r *Runner) settleCancelledBeforeStart(ctx context.Context, leg store.Leg, 
 	if err != nil {
 		// Not settled: the lease runs out and the leg is swept to another attempt.
 		log.Warn("could not settle a leg cancelled before it started", "error", err.Error())
-		return
+		return err
 	}
 	log.Info("leg cancelled before it started")
-	if r.onSettled != nil {
-		r.onSettled(leg.RunID)
-	}
+	return nil
 }
 
 // completeWithRetry retries a transient failure a few times; ErrLeaseLost is final.
