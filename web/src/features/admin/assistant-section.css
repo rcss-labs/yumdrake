@@ -1,0 +1,46 @@
+.assistant-form {
+  display: grid;
+  gap: 1.25rem;
+  max-width: 44rem;
+}
+
+.assistant-form fieldset {
+  display: grid;
+  gap: 0.5rem;
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+
+.assistant-form legend {
+  font-weight: 600;
+  margin-bottom: 0.25rem;
+}
+
+.assistant-form fieldset fieldset {
+  padding-left: 0.75rem;
+}
+
+.assistant-form .assistant-radios label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-right: 1rem;
+}
+
+.assistant-form .assistant-prices {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+.assistant-form .assistant-result {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.assistant-form .assistant-actions {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}

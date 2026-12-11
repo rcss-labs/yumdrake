@@ -90,7 +90,7 @@ describe('assistant test mutation', () => {
   it('test returns the reply', async () => {
     server.use(http.post('/api/v1/admin/assistant/test', () => HttpResponse.json({ ok: true, reply: 'Hello from the model', error: '' })))
     const { result } = renderHook(() => useTestAssistant(), { wrapper })
-    const reply = await result.current.mutateAsync()
+    const reply = await result.current.mutateAsync({ provider: 'bedrock', model: 'anthropic.claude-sonnet-5-5', config: { region: 'eu-central-1' } })
     expect(reply).toEqual({ ok: true, reply: 'Hello from the model', error: '' })
   })
 })
