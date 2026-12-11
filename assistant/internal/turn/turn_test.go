@@ -56,13 +56,16 @@ func (s *memStore) Get(_ context.Context, userID int64, id string) (convo.Conver
 
 func (s *memStore) List(context.Context, int64, int) ([]convo.Conversation, error) { return nil, nil }
 
-func (s *memStore) Append(_ context.Context, userID int64, id string, msgs []convo.Message, entries []redact.Entry, _ time.Time) error {
+func (s *memStore) Append(_ context.Context, userID int64, id string, msgs []convo.Message, entries []redact.Entry, labels []string, _ time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if c, ok := s.convs[id]; !ok || c.UserID != userID {
 		return convo.ErrNotFound
 	}
 	s.appends++
+	c := s.convs[id]
+	c.Labels = unionLabels(c.Labels, labels)
+	s.convs[id] = c
 	for _, m := range msgs {
 		m.Seq = len(s.messages[id]) + 1
 		s.messages[id] = append(s.messages[id], m)
@@ -77,6 +80,18 @@ func (s *memStore) Append(_ context.Context, userID int64, id string, msgs []con
 		}
 	}
 	return nil
+}
+
+func unionLabels(a, b []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, l := range append(append([]string(nil), a...), b...) {
+		if !seen[l] {
+			seen[l] = true
+			out = append(out, l)
+		}
+	}
+	return out
 }
 
 func (s *memStore) FindPlanSummary(_ context.Context, userID int64, runID int64, manifestID string) (string, bool, error) {
@@ -472,6 +487,70 @@ func TestFollowUpRereadsEvidenceWithTodaysPermissions(t *testing.T) {
 	tool := second.find(wire.EventTool)
 	if len(tool) != 1 || tool[0].Data.(wire.ToolLine).Status != "denied" {
 		t.Fatalf("tool events = %+v", tool)
+	}
+}
+
+const followUpMarker = "PRODMARKER-quoted-log-line"
+
+// quotedConversation runs turn one on bedrock: the model reads prod's log and its answer quotes a marker.
+func quotedConversation(t *testing.T) (*harness, string) {
+	t.Helper()
+	h := newHarness(callTool("get_run_log", `{"run_id":7}`), say("The log says "+followUpMarker), say("follow-up answer"))
+	first := h.run(t, baseEnvelope("read the log of run 7"))
+	return h, first.list[0].Data.(wire.Meta).ConversationID
+}
+
+func assertRefusedFollowUp(t *testing.T, h *harness, out *events, wantMessage string) {
+	t.Helper()
+	if got := len(h.prov.recorded()); got != 2 {
+		t.Fatalf("the refused follow-up reached a provider: %d requests", got)
+	}
+	errs := out.find(wire.EventError)
+	if len(errs) != 1 || errs[0].Data.(wire.ErrorEvent).Code != "data_policy" ||
+		!strings.Contains(errs[0].Data.(wire.ErrorEvent).Message, wantMessage) {
+		t.Fatalf("error events = %+v", errs)
+	}
+	if done := out.find(wire.EventDone); len(done) != 1 || done[0].Data.(wire.Done).Reason != wire.DoneError {
+		t.Fatalf("done events = %+v", done)
+	}
+	if strings.Contains(h.logs.String(), "production") {
+		t.Fatalf("log holds a label: %s", h.logs.String())
+	}
+}
+
+func TestFollowUpOnAnotherProviderIsRefused(t *testing.T) {
+	h, id := quotedConversation(t)
+	env := baseEnvelope("and the host?")
+	env.Provider = "openai"
+	env.Policy.Labels["production"] = wire.LabelPolicy{Send: "any", Redact: false}
+	env.ConversationID = &id
+	out := h.run(t, env)
+
+	assertRefusedFollowUp(t, h, out, "This conversation used Amazon Bedrock. Start a new conversation.")
+}
+
+func TestFollowUpAfterPolicyForbidsAStoredLabelIsRefused(t *testing.T) {
+	h, id := quotedConversation(t)
+	env := baseEnvelope("and the host?")
+	env.Policy.Labels["production"] = wire.LabelPolicy{Send: "none"}
+	env.ConversationID = &id
+	out := h.run(t, env)
+
+	assertRefusedFollowUp(t, h, out, "This conversation includes data from production that may no longer go to Amazon Bedrock. Start a new conversation.")
+}
+
+func TestFollowUpWithUnchangedPolicyAndProviderIncludesHistory(t *testing.T) {
+	h, id := quotedConversation(t)
+	env := baseEnvelope("and the host?")
+	env.ConversationID = &id
+	out := h.run(t, env)
+
+	reqs := h.prov.recorded()
+	if len(reqs) != 3 || !strings.Contains(requestText(reqs[2]), "The log says") {
+		t.Fatalf("follow-up did not carry history: %d requests", len(reqs))
+	}
+	if len(out.find(wire.EventError)) != 0 {
+		t.Fatalf("unexpected error: %s", out.json())
 	}
 }
 

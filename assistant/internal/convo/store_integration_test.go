@@ -10,6 +10,7 @@ import (
 	"errors"
 	"net/url"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -115,14 +116,14 @@ func TestOwnerOnly(t *testing.T) {
 	if err := store.Create(ctx, testConversation(convoOne, 1, "ask", `{}`, now)); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Append(ctx, 1, convoOne, userMessages(now, "hello"), nil, now); err != nil {
+	if err := store.Append(ctx, 1, convoOne, userMessages(now, "hello"), nil, nil, now); err != nil {
 		t.Fatal(err)
 	}
 
 	if _, _, _, err := store.Get(ctx, 2, convoOne); !errors.Is(err, ErrNotFound) {
 		t.Errorf("Get by user 2: got %v, want ErrNotFound", err)
 	}
-	if err := store.Append(ctx, 2, convoOne, userMessages(now, "intruder"), nil, now); !errors.Is(err, ErrNotFound) {
+	if err := store.Append(ctx, 2, convoOne, userMessages(now, "intruder"), nil, nil, now); !errors.Is(err, ErrNotFound) {
 		t.Errorf("Append by user 2: got %v, want ErrNotFound", err)
 	}
 	if err := store.Delete(ctx, 2, convoOne); !errors.Is(err, ErrNotFound) {
@@ -152,10 +153,10 @@ func TestAppendContinuesSeq(t *testing.T) {
 		t.Fatal(err)
 	}
 	entries := []redact.Entry{{Placeholder: "[[secret_1]]", Kind: "token", Value: "abc"}}
-	if err := store.Append(ctx, 1, convoOne, userMessages(now, "one", "two"), entries, now); err != nil {
+	if err := store.Append(ctx, 1, convoOne, userMessages(now, "one", "two"), entries, nil, now); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Append(ctx, 1, convoOne, userMessages(now, "three", "four", "five"), entries, now); err != nil {
+	if err := store.Append(ctx, 1, convoOne, userMessages(now, "three", "four", "five"), entries, nil, now); err != nil {
 		t.Fatal(err)
 	}
 	_, msgs, stored, err := store.Get(ctx, 1, convoOne)
@@ -183,7 +184,7 @@ func TestDeleteCascades(t *testing.T) {
 		t.Fatal(err)
 	}
 	entries := []redact.Entry{{Placeholder: "[[secret_1]]", Kind: "token", Value: "abc"}}
-	if err := store.Append(ctx, 1, convoOne, userMessages(now, "hello"), entries, now); err != nil {
+	if err := store.Append(ctx, 1, convoOne, userMessages(now, "hello"), entries, nil, now); err != nil {
 		t.Fatal(err)
 	}
 	const messagesQuery = `SELECT count(*) FROM assistant.messages WHERE conversation_id = $1::uuid`
@@ -314,10 +315,35 @@ func TestGarbageID(t *testing.T) {
 	if _, _, _, err := store.Get(ctx, 1, "not-a-uuid"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("Get: got %v, want ErrNotFound", err)
 	}
-	if err := store.Append(ctx, 1, "not-a-uuid", userMessages(time.Now(), "x"), nil, time.Now()); !errors.Is(err, ErrNotFound) {
+	if err := store.Append(ctx, 1, "not-a-uuid", userMessages(time.Now(), "x"), nil, nil, time.Now()); !errors.Is(err, ErrNotFound) {
 		t.Errorf("Append: got %v, want ErrNotFound", err)
 	}
 	if err := store.Delete(ctx, 1, "not-a-uuid"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("Delete: got %v, want ErrNotFound", err)
+	}
+}
+
+func TestAppendKeepsTheUnionOfLabels(t *testing.T) {
+	store, _ := newStore(t)
+	ctx := t.Context()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	if err := store.Create(ctx, testConversation(convoOne, 1, "ask", `{}`, now)); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Append(ctx, 1, convoOne, userMessages(now, "one"), nil, []string{"sandbox", "production"}, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Append(ctx, 1, convoOne, userMessages(now, "two"), nil, []string{"production", "staging"}, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Append(ctx, 1, convoOne, userMessages(now, "three"), nil, nil, now); err != nil {
+		t.Fatal(err)
+	}
+	conv, _, _, err := store.Get(ctx, 1, convoOne)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := strings.Join(conv.Labels, ","), "production,sandbox,staging"; got != want {
+		t.Errorf("labels = %q, want %q", got, want)
 	}
 }

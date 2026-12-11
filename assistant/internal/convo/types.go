@@ -20,6 +20,7 @@ type Conversation struct {
 	Task, Title          string
 	Context              json.RawMessage
 	Provider             string
+	Labels               []string // labels whose data the conversation's turns let reach the provider
 	CreatedAt, UpdatedAt time.Time
 }
 
@@ -36,7 +37,7 @@ type Store interface {
 	Create(ctx context.Context, c Conversation) error
 	Get(ctx context.Context, userID int64, id string) (Conversation, []Message, []redact.Entry, error) // ErrNotFound when not the owner's
 	List(ctx context.Context, userID int64, limit int) ([]Conversation, error)
-	Append(ctx context.Context, userID int64, id string, msgs []Message, entries []redact.Entry, now time.Time) error
+	Append(ctx context.Context, userID int64, id string, msgs []Message, entries []redact.Entry, labels []string, now time.Time) error
 	FindPlanSummary(ctx context.Context, userID int64, runID int64, manifestID string) (string, bool, error) // conversation id
 	Delete(ctx context.Context, userID int64, id string) error
 	DeleteUser(ctx context.Context, userID int64) (int64, error)

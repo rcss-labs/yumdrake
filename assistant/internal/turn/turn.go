@@ -99,8 +99,16 @@ func (s *Service) Run(ctx context.Context, e wire.Envelope, emit agent.Emit) err
 	}
 
 	rd := redact.New(entries)
-	guard := tools.Guard{Policy: e.Policy, Provider: e.Provider, Redactor: rd}
+	seen := &tools.LabelSet{}
+	guard := tools.Guard{Policy: e.Policy, Provider: e.Provider, Redactor: rd, Seen: seen}
+	if existing {
+		if message, refused := followUpRefusal(guard, e.Provider, conv); refused {
+			failTurn(emit, e, "data_policy", message)
+			return nil
+		}
+	}
 	contextLabels := pageLabels(ctx, labels, e.Context)
+	seen.Add(contextLabels...)
 	message := guard.Text(e.Message, contextLabels...)
 	page := e.Context
 	page.Environment = guard.Text(page.Environment, contextLabels...)
@@ -129,11 +137,43 @@ func (s *Service) Run(ctx context.Context, e wire.Envelope, emit agent.Emit) err
 	out.send(wire.EventMeta, wire.Meta{ConversationID: conv.ID, Provider: e.Provider, Model: e.Model})
 
 	outcome := s.runLoop(ctx, e, plan, guard, api, labels, buildHistory(stored), pageLine(page)+message, out)
-	s.persist(ctx, e, conv.ID, rd, message, outcome, out)
+	s.persist(ctx, e, conv.ID, rd, message, seen.Labels(), outcome, out)
 	out.finish(outcome.Done)
 	s.log().Info("turn finished", "request_id", e.RequestID, "user_id", e.User.ID, "task", e.Task,
 		"provider", e.Provider, "done", outcome.Done)
 	return nil
+}
+
+// providerWords names providers for the person; an unlisted provider is shown by its id.
+var providerWords = map[string]string{"bedrock": "Amazon Bedrock", "openai": "OpenAI", "anthropic": "Anthropic", "gemini": "Gemini"}
+
+func providerWord(name string) string {
+	if word, ok := providerWords[name]; ok {
+		return word
+	}
+	return name
+}
+
+// followUpRefusal says why a stored conversation may not continue: it must stay on the provider it started with, and
+// every label its turns touched must still allow that provider. Nothing is sent anywhere when it refuses.
+func followUpRefusal(guard tools.Guard, providerName string, conv convo.Conversation) (string, bool) {
+	if conv.Provider != providerName {
+		return "This conversation used " + providerWord(conv.Provider) + ". Start a new conversation.", true
+	}
+	for _, label := range conv.Labels {
+		if !guard.Allows(label) {
+			return "This conversation includes data from " + displayLabel(label) + " that may no longer go to " +
+				providerWord(providerName) + ". Start a new conversation.", true
+		}
+	}
+	return "", false
+}
+
+func displayLabel(label string) string {
+	if label == tools.UnknownLabel {
+		return "an unlabelled environment"
+	}
+	return label
 }
 
 // runLoop sets up the provider and the guarded tools and runs the loop. A setup failure is an error outcome.
@@ -162,7 +202,7 @@ func (s *Service) runLoop(ctx context.Context, e wire.Envelope, plan agent.TaskP
 
 // persist stores the turn in one Append: the redacted message, the assistant message with placeholders and the map.
 func (s *Service) persist(ctx context.Context, e wire.Envelope, id string, rd redact.Redactor, message string,
-	outcome agent.Outcome, out *ownerStream) {
+	labels []string, outcome agent.Outcome, out *ownerStream) {
 	now := s.now()
 	userRow, _ := json.Marshal(storedUser{Text: message})
 	assistantRow, _ := json.Marshal(storedAnswer(rd, outcome))
@@ -172,7 +212,7 @@ func (s *Service) persist(ctx context.Context, e wire.Envelope, id string, rd re
 	}
 	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), persistTimeout)
 	defer cancel()
-	if err := s.Store.Append(saveCtx, e.User.ID, id, msgs, rd.Entries(), now); err != nil {
+	if err := s.Store.Append(saveCtx, e.User.ID, id, msgs, rd.Entries(), labels, now); err != nil {
 		s.log().Error("store turn", "request_id", e.RequestID, "user_id", e.User.ID, "conversation_id", id)
 		out.send(wire.EventError, wire.ErrorEvent{Code: "internal", Message: "This answer could not be saved."})
 	}
