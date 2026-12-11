@@ -8,3 +8,7 @@ type unknownLabelLookup struct{}
 func NewLabelLookup(APIClient) LabelLookup { return unknownLabelLookup{} }
 
 func (unknownLabelLookup) LabelOf(context.Context, string) (string, error) { return UnknownLabel, nil }
+
+func (unknownLabelLookup) LabelOfRun(context.Context, int64) (string, error) {
+	return UnknownLabel, nil
+}

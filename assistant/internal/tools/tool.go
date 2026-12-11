@@ -77,6 +77,8 @@ type DocHit struct {
 	Heading   string
 	HeadingID string
 	Snippet   string
+	Link      string // web link to the guide's section
+	Score     int    // higher is a better match
 }
 
 // DocSection is one heading of a guide with its text.
@@ -85,6 +87,7 @@ type DocSection struct {
 	Heading   string
 	HeadingID string
 	Text      string
+	Link      string // web link to the guide's section
 }
 
 // DocSearcher searches and reads the embedded guides.
@@ -96,6 +99,7 @@ type DocSearcher interface {
 // LabelLookup resolves the label of an environment; it answers UnknownLabel when it is not found.
 type LabelLookup interface {
 	LabelOf(ctx context.Context, environment string) (label string, err error)
+	LabelOfRun(ctx context.Context, runID int64) (label string, err error) // the label of the run's environment
 }
 
 // Deps is what the tools are built from.
