@@ -1,0 +1,4 @@
+data: {"candidates":[{"content":{"role":"model","parts":[{"text":"a"}]},"index":0}],"usageMetadata":{"promptTokenCount":3210,"cachedContentTokenCount":3000,"candidatesTokenCount":5,"totalTokenCount":3215}}
+
+data: {"candidates":[{"content":{"role":"model","parts":[{"text":"b"}]},"finishReason":"STOP","index":0}],"usageMetadata":{"promptTokenCount":3210,"cachedContentTokenCount":3000,"candidatesTokenCount":40,"thoughtsTokenCount":10,"totalTokenCount":3260}}
+
