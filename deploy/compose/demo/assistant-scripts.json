@@ -1,0 +1,61 @@
+{
+  "scripts": [
+    {
+      "match": "Explain why this run failed",
+      "calls": [
+        [
+          {"Kind": 1, "Text": "Demo answer, scripted: this run stopped at the first step that returned an error. The run's log shows that step; its first error line is the place to start.\n\nThis answer was written in advance. The assistant read no run, so it cites nothing."},
+          {"Kind": 4, "Usage": {"In": 1200, "Out": 80}},
+          {"Kind": 5, "StopReason": "end"}
+        ],
+        [
+          {"Kind": 1, "Text": "Demo answer, scripted: this run stopped at the first step that returned an error. The run's log shows that step; its first error line is the place to start.\n\nThis answer was written in advance. The assistant read no run, so it cites nothing."},
+          {"Kind": 4, "Usage": {"In": 1200, "Out": 80}},
+          {"Kind": 5, "StopReason": "end"}
+        ],
+        [
+          {"Kind": 1, "Text": "Demo answer, scripted: this run stopped at the first step that returned an error. The run's log shows that step; its first error line is the place to start.\n\nThis answer was written in advance. The assistant read no run, so it cites nothing."},
+          {"Kind": 4, "Usage": {"In": 1200, "Out": 80}},
+          {"Kind": 5, "StopReason": "end"}
+        ]
+      ]
+    },
+    {
+      "match": "Summarise this plan",
+      "calls": [
+        [
+          {"Kind": 1, "Text": "RISK: medium: the plan changes running services in one environment, and a rollback needs a second run.\n\nThe plan lists the steps the run will take, in order. It does not approve anything: an approver still decides.\n\nThis summary was written in advance for the demo."},
+          {"Kind": 4, "Usage": {"In": 1500, "Out": 110}},
+          {"Kind": 5, "StopReason": "end"}
+        ],
+        [
+          {"Kind": 1, "Text": "RISK: medium: the plan changes running services in one environment, and a rollback needs a second run.\n\nThe plan lists the steps the run will take, in order. It does not approve anything: an approver still decides.\n\nThis summary was written in advance for the demo."},
+          {"Kind": 4, "Usage": {"In": 1500, "Out": 110}},
+          {"Kind": 5, "StopReason": "end"}
+        ],
+        [
+          {"Kind": 1, "Text": "RISK: medium: the plan changes running services in one environment, and a rollback needs a second run.\n\nThe plan lists the steps the run will take, in order. It does not approve anything: an approver still decides.\n\nThis summary was written in advance for the demo."},
+          {"Kind": 4, "Usage": {"In": 1500, "Out": 110}},
+          {"Kind": 5, "StopReason": "end"}
+        ]
+      ]
+    }
+  ],
+  "default": [
+    [
+      {"Kind": 1, "Text": "This is a demo answer from a scripted provider. Ask about a failed run or a plan to see a scripted explanation or summary."},
+      {"Kind": 4, "Usage": {"In": 800, "Out": 40}},
+      {"Kind": 5, "StopReason": "end"}
+    ],
+    [
+      {"Kind": 1, "Text": "This is a demo answer from a scripted provider. Ask about a failed run or a plan to see a scripted explanation or summary."},
+      {"Kind": 4, "Usage": {"In": 800, "Out": 40}},
+      {"Kind": 5, "StopReason": "end"}
+    ],
+    [
+      {"Kind": 1, "Text": "This is a demo answer from a scripted provider. Ask about a failed run or a plan to see a scripted explanation or summary."},
+      {"Kind": 4, "Usage": {"In": 800, "Out": 40}},
+      {"Kind": 5, "StopReason": "end"}
+    ]
+  ]
+}
