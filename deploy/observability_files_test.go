@@ -130,6 +130,34 @@ func TestTerraformMetricsPortOpensOnlyToTheNamedGroup(t *testing.T) {
 	}
 }
 
+var egressRuleBlock = regexp.MustCompile(`(?ms)^resource "aws_vpc_security_group_egress_rule" "[^"]+" \{.*?^\}`)
+
+func TestTerraformOtlpEgressExistsOnlyWithAnEndpoint(t *testing.T) {
+	var rules []string
+	for _, block := range egressRuleBlock.FindAllString(readFile(t, networkTerraform), -1) {
+		if strings.Contains(block, "var.otlp_port") {
+			rules = append(rules, block)
+		}
+	}
+	if len(rules) != 2 {
+		t.Fatalf("%s must hold one OTLP egress rule for the orchestrator and one for the runner, found %d", networkTerraform, len(rules))
+	}
+	for _, rule := range rules {
+		if !strings.Contains(rule, "for_each") || !strings.Contains(rule, `var.otlp_endpoint == ""`) || !strings.Contains(rule, "var.otlp_egress_cidr_blocks") {
+			t.Errorf("an OTLP egress rule must exist only when otlp_endpoint is set, one per otlp_egress_cidr_blocks entry:\n%s", rule)
+		}
+		if strings.Contains(rule, "0.0.0.0/0") {
+			t.Errorf("an OTLP egress rule must take its destination from otlp_egress_cidr_blocks, not 0.0.0.0/0")
+		}
+	}
+	vars := readFile(t, "terraform/example/variables.tf")
+	for _, want := range []string{`variable "otlp_port"`, `variable "otlp_egress_cidr_blocks"`, "default     = 4318"} {
+		if !strings.Contains(vars, want) {
+			t.Errorf("variables.tf lacks %q", want)
+		}
+	}
+}
+
 func contains(values []string, want string) bool {
 	for _, value := range values {
 		if value == want {

@@ -218,6 +218,8 @@ It names no account, region, host name, certificate, VPC or identity provider. E
 | `metrics_mode` | `emf` | Becomes `YUMDRAKE_METRICS`, a list of `emf` and `prometheus`. The alarms and scaling need `emf` in it. See [Monitoring and metrics](operations.md#monitoring-and-metrics). |
 | `metrics_scrape_security_group_id` | empty | Optional. The security group that may reach `/metrics` on port 9464. Empty opens no port. |
 | `otlp_endpoint` | empty | Optional. Sets `YUMDRAKE_TRACES=otlp` and the OTLP endpoint on both services. Empty leaves tracing off. This variable sets no headers; see [Tracing](operations.md#tracing). |
+| `otlp_port` | `4318` | TCP port of the collector, 1 to 65535. Used only when `otlp_endpoint` is set and `otlp_egress_cidr_blocks` is not empty. |
+| `otlp_egress_cidr_blocks` | `[]` | CIDR blocks the orchestrator and the runner may reach on `otlp_port`. Used only when `otlp_endpoint` is set. Empty adds no rule; an https endpoint on 443 needs nothing, since HTTPS egress is already open. |
 | `discovery_role_arns`, `deployment_role_arns` | `[]` | The only roles the orchestrator and the runner may assume. |
 | `log_archive_retention_days` | `365` | How long archived run logs are kept. |
 | `cloudwatch_log_retention_days` | `90` | How long service logs are kept in CloudWatch Logs. |

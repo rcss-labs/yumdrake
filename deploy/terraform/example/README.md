@@ -200,8 +200,10 @@ on. Plan and apply run in TerraDuckTel, not locally; locally only `make tf-check
   runner get `YUMDRAKE_TRACES=otlp` and `OTEL_EXPORTER_OTLP_ENDPOINT`. Empty turns it off.
   The example does not add the credentials a vendor endpoint may need: put them on the
   task definition as a secret reference. The usual shape is a collector in the VPC.
-- The orchestrator's security group allows outbound HTTPS only, so an endpoint on
-  another port needs an egress rule of your own.
+- The orchestrator and the runner may connect out on 443 only. An https endpoint on 443
+  needs nothing more. For a collector on another port (4318), set `otlp_egress_cidr_blocks`
+  to its CIDR blocks and `otlp_port` to its port (default 4318): the example then adds an
+  egress rule on both services. With the default empty list, no rule is added.
 
 ## Files
 

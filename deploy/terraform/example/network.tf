@@ -88,6 +88,20 @@ resource "aws_vpc_security_group_egress_rule" "orchestrator_https" {
   to_port           = 443
 }
 
+# OTLP traces on a port other than 443 (a collector on 4318). Exists only when
+# otlp_endpoint is set, one rule per otlp_egress_cidr_blocks entry; the default
+# empty list adds nothing. An https endpoint on 443 is covered by the rule above.
+resource "aws_vpc_security_group_egress_rule" "orchestrator_otlp" {
+  for_each = var.otlp_endpoint == "" ? toset([]) : toset(var.otlp_egress_cidr_blocks)
+
+  security_group_id = aws_security_group.orchestrator.id
+  description       = "OTLP traces to the collector"
+  cidr_ipv4         = each.value
+  ip_protocol       = "tcp"
+  from_port         = var.otlp_port
+  to_port           = var.otlp_port
+}
+
 resource "aws_vpc_security_group_egress_rule" "orchestrator_to_database" {
   security_group_id            = aws_security_group.orchestrator.id
   description                  = "PostgreSQL"
@@ -115,6 +129,17 @@ resource "aws_vpc_security_group_egress_rule" "runner_https" {
   ip_protocol       = "tcp"
   from_port         = 443
   to_port           = 443
+}
+
+resource "aws_vpc_security_group_egress_rule" "runner_otlp" {
+  for_each = var.otlp_endpoint == "" ? toset([]) : toset(var.otlp_egress_cidr_blocks)
+
+  security_group_id = aws_security_group.runner.id
+  description       = "OTLP traces to the collector"
+  cidr_ipv4         = each.value
+  ip_protocol       = "tcp"
+  from_port         = var.otlp_port
+  to_port           = var.otlp_port
 }
 
 resource "aws_vpc_security_group_egress_rule" "runner_to_database" {

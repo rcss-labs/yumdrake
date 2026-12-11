@@ -248,6 +248,23 @@ variable "otlp_endpoint" {
   }
 }
 
+variable "otlp_port" {
+  description = "TCP port of the OTLP collector, opened for outbound traffic on the orchestrator and the runner when otlp_endpoint is set and otlp_egress_cidr_blocks is not empty. 4318 is the OTLP/HTTP default. Not needed for an https endpoint on 443."
+  type        = number
+  default     = 4318
+
+  validation {
+    condition     = var.otlp_port >= 1 && var.otlp_port <= 65535 && floor(var.otlp_port) == var.otlp_port
+    error_message = "otlp_port must be a whole number from 1 to 65535."
+  }
+}
+
+variable "otlp_egress_cidr_blocks" {
+  description = "CIDR blocks the orchestrator and the runner may reach on otlp_port. Used only when otlp_endpoint is set. The default, an empty list, adds no rule: an https endpoint on 443 needs nothing, because HTTPS egress is already open."
+  type        = list(string)
+  default     = []
+}
+
 # ---------------------------------------------------------------- connected accounts
 
 variable "discovery_role_arns" {

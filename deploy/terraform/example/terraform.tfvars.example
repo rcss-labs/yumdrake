@@ -53,3 +53,5 @@ deployment_role_arns = []
 # metrics_scrape_security_group_id = "sg-REPLACE-ME"
 # Send traces to an OTLP/HTTP endpoint, for example an OpenTelemetry Collector in the VPC.
 # otlp_endpoint = "http://REPLACE-ME-collector:4318"
+# otlp_port               = 4318            # only if the collector is not on 443
+# otlp_egress_cidr_blocks = ["10.0.0.0/16"] # needed for a collector on otlp_port; empty adds no rule
