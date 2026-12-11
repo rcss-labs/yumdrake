@@ -47,7 +47,8 @@ func TestTokenScopesMigrationMarksExistingTokensFullAccess(t *testing.T) {
 			t.Fatalf("insert token: %v", err)
 		}
 	}
-	if _, err := provider.Up(ctx); err != nil {
+	const tokenScopes = 38 // later migrations are not this test's business
+	if _, err := provider.UpTo(ctx, tokenScopes); err != nil {
 		t.Fatalf("migrate up: %v", err)
 	}
 

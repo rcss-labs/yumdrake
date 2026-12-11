@@ -13,7 +13,7 @@ BINARY_PACKAGES := orchestrator runner
 # Compose builds read VERSION and COMMIT from the environment (see compose.yaml).
 export VERSION COMMIT
 
-.PHONY: help build cli-dist lint test cli-lint cli-test dev-up dev-down test-integration test-floci floci-clean test-e2e images smoke compose-check demo demo-down demo-check tf-check web-install web-lint web-test web-build web-e2e
+.PHONY: help build cli-dist lint test cli-lint cli-test assistant-lint assistant-test assistant-build dev-up dev-down test-integration test-floci floci-clean test-e2e images smoke compose-check demo demo-down demo-check tf-check web-install web-lint web-test web-build web-e2e
 
 help: ## List available targets
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  %-18s %s\n", $$1, $$2}'
@@ -55,6 +55,16 @@ cli-lint: ## Check gofmt, go vet and golangci-lint in the CLI module (see cli/Ma
 
 cli-test: ## Run the CLI module's unit tests with the race detector (see cli/Makefile)
 	$(MAKE) -C cli test
+
+# The assistant service is a separate module (assistant/), like the CLI.
+assistant-lint: ## Check gofmt, go vet and golangci-lint in the assistant module (see assistant/Makefile)
+	$(MAKE) -C assistant lint
+
+assistant-test: ## Run the assistant module's unit tests with the race detector (see assistant/Makefile)
+	$(MAKE) -C assistant test
+
+assistant-build: ## Build yumdrake-assistant (see assistant/Makefile)
+	$(MAKE) -C assistant build VERSION=$(VERSION) COMMIT=$(COMMIT)
 
 dev-up: ## Start local PostgreSQL, Valkey and Floci (local AWS) and wait until healthy
 	docker compose up -d --wait postgres valkey floci

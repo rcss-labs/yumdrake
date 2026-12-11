@@ -16,6 +16,10 @@ type Token struct {
 	LastUsedAt *time.Time
 	ExpiresAt  *time.Time
 	RevokedAt  *time.Time
+	// Kind is "personal" or "assistant" (the delegated token of one assistant
+	// turn); AssistantRequestID is set only for the second.
+	Kind               string
+	AssistantRequestID *string
 	TokenPermissions
 }
 
@@ -32,18 +36,18 @@ type TokenPermissions struct {
 // maxTokenGrants bounds the grants of one token.
 const maxTokenGrants = 100
 
-const tokenColumns = "id, user_id, name, created_at, last_used_at, expires_at, revoked_at, full_access, read_only" //nolint:gosec // column names, not a credential
+const tokenColumns = "id, user_id, name, created_at, last_used_at, expires_at, revoked_at, full_access, read_only, kind, assistant_request_id::text" //nolint:gosec // column names, not a credential
 
 func scanToken(r rowScanner) (Token, error) {
 	var t Token
-	err := r.Scan(&t.ID, &t.UserID, &t.Name, &t.CreatedAt, &t.LastUsedAt, &t.ExpiresAt, &t.RevokedAt, &t.FullAccess, &t.ReadOnly)
+	err := r.Scan(&t.ID, &t.UserID, &t.Name, &t.CreatedAt, &t.LastUsedAt, &t.ExpiresAt, &t.RevokedAt, &t.FullAccess, &t.ReadOnly, &t.Kind, &t.AssistantRequestID)
 	return t, err
 }
 
 // tokenWithGrantsColumns selects a token (from api_tokens aliased t) and its
 // grants, as a JSON array in the order of the grants' ids, in one statement so
 // the flags and the grants come from one snapshot.
-const tokenWithGrantsColumns = "t.id, t.user_id, t.name, t.created_at, t.last_used_at, t.expires_at, t.revoked_at, t.full_access, t.read_only, " + //nolint:gosec // column names, not a credential
+const tokenWithGrantsColumns = "t.id, t.user_id, t.name, t.created_at, t.last_used_at, t.expires_at, t.revoked_at, t.full_access, t.read_only, t.kind, t.assistant_request_id::text, " + //nolint:gosec // column names, not a credential
 	`coalesce((SELECT json_agg(json_build_object('id', g.id, 'action', g.action, 'label', g.label, 'environment', g.environment, 'folder_id', coalesce(g.folder_id, 0)) ORDER BY g.id)
 		FROM api_token_grants g WHERE g.token_id = t.id), '[]'::json)`
 
@@ -52,7 +56,7 @@ const tokenWithGrantsColumns = "t.id, t.user_id, t.name, t.created_at, t.last_us
 func scanTokenWithGrants(r rowScanner, extra ...any) (Token, error) {
 	var t Token
 	var grantsJSON []byte
-	dest := append([]any{&t.ID, &t.UserID, &t.Name, &t.CreatedAt, &t.LastUsedAt, &t.ExpiresAt, &t.RevokedAt, &t.FullAccess, &t.ReadOnly, &grantsJSON}, extra...)
+	dest := append([]any{&t.ID, &t.UserID, &t.Name, &t.CreatedAt, &t.LastUsedAt, &t.ExpiresAt, &t.RevokedAt, &t.FullAccess, &t.ReadOnly, &t.Kind, &t.AssistantRequestID, &grantsJSON}, extra...)
 	if err := r.Scan(dest...); err != nil {
 		return Token{}, err
 	}

@@ -2,6 +2,7 @@
 // before every test. The Me presets and `knownPassword` are what tests sign in with.
 import type {
   AdminGrant,
+  AssistantStatus,
   GeneralSettings,
   AdminGroup,
   AdminUser,
@@ -796,6 +797,19 @@ export const slackFixture: SlackSettings = { token_set: true, set_at: t('2026-11
 
 export const generalFixture: GeneralSettings = { week_start: 'sunday', default_timezone: 'UTC', default_job_repo: '', default_job_branch: '' }
 
+/** What the mock says about the assistant by default: not configured, so no screen draws it. */
+export const assistantStatusFixture: AssistantStatus = {
+  available: false,
+  enabled: false,
+  may_use: false,
+  level: 'explain',
+  provider: '',
+  models: { fast: '', deep: '' },
+  day_used: 0,
+  day_cap: 0,
+  month_exhausted: false,
+}
+
 /** The AWS account the mock orchestrator runs in, and where secret values must live. */
 export const secretsAccountFixture = '111122223333'
 
@@ -873,6 +887,8 @@ export interface MockState {
   scheduleFirings: Record<number, ScheduleFiring[]>
   slack: SlackSettings
   general: GeneralSettings
+  /** The answer of GET /api/v1/assistant/status; a test sets it to turn the assistant on. */
+  assistantStatus: AssistantStatus
   secrets: SecretRef[]
   /** The account and name prefix the server reports for secret references; "" account means not configured. */
   secretsSettings: Pick<SecretsResponse, 'account' | 'prefix'>
@@ -906,6 +922,7 @@ export function createMockState(): MockState {
     scheduleFirings: scheduleFiringsFixture,
     slack: slackFixture,
     general: generalFixture,
+    assistantStatus: assistantStatusFixture,
     secrets: secretsFixture,
     secretsSettings: { account: secretsAccountFixture, prefix: 'yumdrake-jobs/' },
     devices: {},

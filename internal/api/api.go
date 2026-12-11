@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	valkey "github.com/valkey-io/valkey-go"
 
+	"github.com/rcss-labs/yumdrake/internal/assistantproxy"
 	"github.com/rcss-labs/yumdrake/internal/auth"
 	"github.com/rcss-labs/yumdrake/internal/awsx"
 	"github.com/rcss-labs/yumdrake/internal/awsx/discovery"
@@ -49,6 +50,11 @@ const (
 	codeInvalid      = "invalid"
 	codeConflict     = "conflict"
 	codeInternal     = "internal"
+
+	// The assistant's codes are used by the handlers that replace the stubs.
+	codeAssistantBudget      = "assistant_budget"      //nolint:unused // used from the assistant gate and chat tasks
+	codeDataPolicy           = "data_policy"           //nolint:unused // used from the assistant gate task
+	codeAssistantUnavailable = "assistant_unavailable" //nolint:unused // used from the assistant chat task
 )
 
 // Syncer runs on-demand syncs; *sync.Engine satisfies it. The request context
@@ -187,6 +193,21 @@ type Deps struct {
 	WebhookKeys WebhookKeyReader
 	// WebhookSecrets is Yumdrake's own Secrets Manager client.
 	WebhookSecrets SecretsAPI
+
+	// Assistant is the client of the assistant service; nil when it is not
+	// configured, and then the assistant routes answer 404.
+	Assistant assistantproxy.Client
+	// AssistantAllowFake lets the settings choose the fake provider (the
+	// assistant reports it through its info call).
+	AssistantAllowFake bool
+	// MaxAssistantTurns is how many assistant answers may stream at once in
+	// this process (default 50); MaxAssistantTurnsPerUser is how many one
+	// person may have (default 2).
+	MaxAssistantTurns, MaxAssistantTurnsPerUser int
+	// AssistantTurnTimeout is the longest an answer may take (default 120
+	// seconds); AssistantKeepAlive is how often an idle answer sends a comment
+	// line (default 15 seconds). Tests shorten both.
+	AssistantTurnTimeout, AssistantKeepAlive time.Duration
 }
 
 // valkeyTimeout bounds every Valkey call made for a request: against a dead
@@ -226,6 +247,18 @@ func New(deps Deps) http.Handler {
 	}
 	if deps.StreamBatchLines <= 0 {
 		deps.StreamBatchLines = defaultStreamBatchLines
+	}
+	if deps.MaxAssistantTurns <= 0 {
+		deps.MaxAssistantTurns = defaultMaxAssistantTurns
+	}
+	if deps.MaxAssistantTurnsPerUser <= 0 {
+		deps.MaxAssistantTurnsPerUser = defaultMaxAssistantTurnsPerUser
+	}
+	if deps.AssistantTurnTimeout <= 0 {
+		deps.AssistantTurnTimeout = defaultAssistantTurnTimeout
+	}
+	if deps.AssistantKeepAlive <= 0 {
+		deps.AssistantKeepAlive = defaultAssistantKeepAlive
 	}
 	if deps.Log == nil {
 		deps.Log = slog.New(slog.DiscardHandler)
@@ -414,7 +447,7 @@ func (s *server) routes() []routeDef {
 		{"POST /api/v1/jobs/{id}/sync", auth.ManageJobs, s.syncJob},
 		{"GET /api/v1/jobs/{id}/versions", auth.View, s.getJobVersions},
 	}, append(s.runRoutes(), append(s.accessRoutes(), append(s.freezeRoutes(), append(s.scheduleRoutes(), append(s.triggerRoutes(), append(s.slackRoutes(), append(s.overviewRoutes(), append(s.versionRoutes(),
-		append(s.queueRoutes(), append(s.serviceRoutes(), append(s.secretRoutes(), append(s.generalRoutes(), s.healthRoutes()...)...)...)...)...)...)...)...)...)...)...)...)...)
+		append(s.queueRoutes(), append(s.serviceRoutes(), append(s.secretRoutes(), append(s.generalRoutes(), append(s.assistantRoutes(), s.healthRoutes()...)...)...)...)...)...)...)...)...)...)...)...)...)...)
 }
 
 type errorBody struct {
