@@ -225,6 +225,14 @@ type Extension struct {
 	Background []func(ctx context.Context)
 	// Health adds fields to the /readyz response (see health.WithDetail).
 	Health []health.Option
+	// Servers are more listeners the service opens next to its main one.
+	Servers []Server
+}
+
+// Server is one more listener a service opens next to its main one.
+type Server struct {
+	Name, Addr string
+	Handler    http.Handler
 }
 
 // Run executes the shared start-up sequence and serves until ctx is cancelled.

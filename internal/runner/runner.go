@@ -41,6 +41,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/queue"
 	"github.com/rcss-labs/yumdrake/internal/steps/outputs"
 	"github.com/rcss-labs/yumdrake/internal/store"
+	"github.com/rcss-labs/yumdrake/internal/tracing"
 )
 
 // LineSink takes the log lines of legs. The generation stamps each line so that
@@ -92,6 +93,7 @@ type Runner struct {
 	log         *slog.Logger
 	onSettled   func(runID int64)
 	registry    *registry // nil: the runner does not report itself
+	tracer      tracing.Tracer
 	// protect is nil when the runner does not set scale-in protection.
 	protect      *protection
 	protectNudge chan struct{}
@@ -109,7 +111,7 @@ func New(q *queue.Queue, sink LineSink, id string, concurrency int, heartbeat, p
 	}
 	return &Runner{
 		q: q, sink: sink, id: id, concurrency: concurrency, heartbeat: heartbeat, poll: poll,
-		shutdown: defaultShutdownTimeout, log: log, executors: map[string]Executor{},
+		shutdown: defaultShutdownTimeout, log: log, executors: map[string]Executor{}, tracer: tracing.Noop{},
 	}
 }
 

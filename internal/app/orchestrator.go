@@ -248,7 +248,7 @@ func OrchestratorExtension(cfg config.Orchestrator) func(context.Context, *slog.
 				log.Info("assistant sweep stopped")
 			})
 		}
-		if cfg.Metrics == "emf" {
+		if cfg.Metrics.EMF {
 			emitter := metrics.NewEmitter(pool, metricsOutput, metrics.Namespace, cfg.MetricsDimensions, metrics.Interval, log)
 			background = append(background, func(ctx context.Context) {
 				log.Info("metrics emitter started", "interval", metrics.Interval.String())
