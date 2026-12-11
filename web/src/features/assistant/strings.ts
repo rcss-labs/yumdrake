@@ -38,7 +38,7 @@ export const S = {
   // Limits, in the words of the panel. resetsAt is a time the caller has already formatted.
   budgetDay: (resetsAt: string) => `You have used your allowance for today. It resets at ${resetsAt}.`,
   budgetMonth: (resetsAt: string) => `The monthly budget for the assistant is spent. It resets on ${resetsAt}.`,
-  unitsToday: (used: number, cap: number) => `${used.toLocaleString('en-US')} of ${cap.toLocaleString('en-US')} tokens used today`,
+  unitsToday: (used: number, cap: number) => `${used.toLocaleString('en-US')} of ${cap.toLocaleString('en-US')} units used today`,
   usedThisMonth: (usd: number) => `$${usd.toFixed(2)} used this month`,
   streamLost: 'The answer was cut off. Ask again.',
   tooManyTurns: 'You already have two answers in progress.',
@@ -58,8 +58,8 @@ export const S = {
   // Suggestions shown in the panel, by the page it was opened from.
   suggestions: {
     run: [
-      { label: 'Why did billing fail?', task: 'explain_failure' },
-      { label: 'Who deployed billing this week?', task: 'ask' },
+      { label: 'Why did this run fail?', task: 'explain_failure' },
+      { label: 'Who deployed here this week?', task: 'ask' },
     ],
     approval: [
       { label: 'Is anything risky in this plan?', task: 'plan_summary' },

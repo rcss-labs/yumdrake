@@ -144,6 +144,21 @@ describe("PlanSummaryCard", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("The month's budget is used up.");
   });
 
+  it("shows the fixed too-many-turns sentence, not the server's, when two answers are in progress", async () => {
+    server.use(
+      http.post("/api/v1/assistant/chat", () =>
+        HttpResponse.json(
+          { error: { code: "too_many_requests", message: "server words" } },
+          { status: 429 },
+        ),
+      ),
+    );
+    renderCard(assistantApi());
+    await userEvent.click(await screen.findByRole("button", { name: S.summarisePlan }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(S.tooManyTurns);
+    expect(screen.queryByText("server words")).not.toBeInTheDocument();
+  });
+
   it("Ask about this plan opens the panel", async () => {
     server.use(
       streamOf([

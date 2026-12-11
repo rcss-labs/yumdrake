@@ -36,7 +36,7 @@ describe('the assistant panel', () => {
     const panel = screen.getByRole('complementary', { name: S.panelTitle })
     expect(within(panel).getByText(/bedrock/)).toHaveTextContent('haiku-fast')
     expect(within(panel).getByText(S.footer)).toBeInTheDocument()
-    expect(within(panel).getByText(S.unitsToday(1200, 50000))).toBeInTheDocument()
+    expect(within(panel).getByText(S.unitsToday(1200, 50000))).toHaveTextContent('1,200 of 50,000 units used today')
   })
 
   it('moves focus to the composer on opening', async () => {
