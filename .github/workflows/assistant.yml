@@ -1,0 +1,196 @@
+name: assistant
+
+# CI for the yumdrake assistant service (module assistant/). It runs when the assistant, the embedded user guides it
+# copies from "Yumdrake Docs/", or this workflow changed. Everything the jobs need (assistant/Makefile, go.mod) is
+# inside assistant/, so the root CI only reacts to what the assistant embeds.
+on:
+  pull_request:
+    paths:
+      - "assistant/**"
+      - "Yumdrake Docs/**"
+      - ".github/workflows/assistant.yml"
+  push:
+    branches: [main]
+    paths:
+      - "assistant/**"
+      - "Yumdrake Docs/**"
+      - ".github/workflows/assistant.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: assistant-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: assistant/go.mod
+          # setup-go's own cache uses one key for every job, so only the first job's build cache is ever saved;
+          # each job keeps its own below instead.
+          cache: false
+      - name: Restore the Go caches
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+            ~/.cache/golangci-lint
+          key: go-assistant-lint-${{ runner.os }}-${{ hashFiles('assistant/go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-assistant-lint-${{ runner.os }}-${{ hashFiles('assistant/go.sum') }}-
+            go-assistant-lint-${{ runner.os }}-
+      # install-only: `make -C assistant lint` stays the single source of lint behaviour (gofmt, go vet, golangci-lint).
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: v2.15.0
+          install-only: true
+      - run: make -C assistant lint
+      # Saved from main only: pull requests read main's caches, and saving theirs would evict main's.
+      - name: Save the Go caches
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+            ~/.cache/golangci-lint
+          key: go-assistant-lint-${{ runner.os }}-${{ hashFiles('assistant/go.sum') }}-${{ github.sha }}
+
+  test:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: assistant/go.mod
+          cache: false
+      - name: Restore the Go caches
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-assistant-test-${{ runner.os }}-${{ hashFiles('assistant/go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-assistant-test-${{ runner.os }}-${{ hashFiles('assistant/go.sum') }}-
+            go-assistant-test-${{ runner.os }}-
+      # The docs target copies the user guides into the embed folder; the tests read them.
+      - run: make -C assistant docs test
+      # Saved from main only: pull requests read main's caches, and saving theirs would evict main's.
+      - name: Save the Go caches
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-assistant-test-${{ runner.os }}-${{ hashFiles('assistant/go.sum') }}-${{ github.sha }}
+
+  # The tests that need a database. The Postgres image tag is the one ci.yml uses.
+  integration:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:19.0-alpine3.24
+        env:
+          POSTGRES_DB: yumdrake
+          POSTGRES_USER: yumdrake
+          POSTGRES_PASSWORD: yumdrake
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U yumdrake"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      YUMDRAKE_TEST_DATABASE_URL: postgres://yumdrake:yumdrake@localhost:5432/yumdrake?sslmode=disable
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: assistant/go.mod
+          cache: false
+      - name: Restore the Go caches
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-assistant-integration-${{ runner.os }}-${{ hashFiles('assistant/go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-assistant-integration-${{ runner.os }}-${{ hashFiles('assistant/go.sum') }}-
+            go-assistant-integration-${{ runner.os }}-
+      - run: go -C assistant test -race -count=1 -tags integration ./...
+      # Saved from main only: pull requests read main's caches, and saving theirs would evict main's.
+      - name: Save the Go caches
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-assistant-integration-${{ runner.os }}-${{ hashFiles('assistant/go.sum') }}-${{ github.sha }}
+
+  # Cross-compiling runs beside the other jobs; it builds the binary the image copies.
+  build:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: assistant/go.mod
+          cache: false
+      - name: Restore the Go caches
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-assistant-build-${{ runner.os }}-${{ hashFiles('assistant/go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-assistant-build-${{ runner.os }}-${{ hashFiles('assistant/go.sum') }}-
+            go-assistant-build-${{ runner.os }}-
+      - run: make -C assistant build
+      - name: Run the binary's version command
+        run: assistant/bin/yumdrake-assistant version
+      # Saved from main only: pull requests read main's caches, and saving theirs would evict main's.
+      - name: Save the Go caches
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-assistant-build-${{ runner.os }}-${{ hashFiles('assistant/go.sum') }}-${{ github.sha }}
+
+  # The one check for the assistant: green when every job passed. Same rule as cli-ok in cli.yml.
+  assistant-ok:
+    if: always()
+    needs: [lint, test, integration, build]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: |
+          echo "$RESULTS"
+          if echo "$RESULTS" | grep -q -E '"(failure|cancelled)"'; then exit 1; fi
