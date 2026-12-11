@@ -33,6 +33,8 @@ check "cli and docs only" false cli/install.sh "Yumdrake Docs/contributing.md"
 check "cli workflow only" false .github/workflows/cli.yml
 check "cli release workflow only" false .github/workflows/cli-release.yml
 check "ci workflow" true .github/workflows/ci.yml
+check "assistant module file" true assistant/internal/agent/loop.go
+check "assistant workflow" true .github/workflows/assistant.yml
 check "makefile" true Makefile
 check "golangci config" true .golangci.yml
 check "terraform only" false deploy/terraform/main.tf

@@ -18,12 +18,18 @@
 locals {
   service_password_version = 1
 
-  service_passwords = toset([
-    "orchestrator-database",
-    "runner-database",
-    "orchestrator-cache",
-    "runner-cache",
-  ])
+  # The assistant's two (its database login and the key the orchestrator and
+  # the assistant share) exist only with assistant_enabled. The shared key is
+  # 40 characters, above the 32 the services require.
+  service_passwords = toset(concat(
+    [
+      "orchestrator-database",
+      "runner-database",
+      "orchestrator-cache",
+      "runner-cache",
+    ],
+    var.assistant_enabled ? ["assistant-database", "assistant-shared-key"] : [],
+  ))
 }
 
 ephemeral "aws_secretsmanager_random_password" "service" {

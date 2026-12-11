@@ -39,3 +39,10 @@ deployment_role_arns = []
 # Jobs whose webhook (notify.webhook) is signed with a secret: the orchestrator
 # then reads that secret from the prefix job_secrets_prefix. Leave it out otherwise.
 # enable_webhook_secrets = true
+
+# The optional AI assistant (a third service). Leave it out to run without it.
+# After enabling it, run the migrate task again (it creates the assistant's
+# database login), then turn the assistant on in the web application.
+# assistant_enabled           = true
+# assistant_bedrock_model_ids = ["anthropic.claude-sonnet-5-5"] # plain ids, this region; empty if you use a provider API key
+# assistant_secrets_prefix    = "yumdrake/assistant/"            # provider API keys live under this prefix

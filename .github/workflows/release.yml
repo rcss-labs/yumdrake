@@ -1,6 +1,6 @@
 name: release
 
-# Publishes the two images to GitHub Container Registry when a version tag is pushed.
+# Publishes the three images to GitHub Container Registry when a version tag is pushed.
 on:
   push:
     tags: ["v*"]
@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: true
       matrix:
-        service: [orchestrator, runner]
+        service: [orchestrator, runner, assistant]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
