@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -44,15 +45,58 @@ VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)`,
 	return nil
 }
 
-// ListAudit returns up to limit entries, newest first. before is the id of the
-// last entry of the previous page (0 starts from the newest). limit must be
-// positive.
-func ListAudit(ctx context.Context, db DBTX, before int64, limit int) ([]AuditEntry, error) {
-	if limit <= 0 {
+// AuditFilter narrows a list of the audit log. The zero value of each field
+// means no restriction, except Limit, which must be positive. Before is the id
+// of the last entry of the previous page (0 starts from the newest). An Action
+// ending in "." matches every action with that prefix; any other Action must
+// match exactly. Actor is matched exactly. Since keeps entries at or after it.
+type AuditFilter struct {
+	Before     int64
+	Limit      int
+	Actor      string
+	Action     string
+	TargetType string
+	TargetID   string
+	Since      time.Time
+}
+
+// ListAudit returns the entries matching f, newest first, up to f.Limit.
+func ListAudit(ctx context.Context, db DBTX, f AuditFilter) ([]AuditEntry, error) {
+	if f.Limit <= 0 {
 		return nil, fmt.Errorf("list audit: %w: limit must be positive", ErrInvalid)
 	}
-	rows, err := db.Query(ctx, `SELECT id, at, actor_id, actor, action, target_type, target_id, detail::text
-FROM audit_log WHERE ($1::bigint = 0 OR id < $1) ORDER BY id DESC LIMIT $2`, before, limit)
+	args := []any{f.Limit}
+	var where []string
+	add := func(condition string, value any) {
+		args = append(args, value)
+		where = append(where, fmt.Sprintf(condition, len(args)))
+	}
+	if f.Before > 0 {
+		add("id < $%d", f.Before)
+	}
+	if f.Actor != "" {
+		add("actor = $%d", f.Actor)
+	}
+	if strings.HasSuffix(f.Action, ".") {
+		add("action LIKE $%d", escapeLike(f.Action)+"%")
+	} else if f.Action != "" {
+		add("action = $%d", f.Action)
+	}
+	if f.TargetType != "" {
+		add("target_type = $%d", f.TargetType)
+	}
+	if f.TargetID != "" {
+		add("target_id = $%d", f.TargetID)
+	}
+	if !f.Since.IsZero() {
+		add("at >= $%d", dbTime(f.Since))
+	}
+	query := `SELECT id, at, actor_id, actor, action, target_type, target_id, detail::text FROM audit_log`
+	if len(where) > 0 {
+		query += " WHERE " + strings.Join(where, " AND ")
+	}
+	query += " ORDER BY id DESC LIMIT $1"
+	rows, err := db.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list audit: %w", err)
 	}

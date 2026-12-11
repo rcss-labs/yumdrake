@@ -47,6 +47,15 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON assistant_requests, assistant_cards TO y
 ALTER TABLE runs DROP CONSTRAINT runs_via_check;
 ALTER TABLE runs ADD CONSTRAINT runs_via_check CHECK (via IN ('web', 'cli', 'schedule', 'on_failure', 'trigger', 'run-job', 'assistant'));
 
+-- The grant that lets a person use the assistant. The list is the newest one
+-- (00026) plus the new action.
+ALTER TABLE grants DROP CONSTRAINT grants_action_check;
+ALTER TABLE grants ADD CONSTRAINT grants_action_check CHECK (action IN
+    ('view_logs', 'run', 'cancel', 'approve', 'restore',
+     'manage_jobs', 'manage_connections', 'manage_access', 'view_audit',
+     'freeze', 'lift_freeze', 'manage_secrets', 'manage_schedules',
+     'view_inventory', 'manage_inventory', 'view_secrets', 'use_assistant'));
+
 -- The assistant service connects as its own role and sees only its own schema:
 -- nothing of Yumdrake's tables, and nothing of its schema goes to the other roles.
 -- Test databases migrate concurrently in one cluster, so a lost race to create
@@ -67,6 +76,14 @@ REVOKE ALL ON ALL TABLES IN SCHEMA public FROM yumdrake_assistant;
 REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM yumdrake_assistant;
 
 -- +goose Down
+-- Grants of the new action go with it.
+DELETE FROM grants WHERE action = 'use_assistant';
+ALTER TABLE grants DROP CONSTRAINT grants_action_check;
+ALTER TABLE grants ADD CONSTRAINT grants_action_check CHECK (action IN
+    ('view_logs', 'run', 'cancel', 'approve', 'restore',
+     'manage_jobs', 'manage_connections', 'manage_access', 'view_audit',
+     'freeze', 'lift_freeze', 'manage_secrets', 'manage_schedules',
+     'view_inventory', 'manage_inventory', 'view_secrets'));
 -- The old check does not know the value; the run itself stays.
 UPDATE runs SET via = 'web' WHERE via = 'assistant';
 ALTER TABLE runs DROP CONSTRAINT runs_via_check;

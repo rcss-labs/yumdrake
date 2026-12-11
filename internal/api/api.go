@@ -230,6 +230,8 @@ type server struct {
 	keys keyCache
 	// streams counts the open event streams against the limits.
 	streams streamLimiter
+	// assistantTurns counts the assistant answers in progress against their own limits.
+	assistantTurns streamLimiter
 }
 
 // New returns the handler for the whole /api/v1 tree and the /saml endpoints
@@ -369,7 +371,7 @@ func (s *server) authenticatedMux(extra func(*http.ServeMux)) http.Handler {
 	allowed := map[string]bool{"/": true}
 	for _, route := range s.routes() {
 		allowed[route.pattern] = true
-		mux.Handle(route.pattern, s.require(route.action, nil)(route.handler))
+		mux.Handle(route.pattern, s.require(route.action, nil)(s.assistantGate(route.pattern, route.handler)))
 	}
 	// Unknown paths: 401 without credentials, 404 with them.
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {

@@ -28,7 +28,7 @@ type folderAudit struct {
 
 func (h *harness) folderAudit() []folderAudit {
 	h.t.Helper()
-	entries, err := store.ListAudit(context.Background(), h.pool, 0, 200)
+	entries, err := store.ListAudit(context.Background(), h.pool, store.AuditFilter{Limit: 200})
 	if err != nil {
 		h.t.Fatalf("ListAudit: %v", err)
 	}
@@ -328,7 +328,7 @@ func TestManualSyncMovesAPinnedJobOnlyForSomeoneWhoMayManageBothFolders(t *testi
 	if asked[0] != pinned {
 		t.Fatalf("MayMove asked about from=%d, want the pinned folder %d", asked[0], pinned)
 	}
-	entries, err := store.ListAudit(ctx, h.pool, 0, 50)
+	entries, err := store.ListAudit(ctx, h.pool, store.AuditFilter{Limit: 50})
 	if err != nil {
 		t.Fatal(err)
 	}
