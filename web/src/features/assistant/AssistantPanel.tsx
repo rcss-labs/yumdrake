@@ -6,7 +6,7 @@ import { ActionCard } from './ActionCard'
 import { AnswerText } from './AnswerText'
 import { Composer } from './Composer'
 import { Conversations } from './Conversations'
-import { CitationChip, ErrorNote, RiskNote, ToolLine } from './MessageParts'
+import { CitationChip, ErrorNote, RiskNote, ToolLine, docHref } from './MessageParts'
 import { useAssistantPanel } from './panelContext'
 import type { AssistantTurn } from './conversation'
 import { S } from './strings'
@@ -27,10 +27,8 @@ function citationPath(citation: AssistantCitation, pageRunId: number | undefined
     case 'log':
     case 'config':
       return citation.run_id !== undefined && citation.run_id !== pageRunId ? `/runs/${citation.run_id}` : null
-    case 'doc': {
-      const anchorStart = citation.handle.indexOf('#')
-      return citation.guide ? `/how-to/${citation.guide}${anchorStart === -1 ? '' : citation.handle.slice(anchorStart)}` : null
-    }
+    case 'doc':
+      return docHref(citation) ?? null
     case 'run':
       return citation.run_id !== undefined ? `/runs/${citation.run_id}` : null
     case 'job':
