@@ -1,0 +1,32 @@
+{
+  "status": "ok",
+  "rows": [
+    {
+      "label": "",
+      "handles": ["audit:9120"],
+      "fields": {
+        "id": 9120,
+        "at": "2026-12-10T10:02:11Z",
+        "actor": "pavel",
+        "action": "secret.update",
+        "target_type": "secret",
+        "target_id": "41",
+        "detail": "{\"name\":\"DB_PASSWORD\"}"
+      }
+    },
+    {
+      "label": "",
+      "handles": ["audit:9118"],
+      "fields": {
+        "id": 9118,
+        "at": "2026-12-10T09:40:02Z",
+        "actor": "ci",
+        "action": "run.cancel",
+        "target_type": "run",
+        "target_id": "4812",
+        "detail": "{\"reason\":\"superseded\"}"
+      }
+    }
+  ],
+  "notes": []
+}

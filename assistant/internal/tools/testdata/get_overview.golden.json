@@ -1,0 +1,6 @@
+{"rows":[
+{"label":"","fields":{"runs":42,"prev_runs":37,"success_rate":0.93,"prev_success_rate":0.89,"median_duration_seconds":310,"prev_median_duration_seconds":295,"waiting_approval":2}},
+{"label":"production","fields":{"environment":"prod","label":"production","run_id":4815,"state":"succeeded","job":"billing-job","at":"2026-12-11T18:40:00Z"}},
+{"label":"test","fields":{"environment":"staging","label":"test","run_id":null,"state":"","job":"","at":null}},
+{"label":"production","handles":["run:4811"],"fields":{"run_id":4811,"state":"waiting_approval","job":"billing-job","environment":"prod","label":"production","reason":"needs approval","by":"Dana","at":"2026-12-11T18:55:00Z"}}
+]}

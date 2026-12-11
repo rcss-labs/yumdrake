@@ -1,0 +1,39 @@
+{
+  "rows": [
+    {
+      "label": "production",
+      "handles": [
+        "run:4820"
+      ],
+      "fields": {
+        "id": 4820,
+        "environment": "prod",
+        "wait_reason": "waiting for run #4812",
+        "blocked_by_run_id": 4812
+      }
+    },
+    {
+      "label": "non-production",
+      "handles": [
+        "run:4821"
+      ],
+      "fields": {
+        "id": 4821,
+        "environment": "staging",
+        "wait_reason": "waiting for a free runner slot while the deploy window for the staging environment stays closed until the next scheduled window opens tonight after the nightly rebuild completes and every earlier job in the staging queue has finished its legs",
+        "blocked_by_run_id": null
+      }
+    },
+    {
+      "label": "production",
+      "handles": [
+        "run:4812"
+      ],
+      "fields": {
+        "resource": "billing-prod-db",
+        "run_id": 4812
+      }
+    }
+  ],
+  "notes": []
+}

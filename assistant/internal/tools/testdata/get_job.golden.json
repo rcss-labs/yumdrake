@@ -1,0 +1,32 @@
+{
+  "rows": [
+    {
+      "label": "",
+      "handles": ["job:12"],
+      "fields": {
+        "id": 12, "job_id": "billing-deploy", "title": "Billing deploy", "folder": "Backend/Payments",
+        "repo": "rcss-labs/yumdrake-jobs", "path": "jobs/billing.yaml", "labels": ["staging", "production"],
+        "synced_at": "2026-12-10T08:00:00Z", "checked_at": "2026-12-11T06:00:00Z", "sync_error": "",
+        "definition": {
+          "id": "billing-deploy", "title": "Billing deploy", "labels": ["staging", "production"],
+          "groups": [{"id": "api", "services": ["billing-api", "billing-worker"], "needs_version": true}],
+          "steps": [
+            {"name": "deploy-api", "use": "ecs-deploy", "group": "api"},
+            {"name": "verify-api", "use": "ecs-verify", "group": "api"},
+            {"name": "notify", "use": "slack-message", "group": ""}
+          ]
+        },
+        "source": "job: billing-deploy\ntitle: Billing deploy\nlabels: [staging, production]\nsteps:\n  - name: deploy-api\n    use: ecs-deploy\n    group: api\n  - name: verify-api\n    use: ecs-verify\n    group: api\n  - name: notify\n    use: slack-message\n",
+        "problems": [
+          {"file": "jobs/billing.yaml", "line": 14, "message": "step \"notify\" has no channel, so the approval is never sent"}
+        ],
+        "steps": [
+          {"name": "deploy-api", "use": "ecs-deploy"},
+          {"name": "verify-api", "use": "ecs-verify"},
+          {"name": "notify", "use": "slack-message"}
+        ]
+      }
+    }
+  ],
+  "notes": []
+}

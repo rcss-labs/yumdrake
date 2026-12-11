@@ -1,0 +1,27 @@
+{
+  "rows": [
+    {
+      "label": "staging",
+      "handles": [],
+      "fields": {
+        "group": "api", "service": "billing-api",
+        "versions": [
+          {"tag": "v1.4.3", "digest": "sha256:aa11", "pushed_at": "2026-12-10T09:00:00Z",
+           "requires": {"ok": false, "reason": "no run of deploy-api in staging has deployed it"}},
+          {"tag": "v1.4.2", "digest": "sha256:bb22", "pushed_at": "2026-12-08T09:00:00Z"}
+        ]
+      }
+    },
+    {
+      "label": "staging",
+      "handles": [],
+      "fields": {
+        "group": "api", "service": "billing-worker",
+        "versions": [
+          {"tag": "v1.4.2", "digest": "sha256:bb22", "pushed_at": "2026-12-08T09:00:00Z"}
+        ]
+      }
+    }
+  ],
+  "notes": []
+}

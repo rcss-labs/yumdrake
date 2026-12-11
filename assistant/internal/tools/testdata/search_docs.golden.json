@@ -1,0 +1,25 @@
+{
+  "rows": [
+    {
+      "label": "",
+      "handles": ["doc:pass-values#pass-a-value"],
+      "fields": {
+        "guide": "pass-values",
+        "heading": "Pass a value",
+        "snippet": "Use inputs to pass a value into a step.",
+        "link": "/how-to/pass-values#pass-a-value"
+      }
+    },
+    {
+      "label": "",
+      "handles": ["doc:yaml-reference#steps"],
+      "fields": {
+        "guide": "yaml-reference",
+        "heading": "Steps",
+        "snippet": "A step runs one action in order.",
+        "link": "/reference#steps"
+      }
+    }
+  ],
+  "notes": []
+}
