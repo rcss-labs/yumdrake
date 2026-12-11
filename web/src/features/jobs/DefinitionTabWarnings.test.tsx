@@ -1,10 +1,69 @@
 import { screen, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
 import { http, HttpResponse } from "msw";
 import { Route, Routes } from "react-router-dom";
-import { jobManagerMe, mockState, server } from "../../test/server";
+import { adminMe, jobManagerMe, mockState, server } from "../../test/server";
 import { renderApp } from "../../test/render";
+import { AssistantContext, type AssistantApi } from "../assistant/context";
+import { S } from "../assistant/strings";
 import { JobPage } from "./JobPage";
+
+function assistantApi(overrides: Partial<AssistantApi> = {}): AssistantApi {
+  return {
+    status: undefined,
+    visible: true,
+    open: vi.fn(),
+    setPage: vi.fn(),
+    focus: null,
+    setFocus: vi.fn(),
+    ...overrides,
+  };
+}
+
+function renderDefinitionWithAssistant(assistant: AssistantApi) {
+  return renderApp(
+    <AssistantContext.Provider value={assistant}>
+      <Routes>
+        <Route path="/jobs/:id" element={<JobPage />} />
+      </Routes>
+    </AssistantContext.Provider>,
+    { route: "/jobs/deploy-backend?tab=definition", me: adminMe },
+  );
+}
+
+describe("the sync error on the definition tab", () => {
+  it("Explain sync error appears only on a job with a sync error", async () => {
+    server.use(
+      http.get("/api/v1/jobs/deploy-backend", () =>
+        HttpResponse.json({ ...mockState().jobs[0]!, sync_error: "GitHub refused the read" }),
+      ),
+    );
+    const { unmount } = renderDefinitionWithAssistant(assistantApi());
+    expect(await screen.findByRole("button", { name: S.explainSync })).toBeInTheDocument();
+    unmount();
+
+    server.resetHandlers();
+    renderDefinitionWithAssistant(assistantApi());
+    expect(await screen.findByRole("button", { name: "Run this job" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: S.explainSync })).not.toBeInTheDocument();
+  });
+
+  it("Explain sync error opens explain_sync for this job", async () => {
+    server.use(
+      http.get("/api/v1/jobs/deploy-backend", () =>
+        HttpResponse.json({ ...mockState().jobs[0]!, sync_error: "GitHub refused the read" }),
+      ),
+    );
+    const assistant = assistantApi();
+    renderDefinitionWithAssistant(assistant);
+    await userEvent.click(await screen.findByRole("button", { name: S.explainSync }));
+    expect(assistant.open).toHaveBeenCalledWith({
+      task: "explain_sync",
+      context: { page: "job", job_id: 1 },
+    });
+  });
+});
 
 describe("the definition tab with warnings and problems together", () => {
   it("says the file has problems when one of them is an error, even with a warning too", async () => {

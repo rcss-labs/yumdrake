@@ -4,7 +4,11 @@ import { errorMessage } from '../../api/client'
 import { ApiError } from '../../api/error'
 import type { JobDetail } from '../../api/types'
 import { useCan } from '../../api/hooks'
+import { canSomewhere } from '../../auth/permissions'
+import { useMe } from '../../auth/session'
 import { Button, Card, ConfirmDialog, ErrorState, Loading, Note, PageHeader, Tabs, type TabItem } from '../../ui'
+import { useAssistant, useAssistantPage } from '../assistant/context'
+import { S } from '../assistant/strings'
 import { DefinitionTab } from './DefinitionTab'
 import { EditJobSourceForm } from './EditJobSourceForm'
 import { HistoryTab } from './HistoryTab'
@@ -47,6 +51,10 @@ export function JobPage() {
   const remove = useDeleteJob(id)
   const [editing, setEditing] = useState(false)
   const [confirmingDelete, setConfirmingDelete] = useState(false)
+  const assistant = useAssistant()
+  const me = useMe()
+  const canAskAssistant = assistant.visible && canSomewhere(me, 'use_assistant')
+  useAssistantPage({ page: 'job', job_id: query.data?.id })
 
   if (query.isPending) return <Loading />
   const notFound = (
@@ -111,6 +119,13 @@ export function JobPage() {
               Run this job
             </Button>
             {!job.runnable && <span className="job-sub">This job has no definition that can be run yet</span>}
+            {canAskAssistant && (
+              <Button
+                onClick={() => assistant.open({ task: 'explain_job', context: { page: 'job', job_id: job.id } })}
+              >
+                {S.explainJob}
+              </Button>
+            )}
             {canManage && (
               <>
                 <Button onClick={() => setEditing(true)}>Edit source</Button>

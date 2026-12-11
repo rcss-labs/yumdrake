@@ -1,9 +1,10 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { http, HttpResponse } from "msw";
 import { Route, Routes } from "react-router-dom";
 import {
+  adminMe,
   delayNext,
   failNext,
   jobManagerMe,
@@ -14,7 +15,50 @@ import {
 } from "../../test/server";
 import type { JobStep } from "../../api/types";
 import { renderApp } from "../../test/render";
+import { AssistantContext, type AssistantApi } from "../assistant/context";
+import { S } from "../assistant/strings";
 import { JobPage } from "./JobPage";
+
+function assistantApi(overrides: Partial<AssistantApi> = {}): AssistantApi {
+  return {
+    status: undefined,
+    visible: true,
+    open: vi.fn(),
+    setPage: vi.fn(),
+    focus: null,
+    setFocus: vi.fn(),
+    ...overrides,
+  };
+}
+
+function renderJobWithAssistant(assistant: AssistantApi) {
+  return renderApp(
+    <AssistantContext.Provider value={assistant}>
+      <Routes>
+        <Route path="/jobs/:id" element={<JobPage />} />
+      </Routes>
+    </AssistantContext.Provider>,
+    { route: "/jobs/deploy-backend", me: adminMe },
+  );
+}
+
+describe("the assistant on the job page", () => {
+  it("draws no Explain this job button when the assistant is not visible", async () => {
+    renderJobWithAssistant(assistantApi({ visible: false }));
+    expect(await screen.findByRole("button", { name: "Run this job" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: S.explainJob })).not.toBeInTheDocument();
+  });
+
+  it("Explain this job opens explain_job for this job", async () => {
+    const assistant = assistantApi();
+    renderJobWithAssistant(assistant);
+    await userEvent.click(await screen.findByRole("button", { name: S.explainJob }));
+    expect(assistant.open).toHaveBeenCalledWith({
+      task: "explain_job",
+      context: { page: "job", job_id: 1 },
+    });
+  });
+});
 
 function renderJob(route: string, me = jobManagerMe) {
   return renderApp(
