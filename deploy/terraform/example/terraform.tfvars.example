@@ -46,3 +46,10 @@ deployment_role_arns = []
 # assistant_enabled           = true
 # assistant_bedrock_model_ids = ["anthropic.claude-sonnet-5-5"] # plain ids, this region; empty if you use a provider API key
 # assistant_secrets_prefix    = "yumdrake/assistant/"            # provider API keys live under this prefix
+
+# Metrics and traces. The defaults send nothing new: metrics_mode is EMF only.
+# Add prometheus to scrape /metrics on port 9464 from one security group (no CIDR).
+# metrics_mode                     = "emf,prometheus"
+# metrics_scrape_security_group_id = "sg-REPLACE-ME"
+# Send traces to an OTLP/HTTP endpoint, for example an OpenTelemetry Collector in the VPC.
+# otlp_endpoint = "http://REPLACE-ME-collector:4318"

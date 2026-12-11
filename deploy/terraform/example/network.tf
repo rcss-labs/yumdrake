@@ -64,6 +64,18 @@ resource "aws_vpc_security_group_ingress_rule" "orchestrator_from_load_balancer"
   to_port                      = 8080
 }
 
+# The Prometheus listener (metrics_mode includes prometheus). Only the scraper's group may connect; no CIDR.
+resource "aws_vpc_security_group_ingress_rule" "orchestrator_metrics_from_scraper" {
+  count = local.prometheus_scrape_enabled ? 1 : 0
+
+  security_group_id            = aws_security_group.orchestrator.id
+  description                  = "Prometheus metrics from the scraper group only"
+  referenced_security_group_id = var.metrics_scrape_security_group_id
+  ip_protocol                  = "tcp"
+  from_port                    = 9464
+  to_port                      = 9464
+}
+
 # GitHub, Slack, the identity provider and the AWS APIs are reached over HTTPS.
 # 0.0.0.0/0 here is a route, not an exposure: nothing can connect in. Tighten it
 # to your NAT or VPC endpoint ranges if you can.

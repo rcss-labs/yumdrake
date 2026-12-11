@@ -221,9 +221,31 @@ variable "aws_endpoint_url" {
 }
 
 variable "metrics_mode" {
-  description = "Value of YUMDRAKE_METRICS. emf makes the orchestrator write CloudWatch embedded-metric-format log lines every 60 seconds; the alarms and scaling here depend on it."
+  description = "Value of YUMDRAKE_METRICS: a comma-separated list of emf and prometheus. emf makes the orchestrator write CloudWatch embedded-metric-format log lines every 60 seconds; prometheus serves /metrics on port 9464. The alarms and runner scaling here depend on emf."
   type        = string
   default     = "emf"
+
+  validation {
+    condition     = alltrue([for mode in split(",", var.metrics_mode) : contains(["emf", "prometheus"], mode)])
+    error_message = "metrics_mode is a comma-separated list of emf and prometheus, for example emf or emf,prometheus."
+  }
+}
+
+variable "metrics_scrape_security_group_id" {
+  description = "Optional security group of the Prometheus scraper. When set and metrics_mode includes prometheus, port 9464 of the orchestrator opens to this group only. Empty opens nothing."
+  type        = string
+  default     = ""
+}
+
+variable "otlp_endpoint" {
+  description = "Optional OTLP/HTTP endpoint for traces (OTEL_EXPORTER_OTLP_ENDPOINT), for example an OpenTelemetry Collector. When set, the orchestrator and the runner send spans there (YUMDRAKE_TRACES=otlp). Empty turns tracing off."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.otlp_endpoint == "" || can(regex("^https?://[^[:space:]]+$", var.otlp_endpoint))
+    error_message = "otlp_endpoint must be empty or an http or https URL."
+  }
 }
 
 # ---------------------------------------------------------------- connected accounts

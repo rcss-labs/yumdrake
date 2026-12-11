@@ -210,6 +210,22 @@ docker compose logs -f orchestrator
 docker compose logs --tail 100 runner caddy
 ```
 
+## Metrics and traces (optional)
+
+`compose.observability.yaml` is an overlay for local testing. It adds an
+OpenTelemetry Collector that logs the traces, and Prometheus, which scrapes the
+orchestrator's metrics. It is not for production.
+
+```sh
+docker compose -f compose.yaml -f compose.observability.yaml up -d
+docker compose -f compose.yaml -f compose.observability.yaml logs -f otel-collector
+```
+
+Prometheus answers on `http://127.0.0.1:9090` (set `YUMDRAKE_PROMETHEUS_PORT` in `.env`
+to change it). With the overlay the orchestrator writes Prometheus metrics instead of
+EMF lines, and the orchestrator and runner send one trace per run. Nothing else is
+published, and `compose.yaml` itself is unchanged.
+
 ## Troubleshooting
 
 | Symptom | What to check |
