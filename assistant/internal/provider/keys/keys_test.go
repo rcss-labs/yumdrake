@@ -125,3 +125,51 @@ func TestEnvProviders(t *testing.T) {
 		t.Fatalf("EnvProviders() = %v, want %v", got, want)
 	}
 }
+
+type gatedSecrets struct {
+	slowName string
+	started  chan struct{}
+	release  chan struct{}
+}
+
+func (g *gatedSecrets) GetSecretValue(ctx context.Context, in *secretsmanager.GetSecretValueInput, _ ...func(*secretsmanager.Options)) (*secretsmanager.GetSecretValueOutput, error) {
+	if *in.SecretId == g.slowName {
+		g.started <- struct{}{}
+		select {
+		case <-g.release:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	value := "value-of-" + *in.SecretId
+	return &secretsmanager.GetSecretValueOutput{SecretString: &value}, nil
+}
+
+func TestSlowReadOfOneSecretDoesNotBlockAnother(t *testing.T) {
+	sm := &gatedSecrets{slowName: testPrefix + "slow", started: make(chan struct{}, 1), release: make(chan struct{})}
+	k := New(sm, testPrefix, nil, time.Now)
+	done := make(chan error, 1)
+	go func() {
+		_, err := k.Get(context.Background(), "anthropic", testPrefix+"slow")
+		done <- err
+	}()
+	<-sm.started
+
+	fast := make(chan error, 1)
+	go func() {
+		_, err := k.Get(context.Background(), "openai", testPrefix+"fast")
+		fast <- err
+	}()
+	select {
+	case err := <-fast:
+		if err != nil {
+			t.Errorf("fast secret: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("a slow read of one secret blocked another")
+	}
+	close(sm.release)
+	if err := <-done; err != nil {
+		t.Errorf("slow secret: %v", err)
+	}
+}

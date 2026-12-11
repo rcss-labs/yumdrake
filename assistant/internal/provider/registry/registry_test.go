@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -221,5 +223,137 @@ func TestTestFailureHasNoInternals(t *testing.T) {
 	}
 	if res.Error != "Anthropic did not answer (HTTP 401)" {
 		t.Fatalf("Error = %q, want the fixed failure text with the status", res.Error)
+	}
+}
+
+// blockingSecrets answers each read after release is closed, or fails when the read's context ends.
+type blockingSecrets struct {
+	reads   atomic.Int32
+	started chan struct{}
+	release chan struct{}
+}
+
+func newBlockingSecrets() *blockingSecrets {
+	return &blockingSecrets{started: make(chan struct{}, 64), release: make(chan struct{})}
+}
+
+func (b *blockingSecrets) GetSecretValue(ctx context.Context, _ *secretsmanager.GetSecretValueInput, _ ...func(*secretsmanager.Options)) (*secretsmanager.GetSecretValueOutput, error) {
+	b.reads.Add(1)
+	b.started <- struct{}{}
+	select {
+	case <-b.release:
+		return &secretsmanager.GetSecretValueOutput{SecretString: aws.String("slow-key")}, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func registryWithSecrets(sm keys.SecretsAPI, keyTimeout time.Duration, build registry.Builders) *registry.Registry {
+	return registry.New(registry.Deps{
+		Keys:       keys.New(sm, testPrefix, nil, time.Now),
+		AWS:        aws.Config{Credentials: credentials.NewStaticCredentialsProvider("TESTACCESSKEY", "TESTSECRETKEY", "")},
+		AllowFake:  true,
+		Fake:       scripted("ok", provider.StopEnd),
+		Build:      build,
+		KeyTimeout: keyTimeout,
+	})
+}
+
+func TestSlowKeyReadDoesNotBlockOtherProviders(t *testing.T) {
+	sm := newBlockingSecrets()
+	r := registryWithSecrets(sm, time.Minute, registry.Builders{
+		Anthropic: func(string) provider.Provider { return scripted("ok", provider.StopEnd) },
+		Bedrock: func(context.Context, string, aws.Config) (provider.Provider, error) {
+			return scripted("ok", provider.StopEnd), nil
+		},
+	})
+	ctx := context.Background()
+	done := make(chan error, 1)
+	go func() {
+		_, err := r.For(ctx, "anthropic", "m", map[string]string{"key_secret": anthropicSecret})
+		done <- err
+	}()
+	<-sm.started
+
+	other := make(chan error, 2)
+	go func() {
+		_, err := r.For(ctx, "bedrock", plainBedrockModelID, map[string]string{"region": "eu-west-1"})
+		other <- err
+	}()
+	go func() {
+		_, err := r.For(ctx, "fake", "m", nil)
+		other <- err
+	}()
+	for range 2 {
+		select {
+		case err := <-other:
+			if err != nil {
+				t.Errorf("other provider: %v", err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("a slow key read for anthropic blocked another provider")
+		}
+	}
+	close(sm.release)
+	if err := <-done; err != nil {
+		t.Errorf("anthropic: %v", err)
+	}
+}
+
+func TestConcurrentTurnsShareOneKeyRead(t *testing.T) {
+	sm := newBlockingSecrets()
+	var builds atomic.Int32
+	r := registryWithSecrets(sm, time.Minute, registry.Builders{
+		Anthropic: func(string) provider.Provider {
+			builds.Add(1)
+			return scripted("ok", provider.StopEnd)
+		},
+	})
+	const callers = 20
+	var wg sync.WaitGroup
+	errs := make(chan error, callers)
+	for range callers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := r.For(context.Background(), "anthropic", "m", map[string]string{"key_secret": anthropicSecret})
+			errs <- err
+		}()
+	}
+	<-sm.started
+	time.Sleep(50 * time.Millisecond) // let the other callers queue behind the read
+	close(sm.release)
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Errorf("For: %v", err)
+		}
+	}
+	if got := sm.reads.Load(); got != 1 {
+		t.Errorf("key reads = %d, want 1", got)
+	}
+	if got := builds.Load(); got != 1 {
+		t.Errorf("builds = %d, want 1", got)
+	}
+}
+
+func TestKeyReadPastTheTimeoutFailsAndIsNotCached(t *testing.T) {
+	sm := newBlockingSecrets()
+	r := registryWithSecrets(sm, 50*time.Millisecond, registry.Builders{
+		Anthropic: func(string) provider.Provider { return scripted("ok", provider.StopEnd) },
+	})
+	cfg := map[string]string{"key_secret": anthropicSecret}
+	for attempt := 1; attempt <= 2; attempt++ {
+		start := time.Now()
+		if _, err := r.For(context.Background(), "anthropic", "m", cfg); err == nil {
+			t.Fatalf("attempt %d: want an error from the slow key read", attempt)
+		}
+		if elapsed := time.Since(start); elapsed > 2*time.Second {
+			t.Errorf("attempt %d took %v, want the timeout to cut it short", attempt, elapsed)
+		}
+	}
+	if got := sm.reads.Load(); got != 2 {
+		t.Errorf("key reads = %d, want 2 (a failure must not be cached)", got)
 	}
 }
