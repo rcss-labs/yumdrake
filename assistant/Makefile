@@ -19,8 +19,8 @@ build: docs ## Build the yumdrake-assistant binary for this machine into bin/
 
 docs: ## Copy the user guides from "Yumdrake Docs" into internal/docs/content/ for embedding
 	@set -euo pipefail; \
-	mkdir -p internal/docs/content; \
-	cp "$(DOCS_SOURCE)"/how-to/*.md internal/docs/content/; \
+	mkdir -p internal/docs/content/how-to; \
+	cp "$(DOCS_SOURCE)"/how-to/*.md internal/docs/content/how-to/; \
 	for page in yaml-reference concepts troubleshooting faq; do \
 		cp "$(DOCS_SOURCE)/$$page.md" internal/docs/content/; \
 	done
