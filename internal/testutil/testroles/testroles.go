@@ -31,7 +31,7 @@ const Password = "yumdrake-test-service-role"
 func New(t *testing.T) (ownerURL, orchestratorURL, runnerURL string) {
 	t.Helper()
 	ownerURL = migrateddb.New(t)
-	if err := db.SetServicePasswords(t.Context(), ownerURL, config.Secret(Password), config.Secret(Password)); err != nil {
+	if err := db.SetServicePasswords(t.Context(), ownerURL, config.Secret(Password), config.Secret(Password), config.Secret("")); err != nil {
 		t.Fatalf("set service passwords: %v", err)
 	}
 	return ownerURL, withUser(t, ownerURL, OrchestratorRole), withUser(t, ownerURL, RunnerRole)

@@ -84,6 +84,7 @@ export const guides: GuideEntry[] = [
   { file: 'connect-github.md', group: 'setup', summary: 'Where your YAML files and repositories are read from.', added: '2026-11-28' },
   { file: 'set-up-sso.md', group: 'setup', summary: 'Sign in with your identity provider.', added: '2026-11-28' },
   { file: 'change-or-reset-a-password.md', group: 'setup', summary: 'For accounts that do not use SSO.', added: '2026-11-29' },
+  { file: 'turn-on-the-assistant.md', group: 'setup', summary: 'Switch on the optional assistant, then grant it to a group.', added: '2026-12-11' },
 ]
 
 const YAML_GUIDE = 'how-to/write-the-yaml-files.md'

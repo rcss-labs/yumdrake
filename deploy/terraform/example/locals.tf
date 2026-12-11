@@ -14,6 +14,7 @@ locals {
 
   orchestrator_image = "${var.image_repository}/yumdrake-orchestrator:${var.image_version}"
   runner_image       = "${var.image_repository}/yumdrake-runner:${var.image_version}"
+  assistant_image    = var.assistant_image != "" ? var.assistant_image : "${var.image_repository}/yumdrake-assistant:${var.image_version}"
 
   # The task roles are named here, not read from the role resources, so the KMS
   # key policies can name them without a dependency cycle (the roles' policies
@@ -50,6 +51,7 @@ locals {
   migrate_database_url      = "postgres://${var.database_username}@${local.database_address}"
   orchestrator_database_url = "postgres://yumdrake_orchestrator@${local.database_address}"
   runner_database_url       = "postgres://yumdrake_runner@${local.database_address}"
+  assistant_database_url    = "postgres://yumdrake_assistant@${local.database_address}"
 
   # The ElastiCache users (cache.tf) the two services sign in as.
   orchestrator_cache_user = "orchestrator"

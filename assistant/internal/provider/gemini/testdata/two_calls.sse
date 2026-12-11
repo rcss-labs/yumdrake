@@ -1,0 +1,2 @@
+data: {"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"get_run","args":{"run_id":"r-1"}},"thoughtSignature":"c2lnLW9uZQ=="},{"functionCall":{"name":"get_run","args":{"run_id":"r-2"}}}]},"finishReason":"STOP","index":0}],"usageMetadata":{"promptTokenCount":40,"candidatesTokenCount":18,"totalTokenCount":58},"modelVersion":"gemini-test"}
+

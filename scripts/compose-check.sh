@@ -12,10 +12,12 @@ tagged yumdrake-check/yumdrake-*:check) and the Caddy front, writes a throwaway
 own Compose project (yumdrake-compose-check). Only that project is ever torn
 down; the development stack and other projects are never touched.
 
-Plain mode (compose.yaml only, public URL http://localhost:<port>):
-  - the stack comes up healthy
+Plain mode (compose.yaml only, public URL http://localhost:<port>; the
+assistant profile is on through COMPOSE_PROFILES in the throwaway .env):
+  - the stack comes up healthy, the assistant included
   - an admin is created through `create-admin` (password on stdin)
-  - the admin signs in through the API and /readyz reports ok
+  - the admin signs in through the API, the assistant reports available and
+    /readyz reports ok
   - only the orchestrator publishes a port
   - `down` (volumes kept) and `up` again: the same admin still signs in
 TLS mode (compose.yaml + compose.tls.yaml, host name localhost, Caddy's
@@ -108,6 +110,7 @@ services:
   valkey: { healthcheck: { start_interval: 1s } }
   orchestrator: { healthcheck: { start_interval: 1s } }
   runner: { healthcheck: { start_interval: 1s } }
+  assistant: { healthcheck: { start_interval: 1s } }
 YAML
 cat >"$fast_health_tls" <<'YAML'
 services:
@@ -120,6 +123,7 @@ compose_tls() { compose -f "$compose_dir/compose.yaml" -f "$compose_dir/compose.
 built_images=(
 	yumdrake-check/yumdrake-orchestrator:check
 	yumdrake-check/yumdrake-runner:check
+	yumdrake-check/yumdrake-assistant:check
 	yumdrake-check/yumdrake-caddy:check
 )
 
@@ -158,16 +162,16 @@ abort() {
 
 # --- images -----------------------------------------------------------------
 echo "compose-check: building the images"
-# Both images build at once: they share the web and module layers and the Go build cache mount.
+# The images build at once: they share the web and module layers and the Go build cache mount.
 build_pids=()
-for svc in orchestrator runner; do
+for svc in orchestrator runner assistant; do
 	docker build -q -f "deploy/docker/$svc.Dockerfile" \
 		--build-arg VERSION=check --build-arg COMMIT=check \
 		-t "yumdrake-check/yumdrake-$svc:check" . >/dev/null &
 	build_pids+=("$!")
 done
 build_index=0
-for svc in orchestrator runner; do
+for svc in orchestrator runner assistant; do
 	wait "${build_pids[$build_index]}" || {
 		fail "build of the $svc image"
 		exit 1
@@ -217,6 +221,10 @@ deploy_public_key="$(docker run --rm -e "YUMDRAKE_LOCAL_RUNNER_SECRET_KEY=$runne
 	echo "YUMDRAKE_LOCAL_RUNNER_SECRET_KEY=$runner_secret_key"
 	echo "YUMDRAKE_LOCAL_DEPLOY_PUBLIC_KEY=$deploy_public_key"
 	echo "YUMDRAKE_RUNNER_REPLICAS=2"
+	echo "YUMDRAKE_ASSISTANT_DATABASE_PASSWORD=$(openssl rand -hex 16)"
+	echo "YUMDRAKE_ASSISTANT_SHARED_KEY=$(openssl rand -base64 32)"
+	echo "YUMDRAKE_ASSISTANT_URL=http://assistant:8090"
+	echo "COMPOSE_PROFILES=assistant"
 } >"$env_file"
 
 set_public_url() { echo "YUMDRAKE_PUBLIC_URL=$1" >>"$env_file"; }
@@ -234,6 +242,12 @@ sign_in() {
 		-H "Origin: $base" -H 'Content-Type: application/json' \
 		-d "$body" "$@" "$base/api/v1/auth/login")" || return 1
 	[ "$code" = "200" ] && grep -q yumdrake_session "$cookie_jar"
+}
+
+assistant_available() {
+	local out
+	out="$(curl -fsS -b "$cookie_jar" "$1/api/v1/assistant/status")" || return 1
+	[[ "$out" == *'"available":true'* || "$out" == *'"available": true'* ]]
 }
 
 readyz_ok() {
@@ -268,6 +282,7 @@ else
 fi
 
 check "plain mode: the admin signs in through the API" sign_in "$plain_url"
+check "plain mode: the assistant is available to the signed-in admin" assistant_available "$plain_url"
 check "plain mode: /readyz reports ok" readyz_ok "$plain_url/readyz"
 
 if [ "$(published_services -f "$compose_dir/compose.yaml")" = "orchestrator" ]; then

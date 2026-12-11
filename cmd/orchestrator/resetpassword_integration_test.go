@@ -91,7 +91,7 @@ func TestResetPasswordCommand(t *testing.T) {
 	}
 
 	var created *store.AuditEntry
-	entries, err := store.ListAudit(ctx, pool, 0, 20)
+	entries, err := store.ListAudit(ctx, pool, store.AuditFilter{Limit: 20})
 	if err != nil {
 		t.Fatal(err)
 	}

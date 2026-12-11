@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"time"
+	"unicode/utf8"
 
 	"github.com/rcss-labs/yumdrake/internal/auth"
 	"github.com/rcss-labs/yumdrake/internal/engine"
@@ -793,7 +794,9 @@ func (s *server) createRun(w http.ResponseWriter, r *http.Request) {
 		s.engineError(w, r, inputsErr)
 		return
 	}
-	run, err := s.Runs.CreateWithInputs(r.Context(), principal, jobID, req.Environment, selection, inputs, viaOf(principal), req.Start)
+	ctx, via, settle := s.cardVia(r, principal, store.CardRun, nil, &jobID, req.Environment)
+	run, err := s.Runs.CreateWithInputs(ctx, principal, jobID, req.Environment, selection, inputs, via, req.Start)
+	settle(err == nil)
 	if err != nil {
 		s.engineError(w, r, err)
 		return
@@ -830,7 +833,12 @@ func (s *server) doRunAction(w http.ResponseWriter, r *http.Request, act func(ct
 
 func (s *server) startRun(w http.ResponseWriter, r *http.Request) { s.doRunAction(w, r, s.Runs.Start) }
 func (s *server) cancelRun(w http.ResponseWriter, r *http.Request) {
-	s.doRunAction(w, r, s.Runs.Cancel)
+	s.doRunAction(w, r, func(_ context.Context, p auth.Principal, runID int64) error {
+		ctx, _, settle := s.cardVia(r, p, store.CardCancel, &runID, nil, "")
+		err := s.Runs.Cancel(ctx, p, runID)
+		settle(err == nil)
+		return err
+	})
 }
 
 // releaseLocks looks the run up first so that an unknown run is a 404 for
@@ -893,7 +901,26 @@ func intParam(w http.ResponseWriter, r *http.Request, name string, min int64) (v
 
 func (s *server) listRuns(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
-	filter := store.RunFilter{Environment: query.Get("environment"), Query: query.Get("q")}
+	filter := store.RunFilter{Environment: query.Get("environment"), Query: query.Get("q"), Service: query.Get("service")}
+	if label := query.Get("label"); label != "" {
+		if !spec.ValidLabel(label) {
+			invalid(w, fmt.Sprintf("unknown label %q", label))
+			return
+		}
+		filter.Label = label
+	}
+	if utf8.RuneCountInString(filter.Service) > 200 {
+		invalid(w, "service must be at most 200 characters")
+		return
+	}
+	if raw := query.Get("since"); raw != "" {
+		since, err := parseSince(raw, time.Now())
+		if err != nil {
+			invalid(w, "since must be an RFC 3339 time or a span such as 7d")
+			return
+		}
+		filter.Since = since
+	}
 	var ok bool
 	if filter.JobSourceID, _, ok = intParam(w, r, "job", 1); !ok {
 		return

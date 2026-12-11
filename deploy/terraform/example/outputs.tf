@@ -78,3 +78,8 @@ output "run_code_secrets_policy_json" {
   description = "IAM policy document to attach to the run-code execution role (run_code_execution_role_arn) so ECS can read the secrets a run-code step uses, limited to job_secrets_prefix."
   value       = data.aws_iam_policy_document.run_code_secrets.json
 }
+
+output "assistant_task_role_arn" {
+  description = "ARN of the assistant's task role (null unless assistant_enabled). Its policy allows only bedrock:InvokeModel and bedrock:InvokeModelWithResponseStream on the foundation-model ARNs of assistant_bedrock_model_ids, and secretsmanager:GetSecretValue under assistant_secrets_prefix."
+  value       = var.assistant_enabled ? aws_iam_role.assistant_task[0].arn : null
+}

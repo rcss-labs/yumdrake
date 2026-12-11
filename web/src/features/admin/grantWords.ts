@@ -21,6 +21,7 @@ export const GRANTABLE_ACTIONS: readonly Action[] = [
   'approve',
   'restore',
   'manage_schedules',
+  'use_assistant',
   ...FOLDERLESS_ACTIONS,
   ...GLOBAL_ACTIONS,
 ]
@@ -43,6 +44,7 @@ export const ACTION_WORDS: Record<Action, string> = {
   view_audit: 'View audit log',
   freeze: 'Freeze deployments',
   lift_freeze: 'Lift freezes',
+  use_assistant: 'Use the assistant',
 }
 
 export const isGlobal = (action: Action) => GLOBAL_ACTIONS.includes(action)

@@ -26,6 +26,7 @@ var grantActions = map[string]bool{
 	"view_inventory": true, "manage_inventory": true, "view_secrets": true,
 	"manage_schedules": true,
 	"freeze":           true, "lift_freeze": true,
+	"use_assistant": true,
 }
 
 // unscopedActions cannot be limited to a label, environment or folder.

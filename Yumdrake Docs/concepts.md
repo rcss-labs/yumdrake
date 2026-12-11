@@ -200,4 +200,22 @@ See [Restore a previous version](how-to/restore-a-previous-version.md).
 
 ## Permissions in one paragraph
 
-Everyone who signs in can `view`. Everything else is an action granted to a group, optionally limited to a label, an environment or a folder: `view_logs`, `run`, `cancel`, `approve`, `restore`, `freeze`, `lift_freeze`, `manage_schedules`, `manage_jobs`, `manage_connections`, `manage_access`, `view_inventory`, `manage_inventory`, `view_secrets`, `manage_secrets`, `view_audit`. A group marked admin has every action. See [Manage users, groups and permissions](how-to/manage-users-groups-and-permissions.md).
+Everyone who signs in can `view`. Everything else is an action granted to a group, optionally limited to a label, an environment or a folder: `view_logs`, `run`, `cancel`, `approve`, `restore`, `freeze`, `lift_freeze`, `manage_schedules`, `manage_jobs`, `manage_connections`, `manage_access`, `view_inventory`, `manage_inventory`, `view_secrets`, `manage_secrets`, `view_audit`, `use_assistant`. A group marked admin has every action. Only an administrator can grant `use_assistant`. See [Manage users, groups and permissions](how-to/manage-users-groups-and-permissions.md).
+
+## The assistant
+
+The assistant answers questions in a panel beside the page. It is a reader, not an actor: it sees what the person who asks may see, with their own permissions, and it only reads. It does not approve, reject, restore, freeze or lift a freeze, and it writes nothing of its own.
+
+It is useful for:
+
+- explaining a failed run: the first real error and the next step;
+- summarising a plan for an approver, including what is unusual against the run history;
+- answering questions about state, such as why a run is queued or who deployed what;
+- explaining a job as Yumdrake reads it, or a sync error by file, line and rule;
+- answering how-to questions from these docs and the YAML reference, with links.
+
+Its answers cite the log lines and config keys they rely on. A citation opens that line in the Console, or highlights that key in the plan's diff.
+
+When an administrator sets the assistant's level to **Suggest actions**, an answer can also offer a card: a run, a re-run of the failed services, or a cancel. A card names its target: a run card prefills only the job and environment, and versions and inputs are not carried over. The card itself grants nothing. It runs only when the person presses **Review and confirm** and confirms it, in their own session and under their own grant, and the normal rules still apply: approvals, freezes, `requires` and quotas. At the level **Read and explain** there are no cards.
+
+Using the assistant needs the `use_assistant` grant on the page's target, or, on a page with no target, on at least one label, environment or folder. An administrator turns the assistant on in Admin > Assistant; until then it does not appear.

@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/rcss-labs/yumdrake/internal/adminuser"
@@ -92,7 +93,7 @@ var demoPeople = []demoUser{
 type demoGrant struct{ group, action, environment string }
 
 // The deployer may run, cancel, restore, schedule and freeze (and lift freezes) in dev and qa, approve in prod (so the admin's prod runs have a second
-// person), and read logs everywhere; the viewer only reads.
+// person), read logs everywhere and use the assistant; the viewer only reads.
 var demoGrants = []demoGrant{
 	{deployersGroup, "run", "dev"},
 	{deployersGroup, "run", "qa"},
@@ -108,6 +109,7 @@ var demoGrants = []demoGrant{
 	{deployersGroup, "manage_schedules", "qa"},
 	{deployersGroup, "approve", "prod"},
 	{deployersGroup, "view_logs", ""},
+	{deployersGroup, "use_assistant", ""},
 	{viewersGroup, "view_logs", ""},
 }
 
@@ -144,6 +146,7 @@ func seed(ctx context.Context, cfg seedConfig) error {
 		{"the groups", s.ensureGroups},
 		{"the people", s.ensurePeople},
 		{"the grants", s.ensureGrants},
+		{"the assistant", s.ensureAssistant},
 		{"the jobs to be runnable and the inventory active", s.waitRunnable},
 	}
 	for _, step := range steps {
@@ -359,6 +362,48 @@ func (s *seeder) ensureGrants(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// ensureAssistant turns the assistant on with the fake provider, whose answers are scripted (deploy/compose/demo).
+// It leaves a settings document that is already on alone, so a repeat seed writes no audit entry. An orchestrator
+// without the assistant answers 404 and the demo runs without it.
+func (s *seeder) ensureAssistant(ctx context.Context) error {
+	var view struct {
+		Settings store.AssistantSettings `json:"settings"`
+	}
+	if err := s.api.call(ctx, http.MethodGet, "/api/v1/admin/assistant", nil, &view); err != nil {
+		if strings.Contains(err.Error(), "status 404") {
+			s.cfg.Log.Warn("the orchestrator has no assistant; the demo runs without it")
+			return nil
+		}
+		return err
+	}
+	if view.Settings.Enabled && view.Settings.Provider == store.ProviderFake {
+		return nil
+	}
+	return s.api.call(ctx, http.MethodPut, "/api/v1/admin/assistant", demoAssistantSettings(), nil)
+}
+
+// demoAssistantSettings are the demo's assistant settings: the fake provider, the suggest level, and no data
+// policy limit or redaction on the demo's labels (the data is the demo's own).
+func demoAssistantSettings() store.AssistantSettings {
+	policy := store.LabelPolicy{Send: store.SendAny, Redact: false}
+	labels := map[string]store.LabelPolicy{}
+	for _, env := range demoEnvironments {
+		labels[env.Label] = policy
+	}
+	return store.AssistantSettings{
+		Enabled:  true,
+		Level:    store.LevelSuggest,
+		Provider: store.ProviderFake,
+		Models:   store.AssistantModels{Fast: "demo-fast", Deep: "demo-deep"},
+		Prices: store.AssistantPrices{
+			Fast: store.AssistantPrice{In: 3, Out: 15},
+			Deep: store.AssistantPrice{In: 15, Out: 75},
+		},
+		Policy: store.AssistantPolicy{Default: policy, Labels: labels},
+		Budget: store.AssistantBudget{MonthlyUSD: 150, DailyUnits: 200000, TurnUnits: 60000},
+	}
 }
 
 // waitRunnable waits for the sync to finish: the inventory of main is active and every demo job

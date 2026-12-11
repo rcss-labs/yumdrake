@@ -105,6 +105,11 @@ var sessionOnlyListRoutes = map[string]bool{
 }
 
 var notAListResponse = map[string]bool{
+	// The assistant routes answer 404 until the tasks that fill them in land.
+	"GET /api/v1/assistant/status":              true,
+	"GET /api/v1/assistant/conversations":       true,
+	"GET /api/v1/assistant/conversations/{id}":  true,
+	"GET /api/v1/admin/assistant":               true,
 	"GET /api/v1/admin/idp-mappings/{idpGroup}": true,
 	// The device request lookup holds two strings and a number: no slice fields.
 	"GET /api/v1/cli/login/request": true,

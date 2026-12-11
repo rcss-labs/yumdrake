@@ -152,3 +152,39 @@ resource "aws_vpc_security_group_ingress_rule" "cache_from_services" {
   from_port                    = 6379
   to_port                      = 6379
 }
+
+# The assistant's own group and rules are in assistant.tf. The two rules below
+# are the other ends of its connections to the orchestrator.
+
+resource "aws_vpc_security_group_egress_rule" "orchestrator_to_assistant" {
+  count = var.assistant_enabled ? 1 : 0
+
+  security_group_id            = aws_security_group.orchestrator.id
+  description                  = "To the assistant"
+  referenced_security_group_id = aws_security_group.assistant[0].id
+  ip_protocol                  = "tcp"
+  from_port                    = 8090
+  to_port                      = 8090
+}
+
+resource "aws_vpc_security_group_ingress_rule" "orchestrator_from_assistant" {
+  count = var.assistant_enabled ? 1 : 0
+
+  security_group_id            = aws_security_group.orchestrator.id
+  description                  = "From the assistant (it reads as the signed-in person through the orchestrator's API)"
+  referenced_security_group_id = aws_security_group.assistant[0].id
+  ip_protocol                  = "tcp"
+  from_port                    = 8080
+  to_port                      = 8080
+}
+
+resource "aws_vpc_security_group_ingress_rule" "database_from_assistant" {
+  count = var.assistant_enabled ? 1 : 0
+
+  security_group_id            = aws_security_group.database.id
+  description                  = "PostgreSQL from the assistant"
+  referenced_security_group_id = aws_security_group.assistant[0].id
+  ip_protocol                  = "tcp"
+  from_port                    = 5432
+  to_port                      = 5432
+}

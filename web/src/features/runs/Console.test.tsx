@@ -512,3 +512,57 @@ describe('Console with thousands of lines', () => {
     expect(billingFailed).toBeLessThan(5000)
   }, 15000)
 })
+
+describe('Console focus line', () => {
+  const run = runOf(runIds.partiallySucceeded)
+  const legScope: ConsoleScope = { kind: 'leg', step: 'copy-config', service: 'billing' }
+
+  beforeEach(() => {
+    Element.prototype.scrollIntoView = vi.fn()
+  })
+  afterEach(() => {
+    Reflect.deleteProperty(Element.prototype, 'scrollIntoView')
+  })
+
+  it('marks the focused line, scrolls to it and leaves the others alone', () => {
+    const { container } = render(<Console run={run} live={liveOf(run, sample)} scope={legScope} focusLine={{ legId: 10504, seq: 2 }} />)
+    const marked = container.querySelectorAll('.con-ln[aria-current="true"]')
+    expect(marked).toHaveLength(1)
+    expect(marked[0]).toHaveTextContent('billing: NoSuchKey')
+    expect(marked[0]).toHaveClass('con-ln-focus')
+    expect(Element.prototype.scrollIntoView).toHaveBeenCalled()
+  })
+
+  it('no focus, no mark', () => {
+    const { container } = render(<Console run={run} live={liveOf(run, sample)} scope={legScope} />)
+    expect(container.querySelector('[aria-current]')).toBeNull()
+    expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled()
+  })
+
+  it('clears the mark when another line is clicked', async () => {
+    const { container } = render(<Console run={run} live={liveOf(run, sample)} scope={legScope} focusLine={{ legId: 10504, seq: 2 }} />)
+    await userEvent.click(screen.getByText('billing: reading source'))
+    expect(container.querySelector('[aria-current]')).toBeNull()
+  })
+
+  it('a line outside the loaded part is fetched and then marked', async () => {
+    const stored = mockState().logs[105] ?? []
+    stored.length = 0
+    for (let seq = 1; seq <= 1100; seq += 1) {
+      stored.push({ leg_id: 10504, seq, at: '2026-11-27T10:03:00Z', level: 'info', text: `billing line ${seq}` })
+    }
+    mockState().logs[105] = stored
+    const held = [line(10504, 1100, 'billing line 1100')]
+    const { container } = render(<Console run={run} live={liveOf(run, held)} scope={legScope} focusLine={{ legId: 10504, seq: 1050 }} />)
+    await waitFor(() => expect(container.querySelector('.con-ln[aria-current="true"]')).toHaveTextContent('billing line 1050'))
+    const afters = requests.filter((seen) => seen.path.endsWith('/runs/105/log')).map((seen) => new URLSearchParams(seen.search).get('after'))
+    expect(afters).toEqual([null, 'c1000'])
+  })
+
+  it('a missing line shows the notice', async () => {
+    mockState().logs[105] = []
+    render(<Console run={run} live={liveOf(run, sample)} scope={legScope} focusLine={{ legId: 10504, seq: 99 }} />)
+    expect(await screen.findByText('That line is no longer available.')).toBeInTheDocument()
+    expect(screen.getByText('billing: NoSuchKey')).toBeInTheDocument()
+  })
+})

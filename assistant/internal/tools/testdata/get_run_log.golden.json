@@ -1,0 +1,9 @@
+{
+  "rows": [
+    {"label": "production", "handles": ["log:4812:301:1"], "fields": {"leg_id": 301, "seq": 1, "at": "2026-12-10T09:16:00Z", "level": "info", "text": "starting task billing:2.30.0"}},
+    {"label": "production", "handles": ["log:4812:301:2"], "fields": {"leg_id": 301, "seq": 2, "at": "2026-12-10T09:16:02Z", "level": "error", "text": "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy… (clipped, 50 more characters)"}},
+    {"label": "production", "handles": ["log:4812:302:4"], "fields": {"leg_id": 302, "seq": 4, "at": "2026-12-10T09:16:05Z", "level": "warn", "text": "retrying health check"}}
+  ],
+  "hidden": [],
+  "notes": ["leg 301: lines 3 to 5 missing (archive expired)", "next: cur-abc123"]
+}

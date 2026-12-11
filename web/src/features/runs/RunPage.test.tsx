@@ -1,7 +1,12 @@
 import { act, screen, waitFor, within } from '@testing-library/react'
+import { Route, Routes } from 'react-router-dom'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { adminMe, eventSources, failNext, mockState, qaMe, requests, runIds, viewerMe } from '../../test/server'
+import type { AssistantCitation } from '../../api/types'
+import { AssistantContext, type AssistantApi } from '../assistant/context'
+import { renderApp } from '../../test/render'
+import { RunPage } from './RunPage'
 import { actionNames, moveStoredRun, renderRun, storedRun } from './runTestUtils'
 
 const lead = () => screen.findByTestId('run-lead')
@@ -362,4 +367,50 @@ describe('a webhook that was not delivered', () => {
     ],
   ])('%s', (_name, check) => check());
 
+})
+
+describe('the run page and the assistant', () => {
+  const assistant = (extra: Partial<AssistantApi> = {}): AssistantApi => ({
+    status: undefined,
+    visible: true,
+    open: () => {},
+    setPage: () => {},
+    focus: null,
+    setFocus: () => {},
+    ...extra,
+  })
+  const renderWith = (api: AssistantApi, id: number) =>
+    renderApp(
+      <AssistantContext.Provider value={api}>
+        <Routes>
+          <Route path="/runs/:id" element={<RunPage />} />
+        </Routes>
+      </AssistantContext.Provider>,
+      { route: `/runs/${id}` },
+    )
+
+  it('the run page reports its context to the assistant', async () => {
+    const setPage = vi.fn()
+    const run = storedRun(runIds.partiallySucceeded)
+    renderWith(assistant({ setPage }), run.id)
+    await screen.findByRole('heading', { level: 1, name: /Run #105/ })
+    await waitFor(() => expect(setPage).toHaveBeenCalledWith({ page: 'run', run_id: run.id, job_id: undefined, environment: run.environment }))
+  })
+
+  it('a log citation switches the scope to its leg and marks the line', async () => {
+    Element.prototype.scrollIntoView = vi.fn()
+    const focus: AssistantCitation = { n: 1, handle: 'log:105:10504:2', kind: 'log', quote: 'NoSuchKey', run_id: runIds.partiallySucceeded, leg_id: 10504, seq: 2 }
+    renderWith(assistant({ focus }), runIds.partiallySucceeded)
+    const log = await screen.findByRole('log', { name: 'Log lines' })
+    await waitFor(() => expect(screen.getByRole('region', { name: 'Console' })).toHaveTextContent('copy-config › billing'))
+    await waitFor(() => expect(within(log).getByText(/NoSuchKey/).closest('.con-ln')).toHaveAttribute('aria-current', 'true'))
+    Reflect.deleteProperty(Element.prototype, 'scrollIntoView')
+  })
+
+  it('a citation of another run changes nothing', async () => {
+    const focus: AssistantCitation = { n: 1, handle: 'x', kind: 'log', quote: 'q', run_id: 999, leg_id: 10504, seq: 2 }
+    renderWith(assistant({ focus }), runIds.partiallySucceeded)
+    await screen.findByRole('log', { name: 'Log lines' })
+    expect(document.querySelector('[aria-current="true"].con-ln')).toBeNull()
+  })
 })

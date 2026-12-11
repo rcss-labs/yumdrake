@@ -509,18 +509,18 @@ func TestAuditIsNewestFirstWithKeysetPaging(t *testing.T) {
 			t.Fatalf("InsertAudit %d: %v", i, err)
 		}
 	}
-	page1, err := ListAudit(ctx, pool, 0, 2)
+	page1, err := ListAudit(ctx, pool, AuditFilter{Limit: 2})
 	if err != nil || len(page1) != 2 || page1[0].Action != "a5" || page1[1].Action != "a4" {
 		t.Fatalf("page1 = %+v, %v", page1, err)
 	}
-	page2, err := ListAudit(ctx, pool, page1[1].ID, 2)
+	page2, err := ListAudit(ctx, pool, AuditFilter{Before: page1[1].ID, Limit: 2})
 	if err != nil || len(page2) != 2 || page2[0].Action != "a3" || page2[1].Action != "a2" {
 		t.Fatalf("page2 = %+v, %v", page2, err)
 	}
 	if page2[0].Detail != nil {
 		t.Fatalf("empty detail read back as %q, want nil", page2[0].Detail)
 	}
-	page3, err := ListAudit(ctx, pool, page2[1].ID, 2)
+	page3, err := ListAudit(ctx, pool, AuditFilter{Before: page2[1].ID, Limit: 2})
 	if err != nil || len(page3) != 1 || page3[0].Action != "grant.create" {
 		t.Fatalf("page3 = %+v, %v", page3, err)
 	}
@@ -531,7 +531,7 @@ func TestAuditIsNewestFirstWithKeysetPaging(t *testing.T) {
 	if err := InsertAudit(ctx, pool, AuditEntry{At: base, Actor: "x", Action: "bad", Detail: []byte("not json")}); err == nil {
 		t.Fatal("invalid JSON detail accepted")
 	}
-	if _, err := ListAudit(ctx, pool, 0, 0); !errors.Is(err, ErrInvalid) {
+	if _, err := ListAudit(ctx, pool, AuditFilter{Limit: 0}); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("limit 0 = %v, want ErrInvalid", err)
 	}
 }
@@ -552,7 +552,7 @@ func TestAuditIsAppendOnly(t *testing.T) {
 			t.Errorf("%s on the audit table succeeded, want it refused", name)
 		}
 	}
-	entries, err := ListAudit(ctx, pool, 0, 10)
+	entries, err := ListAudit(ctx, pool, AuditFilter{Limit: 10})
 	if err != nil || len(entries) != 1 || entries[0].Action != "keep.me" {
 		t.Fatalf("entries after attempted changes = %+v, %v", entries, err)
 	}

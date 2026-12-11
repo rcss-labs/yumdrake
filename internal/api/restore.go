@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"io"
 	"net/http"
+
+	"github.com/rcss-labs/yumdrake/internal/store"
 )
 
 // decodeOptionalBody is decodeBody for a request that may have no body at
@@ -75,7 +77,9 @@ func (s *server) rerunFailed(w http.ResponseWriter, r *http.Request) {
 	if !decodeOptionalBody(w, r, &req) {
 		return
 	}
-	run, err := s.Runs.CreateRerun(r.Context(), principal, id, viaOf(principal), req.Start)
+	ctx, via, settle := s.cardVia(r, principal, store.CardRerunFailed, &id, nil, "")
+	run, err := s.Runs.CreateRerun(ctx, principal, id, via, req.Start)
+	settle(err == nil)
 	if err != nil {
 		s.engineError(w, r, err)
 		return

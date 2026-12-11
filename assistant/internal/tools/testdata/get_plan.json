@@ -1,0 +1,22 @@
+{
+  "id": "plan-4812", "run_id": 4812, "environment": "prod", "label": "production",
+  "aws_account": "111122223333", "inventory_commit": "a1b2c3", "job_commit": "d4e5f6",
+  "services": [
+    {
+      "name": "billing", "group": "core", "version": "2.31.0", "previous_version": "2.30.0",
+      "image_digest": "sha256:ab12",
+      "config": [
+        {"kind": "env", "name": "billing.env", "source": "config/billing.env", "destination": "/etc/billing.env",
+         "change": "modified", "keys": {"added": ["FEATURE_X"], "removed": [], "changed": ["DB_POOL_MAX"], "hidden": 0}}
+      ]
+    },
+    {"name": "ledger", "group": "core", "version": "1.4.0", "previous_version": "1.4.0", "image_digest": "sha256:cd34", "config": []}
+  ],
+  "checks": [
+    {"name": "health", "service": "billing", "status": "passed", "detail": ""},
+    {"name": "schema", "service": "billing", "status": "failed", "detail": "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"}
+  ],
+  "requires_met": [
+    {"entry": 0, "job": "db-migrate", "run_id": 4790, "environment": "prod", "finished_at": "2026-12-09T12:00:00Z"}
+  ]
+}

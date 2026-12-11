@@ -2454,6 +2454,10 @@ export const handlers: HttpHandler[] = [
     return json(channel.includes('missing') ? { ok: false, code: 'channel_not_found' } : { ok: true, code: '' })
   }),
 
+  // ---- Assistant ----
+
+  route('GET', '/api/v1/assistant/status', view, () => json(state.assistantStatus)),
+
   // ---- General settings ----
 
   route('GET', '/api/v1/settings/general', view, () => json(state.general)),

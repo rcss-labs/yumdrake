@@ -353,6 +353,8 @@ yumdrake runs check-again RUN --leg ID [-o json]
 
 Asks the server to look again at a service whose outcome was not known. Needs `restore`.
 
+The CLI has no assistant command; the [assistant](api-reference.md#the-assistant) is used in the web only. A run that a person started by confirming an assistant card is shown with `via assistant`: in the `VIA` column of `runs list`, and on the `Started by` line of `runs show`.
+
 ## Triggers
 
 ### yumdrake triggers list

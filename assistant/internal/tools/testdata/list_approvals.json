@@ -1,0 +1,6 @@
+{
+  "approvals": [
+    {"run_id": 4812, "job_id": "billing", "job_name": "Billing", "job_source_id": 3, "environment": "prod", "label": "production", "versions": [], "manifest_id": "m-4812", "requested_by": 7, "requested_by_name": "Dana Levi", "requested_at": "2026-12-11T09:00:00Z", "expires_at": "2026-12-12T09:00:00Z", "can_approve": true, "reason": "", "foreign_reasons": [], "inputs": []},
+    {"run_id": 4815, "job_id": "ledger", "job_name": "Ledger", "job_source_id": 5, "environment": "staging", "label": "non-production", "versions": [], "manifest_id": "m-4815", "requested_by": 9, "requested_by_name": "Omer", "requested_at": "2026-12-11T10:30:00Z", "expires_at": "2026-12-12T10:30:00Z", "can_approve": false, "reason": "You started this run.", "foreign_reasons": [], "inputs": []}
+  ]
+}

@@ -208,6 +208,58 @@ What the runner's own role needs, in addition to the workspace bucket's read, wr
 | `verify` with a `url` | The runner must reach the address. Optionally narrow it with `YUMDRAKE_VERIFY_URL_DENY` and `YUMDRAKE_VERIFY_URL_ALLOW`. |
 | `versions.from` | The discovery role of `versions.account` (or of the environment's account) may list the build bucket and read the heads of its objects. |
 
+## The assistant
+
+The assistant is optional. Its service and the orchestrator's link to it are set through the environment below. The provider, models, prices, level, data policy and budget are stored in the database and set in the web, under **Admin > Assistant**.
+
+### Orchestrator variables
+
+| Variable | Default | Required | Meaning |
+| --- | --- | --- | --- |
+| `YUMDRAKE_ASSISTANT_URL` | none | Both or neither | Internal address of the assistant service, such as `http://assistant:8090`: `http` or `https`, with a host and no path, query or user information. Set it together with `YUMDRAKE_ASSISTANT_SHARED_KEY`; a configuration error names the one that is missing. |
+| `YUMDRAKE_ASSISTANT_SHARED_KEY` | none | Both or neither | The key the orchestrator and the assistant share. At least 32 characters; a placeholder value is refused. Never printed. |
+| `YUMDRAKE_ASSISTANT_DATABASE_PASSWORD` | none | No | Password of the assistant's database role, read by `migrate`. Empty leaves that role's password unchanged. A placeholder value is refused. |
+| `YUMDRAKE_ASSISTANT_ALLOW_FAKE` | `false` | No | `true` or `false`. `true` lets an administrator choose the fake provider in Admin > Assistant, for the demo and tests. |
+
+### Assistant service variables
+
+| Variable | Default | Required | Meaning |
+| --- | --- | --- | --- |
+| `YUMDRAKE_ASSISTANT_HTTP_ADDR` | `:8090` | No | Where the assistant listens. `host:port`. |
+| `YUMDRAKE_ASSISTANT_DATABASE_URL` | none | Yes | PostgreSQL URL of the assistant's database. The password comes from `PGPASSWORD`. |
+| `YUMDRAKE_ASSISTANT_SHARED_KEY` | none | Yes | The key the assistant shares with the orchestrator. The same value as on the orchestrator. At least 32 characters. Never printed. |
+| `YUMDRAKE_ORCHESTRATOR_URL` | none | Yes | The orchestrator's internal address. It is taken from the environment only, never from a request. Same rules as `YUMDRAKE_ASSISTANT_URL`. |
+| `YUMDRAKE_ASSISTANT_SECRETS_PREFIX` | `yumdrake/assistant/` | No | Prefix that every secret name the assistant reads from AWS Secrets Manager must start with. Must end in `/`. |
+| `YUMDRAKE_ASSISTANT_RETENTION` | `720h` (30 days) | No | How long a conversation is kept after it was last updated. At least `1h`. |
+| `YUMDRAKE_ASSISTANT_MIGRATE_ON_START` | `false` | No | `true` applies the assistant's database migrations when it starts. |
+| `YUMDRAKE_ASSISTANT_ALLOW_FAKE` | `false` | No | `true` enables the fake provider, and the two variables below are read only then. |
+| `YUMDRAKE_ASSISTANT_FAKE_SCRIPTS` | empty | No | Path of the fake provider's scripts. Used only with `YUMDRAKE_ASSISTANT_ALLOW_FAKE=true`. |
+| `YUMDRAKE_ASSISTANT_FAKE_RECORD` | empty | No | Path of the file the fake provider records to. Used only with `YUMDRAKE_ASSISTANT_ALLOW_FAKE=true`. |
+| `YUMDRAKE_ASSISTANT_<PROVIDER>_API_KEY` | empty | No | Key for the provider `anthropic`, `openai` or `gemini`, read from the environment: `YUMDRAKE_ASSISTANT_ANTHROPIC_API_KEY` and so on. Never printed. |
+| `YUMDRAKE_SHUTDOWN_TIMEOUT` | `20s` | No | How long a graceful shutdown may take. |
+| `YUMDRAKE_LOG_LEVEL` | `info` | No | `debug`, `info`, `warn` or `error`. |
+| `AWS_REGION` | none | No | The AWS region the assistant's AWS calls use. |
+| `YUMDRAKE_AWS_ENDPOINT_URL` | empty (real AWS) | No | An `http://` or `https://` URL that every AWS call goes to instead of AWS. Set it only for a local AWS stand-in. |
+
+### Settings in the web (Admin > Assistant)
+
+An administrator sets these in the web application, under **Admin > Assistant**. They are stored in the database, not in the environment.
+
+| Setting | Default | Effect |
+|---|---|---|
+| Provider | Bedrock | The one provider the installation uses: Bedrock, the Anthropic API, OpenAI or Gemini. Bedrock needs its region. The other three need a key, held in AWS Secrets Manager under a name that starts with `YUMDRAKE_ASSISTANT_SECRETS_PREFIX`. |
+| Models | none; the administrator types them | One model id for each task slot: `fast` (summaries and chat) and `deep` (root causes and explanations of jobs and syncs). The form suggests Claude models; the Test button checks the stored ids. |
+| Prices | none; the administrator types them | Input and output price per million tokens, for `fast` and for `deep`. They turn the units used into the monthly dollar cap. |
+| Level | Read and explain | "Read and explain" lets the assistant read and explain. "Suggest actions" also lets it propose a run, a re-run of failed legs or a cancel, which the person must confirm. |
+| Data policy | `bedrock_only` with redaction on, for any label without its own row | Per environment label: `send` is `bedrock_only`, `any` or `none`, and `redact` is on or off. Prod and preprod start with `bedrock_only` and redaction on. When a label's policy does not allow the active provider, the assistant refuses to use that label's data and answers from what it may read. |
+| Daily units per person | 200 000 | Units one person may use in a day, counted in the installation time zone. One unit is one token, input plus output. From 1000 to 1 000 000. Over the cap the request is refused with `429` and code `assistant_budget`. |
+| Units per answer | 60 000 | Most units one answer may use, from 1000 to 200 000; it is also cut to what is left of the day. The assistant stops there and says so. |
+| Monthly cap | $150 | Most dollars the month may cost, from the prices above; from 0 (no cap) to 1000. Over the cap the request is refused with code `assistant_budget`. |
+
+### Bedrock
+
+Bedrock runs in one region, the one set under Provider. Every model id must start with `anthropic.` and must be a model that Bedrock serves on demand in that region. Inference profile ids, such as those starting with `us.`, `eu.` or `global.`, are not allowed: settings validation refuses them, and so does the adapter.
+
 ## Variables of the Compose files
 
 These are read by `deploy/compose/compose.yaml` and turned into the variables above. They live in `.env`; see [Installation](installation.md#docker-compose).

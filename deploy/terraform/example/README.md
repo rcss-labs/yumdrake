@@ -49,6 +49,13 @@ default are required.
   by default `runner_concurrency` x 6 GiB + 1: per publish at once, the 2 GiB
   workspace unpack limit plus the 4 GiB archive cap). `s3-publish` unpacks the
   folder there (`YUMDRAKE_TEMP_DIR=/tmp`).
+- With `assistant_enabled` (off by default), the optional assistant: a Fargate
+  task and service with no load balancer, reachable only from the orchestrator on
+  port 8090. Its database role is `yumdrake_assistant`; its secrets
+  (`assistant-database` and `assistant-shared-key`) are generated here like the
+  others. Its task role may invoke the Bedrock models in
+  `assistant_bedrock_model_ids` in this region and read secrets under
+  `assistant_secrets_prefix`, and nothing else. See "The optional assistant" below.
 - CloudWatch log groups and five alarms to an SNS topic you provide.
 
 ## What it assumes already exists
@@ -58,8 +65,9 @@ default are required.
   services call GitHub, Slack and AWS APIs.
 - An ACM certificate in this region for the host name users will type.
 - An SNS topic for alarms.
-- The two container images, pulled from the registry in `image_repository`. A
-  private registry needs `registry_credentials_secret_arn`. Both images are
+- The two container images, pulled from the registry in `image_repository`, and
+  with `assistant_enabled` the assistant's image too (`assistant_image`). A
+  private registry needs `registry_credentials_secret_arn`. The images are
   published for `linux/amd64` and `linux/arm64` by the release workflow.
 - DNS: you create the record for `orchestrator_hostname` yourself and point it at
   the `load_balancer_dns_name` output.
@@ -103,6 +111,30 @@ them. They are: `YUMDRAKE_ENV` and `YUMDRAKE_RUNNER_CONCURRENCY` (plan 4);
 `YUMDRAKE_LOG_BUCKET` (plan 5); `YUMDRAKE_METRICS` (plan 11, task 4); `YUMDRAKE_VALKEY_TLS` (plan 11, task 7).
 Until the version you run reads them, the services refuse to start in `kms` mode
 or do not emit metrics, so match `image_version` to the plan you have.
+
+## The optional assistant
+
+Off by default. Set `assistant_enabled = true` in `terraform.tfvars` to add it.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `assistant_enabled` | `false` | Adds the assistant and its links. With `false`, nothing for the assistant is created and the orchestrator's Service Connect block is absent. |
+| `assistant_image` | `""` (empty) | The assistant's image, set as the other image variables are. Empty means `<image_repository>/yumdrake-assistant:<image_version>`. |
+| `assistant_bedrock_model_ids` | `[]` | Bedrock model ids the assistant may invoke. Each must start with `anthropic.` and contain no `:` or `/`, so no inference profile. The task role gets foundation-model ARNs of this region only. |
+| `assistant_secrets_prefix` | `yumdrake/assistant/` | The Secrets Manager names the assistant may read. Must end in `/`. |
+| `assistant_cpu` | `256` | CPU units of the assistant task. |
+| `assistant_memory` | `512` | Memory, in MiB, of the assistant task. |
+
+The orchestrator reaches the assistant through ECS Service Connect: the cluster
+has a namespace, the orchestrator is published as `orchestrator:8080` and the
+assistant as `assistant:8090`. The hop is plain HTTP inside the VPC. The assistant
+has no load balancer: the token it carries should not leave the VPC, and the
+public load balancer is limited to `client_cidr_blocks`.
+
+Enabling the assistant also makes the migrate task set the assistant's database
+password, so run the `yumdrake-migrate` task again after the first apply with it
+on. Plan and apply run in TerraDuckTel, not locally; locally only `make tf-check`
+(`fmt` and `validate`) runs.
 
 ## Things to check against the version you run
 
@@ -161,6 +193,7 @@ or do not emit metrics, so match `image_version` to the plan you have.
 | `database.tf`, `cache.tf`, `storage.tf` | RDS, ElastiCache, S3 |
 | `kms.tf`, `iam.tf` | Keys and roles |
 | `ecs.tf`, `load-balancer.tf`, `alarms.tf` | Services, load balancer, alarms |
+| `assistant.tf` | The assistant's task, service, IAM role and security group, all behind `assistant_enabled` |
 | `REVIEW.md` | The hand review: every IAM statement and the checklist of rules |
 
 ## Checks

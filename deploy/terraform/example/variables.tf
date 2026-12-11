@@ -488,3 +488,56 @@ variable "run_code_log_group_name" {
     error_message = "Give the log group name: letters, digits and _ . / # - only."
   }
 }
+
+# ---------------------------------------------------------------- assistant (optional third service)
+
+variable "assistant_enabled" {
+  description = "Run the optional AI assistant service (a third ECS service, reached from the orchestrator over ECS Service Connect). Off by default: with false, nothing of the assistant is planned."
+  type        = bool
+  default     = false
+}
+
+variable "assistant_bedrock_model_ids" {
+  description = "Amazon Bedrock model ids the assistant may invoke, for example anthropic.claude-sonnet-5-5. Each becomes one foundation-model ARN in this region; inference profiles are not supported. Leave empty to give the assistant no Bedrock access (it then uses a provider API key instead)."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for id in var.assistant_bedrock_model_ids : startswith(id, "anthropic.") && !strcontains(id, ":") && !strcontains(id, "/")])
+    error_message = "Each assistant_bedrock_model_ids entry must start with anthropic. and must not contain : or / (plain model ids only, no versions with a colon, no inference profiles or ARNs)."
+  }
+}
+
+variable "assistant_image" {
+  description = "Full image reference of the assistant, with an exact tag. Leave empty to use <image_repository>/yumdrake-assistant:<image_version>."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = !endswith(var.assistant_image, ":latest")
+    error_message = "Use an exact version tag, not latest."
+  }
+}
+
+variable "assistant_secrets_prefix" {
+  description = "Prefix of the Secrets Manager secrets the assistant may read (its provider API keys). Must end in /."
+  type        = string
+  default     = "yumdrake/assistant/"
+
+  validation {
+    condition     = endswith(var.assistant_secrets_prefix, "/") && length(var.assistant_secrets_prefix) > 1
+    error_message = "assistant_secrets_prefix must end in / and name a prefix (not just /)."
+  }
+}
+
+variable "assistant_cpu" {
+  description = "Fargate CPU units for the assistant task."
+  type        = number
+  default     = 256
+}
+
+variable "assistant_memory" {
+  description = "Fargate memory in MiB for the assistant task."
+  type        = number
+  default     = 512
+}

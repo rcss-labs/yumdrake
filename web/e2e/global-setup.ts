@@ -10,6 +10,8 @@ const helperPath = resolve(repoRoot, 'web', '.e2e-bin', 'webstack')
 const startLimitMs = 120_000
 // Seeding two accounts of three services each into Floci takes a minute or more.
 const awsStartLimitMs = 360_000
+// Two seeded runs resolve their versions and one fails before the assistant starts.
+const assistantStartLimitMs = 360_000
 const stopLimitMs = 40_000
 
 interface Ready {
@@ -17,6 +19,15 @@ interface Ready {
   email: string
   password: string
   runner_pid: number
+  /** Only from a stack started with YUMDRAKE_WEBSTACK_ASSISTANT=1. */
+  assistant?: {
+    asker_email: string
+    budget_email: string
+    reader_email: string
+    failed_run_id: number
+    approval_run_id: number
+    shared_key: string
+  }
   /** Only from a stack started with --aws-endpoint. */
   aws?: {
     endpoint: string
@@ -73,8 +84,8 @@ function stop(child: ChildProcess): Promise<void> {
 }
 
 /** Starts one webstack helper and waits for its ready line. */
-async function startStack(args: string[], limitMs: number): Promise<{ child: ChildProcess; ready: Ready }> {
-  const child = spawn(helperPath, args, { cwd: repoRoot, stdio: ['pipe', 'pipe', 'inherit'] })
+async function startStack(args: string[], limitMs: number, extraEnv: Record<string, string> = {}): Promise<{ child: ChildProcess; ready: Ready }> {
+  const child = spawn(helperPath, args, { cwd: repoRoot, stdio: ['pipe', 'pipe', 'inherit'], env: { ...process.env, ...extraEnv } })
   const onSignal = () => {
     void stop(child)
   }
@@ -98,6 +109,9 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
 
   // The seeding command, which aws-runs.spec.ts runs to repair the crashing version between a failed run and its re-run.
   execFileSync('go', ['build', '-o', resolve(dirname(helperPath), 'seed'), './test/awstest/cmd/seed'], { cwd: repoRoot, stdio: 'inherit' })
+
+  // The assistant service, built apart: it has its own module.
+  execFileSync('go', ['build', '-o', resolve(dirname(helperPath), 'yumdrake-assistant'), './cmd/yumdrake-assistant'], { cwd: resolve(repoRoot, 'assistant'), stdio: 'inherit' })
 
   // The helper stops when its standard input closes, so it also stops if this process dies.
   const { child, ready } = await startStack([], startLimitMs)
@@ -140,7 +154,33 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     }
   }
 
+  // A third stack for assistant.spec.ts: the assistant service with the fake provider, scripted answers and seeded
+  // people and runs. It is a stack of its own so the other specs keep a stack without the assistant.
+  let assistantChild: ChildProcess | undefined
+  try {
+    const assistantStack = await startStack([], assistantStartLimitMs, { YUMDRAKE_WEBSTACK_ASSISTANT: '1' })
+    assistantChild = assistantStack.child
+    const info = assistantStack.ready.assistant
+    if (!info) throw new Error('the webstack helper gave no assistant details')
+    process.env.YUMDRAKE_E2E_ASSISTANT_BASE_URL = assistantStack.ready.base_url
+    process.env.YUMDRAKE_E2E_ASSISTANT_ADMIN_EMAIL = assistantStack.ready.email
+    // Every person of this stack has this password, which the secret guard already looks for.
+    process.env.YUMDRAKE_E2E_ASSISTANT_PASSWORD = assistantStack.ready.password
+    process.env.YUMDRAKE_E2E_ASSISTANT_ASKER_EMAIL = info.asker_email
+    process.env.YUMDRAKE_E2E_ASSISTANT_BUDGET_EMAIL = info.budget_email
+    process.env.YUMDRAKE_E2E_ASSISTANT_READER_EMAIL = info.reader_email
+    process.env.YUMDRAKE_E2E_ASSISTANT_FAILED_RUN = String(info.failed_run_id)
+    process.env.YUMDRAKE_E2E_ASSISTANT_APPROVAL_RUN = String(info.approval_run_id)
+    process.env.YUMDRAKE_E2E_ASSISTANT_KEY = info.shared_key
+  } catch (error) {
+    if (awsChild) await stop(awsChild)
+    await stop(child)
+    if (assistantChild) await stop(assistantChild)
+    throw error
+  }
+
   return async () => {
+    if (assistantChild) await stop(assistantChild)
     if (awsChild) await stop(awsChild)
     await stop(child)
   }

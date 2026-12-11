@@ -112,6 +112,7 @@ check_images=(
 	yumdrake-demo-check/yumdrake-orchestrator:check
 	yumdrake-demo-check/yumdrake-runner:check
 	yumdrake-demo-check/yumdrake-demo:check
+	yumdrake-demo-check/yumdrake-assistant:check
 )
 {
 	echo "YUMDRAKE_IMAGE_REPO=yumdrake-demo-check"

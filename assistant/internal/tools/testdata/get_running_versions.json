@@ -1,0 +1,5 @@
+{"environments":[{"name":"prod","label":"production","aws_account":"111111111111"},{"name":"staging","label":"test","aws_account":"222222222222"}],
+"rows":[
+{"service":"billing","cells":[{"state":"ok","version":"v2.4.1","task_definition":"billing:88","by_yumdrake":true,"run_id":4812,"last_deploy_failed":false,"behind":false,"error":"","read_at":"2026-12-11T18:00:00Z"},{"state":"ok","version":"v2.4.0","task_definition":"billing:81","by_yumdrake":true,"run_id":4700,"last_deploy_failed":false,"behind":true,"error":"","read_at":"2026-12-11T18:00:00Z"}]},
+{"service":"web","cells":[{"state":"ok","version":"v1.0.0","task_definition":"web:12","by_yumdrake":false,"run_id":0,"last_deploy_failed":false,"behind":false,"error":"","read_at":"2026-12-11T18:00:00Z"},{"state":"absent","version":"","task_definition":"","by_yumdrake":false,"run_id":0,"last_deploy_failed":false,"behind":false,"error":"","read_at":"2026-12-11T18:00:00Z"}]}
+]}

@@ -1,5 +1,6 @@
 import type { ComponentType } from 'react'
-import type { Action } from '../../api/types'
+import type { Action, AssistantStatus, Me } from '../../api/types'
+import { AssistantSection } from './AssistantSection'
 import { AuditSection } from './AuditSection'
 import { AWSAccountsSection } from './AWSAccountsSection'
 import { GeneralSection } from './GeneralSection'
@@ -19,6 +20,8 @@ export interface AdminSection {
   /** The permission needed to see the section; an administrator sees all. */
   action: Action
   component: ComponentType
+  /** Further conditions on top of the action; a section without one is shown whenever the action allows it. */
+  visible?: (me: Me, status: AssistantStatus | undefined) => boolean
 }
 
 /** In tab order. Each section component takes no props and makes requests only once it is shown. */
@@ -34,4 +37,11 @@ export const adminSections: readonly AdminSection[] = [
   { slug: 'slack', label: 'Slack', action: 'manage_connections', component: SlackSection },
   { slug: 'health', label: 'System health', action: 'manage_connections', component: HealthPage },
   { slug: 'audit', label: 'Audit log', action: 'view_audit', component: AuditSection },
+  {
+    slug: 'assistant',
+    label: 'Assistant',
+    action: 'manage_connections',
+    component: AssistantSection,
+    visible: (me, status) => me.admin && status?.available === true,
+  },
 ]

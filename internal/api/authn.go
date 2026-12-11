@@ -69,6 +69,12 @@ func (s *server) authenticate(next http.Handler) http.Handler {
 		if !ok {
 			return
 		}
+		// The assistant's token reads and nothing else: not even the logout and
+		// self-revoke that a personal read-only token keeps.
+		if principal.Via == auth.ViaAssistant && r.Method != http.MethodGet && r.Method != http.MethodHead {
+			writeError(w, http.StatusForbidden, codeForbidden, messageTokenReadOnly)
+			return
+		}
 		// One place decides for every route, so a route added later cannot forget it.
 		if principal.Token != nil && principal.Token.ReadOnly && !readOnlyMayProceed(r, principal) {
 			writeError(w, http.StatusForbidden, codeForbidden, messageTokenReadOnly)

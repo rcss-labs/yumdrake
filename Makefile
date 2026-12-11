@@ -13,7 +13,7 @@ BINARY_PACKAGES := orchestrator runner
 # Compose builds read VERSION and COMMIT from the environment (see compose.yaml).
 export VERSION COMMIT
 
-.PHONY: help build cli-dist lint test cli-lint cli-test dev-up dev-down test-integration test-floci floci-clean test-e2e images smoke compose-check demo demo-down demo-check tf-check web-install web-lint web-test web-build web-e2e
+.PHONY: help build cli-dist lint test cli-lint cli-test assistant-lint assistant-test assistant-build dev-up dev-down test-integration test-floci floci-clean test-e2e images smoke compose-check demo demo-down demo-check tf-check web-install web-lint web-test web-build web-e2e assistant-live-check
 
 help: ## List available targets
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  %-18s %s\n", $$1, $$2}'
@@ -55,6 +55,16 @@ cli-lint: ## Check gofmt, go vet and golangci-lint in the CLI module (see cli/Ma
 
 cli-test: ## Run the CLI module's unit tests with the race detector (see cli/Makefile)
 	$(MAKE) -C cli test
+
+# The assistant service is a separate module (assistant/), like the CLI.
+assistant-lint: ## Check gofmt, go vet and golangci-lint in the assistant module (see assistant/Makefile)
+	$(MAKE) -C assistant lint
+
+assistant-test: ## Run the assistant module's unit tests with the race detector (see assistant/Makefile)
+	$(MAKE) -C assistant test
+
+assistant-build: ## Build yumdrake-assistant (see assistant/Makefile)
+	$(MAKE) -C assistant build VERSION=$(VERSION) COMMIT=$(COMMIT)
 
 dev-up: ## Start local PostgreSQL, Valkey and Floci (local AWS) and wait until healthy
 	docker compose up -d --wait postgres valkey floci
@@ -101,10 +111,12 @@ else
 	go test -race -tags "e2e floci" -timeout 45m ./test/e2e/...
 endif
 
-images: ## Build the yumdrake-orchestrator and yumdrake-runner images (tag :dev)
-	@for svc in orchestrator runner; do \
+images: ## Build the yumdrake-orchestrator, yumdrake-runner and yumdrake-assistant images (tag :dev)
+	@for svc in orchestrator runner assistant; do \
+		version="$(VERSION)"; \
+		if [ "$$svc" = assistant ]; then version="$$(git describe --tags --always --dirty --match 'v[0-9]*' 2>/dev/null || echo dev)"; fi; \
 		docker build -f deploy/docker/$$svc.Dockerfile \
-			--build-arg VERSION="$(VERSION)" --build-arg COMMIT="$(COMMIT)" \
+			--build-arg VERSION="$$version" --build-arg COMMIT="$(COMMIT)" \
 			-t yumdrake-$$svc:dev . || exit 1; \
 	done
 
@@ -122,7 +134,7 @@ tf-check: ## Check the Terraform example: fmt and validate only, never plan or a
 		(cd "$$dir" && terraform init -backend=false -input=false >/dev/null && terraform validate); \
 	done
 
-smoke: ## Build and start the app profile in Compose and check it is healthy
+smoke: ## Build and start the app profile in Compose and check it is healthy (YUMDRAKE_SMOKE_ASSISTANT=1 also checks the assistant)
 	./scripts/smoke.sh
 
 compose-check: ## Run the production Compose setup (deploy/compose) for real: sign-in, restart, HTTPS front
@@ -160,3 +172,6 @@ web-build: ## Build the web application and copy it into internal/webui/dist for
 
 web-e2e: build ## Run the browser test (Chromium) against the real orchestrator binary, the Compose services and a fake GitHub (see dev-up)
 	npm --prefix web run test:e2e
+
+assistant-live-check: ## Manual only, never in CI: real provider check for the assistant (see assistant/cmd/livecheck)
+	$(MAKE) -C assistant live-check

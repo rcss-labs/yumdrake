@@ -329,7 +329,7 @@ A step with `allow_failure` has `"allow_failure": true` in `steps`. A leg of it 
 
 `foreign_changes` lists the AWS accounts other than the run's own that the selected steps change, each as `{"account", "steps", "environments", "approval_environments", "approval_reason"}`: `steps` are the step names, `environments` (`{name, label}`) are the environments of that account the job's labels allow (the person who starts the run needs `run` in each), `approval_environments` are those whose labels need an approval, and `approval_reason` says why the run needs one (empty when it does not). It is `[]` for most runs. `skipped_steps` lists the steps the plan leaves out for some services because their `when` is false there, each as `{"step", "services", "reason"}`; `reason` is the text after "when" in the line the run page shows. It is `[]` for a run that skipped nothing and for runs made before `when` existed. `locks` also lists the S3 locations the run writes.
 
-`kind` is `deploy` or `restore`. `via` is `web` for a session, `cli` for a token and `schedule` for a run a [schedule](#schedules) started and `trigger` for a run a [trigger](#triggers) started; such runs also have `schedule_id` and `schedule_name`, or `trigger_id` and `trigger_name` (null or empty when it has none, or it was deleted); the person it ran as is `requested_by_name`, who may differ from the schedule's current owner. `state` and `wait_reason` are described in [Concepts](concepts.md#runs-and-their-states). A final run has `end_reason`, a waiting run has `wait_reason`, never both. `approval` is the open or latest approval, or null.
+`kind` is `deploy` or `restore`. `via` is `web` for a session, `cli` for a token and `schedule` for a run a [schedule](#schedules) started and `trigger` for a run a [trigger](#triggers) started, and `assistant` for a run that a person started by confirming a card of the [assistant](#the-assistant); schedule and trigger runs also have `schedule_id` and `schedule_name`, or `trigger_id` and `trigger_name` (null or empty when it has none, or it was deleted); the person it ran as is `requested_by_name`, who may differ from the schedule's current owner. `state` and `wait_reason` are described in [Concepts](concepts.md#runs-and-their-states). A final run has `end_reason`, a waiting run has `wait_reason`, never both. `approval` is the open or latest approval, or null.
 
 A run a `run-job` step started has `via` `run-job` and `started_by_run` (the run whose step started it; null for any other run). The run detail lists the runs its own `run-job` steps started in `started_runs`: `{"step", "visible", "run", "job_id", "job_name", "state"}`. Someone who may not look into the started job (they lack `view_logs` on its folder and the environment's label) gets only `{"step", "visible": false}`. In `GET /runs/{id}/plan`, `children` lists the plans of the started jobs the same way: `{"step", "visible", "job", "plan"}`, with no `job` and `plan` when `visible` is false. A child has `run_note` when its plan has `{run}`: the plan shows it as written, because the number of the run the step starts does not exist until that run is created. The `failure_detail` and `outputs` of the run-job leg, which hold that number, are left out for someone who may not look into the started job.
 
@@ -339,7 +339,7 @@ The actions answer `409` when the run is in the wrong state ("it is planned"), `
 
 ### GET /api/v1/runs
 
-Query parameters, all optional: `job` (a job source id), `environment`, `state` (repeatable; any state of the run), `q` (text), `before` (a run id, for paging), `limit` (default 50, at most 100).
+Query parameters, all optional: `job` (a job source id), `environment`, `state` (repeatable; any state of the run), `q` (text), `before` (a run id, for paging), `limit` (default 50, at most 100). Three more filters, all optional: `label` (the run's label, exactly), `service` (a run with a leg of that service, at most 200 characters) and `since` (runs created at or after a time: an RFC 3339 time, or a span back from now written `<n>m`, `<n>h` or `<n>d` with n from 1 to 10000, such as `7d`). A `label` that is not a valid label, a `service` longer than 200 characters and a `since` in neither form are `400`.
 
 ```json
 {"runs": [{"id": 14, "kind": "deploy", "state": "succeeded", "...": "...",
@@ -488,7 +488,7 @@ A grant's `action` is one of `view_logs`, `run`, `cancel`, `approve`, `restore`,
 
 Errors for these routes: `403` when a non-admin touches administrator power, or a grant wider than their own, or a grant of `manage_access`, `manage_connections`, `manage_jobs`, `view_secrets`, `manage_secrets` or `view_audit`, or creating an account, or disabling or enabling a user who is in a group holding more than the caller does; `409` "at least one enabled user must stay in an admin group", or when the thing already exists; `400` "the request names a group or folder that does not exist".
 
-`GET /api/v1/admin/audit` (needs `view_audit`) takes `before` (an entry id) and `limit` (default 50, at most 200), newest first:
+`GET /api/v1/admin/audit` (needs `view_audit`) takes `before` (an entry id) and `limit` (default 50, at most 200), newest first, and these filters, all optional: `actor` (the actor's e-mail address, exact), `action` (an exact action name, or a prefix ending in a dot: `assistant.` matches `assistant.ask` and `assistant.read`), `target_type` and `target_id` (exact), and `since` (the same forms as [the run list](#get-apiv1runs)). An `action` with anything but lowercase letters, digits, `_` and `.` (at most 100 characters), an `actor` longer than 320 characters and a bad `since` are `400`. The answer:
 
 ```json
 {"entries": [{"id": 90, "at": "...", "actor_id": 1, "actor": "admin@example.com", "action": "run.create",
@@ -543,6 +543,103 @@ A job file's `triggers` block is shown with whether a person has switched each t
 - Body: at most 16 KiB of JSON, `{"versions": {"<group>": "<version>"}, "inputs": {"<name>": "<value>"}}`, both optional. Any other field is refused. The versions must exist and the inputs follow the job's declarations; the body cannot choose the environment, the services or the job. Given `inputs` replace, name by name, the ones stored with the trigger, and are checked against the job's declarations like a person's.
 
 Answers: `202` with `{"run": {"id", "url"}}` when a run was created; `401` for anything wrong with the signature, the timestamp, an unknown or not-webhook trigger id, or a secret that cannot be read (the answer is identical, with no hint which); `413` for a body over 16 KiB; `429` over 10 signed requests a minute per trigger; `409` for a replay (the same signed timestamp and body is accepted once) and when the owner may no longer run the job, a freeze applies or the values are refused, with the reason in the message. A firing that the job's requires rule refuses answers `409` with the same body as a run creation: code `conflict`, message `the run is not allowed by requires`, and the refusal lines in `error.problems`.
+
+## The assistant
+
+The assistant answers questions about runs, jobs, approvals and failures for a person who holds the `use_assistant` grant. It reads with that person's own permissions and is read-only: it proposes a [card](#cards-from-the-assistant) for an action, and the action runs only when the person confirms it. The routes below exist only when the orchestrator has the assistant's URL and shared key; without them they answer `404`. While an administrator has the assistant switched off, the chat and the conversation routes answer `404` too.
+
+| Method and path | Permission | Does |
+| --- | --- | --- |
+| `GET /api/v1/assistant/status` | `view` | Always `200`: what the web may show. `available` is false when the assistant is not configured; `may_use` is true for a browser session that holds `use_assistant` somewhere. |
+| `POST /api/v1/assistant/chat` | `view`, and `use_assistant` on the target | Starts one turn and answers an event stream. Browser sessions only; a token gets `403`. |
+| `GET /api/v1/assistant/conversations` | `view` | The caller's own conversations, newest first. |
+| `GET /api/v1/assistant/conversations/{id}` | `view` | One of the caller's conversations, with its messages. `404` for another person's or an unknown one. |
+| `DELETE /api/v1/assistant/conversations/{id}` | `view` | Deletes one of the caller's conversations. `204`; `404` as above. |
+| `GET /api/v1/admin/assistant` | `manage_connections`, administrators only | The settings, the month's spend, the names of the environment's keys, the secret prefix and the labels. |
+| `PUT /api/v1/admin/assistant` | the same | Saves the settings. Audited as `assistant.settings.update`. |
+| `POST /api/v1/admin/assistant/test` | the same | Asks the chosen provider and model for a one-line reply. |
+
+### GET /api/v1/assistant/status
+
+```json
+{"available": true, "enabled": true, "may_use": true, "level": "explain", "provider": "bedrock",
+ "models": {"fast": "anthropic.<model-id>", "deep": "anthropic.<model-id>"},
+ "day_used": 12000, "day_cap": 400000, "month_exhausted": false}
+```
+
+`level` is `explain` (answers only) or `suggest` (answers and cards). `day_used` and `day_cap` are the person's units used today, in the installation's time zone. When `enabled` is false, `provider` and `models` are empty strings.
+
+### POST /api/v1/assistant/chat
+
+```json
+{"task": "explain_failure", "message": "Explain this failure",
+ "context": {"page": "run", "run_id": 4812}, "conversation_id": null}
+```
+
+- `task` is one of `explain_failure`, `plan_summary`, `ask`, `explain_job` or `explain_sync`.
+- `context.page` is one of `run`, `approval`, `job`, `inventory`, `overview`, `queue` or `other`. `run_id` is required for `explain_failure` and `plan_summary`, and `job_id` for `explain_job`.
+- `message` is 1 to 4000 characters. `conversation_id` is empty, or the id of one of the caller's conversations (a UUID).
+
+The answer is `200` with a `text/event-stream` body. Each event has an `event:` name and a JSON `data:` line:
+
+| Event | Data | Meaning |
+| --- | --- | --- |
+| `meta` | `conversation_id`, `provider`, `model` | Always first. |
+| `tool` | `name`, `args`, `status` | A read the assistant made. `status` is `ok`, `denied` or `policy` (the read was refused by permission or by the data policy) or `error`. |
+| `text` | `delta` | A piece of the answer text. |
+| `cite` | `citation` | A citation: `n`, `handle`, `kind` (`log`, `config`, `doc`, `run`, `audit` or `job`), `quote`, and where it points, such as `run_id`, `leg_id` or `seq`. |
+| `card` | `card` | A proposed action: `id`, `kind` (`run`, `rerun_failed` or `cancel`), `run_id` or `job_id`, `params`, `reason`. Only at level `suggest`. |
+| `risk` | `level` (`low`, `medium` or `high`), `note` | The risk note of a plan summary. |
+| `usage` | `in`, `out` | The tokens of one model call. |
+| `error` | `code`, `message`, `provider` | The turn failed. It names the provider and never shows a stack trace. |
+| `done` | `reason` | Always last, for example `complete` or `error`. |
+
+Errors, before any part of the answer is sent:
+
+| Status | `code` | When |
+| --- | --- | --- |
+| 400 | `invalid` | The body breaks one of the rules above. |
+| 403 | `forbidden` | A token, or the person may not use the assistant on the target. |
+| 403 | `data_policy` | The run's label may not be sent to the active provider. The message says so. The assistant shows it and does not retry. |
+| 404 | `not_found` | The run or job in the context does not exist. |
+| 429 | `assistant_budget` | The person's allowance for the day, or the month's spend cap, is used up. The message says which and when it resets. |
+| 429 | `too_many_requests` | The person already has two answers in progress, or the server has 50 (`Retry-After: 5`). |
+| 503 | `assistant_unavailable` | The assistant failed before it sent any part of the answer. |
+
+For the assistant's own reads of a run, its log and its plan, `data_policy` is also the `403` answer when the run's label may not be sent to the active provider.
+
+### Cards from the assistant
+
+A card is a proposal. Nothing runs until the person confirms it in the web, which then sends the card's `id` in the header `X-Yumdrake-Assistant-Card` on the request the card stands for:
+
+- `run`: `POST /api/v1/jobs/{id}/runs`
+- `rerun_failed`: `POST /api/v1/runs/{id}/rerun-failed`
+- `cancel`: `POST /api/v1/runs/{id}/cancel`
+
+The server accepts the card only when it belongs to the caller, has not been used, is of that kind and target, and was made within the last 24 hours. Then the new run's `via` is `assistant` (for `run` and `rerun_failed`; a cancel has no `via`, and its audit entry names the card instead). A missing, wrong, used or expired id never blocks the action: it goes ahead as the person's own action, with `via` `web`. The header never grants anything; the permission, the plan, approval and freezes apply as for any request. A bearer token that sends the header is recorded as `cli`.
+
+### GET /api/v1/assistant/conversations
+
+Answers the caller's conversations as summaries of `id`, `task`, `title` and `updated_at`, newest first. `GET /api/v1/assistant/conversations/{id}` adds `context` and `messages`; each message has `role` (`user` or `assistant`), `text`, `tools`, `citations`, `cards` and, for a plan summary, `risk`.
+
+### GET /api/v1/admin/assistant
+
+```json
+{"settings": {"enabled": false, "level": "explain", "provider": "bedrock"}, "month_used_usd": 0.0296,
+ "env_keys": ["..."], "secrets_prefix": "...", "labels": ["dev", "prod"]}
+```
+
+`settings` has `enabled`; `level` (`explain` or `suggest`); `provider` (`bedrock`, `anthropic`, `openai` or `gemini`); `providers` (`bedrock` with `region`, and each key provider with `key_secret`, the name of a secret); `models` (`fast` and `deep`); `prices` (`fast` and `deep`, each with `in` and `out` in US dollars per million tokens); `policy` (`default` and `labels`, each `{"send", "redact"}`, where `send` is `bedrock_only`, `any` or `none`); and `budget` (`monthly_usd`, `daily_units` and `turn_units`). A label with no row gets `bedrock_only` with redaction on. Defaults: disabled, level `explain`, provider `bedrock`, budget 150 dollars a month (0 to 1000), 200 000 units a person a day (1000 to 1 000 000), 60 000 units an answer (1000 to 200 000). One unit is one token, input plus output.
+
+`env_keys` is `[]` and `secrets_prefix` is empty when the assistant cannot be asked for them.
+
+### PUT /api/v1/admin/assistant
+
+Takes the settings object and answers the saved settings. `400` with `invalid` for a Bedrock model id that is not a plain in-region id starting `anthropic.` (inference profiles such as `us.` or `eu.` prefixes and ARNs are refused), a secret name without the assistant's prefix (`secrets_prefix`), or a monthly cap without prices. `503` `assistant_unavailable` when the assistant cannot be asked for its keys. Nothing is saved on a refusal and no audit entry is written.
+
+### POST /api/v1/admin/assistant/test
+
+Takes `{"provider", "model", "config"}`, checked by the same rules as the settings. Answers `200` with `{"ok", "reply", "error"}`; `503` `assistant_unavailable` when the assistant cannot be reached.
 
 ## Health and system endpoints
 

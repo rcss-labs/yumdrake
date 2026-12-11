@@ -84,6 +84,31 @@ An existing VPC, an ACM certificate, an SNS topic, and the container images. The
 
 Only to GitHub, AWS, and (if you set them up) Slack and your identity provider. There is no telemetry. See [Security](security.md#what-data-leaves-the-system).
 
+## Can the assistant approve or deploy?
+
+No. It never approves or rejects a plan, and it never restores, freezes or lifts a freeze. It does not deploy on its own and does not write YAML. When it suggests a run, a re-run of failed services or a cancel, it shows a card, and the card runs only after the person presses **Review and confirm** and confirms it. The run then follows the normal rules: approval, freezes, [requires](yaml-reference.md#requires) and quotas. See [The assistant](concepts.md#the-assistant).
+
+## Which model provider sees my data?
+
+One provider serves the whole installation. An administrator chooses it in Admin > Assistant: Amazon Bedrock (the default), the Anthropic API, OpenAI or Gemini. The provider is not switched inside a conversation. Each environment label has a data policy: `bedrock_only` (the default for every label without a policy row), `any` or `none`. When a label's policy does not allow the active provider, the assistant refuses to use that label's data and says so. With Bedrock, models run only in the one region the administrator configured.
+
+Where a label's policy asks for redaction, hosts, addresses, accounts and e-mail addresses are replaced before the provider sees them, and credentials are always removed. Redaction is pattern-based and can miss a value. With an external provider, that provider's own retention applies.
+
+## Why does it say rows were hidden?
+
+Because the active provider may not see some of the data. In a list that spans labels (runs, the queue, approvals, freezes, inventory, running versions or the audit list), each row whose label's policy forbids the active provider is left out of what the assistant reads. The answer says how many rows were hidden and why, for example "3 prod rows hidden: data policy". If any label in a result asks for redaction, the whole result is redacted. The rows are not deleted, and the ordinary pages are not changed by this.
+
+## Why did it stop mid-answer?
+
+Because a limit was reached. The assistant stops and says which limit it hit and when it resets. The limits are set by an administrator in Admin > Assistant, with these defaults:
+
+- 60 000 units for one answer, where one unit is one token, input and output together;
+- 200 000 units per person per day, counted in the installation's time zone;
+- $150 per month, from the prices the administrator entered for each model;
+- 120 seconds for one answer.
+
+If a limit is already reached when a person asks, the question does not start. A person may have two answers open at the same time.
+
 ## How do I report a security problem?
 
 Privately, through GitHub's vulnerability reporting. See [Security](security.md#reporting-a-vulnerability).

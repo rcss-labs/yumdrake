@@ -402,6 +402,14 @@ func TestEveryRouteEnforcesItsAction(t *testing.T) {
 		"POST /api/v1/admin/secrets":                     auth.ManageSecrets,
 		"PATCH /api/v1/admin/secrets/{id}":               auth.ManageSecrets,
 		"DELETE /api/v1/admin/secrets/{id}":              auth.ManageSecrets,
+		"GET /api/v1/assistant/status":                   auth.View,
+		"POST /api/v1/assistant/chat":                    auth.View,
+		"GET /api/v1/assistant/conversations":            auth.View,
+		"GET /api/v1/assistant/conversations/{id}":       auth.View,
+		"DELETE /api/v1/assistant/conversations/{id}":    auth.View,
+		"GET /api/v1/admin/assistant":                    auth.ManageConnections,
+		"PUT /api/v1/admin/assistant":                    auth.ManageConnections,
+		"POST /api/v1/admin/assistant/test":              auth.ManageConnections,
 	}
 	if len(routes) != len(expected) {
 		t.Fatalf("routes() has %d routes, the expected table %d", len(routes), len(expected))

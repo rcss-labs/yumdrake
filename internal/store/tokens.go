@@ -16,6 +16,10 @@ type Token struct {
 	LastUsedAt *time.Time
 	ExpiresAt  *time.Time
 	RevokedAt  *time.Time
+	// Kind is "personal" or "assistant" (the delegated token of one assistant
+	// turn); AssistantRequestID is set only for the second.
+	Kind               string
+	AssistantRequestID *string
 	TokenPermissions
 }
 
@@ -32,18 +36,18 @@ type TokenPermissions struct {
 // maxTokenGrants bounds the grants of one token.
 const maxTokenGrants = 100
 
-const tokenColumns = "id, user_id, name, created_at, last_used_at, expires_at, revoked_at, full_access, read_only" //nolint:gosec // column names, not a credential
+const tokenColumns = "id, user_id, name, created_at, last_used_at, expires_at, revoked_at, full_access, read_only, kind, assistant_request_id::text" //nolint:gosec // column names, not a credential
 
 func scanToken(r rowScanner) (Token, error) {
 	var t Token
-	err := r.Scan(&t.ID, &t.UserID, &t.Name, &t.CreatedAt, &t.LastUsedAt, &t.ExpiresAt, &t.RevokedAt, &t.FullAccess, &t.ReadOnly)
+	err := r.Scan(&t.ID, &t.UserID, &t.Name, &t.CreatedAt, &t.LastUsedAt, &t.ExpiresAt, &t.RevokedAt, &t.FullAccess, &t.ReadOnly, &t.Kind, &t.AssistantRequestID)
 	return t, err
 }
 
 // tokenWithGrantsColumns selects a token (from api_tokens aliased t) and its
 // grants, as a JSON array in the order of the grants' ids, in one statement so
 // the flags and the grants come from one snapshot.
-const tokenWithGrantsColumns = "t.id, t.user_id, t.name, t.created_at, t.last_used_at, t.expires_at, t.revoked_at, t.full_access, t.read_only, " + //nolint:gosec // column names, not a credential
+const tokenWithGrantsColumns = "t.id, t.user_id, t.name, t.created_at, t.last_used_at, t.expires_at, t.revoked_at, t.full_access, t.read_only, t.kind, t.assistant_request_id::text, " + //nolint:gosec // column names, not a credential
 	`coalesce((SELECT json_agg(json_build_object('id', g.id, 'action', g.action, 'label', g.label, 'environment', g.environment, 'folder_id', coalesce(g.folder_id, 0)) ORDER BY g.id)
 		FROM api_token_grants g WHERE g.token_id = t.id), '[]'::json)`
 
@@ -52,7 +56,7 @@ const tokenWithGrantsColumns = "t.id, t.user_id, t.name, t.created_at, t.last_us
 func scanTokenWithGrants(r rowScanner, extra ...any) (Token, error) {
 	var t Token
 	var grantsJSON []byte
-	dest := append([]any{&t.ID, &t.UserID, &t.Name, &t.CreatedAt, &t.LastUsedAt, &t.ExpiresAt, &t.RevokedAt, &t.FullAccess, &t.ReadOnly, &grantsJSON}, extra...)
+	dest := append([]any{&t.ID, &t.UserID, &t.Name, &t.CreatedAt, &t.LastUsedAt, &t.ExpiresAt, &t.RevokedAt, &t.FullAccess, &t.ReadOnly, &t.Kind, &t.AssistantRequestID, &grantsJSON}, extra...)
 	if err := r.Scan(dest...); err != nil {
 		return Token{}, err
 	}
@@ -196,7 +200,7 @@ func SetTokenPermissions(ctx context.Context, db DBTX, id, ownerID int64, perms 
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	before, err = scanToken(tx.QueryRow(ctx,
-		"SELECT "+tokenColumns+" FROM api_tokens WHERE id = $1 AND revoked_at IS NULL AND ($2::bigint = 0 OR user_id = $2) FOR UPDATE", id, ownerID))
+		"SELECT "+tokenColumns+" FROM api_tokens WHERE id = $1 AND kind = 'personal' AND revoked_at IS NULL AND ($2::bigint = 0 OR user_id = $2) FOR UPDATE", id, ownerID))
 	if err != nil {
 		return Token{}, Token{}, fmt.Errorf("set token permissions: %w", mapError(err))
 	}
@@ -261,7 +265,7 @@ func TouchToken(ctx context.Context, db DBTX, id int64, at time.Time) error {
 // first revocation time.
 func RevokeToken(ctx context.Context, db DBTX, id, userID int64, at time.Time) error {
 	tag, err := db.Exec(ctx,
-		"UPDATE api_tokens SET revoked_at = coalesce(revoked_at, $3) WHERE id = $1 AND user_id = $2",
+		"UPDATE api_tokens SET revoked_at = coalesce(revoked_at, $3) WHERE id = $1 AND user_id = $2 AND kind = 'personal'",
 		id, userID, dbTime(at))
 	if err != nil {
 		return fmt.Errorf("revoke token: %w", mapError(err))
@@ -274,7 +278,7 @@ func RevokeToken(ctx context.Context, db DBTX, id, userID int64, at time.Time) e
 
 // ListTokens returns the user's tokens, newest first.
 func ListTokens(ctx context.Context, db DBTX, userID int64) ([]Token, error) {
-	rows, err := db.Query(ctx, "SELECT "+tokenWithGrantsColumns+" FROM api_tokens t WHERE t.user_id = $1 ORDER BY t.id DESC", userID)
+	rows, err := db.Query(ctx, "SELECT "+tokenWithGrantsColumns+" FROM api_tokens t WHERE t.user_id = $1 AND t.kind = 'personal' ORDER BY t.id DESC", userID)
 	if err != nil {
 		return nil, fmt.Errorf("list tokens: %w", err)
 	}
@@ -316,7 +320,7 @@ type TokenWithOwner struct {
 func ListActiveTokensWithOwners(ctx context.Context, db DBTX) ([]TokenWithOwner, error) {
 	rows, err := db.Query(ctx, "SELECT "+tokenWithGrantsColumns+`, u.name, u.email, u.source
 		FROM api_tokens t JOIN users u ON u.id = t.user_id
-		WHERE t.revoked_at IS NULL ORDER BY t.id DESC`)
+		WHERE t.revoked_at IS NULL AND t.kind = 'personal' ORDER BY t.id DESC`)
 	if err != nil {
 		return nil, fmt.Errorf("list active tokens: %w", err)
 	}
@@ -341,7 +345,7 @@ func ListActiveTokensWithOwners(ctx context.Context, db DBTX) ([]TokenWithOwner,
 // its owner. ErrNotFound for an unknown or already revoked token.
 func RevokeTokenByID(ctx context.Context, db DBTX, id int64, at time.Time) (ownerID int64, err error) {
 	err = db.QueryRow(ctx,
-		"UPDATE api_tokens SET revoked_at = $2 WHERE id = $1 AND revoked_at IS NULL RETURNING user_id",
+		"UPDATE api_tokens SET revoked_at = $2 WHERE id = $1 AND kind = 'personal' AND revoked_at IS NULL RETURNING user_id",
 		id, dbTime(at)).Scan(&ownerID)
 	if err != nil {
 		return 0, fmt.Errorf("revoke token by id: %w", mapError(err))

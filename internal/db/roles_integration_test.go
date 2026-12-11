@@ -111,6 +111,7 @@ var neverRunner = []string{
 	"users", "groups", "group_members", "idp_group_mappings", "grants", "api_tokens", "api_token_grants", "approvals",
 	"audit_log", "instance_settings", "freezes", "notifications", "job_sources", "folders",
 	"password_resets", "schedules", "schedule_firings", "triggers", "trigger_firings", "trigger_webhook_seen",
+	"assistant_requests", "assistant_cards",
 }
 
 var tablePrivileges = []string{"SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"}
@@ -157,6 +158,8 @@ func TestRunnerRoleNeverListIsClosed(t *testing.T) {
 // new table needs a deliberate decision about both roles.
 var expectedPrivileges = map[string]struct{ orchestrator, runner string }{
 	"api_tokens":           {"SELECT INSERT UPDATE DELETE", ""},
+	"assistant_cards":      {"SELECT INSERT UPDATE DELETE", ""},
+	"assistant_requests":   {"SELECT INSERT UPDATE DELETE", ""},
 	"api_token_grants":     {"SELECT INSERT UPDATE DELETE", ""},
 	"approvals":            {"SELECT INSERT UPDATE DELETE", ""},
 	"audit_log":            {"SELECT INSERT", ""},
@@ -268,7 +271,7 @@ func TestSetServicePasswordsLetsTheRoleLogIn(t *testing.T) {
 	}
 
 	// An empty secret leaves that role alone; a new one is stored as a SCRAM verifier.
-	if err := db.SetServicePasswords(context.Background(), ownerURL, "", ""); err != nil {
+	if err := db.SetServicePasswords(context.Background(), ownerURL, "", "", ""); err != nil {
 		t.Fatalf("SetServicePasswords with no secrets: %v", err)
 	}
 	var verifier string

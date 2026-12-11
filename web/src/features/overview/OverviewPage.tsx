@@ -1,5 +1,6 @@
 import { useSearchParams } from 'react-router-dom'
 import type { Overview } from '../../api/types'
+import { useAssistantPage } from '../assistant/context'
 import {
   BarChart,
   Card,
@@ -95,6 +96,7 @@ function Tiles({ data, period }: { data: Overview; period: string }) {
 }
 
 export function OverviewPage() {
+  useAssistantPage({ page: 'overview' })
   const [params, setParams] = useSearchParams()
   const label = params.get('label') ?? ''
   const requested = Number(params.get('days'))

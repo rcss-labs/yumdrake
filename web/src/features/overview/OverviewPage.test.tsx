@@ -9,6 +9,7 @@ import { delayNext, requests, server } from '../../test/server'
 import { OverviewPage } from './OverviewPage'
 import { Route, Routes } from 'react-router-dom'
 import { chooseOption, selectedValue } from '../../test/select'
+import { AssistantContext } from '../assistant/context'
 
 const path = '/api/v1/analytics/overview'
 
@@ -476,5 +477,17 @@ describe('the overview layout and labels', () => {
     expect(screen.queryByRole('table', { name: 'Environments' })).not.toBeInTheDocument()
     expect(panel('Running now')).toBeInTheDocument()
   })
+})
 
+describe('the assistant page context', () => {
+  it('reports its page to the assistant', async () => {
+    const setPage = vi.fn()
+    const assistant = { status: undefined, visible: false, open: vi.fn(), setPage, focus: null, setFocus: vi.fn() }
+    renderApp(
+      <AssistantContext.Provider value={assistant}>
+        <OverviewPage />
+      </AssistantContext.Provider>,
+    )
+    await waitFor(() => expect(setPage).toHaveBeenCalledWith({ page: 'overview' }))
+  })
 })

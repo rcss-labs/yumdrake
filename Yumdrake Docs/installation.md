@@ -5,7 +5,7 @@ Two supported setups:
 - [Docker Compose](#docker-compose): everything on one host that has only Docker. It uses the same images as ECS and needs no AWS service of its own.
 - [Terraform on ECS](#terraform-example-on-ecs): an example configuration for ECS Fargate with managed PostgreSQL and Valkey.
 
-The images are `ghcr.io/rcss-labs/yumdrake-orchestrator:<tag>` and `ghcr.io/rcss-labs/yumdrake-runner:<tag>`, published for `linux/amd64` and `linux/arm64` for every version tag. Pin a specific tag; never `latest`.
+The images are `ghcr.io/rcss-labs/yumdrake-orchestrator:<tag>` and `ghcr.io/rcss-labs/yumdrake-runner:<tag>`, published for `linux/amd64` and `linux/arm64` for every version tag. The optional assistant has a third image, `ghcr.io/rcss-labs/yumdrake-assistant:<tag>`, published with them. Pin a specific tag; never `latest`.
 
 ## Docker Compose
 
@@ -27,6 +27,7 @@ The files are in `deploy/compose`. Run every command in that directory.
 | `migrate` | `yumdrake-orchestrator` | Runs once at each start: applies the migrations as the database owner and sets the two service roles' passwords. The services start after it succeeds. |
 | `orchestrator` | `yumdrake-orchestrator` | API and web application. Read-only root file system, no capabilities. |
 | `runner` | `yumdrake-runner` | Runs legs. Two replicas by default. |
+| `assistant` | `yumdrake-assistant` | Optional. Answers questions in the web application and calls the model provider. Starts only under the `assistant` profile. No published port. |
 | `caddy` | built from `deploy/compose/caddy` | HTTPS front. Gets and renews the certificate. |
 
 The runners start only after the orchestrator is healthy, which means after it has applied the schema migrations.
@@ -101,6 +102,23 @@ Open your public URL and sign in. Then:
 3. Set the inventory source under **Admin, Git sources**.
 4. Register your jobs on the **Jobs** page.
 
+### Turning on the assistant
+
+The assistant is off unless you turn it on. Its service is in the `assistant` Compose profile, which does not start by default, and nothing of it appears in the web application until an administrator enables it.
+
+To run it, edit `.env` and then start the stack again with `docker compose up -d --wait`:
+
+1. Set `COMPOSE_PROFILES=assistant`.
+2. Set `YUMDRAKE_ASSISTANT_DATABASE_PASSWORD` to a generated value, made as the database passwords in step 2 are. It is the password of the assistant's own database role, which `migrate` sets.
+3. Set `YUMDRAKE_ASSISTANT_SHARED_KEY` to a generated value. Only the orchestrator and the assistant hold it; the assistant refuses any call that does not carry it.
+4. Set `YUMDRAKE_ASSISTANT_URL=http://assistant:8090`, so the orchestrator knows where the assistant is.
+
+The assistant uses the same `YUMDRAKE_VERSION` as the other services. It applies its own database migrations when it starts, in its own `assistant` schema.
+
+For Bedrock, set `AWS_REGION` in `.env` to the one region the assistant calls. For another provider, set its key in `.env` as `YUMDRAKE_ASSISTANT_ANTHROPIC_API_KEY`, `YUMDRAKE_ASSISTANT_OPENAI_API_KEY` or `YUMDRAKE_ASSISTANT_GEMINI_API_KEY`; the admin page then shows the key as set in the environment. The IAM that Bedrock needs is listed under [The assistant on ECS](#the-assistant-on-ecs).
+
+Then open **Admin, Assistant**, choose the provider and models, test them, and enable the assistant.
+
 ### Storage
 
 Everything Yumdrake keeps is on named volumes. The Compose project is `yumdrake-compose`, so a volume is `yumdrake-compose_<name>`.
@@ -159,6 +177,7 @@ It names no account, region, host name, certificate, VPC or identity provider. E
 - Task roles for the orchestrator and the runner, and a task execution role.
 - An ECS cluster on Fargate with an orchestrator service behind an internal HTTPS load balancer, and a runner service that scales on the `RunnerUtilization` metric, with the runners above `runner_on_demand_count` on Fargate Spot.
 - CloudWatch log groups and five alarms to an SNS topic you provide.
+- With `assistant_enabled = true`, the optional assistant service and what it needs. See [The assistant on ECS](#the-assistant-on-ecs).
 
 ### What it assumes already exists
 
@@ -200,6 +219,31 @@ It names no account, region, host name, certificate, VPC or identity provider. E
 | `alarm_topic_arn` | none | The SNS topic for the alarms. |
 
 Every variable, with its description, is in `variables.tf`.
+
+### The assistant on ECS
+
+The assistant is off by default: `assistant_enabled` is `false`, and with it `false` the example adds none of the assistant's resources.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `assistant_enabled` | `false` | Adds the assistant service and the resources it needs. |
+| `assistant_bedrock_model_ids` | `[]` | The Bedrock models the assistant may call. Each id starts with `anthropic.` and contains no `:` or `/`. |
+| `assistant_image` | `""` (empty) | The assistant's image, set like `image_repository` and `image_version`. Empty means `<image_repository>/yumdrake-assistant:<image_version>`. |
+| `assistant_secrets_prefix` | `yumdrake/assistant/` | The prefix of the Secrets Manager names the assistant may read, and of the names of its provider keys. Ends with `/`. |
+| `assistant_cpu`, `assistant_memory` | `256`, `512` | Size of the assistant's task. |
+
+The assistant runs as one Fargate task in the private subnets, with a read-only root file system, its own log group `/<name>/assistant`, and no load balancer. It is not behind the public load balancer, so its traffic stays inside the VPC.
+
+Its task role has exactly two permissions:
+
+- `bedrock:InvokeModel` and `bedrock:InvokeModelWithResponseStream` on the foundation-model ARNs of the models in `assistant_bedrock_model_ids`, in the deployment's region only. No inference profiles, no other region and no wildcard.
+- `secretsmanager:GetSecretValue` on the secrets whose names start with `assistant_secrets_prefix`.
+
+Its execution role reads only the two secrets the assistant needs: its database password and its shared key.
+
+Its security group accepts connections on 8090 from the orchestrator's group only. It sends to port 443 anywhere, to the database on 5432, and to the orchestrator on 8080.
+
+The orchestrator and the assistant find each other through ECS Service Connect, as `orchestrator:8080` and `assistant:8090`. The orchestrator's `YUMDRAKE_ASSISTANT_URL` is `http://assistant:8090`, and the orchestrator sees the assistant only when `assistant_enabled` is `true`.
 
 ### Order of use together with `target-account/`
 

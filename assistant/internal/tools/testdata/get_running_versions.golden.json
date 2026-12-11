@@ -1,0 +1,6 @@
+{"rows":[
+{"label":"production","fields":{"service":"billing","environment":"prod","version":"v2.4.1","behind":false}},
+{"label":"test","fields":{"service":"billing","environment":"staging","version":"v2.4.0","behind":true}},
+{"label":"production","fields":{"service":"web","environment":"prod","version":"v1.0.0","behind":false}},
+{"label":"test","fields":{"service":"web","environment":"staging","version":"","behind":false}}
+]}

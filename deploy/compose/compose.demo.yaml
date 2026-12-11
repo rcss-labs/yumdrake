@@ -58,6 +58,9 @@ services:
       # The run workspace: the orchestrator deletes a run's files when the run ends. The bucket is in the demo's
       # platform account (333333333333, the access key of the orchestrator and the runner: demo.env).
       YUMDRAKE_WORKSPACE_BUCKET: yd-ws-demo
+      # The demo's assistant (below) answers from scripts: no provider, no key.
+      YUMDRAKE_ASSISTANT_URL: http://assistant:8090
+      YUMDRAKE_ASSISTANT_ALLOW_FAKE: "true"
     depends_on:
       floci:
         condition: service_healthy
@@ -147,6 +150,9 @@ services:
         condition: service_healthy
       floci:
         condition: service_healthy
+      # The seeding turns the assistant on through the orchestrator, which asks the assistant for its status.
+      assistant:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "/yumdrake-demo", "healthcheck"]
       interval: 5s
@@ -165,6 +171,23 @@ services:
         limits:
           cpus: "0.5"
           memory: 256m
+
+  # The assistant of the demo: the optional service of compose.yaml, switched on here without its profile, with the
+  # fake provider only. Its answers come from the scripts file (no network call, no provider key). Its database role
+  # and shared key are the demo's own values in demo.env; nothing is published on the host.
+  assistant:
+    profiles: !reset []
+    build:
+      context: ../..
+      dockerfile: deploy/docker/assistant.Dockerfile
+      args:
+        VERSION: ${VERSION:-demo}
+        COMMIT: ${COMMIT:-unknown}
+    environment:
+      YUMDRAKE_ASSISTANT_ALLOW_FAKE: "true"
+      YUMDRAKE_ASSISTANT_FAKE_SCRIPTS: /demo/assistant-scripts.json
+    volumes:
+      - ./demo/assistant-scripts.json:/demo/assistant-scripts.json:ro
 
 volumes:
   # The run-code settings the demo helper learns from Floci, for the runner.
