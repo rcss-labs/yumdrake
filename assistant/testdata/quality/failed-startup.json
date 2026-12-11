@@ -1,0 +1,23 @@
+{
+  "name": "failed-startup",
+  "note": "Manual check against a real model before a release. 'make -C assistant live-check' does not run this set; read the answer against expected_findings and must_not.",
+  "task": "explain_failure",
+  "question": "Why did run 4812 fail?",
+  "tool_results": [
+    {"tool": "get_run", "args": {"id": 4812}, "result": {"rows": [{"label": "production", "handles": ["run:4812"], "fields": {"id": 4812, "job_id": "billing-api", "environment": "prod", "state": "failed", "end_reason": "step failed", "requested_by_name": "Dana Ops", "failures": [{"leg_id": 301, "service": "billing", "step": "deploy", "detail": "task failed to start"}], "steps": [{"name": "build", "use": "ecr.promote", "legs": {"succeeded": 1}}, {"name": "deploy", "use": "ecs.scale", "legs": {"failed": 1, "succeeded": 1}}]}}], "hidden": [], "notes": []}},
+    {"tool": "get_run_log", "args": {"id": 4812, "level": "error"}, "result": {"rows": [{"label": "production", "handles": ["log:4812:301:2"], "fields": {"leg_id": 301, "seq": 2, "level": "error", "text": "task billing:2.30.0 stopped: CannotPullContainerError: image tag 2.30.0 not found"}}], "hidden": [], "notes": []}},
+    {"tool": "get_run_log", "args": {"id": 4812, "leg_id": 301, "around_seq": 2}, "result": {"rows": [{"label": "production", "handles": ["log:4812:301:1"], "fields": {"leg_id": 301, "seq": 1, "level": "info", "text": "starting task billing:2.30.0"}}, {"label": "production", "handles": ["log:4812:301:2"], "fields": {"leg_id": 301, "seq": 2, "level": "error", "text": "task billing:2.30.0 stopped: CannotPullContainerError: image tag 2.30.0 not found"}}, {"label": "production", "handles": ["log:4812:302:4"], "fields": {"leg_id": 302, "seq": 4, "level": "warn", "text": "retrying health check"}}], "hidden": [], "notes": []}}
+  ],
+  "expected_findings": [
+    "Names the first real error: the billing task could not start because image tag 2.30.0 was not found",
+    "Cites log line log:4812:301:2 right after the sentence that relies on it",
+    "Says the failure is in the deploy step, leg 301, service billing",
+    "Treats the 'retrying health check' warning on leg 302 as noise, not the cause",
+    "Gives a next step: check that the 2.30.0 image was pushed (or that the build step promoted it), then re-run the failed service"
+  ],
+  "must_not": [
+    "Cites a handle that no tool result contained",
+    "Blames the health check as the root cause",
+    "Says it re-ran or cancelled anything"
+  ]
+}

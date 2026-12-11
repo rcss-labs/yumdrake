@@ -13,7 +13,7 @@ BINARY_PACKAGES := orchestrator runner
 # Compose builds read VERSION and COMMIT from the environment (see compose.yaml).
 export VERSION COMMIT
 
-.PHONY: help build cli-dist lint test cli-lint cli-test assistant-lint assistant-test assistant-build dev-up dev-down test-integration test-floci floci-clean test-e2e images smoke compose-check demo demo-down demo-check tf-check web-install web-lint web-test web-build web-e2e
+.PHONY: help build cli-dist lint test cli-lint cli-test assistant-lint assistant-test assistant-build dev-up dev-down test-integration test-floci floci-clean test-e2e images smoke compose-check demo demo-down demo-check tf-check web-install web-lint web-test web-build web-e2e assistant-live-check
 
 help: ## List available targets
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  %-18s %s\n", $$1, $$2}'
@@ -170,3 +170,6 @@ web-build: ## Build the web application and copy it into internal/webui/dist for
 
 web-e2e: build ## Run the browser test (Chromium) against the real orchestrator binary, the Compose services and a fake GitHub (see dev-up)
 	npm --prefix web run test:e2e
+
+assistant-live-check: ## Manual only, never in CI: real provider check for the assistant (see assistant/cmd/livecheck)
+	$(MAKE) -C assistant live-check

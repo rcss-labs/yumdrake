@@ -1,0 +1,25 @@
+{
+  "/api/v1/inventory": {
+    "commit": "9f3c2a1",
+    "activated_at": "2026-12-10T08:00:00Z",
+    "checked_at": "2026-12-11T06:00:00Z",
+    "sync_error": "",
+    "sync_error_at": null,
+    "rejected": {
+      "commit": "b71e4d0",
+      "problems": [
+        {"file": "services/billing.yaml", "line": 14, "message": "environment prod has no vars block"},
+        {"file": "services/ledger.yaml", "line": 3, "message": "vars must be a map"}
+      ]
+    },
+    "environments": [
+      {"name": "dev", "label": "dev", "aws_account": "111122223333", "config_fallback": true},
+      {"name": "prod-eu", "label": "prod", "aws_account": "444455556666", "config_fallback": false}
+    ],
+    "accounts": [],
+    "services": [
+      {"name": "billing", "environments": ["dev", "prod-eu"], "file": "services/billing.yaml", "blocks": {}},
+      {"name": "ledger", "environments": ["dev"], "file": "services/ledger.yaml", "blocks": {}}
+    ]
+  }
+}

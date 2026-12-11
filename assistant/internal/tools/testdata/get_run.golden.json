@@ -1,0 +1,7 @@
+{
+  "rows": [
+    {"label": "production", "handles": ["run:4812"], "fields": {"id": 4812, "job_id": "billing-api", "environment": "prod", "label": "production", "state": "failed", "wait_reason": "", "end_reason": "step failed", "requested_by_name": "Dana Ops", "via": "web", "created_at": "2026-12-10T09:14:00Z", "finished_at": "2026-12-10T09:17:30Z", "failures": [{"leg_id": 301, "service": "billing", "step": "deploy", "detail": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx… (clipped, 50 more characters)"}], "manifest_id": "m-4812-9f2c", "approval_required": true, "approval": {"decision": "approved", "comment": "ok for the window", "requested_at": "2026-12-10T09:13:00Z", "expires_at": "2026-12-10T10:13:00Z"}, "inputs": [{"name": "release_note", "value": "Fix retries"}], "steps": [{"name": "build", "use": "ecr.promote", "legs": {"succeeded": 1}}, {"name": "deploy", "use": "ecs.scale", "legs": {"failed": 1, "succeeded": 1}}]}}
+  ],
+  "hidden": [],
+  "notes": []
+}

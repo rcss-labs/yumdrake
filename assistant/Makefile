@@ -9,7 +9,7 @@ LDFLAGS := -X $(MODULE)/internal/version.Version=$(VERSION) -X $(MODULE)/interna
 DOCS_SOURCE := ../Yumdrake Docs
 
 .DEFAULT_GOAL := help
-.PHONY: help build docs lint test test-integration
+.PHONY: help build docs lint test test-integration live-check
 
 help: ## List available targets
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-16s %s\n", $$1, $$2}'
@@ -19,8 +19,8 @@ build: docs ## Build the yumdrake-assistant binary for this machine into bin/
 
 docs: ## Copy the user guides from "Yumdrake Docs" into internal/docs/content/ for embedding
 	@set -euo pipefail; \
-	mkdir -p internal/docs/content; \
-	cp "$(DOCS_SOURCE)"/how-to/*.md internal/docs/content/; \
+	mkdir -p internal/docs/content/how-to; \
+	cp "$(DOCS_SOURCE)"/how-to/*.md internal/docs/content/how-to/; \
 	for page in yaml-reference concepts troubleshooting faq; do \
 		cp "$(DOCS_SOURCE)/$$page.md" internal/docs/content/; \
 	done
@@ -43,3 +43,6 @@ test: ## Run the unit tests with the race detector
 
 test-integration: ## Run the integration tests (need YUMDRAKE_TEST_DATABASE_URL)
 	go test -race -count=1 -tags integration ./...
+
+live-check: ## Manual only, never in CI: call each named real provider once with a streamed tool call (costs tokens)
+	go run ./cmd/livecheck

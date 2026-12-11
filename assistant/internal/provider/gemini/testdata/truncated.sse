@@ -1,0 +1,4 @@
+data: {"candidates":[{"content":{"role":"model","parts":[{"text":"one "}]},"index":0}]}
+
+data: {"candidates":[{"content":{"role":"model","parts":[{"text":"two"}]},"index":0}]}
+

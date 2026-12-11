@@ -1,0 +1,25 @@
+{
+  "status": "ok",
+  "rows": [
+    {
+      "label": "",
+      "handles": [],
+      "fields": {
+        "sync_error": "",
+        "sync_error_at": null,
+        "rejected": {
+          "commit": "b71e4d0",
+          "problems": [
+            {"file": "services/billing.yaml", "line": 14, "message": "environment prod has no vars block"},
+            {"file": "services/ledger.yaml", "line": 3, "message": "vars must be a map"}
+          ]
+        }
+      }
+    },
+    {"label": "dev", "handles": [], "fields": {"name": "dev", "label": "dev", "aws_account": "111122223333"}},
+    {"label": "prod", "handles": [], "fields": {"name": "prod-eu", "label": "prod", "aws_account": "444455556666"}},
+    {"label": "", "handles": [], "fields": {"name": "billing"}},
+    {"label": "", "handles": [], "fields": {"name": "ledger"}}
+  ],
+  "notes": []
+}

@@ -1,5 +1,14 @@
 package tools
 
+// Names is every tool's name in the catalogue's order; the "ask" task offers them in this order.
+var Names = []string{
+	"whoami", "list_jobs", "get_job", "get_job_versions", "get_job_triggers",
+	"list_runs", "get_run", "get_run_log", "get_plan", "diff_runs",
+	"list_approvals", "get_queue", "list_freezes", "list_schedules", "get_schedule",
+	"get_inventory", "get_service", "get_running_versions", "get_overview", "get_audit",
+	"search_docs", "read_doc", "propose_action",
+}
+
 // All returns every tool, built from d.
 func All(d Deps) []Tool {
 	var all []Tool
