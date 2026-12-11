@@ -2,7 +2,7 @@ package store
 
 import (
 	"context"
-	"errors"
+	"fmt"
 )
 
 // Names of the rows in metric_totals (and of CounterTotals' answer).
@@ -28,8 +28,41 @@ type MetricTotal struct {
 	Value                          float64
 }
 
-// CounterTotals returns every cumulative counter: the metric_totals rows plus
-// the event counts. Not written yet.
+// CounterTotals returns every cumulative counter: the stored runs_finished,
+// run_duration_bucket, run_duration_sum and notification_failures rows, and one
+// TotalEvents row for each of EventKinds (all four, zero when none) holding the
+// pruned base plus the live count of system_events. One statement, so the
+// answer is a single snapshot even outside a transaction. Ordered by name,
+// kind, state, environment, le.
 func CounterTotals(ctx context.Context, db DBTX) ([]MetricTotal, error) {
-	return nil, errors.New("store: CounterTotals is not written yet")
+	rows, err := db.Query(ctx,
+		`SELECT name, kind, state, environment, le, value FROM (
+			SELECT name, kind, state, environment, le, value FROM metric_totals
+			WHERE name IN ($1, $2, $3, $4)
+			UNION ALL
+			SELECT $5, k.kind, '', '', 0::float8,
+				coalesce(p.value, 0) + coalesce(c.n, 0)::float8
+			FROM unnest($6::text[]) AS k(kind)
+			LEFT JOIN metric_totals p ON p.name = $7 AND p.kind = k.kind AND p.state = '' AND p.environment = '' AND p.le = 0
+			LEFT JOIN (SELECT kind, count(*) AS n FROM system_events GROUP BY kind) c ON c.kind = k.kind
+		) t
+		ORDER BY name COLLATE "C", kind COLLATE "C", state COLLATE "C", environment COLLATE "C", le`,
+		TotalRunsFinished, TotalRunDurationBucket, TotalRunDurationSum, TotalNotificationFailures,
+		TotalEvents, EventKinds, TotalEventsPruned)
+	if err != nil {
+		return nil, fmt.Errorf("counter totals: %w", mapError(err))
+	}
+	defer rows.Close()
+	var totals []MetricTotal
+	for rows.Next() {
+		var m MetricTotal
+		if err := rows.Scan(&m.Name, &m.Kind, &m.State, &m.Environment, &m.LE, &m.Value); err != nil {
+			return nil, fmt.Errorf("counter totals: %w", mapError(err))
+		}
+		totals = append(totals, m)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("counter totals: %w", mapError(err))
+	}
+	return totals, nil
 }

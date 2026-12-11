@@ -412,15 +412,40 @@ func ActiveRunIDs(ctx context.Context, db DBTX) ([]int64, error) {
 // The caller holds the run lock (LockRun) and decides whether the move is
 // legal; the store only checks the state is a known value (ErrInvalid).
 func UpdateRunState(ctx context.Context, tx DBTX, id int64, state, waitReason string, at time.Time) error {
-	tag, err := tx.Exec(ctx,
-		`UPDATE runs SET state = $2, wait_reason = $3, state_changed_at = CASE WHEN state IS DISTINCT FROM $2 THEN $4 ELSE state_changed_at END,
-			started_at = CASE WHEN $2 = 'running' THEN coalesce(started_at, $4) ELSE started_at END,
-			finished_at = CASE WHEN $2 IN `+FinalRunStatesSQL+` THEN $4 ELSE finished_at END
-		 WHERE id = $1 AND state NOT IN `+FinalRunStatesSQL, id, state, waitReason, dbTime(at))
+	// One statement: the update and, when it moved the run into a final state,
+	// the additions to metric_totals, so the totals commit or roll back with the
+	// run. The total rows are inserted in the order of name, then le, which is
+	// the same for every writer, so two transactions cannot wait on each other.
+	var updated int
+	err := tx.QueryRow(ctx,
+		`WITH upd AS (
+			UPDATE runs SET state = $2, wait_reason = $3, state_changed_at = CASE WHEN state IS DISTINCT FROM $2 THEN $4 ELSE state_changed_at END,
+				started_at = CASE WHEN $2 = 'running' THEN coalesce(started_at, $4) ELSE started_at END,
+				finished_at = CASE WHEN $2 IN `+FinalRunStatesSQL+` THEN $4 ELSE finished_at END
+			WHERE id = $1 AND state NOT IN `+FinalRunStatesSQL+`
+			RETURNING kind, state, environment, started_at, finished_at
+		), fin AS (
+			SELECT kind, state, environment, started_at IS NOT NULL AS started,
+				greatest(0, extract(epoch FROM finished_at - started_at))::float8 AS seconds
+			FROM upd WHERE state IN `+FinalRunStatesSQL+`
+		), added AS (
+			SELECT 'runs_finished' AS name, kind, state, environment, 0::float8 AS le, 1::float8 AS value FROM fin
+			UNION ALL
+			SELECT 'run_duration_bucket', kind, '', '', coalesce((SELECT min(b) FROM unnest($5::float8[]) AS b WHERE b >= seconds), 'Infinity'::float8), 1
+			FROM fin WHERE started
+			UNION ALL
+			SELECT 'run_duration_sum', kind, '', '', 0, seconds FROM fin WHERE started
+		), ins AS (
+			INSERT INTO metric_totals (name, kind, state, environment, le, value)
+			SELECT name, kind, state, environment, le, value FROM added
+			ORDER BY name COLLATE "C", kind COLLATE "C", state COLLATE "C", environment COLLATE "C", le
+			ON CONFLICT (name, kind, state, environment, le) DO UPDATE SET value = metric_totals.value + EXCLUDED.value
+		)
+		SELECT count(*) FROM upd`, id, state, waitReason, dbTime(at), RunDurationBuckets).Scan(&updated)
 	if err != nil {
 		return fmt.Errorf("update run state: %w", mapError(err))
 	}
-	if tag.RowsAffected() == 1 {
+	if updated == 1 {
 		return nil
 	}
 	var exists bool

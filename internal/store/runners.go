@@ -96,13 +96,25 @@ func PruneRunners(ctx context.Context, db DBTX, olderThan time.Time) (int, error
 	return int(tag.RowsAffected()), nil
 }
 
-// PruneEvents deletes the system events recorded before olderThan.
+// PruneEvents deletes the system events recorded before olderThan and adds
+// what it deleted, per kind, to the pruned base of the event totals in the same
+// statement, so CounterTotals stays monotonic. The base rows are written in
+// kind order.
 func PruneEvents(ctx context.Context, db DBTX, olderThan time.Time) (int, error) {
-	tag, err := db.Exec(ctx, `DELETE FROM system_events WHERE at < $1`, dbTime(olderThan))
+	var deleted int
+	err := db.QueryRow(ctx,
+		`WITH del AS (
+			DELETE FROM system_events WHERE at < $1 RETURNING kind
+		), ins AS (
+			INSERT INTO metric_totals (name, kind, value)
+			SELECT '`+TotalEventsPruned+`', kind, count(*) FROM del GROUP BY kind ORDER BY kind COLLATE "C"
+			ON CONFLICT (name, kind, state, environment, le) DO UPDATE SET value = metric_totals.value + EXCLUDED.value
+		)
+		SELECT count(*) FROM del`, dbTime(olderThan)).Scan(&deleted)
 	if err != nil {
 		return 0, fmt.Errorf("prune events: %w", err)
 	}
-	return int(tag.RowsAffected()), nil
+	return deleted, nil
 }
 
 // RecordEvents adds n system events of one kind at the same time, in one
