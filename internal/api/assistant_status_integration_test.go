@@ -124,8 +124,8 @@ func TestStatusFields(t *testing.T) {
 	if body["day_used"] != float64(1200) {
 		t.Fatalf("day_used = %v, want 1200", body["day_used"])
 	}
-	if body["day_cap"] != float64(50000) {
-		t.Fatalf("day_cap = %v, want 50000", body["day_cap"])
+	if body["day_cap"] != float64(200000) {
+		t.Fatalf("day_cap = %v, want 200000", body["day_cap"])
 	}
 }
 

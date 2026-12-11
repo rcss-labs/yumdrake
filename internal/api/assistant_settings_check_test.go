@@ -167,7 +167,7 @@ func TestNormalize(t *testing.T) {
 
 func TestAssistantBudgetDefaults(t *testing.T) {
 	got := store.DefaultAssistantSettings().Budget
-	if want := (store.AssistantBudget{MonthlyUSD: 10, DailyUnits: 50000, TurnUnits: 60000}); got != want {
+	if want := (store.AssistantBudget{MonthlyUSD: 150, DailyUnits: 200000, TurnUnits: 60000}); got != want {
 		t.Fatalf("default budget = %+v, want %+v", got, want)
 	}
 }

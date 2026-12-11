@@ -143,8 +143,8 @@ The assistant's logs hold ids, sizes and timings only. They never hold message t
 
 Limits are set in Admin, Assistant. One unit is one token, input plus output, and cached input counts as input.
 
-- Each person's daily allowance defaults to 50,000 units, and a single answer defaults to at most 60,000 units (so, by default, the day is the tighter limit).
-- The monthly cap defaults to 10 dollars. Cost is counted from the price per million input tokens and per million output tokens that an administrator types for each model slot, `fast` and `deep`. The monthly cap cannot be saved until both slots have prices.
+- Each person's daily allowance defaults to 200,000 units, and a single answer defaults to at most 60,000 units. With Claude Sonnet 5.5 that is about 15 to 20 short questions, or 4 to 5 explanations of a failed run, a person a day.
+- The monthly cap defaults to 150 dollars. Cost is counted from the price per million input tokens and per million output tokens that an administrator types for each model slot, `fast` and `deep`. The monthly cap cannot be saved until both slots have prices.
 - When a person reaches the daily or the monthly limit, the next question is refused with the error code `assistant_budget` (HTTP `429`). The panel says which limit was reached and when it resets. The daily count follows the installation's time zone.
 - When an answer reaches its per-answer limit, the assistant stops and says so.
 - Two answers running at the same time can go over a cap by one answer.

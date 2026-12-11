@@ -327,15 +327,14 @@ func TestEnvelopeCarriesWhatTheSpecSays(t *testing.T) {
 		}
 	}
 	env := c.fake.envelope(0)
-	if env.Limits.MaxUnits != 50000 || // the default day (50 000) caps the default answer (60 000)
-		env.Limits.MaxToolCalls != 12 || !env.Cards || env.Provider != "bedrock" ||
+	if env.Limits.MaxUnits != 60000 || env.Limits.MaxToolCalls != 12 || !env.Cards || env.Provider != "bedrock" ||
 		env.ProviderConfig["region"] != "eu-west-1" || env.Model != "deep-model" || env.User.ID != c.admin.ID ||
 		env.ConversationID == nil || *env.ConversationID != "5b3c2a64-5d7e-4f6b-9a1c-0e2d4f6a8b10" ||
 		env.Context.RunID != c.devRun || env.DelegatedToken == "" {
 		t.Fatalf("envelope = %+v", env)
 	}
-	// A person who has used 30000 of the default 50000 units today has 20000 left.
-	c.ledger(c.admin.ID, 24000, 6000, 0, time.Now())
+	// A person who has used 180000 of the default 200000 units today has 20000 left.
+	c.ledger(c.admin.ID, 150000, 30000, 0, time.Now())
 	if status, _, _ := c.mustPost(session, c.runBody("explain_failure", c.devRun)); status != http.StatusOK {
 		t.Fatalf("status %d", status)
 	}
@@ -512,7 +511,7 @@ func TestNoForwardWithoutBudget(t *testing.T) {
 		change      func(*store.AssistantSettings)
 		message     string
 	}{
-		"day": {units: 50000, message: "You have used today's assistant allowance (50,000 units). It resets at 00:00 on "},
+		"day": {units: 200000, message: "You have used today's assistant allowance (200,000 units). It resets at 00:00 on "},
 		"month": {units: 10, cost: 2_000_000, change: func(s *store.AssistantSettings) { s.Budget.MonthlyUSD = 2 },
 			message: "The assistant's monthly budget ($2) is used up. It resets on "},
 	}
