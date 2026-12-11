@@ -119,7 +119,7 @@ Off by default. Set `assistant_enabled = true` in `terraform.tfvars` to add it.
 | Variable | Default | Meaning |
 |---|---|---|
 | `assistant_enabled` | `false` | Adds the assistant and its links. With `false`, nothing for the assistant is created and the orchestrator's Service Connect block is absent. |
-| `assistant_image` | none | The assistant's image, set as the other image variables are. |
+| `assistant_image` | `""` (empty) | The assistant's image, set as the other image variables are. Empty means `<image_repository>/yumdrake-assistant:<image_version>`. |
 | `assistant_bedrock_model_ids` | `[]` | Bedrock model ids the assistant may invoke. Each must start with `anthropic.` and contain no `:` or `/`, so no inference profile. The task role gets foundation-model ARNs of this region only. |
 | `assistant_secrets_prefix` | `yumdrake/assistant/` | The Secrets Manager names the assistant may read. Must end in `/`. |
 | `assistant_cpu` | `256` | CPU units of the assistant task. |

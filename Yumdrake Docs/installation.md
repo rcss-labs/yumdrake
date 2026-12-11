@@ -228,7 +228,7 @@ The assistant is off by default: `assistant_enabled` is `false`, and with it `fa
 | --- | --- | --- |
 | `assistant_enabled` | `false` | Adds the assistant service and the resources it needs. |
 | `assistant_bedrock_model_ids` | `[]` | The Bedrock models the assistant may call. Each id starts with `anthropic.` and contains no `:` or `/`. |
-| `assistant_image` | none | The assistant's image, set like `image_repository` and `image_version`. |
+| `assistant_image` | `""` (empty) | The assistant's image, set like `image_repository` and `image_version`. Empty means `<image_repository>/yumdrake-assistant:<image_version>`. |
 | `assistant_secrets_prefix` | `yumdrake/assistant/` | The prefix of the Secrets Manager names the assistant may read, and of the names of its provider keys. Ends with `/`. |
 | `assistant_cpu`, `assistant_memory` | `256`, `512` | Size of the assistant's task. |
 

@@ -149,6 +149,8 @@ Limits are set in Admin, Assistant. One unit is one token, input plus output, an
 - When an answer reaches its per-answer limit, the assistant stops and says so.
 - Two answers running at the same time can go over a cap by one answer.
 
+Answers that stream at once are limited too: 2 open answers per person and 50 per orchestrator process. These are counted in each process, so with N orchestrator replicas one person may hold up to 2 × N open answers.
+
 **To raise a cap**, open Admin, Assistant, change the daily units, the units per answer or the monthly dollars, and save. The page shows the month's use.
 
 ### When the assistant is down

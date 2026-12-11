@@ -567,7 +567,7 @@ The assistant answers questions about runs, jobs, approvals and failures for a p
  "day_used": 12000, "day_cap": 400000, "month_exhausted": false}
 ```
 
-`level` is `explain` (answers only) or `suggest` (answers and cards). `day_used` and `day_cap` are the person's tokens today, in the installation's time zone. When `enabled` is false, `provider` and `models` are empty strings.
+`level` is `explain` (answers only) or `suggest` (answers and cards). `day_used` and `day_cap` are the person's units used today, in the installation's time zone. When `enabled` is false, `provider` and `models` are empty strings.
 
 ### POST /api/v1/assistant/chat
 

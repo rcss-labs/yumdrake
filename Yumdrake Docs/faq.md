@@ -90,7 +90,7 @@ No. It never approves or rejects a plan, and it never restores, freezes or lifts
 
 ## Which model provider sees my data?
 
-One provider serves the whole installation. An administrator chooses it in Admin > Assistant: Amazon Bedrock (the default), the Anthropic API, OpenAI or Gemini. The provider is not switched inside a conversation. Each environment label has a data policy: `bedrock_only` (the default for `prod` and `preprod`), `any` or `none`. When a label's policy does not allow the active provider, the assistant refuses to use that label's data and says so. With Bedrock, models run only in the one region the administrator configured.
+One provider serves the whole installation. An administrator chooses it in Admin > Assistant: Amazon Bedrock (the default), the Anthropic API, OpenAI or Gemini. The provider is not switched inside a conversation. Each environment label has a data policy: `bedrock_only` (the default for every label without a policy row), `any` or `none`. When a label's policy does not allow the active provider, the assistant refuses to use that label's data and says so. With Bedrock, models run only in the one region the administrator configured.
 
 Where a label's policy asks for redaction, hosts, addresses, accounts and e-mail addresses are replaced before the provider sees them, and credentials are always removed. Redaction is pattern-based and can miss a value. With an external provider, that provider's own retention applies.
 
