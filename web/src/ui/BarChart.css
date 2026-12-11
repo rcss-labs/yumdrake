@@ -115,3 +115,18 @@
   justify-content: center;
   color: var(--ink3);
 }
+.ui-chart-reference {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 0;
+  border-top: 2px dashed var(--wait);
+  z-index: 1;
+  pointer-events: none;
+}
+.ui-chart-swatch-reference {
+  width: 14px;
+  height: 0;
+  border-top: 2px dashed var(--wait);
+  border-radius: 0;
+}

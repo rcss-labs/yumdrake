@@ -1,0 +1,123 @@
+.usage-tab {
+  display: grid;
+  gap: 16px;
+}
+.usage-panel {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  padding: 16px 20px;
+  display: grid;
+  gap: 16px;
+}
+.usage-panel-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.usage-panel-head h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+.usage-panel-sub {
+  margin: 2px 0 0;
+  font-size: 13px;
+  color: var(--ink3);
+}
+.usage-panel-actions {
+  display: flex;
+  gap: 8px;
+}
+.usage-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 12px;
+}
+.usage-detail {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 24px;
+}
+@media (max-width: 800px) {
+  .usage-detail {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.usage-split-box h4 {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink2);
+}
+.usage-note {
+  margin: 8px 0 0;
+  font-size: 13px;
+  color: var(--ink3);
+}
+.usage-name {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  font-weight: 500;
+  color: var(--accent);
+  cursor: pointer;
+  text-align: left;
+}
+.usage-name:hover {
+  text-decoration: underline;
+}
+.usage-bar-cell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 120px;
+}
+.usage-bar {
+  display: block;
+  flex: 1;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--raised);
+  overflow: hidden;
+}
+.usage-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--run);
+}
+.usage-bar-warn > span {
+  background: var(--wait);
+}
+.usage-bar-full > span {
+  background: var(--bad);
+}
+.usage-bar-text {
+  min-width: 44px;
+  text-align: right;
+  font-size: 13px;
+}
+.usage-split {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+.usage-split li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 80px 40px;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+.usage-split-name {
+  overflow-wrap: anywhere;
+}
+.usage-split-percent {
+  text-align: right;
+}

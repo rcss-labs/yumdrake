@@ -4,7 +4,9 @@ import { http, HttpResponse } from 'msw'
 import type { ReactNode } from 'react'
 import { describe, expect, it } from 'vitest'
 import type { AssistantAdminView, AssistantSettings, AssistantStatus } from '../../api/types'
+import { assistantUsageFixture, personUsageFixture } from '../../test/assistantUsageFixtures'
 import { failNext, mockState, server } from '../../test/server'
+import { useAssistantSubjectUsage, useAssistantUsage } from '../admin/assistantUsageQueries'
 import { useAssistantAdmin, useAssistantStatus, useSaveAssistantSettings, useTestAssistant } from './queries'
 
 function wrapper({ children }: { children: ReactNode }) {
@@ -83,6 +85,33 @@ describe('assistant settings mutation', () => {
     await result.current.save.mutateAsync(settings)
 
     await waitFor(() => expect(hits).toEqual({ adminGet: 2, status: 2 }))
+  })
+})
+
+describe('assistant settings mutation and usage', () => {
+  it('saving requests the usage screens again, detail queries included', async () => {
+    const hits = { usage: 0, person: 0 }
+    server.use(
+      http.get('/api/v1/admin/assistant/usage', () => {
+        hits.usage += 1
+        return HttpResponse.json(assistantUsageFixture)
+      }),
+      http.get('/api/v1/admin/assistant/usage/people/:id', () => {
+        hits.person += 1
+        return HttpResponse.json(personUsageFixture)
+      }),
+      http.put('/api/v1/admin/assistant', () => HttpResponse.json(adminView)),
+    )
+    const { result } = renderHook(
+      () => ({ usage: useAssistantUsage('this_month'), person: useAssistantSubjectUsage('people', 11, 'this_month'), save: useSaveAssistantSettings() }),
+      { wrapper },
+    )
+    await waitFor(() => expect(result.current.usage.isSuccess && result.current.person.isSuccess).toBe(true))
+    expect(hits).toEqual({ usage: 1, person: 1 })
+
+    await result.current.save.mutateAsync(settings)
+
+    await waitFor(() => expect(hits).toEqual({ usage: 2, person: 2 }))
   })
 })
 

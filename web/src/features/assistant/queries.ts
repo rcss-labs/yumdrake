@@ -18,7 +18,7 @@ export function useAssistantAdmin() {
 
 export function useSaveAssistantSettings() {
   return useApiMutation<AssistantSettings, AssistantSettings>('PUT', '/api/v1/admin/assistant', {
-    invalidate: [assistantKeys.admin, assistantKeys.status],
+    invalidate: [assistantKeys.admin, assistantKeys.status, ['assistant', 'usage']],
   })
 }
 

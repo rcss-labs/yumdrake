@@ -102,6 +102,12 @@ type listRoute struct {
 // each is checked for a non-null array with a session in its own test.
 var sessionOnlyListRoutes = map[string]bool{
 	"GET /api/v1/admin/tokens": true, // TestAdminListsEveryActiveToken
+	// The assistant usage screens are for administrators' sessions; TestAssistantUsageListsAreNeverNull.
+	"GET /api/v1/admin/assistant/usage":             true,
+	"GET /api/v1/admin/assistant/usage/people/{id}": true,
+	"GET /api/v1/admin/assistant/usage/groups/{id}": true,
+	"GET /api/v1/admin/assistant/activity":          true,
+	"GET /api/v1/admin/assistant/activity.csv":      true, // a CSV file, not JSON
 }
 
 var notAListResponse = map[string]bool{

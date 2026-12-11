@@ -93,11 +93,62 @@ describe('BarChart', () => {
     expect(table.closest('.ui-visually-hidden')).not.toBeNull()
   })
 
+  it('says what the caller puts in emptyText when there is nothing to draw', () => {
+    render(<BarChart caption="Spend" days={days.map((day) => ({ ...day, values: [] }))} series={series} height={200} emptyText="No spend in this period" />)
+    expect(screen.getByText('No spend in this period')).toBeInTheDocument()
+    expect(screen.queryByText('No runs in this period')).not.toBeInTheDocument()
+  })
+
   it('shows an empty state instead of bars when every day is zero', () => {
     const { container } = show(days.map((day) => ({ ...day, values: day.values.map((v) => ({ ...v, value: 0 })) })))
     expect(screen.getByText('No runs in this period')).toBeInTheDocument()
     expect(container.querySelectorAll('[data-series]')).toHaveLength(0)
     expect(Array.from(container.querySelectorAll('[data-tick]')).map((tick) => tick.textContent)).toEqual(['0'])
+  })
+})
+
+describe('BarChart reference line and value format', () => {
+  const dollars = (value: number) => `$${value.toFixed(2)}`
+  const small = [
+    { label: '1 Dec', title: '1 December 2026', values: [{ key: 'spent', value: 0.4 }] },
+    { label: '2 Dec', title: '2 December 2026', values: [{ key: 'spent', value: 0.2 }] },
+  ]
+  const spent = [{ key: 'spent', label: 'Spent', color: '#5B8DC9' }]
+
+  it('draws a dashed line at the reference value and names it in the legend', () => {
+    const { container } = render(
+      <BarChart caption="Spend" days={small} series={spent} height={200} reference={{ value: 0.3, label: 'Even pace' }} />,
+    )
+    const line = container.querySelector<HTMLElement>('[data-reference]')!
+    expect(line).not.toBeNull()
+    expect(parseFloat(line.style.bottom)).toBeCloseTo((0.3 / 0.4) * 100, 3)
+    const legend = screen.getByRole('list', { name: 'Legend' })
+    expect(within(legend).getAllByRole('listitem').map((item) => item.textContent)).toEqual(['Spent', 'Even pace'])
+  })
+
+  it('stretches the scale to a reference above every bar', () => {
+    const { container } = render(
+      <BarChart caption="Spend" days={small} series={spent} height={200} reference={{ value: 1, label: 'Even pace' }} />,
+    )
+    expect(container.querySelector<HTMLElement>('[data-reference]')!.style.bottom).toBe('100%')
+    const bar = container.querySelector<HTMLElement>('[data-series="spent"]')!
+    expect(parseFloat(bar.style.height)).toBeCloseTo(40, 3)
+  })
+
+  it('draws no reference line without the prop or when every day is empty', () => {
+    const { container, rerender } = render(<BarChart caption="Spend" days={small} series={spent} height={200} />)
+    expect(container.querySelector('[data-reference]')).toBeNull()
+    const empty = small.map((day) => ({ ...day, values: [{ key: 'spent', value: 0 }] }))
+    rerender(<BarChart caption="Spend" days={empty} series={spent} height={200} reference={{ value: 1, label: 'Even pace' }} />)
+    expect(container.querySelector('[data-reference]')).toBeNull()
+  })
+
+  it('formats the ticks, the readout and the day labels, with fractional ticks', () => {
+    const { container } = render(<BarChart caption="Spend" days={small} series={spent} height={200} formatValue={dollars} />)
+    const ticks = Array.from(container.querySelectorAll('[data-tick]')).map((tick) => tick.textContent)
+    expect(ticks).toEqual(['$0.00', '$0.10', '$0.20', '$0.30', '$0.40'])
+    expect(screen.getByText('2 days: $0.60 spent')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '1 December 2026: $0.40 spent' })).toBeInTheDocument()
   })
 })
 

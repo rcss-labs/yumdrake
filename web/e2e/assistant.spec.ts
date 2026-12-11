@@ -89,7 +89,7 @@ async function ask(page: Page, question: string) {
 
 /** The administrator's Assistant page: sets one budget field and saves. */
 async function saveBudgetField(page: Page, label: string, value: string) {
-  await page.goto(`${baseURL}/admin/assistant`)
+  await page.goto(`${baseURL}/admin/assistant?tab=settings`)
   const field = page.getByLabel(label, { exact: true })
   await expect(field).toBeVisible()
   await field.fill(value)
@@ -197,6 +197,27 @@ test('the admin page saves and is audited', async ({ page }) => {
   await page.getByRole('tab', { name: 'Audit log' }).click()
   const audit = page.getByRole('table', { name: 'Audit log' })
   await expect(audit.getByRole('row').filter({ hasText: 'assistant.settings.update' }).first()).toBeVisible()
+  await watch.assertClean(page)
+})
+
+test('the admin sees usage, people and activity', async ({ page }) => {
+  const watch = await signedIn(page, people.admin)
+  // The tests above asked questions this month, so every tab has rows.
+  await page.goto(`${baseURL}/admin/assistant`)
+  await expect(page.getByRole('tab', { name: 'Overview', selected: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Spend per day' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'What people ask' })).toBeVisible()
+
+  await page.getByRole('tab', { name: 'Usage' }).click()
+  await expect(page).toHaveURL(/tab=usage/)
+  await expect(page.getByRole('button', { name: 'By person' })).toBeVisible()
+  await page.getByRole('button', { name: 'By group' }).click()
+  await expect(page.getByText('Groups come from Settings › Access', { exact: false })).toBeVisible()
+
+  await page.getByRole('tab', { name: 'Activity' }).click()
+  const activity = page.getByRole('table', { name: 'Assistant activity' })
+  await expect(activity.getByRole('row').nth(1)).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Export CSV' })).toHaveAttribute('href', /activity\.csv\?period=this_month/)
   await watch.assertClean(page)
 })
 

@@ -1,0 +1,129 @@
+.aov {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.aov-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
+  gap: 16px;
+}
+.aov-tile-wide {
+  grid-column: span 2;
+}
+.aov-of {
+  font-size: 14px;
+  font-weight: 400;
+  letter-spacing: 0;
+  color: var(--ink3);
+}
+.aov-meter {
+  position: relative;
+  height: 10px;
+  margin: 4px 0 8px;
+  border-radius: 5px;
+  background: var(--raised);
+  overflow: hidden;
+}
+.aov-meter-spent,
+.aov-meter-projected {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+}
+.aov-meter-spent {
+  left: 0;
+  background: var(--accent);
+}
+.aov-meter-projected {
+  background: repeating-linear-gradient(90deg, var(--line2) 0 4px, transparent 4px 7px);
+}
+.aov-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.aov-panel h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+.aov-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
+  gap: 16px;
+}
+.aov-bars {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.aov-bar-top {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 14px;
+}
+.aov-bar-top .num {
+  color: var(--ink2);
+  white-space: nowrap;
+}
+.aov-track {
+  height: 8px;
+  margin-top: 5px;
+  border-radius: 4px;
+  background: var(--raised);
+}
+.aov-fill {
+  height: 8px;
+  border-radius: 4px;
+  background: var(--accent);
+}
+.aov-stack {
+  display: flex;
+  height: 14px;
+  border-radius: 4px;
+  overflow: hidden;
+}
+.aov-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+.aov-table td {
+  padding: 7px 0;
+}
+.aov-table td.num {
+  text-align: right;
+}
+.aov-table td.aov-share {
+  padding-left: 12px;
+  color: var(--ink3);
+  font-size: 13px;
+  text-align: right;
+}
+.aov-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 8px;
+  border-radius: 2px;
+}
+.aov-lead {
+  margin: 0;
+  font-size: 14px;
+  color: var(--ink2);
+}
+.aov-lead .num {
+  font-size: 22px;
+  font-weight: 500;
+  color: var(--ink);
+}
+.aov-link {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--accent);
+}
