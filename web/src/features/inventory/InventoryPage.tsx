@@ -2,6 +2,8 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { errorMessage } from '../../api/client'
 import { useCan } from '../../api/hooks'
 import type { Inventory } from '../../api/types'
+import { useAssistant, useAssistantPage } from '../assistant/context'
+import { S } from '../assistant/strings'
 import { NoAccess } from '../../shell/NoAccess'
 import { Button, EmptyState, ErrorState, Facts, Loading, Note, PageHeader, ProblemList, Tabs } from '../../ui'
 import { AccountsTab } from './AccountsTab'
@@ -34,6 +36,16 @@ function Commit({ commit }: { commit: string }) {
   )
 }
 
+function ExplainSyncButton() {
+  const assistant = useAssistant()
+  if (!assistant.visible) return null
+  return (
+    <Button onClick={() => assistant.open({ task: 'explain_sync', context: { page: 'inventory' } })}>
+      {S.explainSync}
+    </Button>
+  )
+}
+
 function RejectedNote({ rejected }: { rejected: NonNullable<Inventory['rejected']> }) {
   return (
     <Note tone="warning" className="inv-note">
@@ -54,6 +66,7 @@ export function InventoryPage() {
 
 function InventoryScreen() {
   const can = useCan()
+  useAssistantPage({ page: 'inventory' })
   const canSync = can('manage_inventory')
   const canSetSource = can('manage_connections')
   const [params, setParams] = useSearchParams()
@@ -124,6 +137,7 @@ function InventoryScreen() {
       {data.sync_error !== '' && (
         <Note tone="warning" className="inv-note">
           The last check on {formatTime(data.sync_error_at)} failed: <span className="mono">{data.sync_error}</span>
+          <ExplainSyncButton />
         </Note>
       )}
       {data.rejected && <RejectedNote rejected={data.rejected} />}

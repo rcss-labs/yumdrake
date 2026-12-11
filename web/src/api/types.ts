@@ -2395,6 +2395,13 @@ export interface AssistantSettings {
   budget: { monthly_usd: number; daily_units: number; turn_units: number };
 }
 
+/** Body of POST /api/v1/admin/assistant/test: the form's provider, deep model and credential field. */
+export interface AssistantTestRequest {
+  provider: string;
+  model: string;
+  config?: Record<string, string>;
+}
+
 export interface AssistantAdminView {
   settings: AssistantSettings;
   month_used_usd: number;

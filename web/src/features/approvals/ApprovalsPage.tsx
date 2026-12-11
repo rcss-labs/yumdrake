@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { errorMessage } from '../../api/client'
 import type { ApprovalItem } from '../../api/types'
+import { useAssistantPage } from '../assistant/context'
 import { Button, Card, ConfirmDialog, ErrorState, Loading, Note, PageHeader, Tag, Time } from '../../ui'
 import { approvalsKey, useApprovals } from '../runs/queries'
 import { useRejectRun } from './approvalsActions'
@@ -59,6 +60,7 @@ function ApprovalCard({ item, onReject }: { item: ApprovalItem; onReject: (item:
 }
 
 export function ApprovalsPage() {
+  useAssistantPage({ page: 'approval' })
   const approvals = useApprovals()
   const reject = useRejectRun()
   const queryClient = useQueryClient()

@@ -1,0 +1,85 @@
+import { describe, expect, it } from 'vitest'
+import type { AssistantAdminView, AssistantSettings } from '../../api/types'
+import { BEDROCK_MODELS, formProblems } from './assistantForm'
+
+const storedSettings: AssistantSettings = {
+  enabled: true,
+  level: 'explain',
+  provider: 'bedrock',
+  providers: {
+    bedrock: { region: 'eu-central-1' },
+    anthropic: { key_secret: '' },
+    openai: { key_secret: '' },
+    gemini: { key_secret: '' },
+  },
+  models: { fast: 'anthropic.claude-haiku-5-5', deep: 'anthropic.claude-sonnet-5-5' },
+  prices: { fast: { in: 1, out: 5 }, deep: { in: 3, out: 15 } },
+  policy: { default: { send: 'bedrock_only', redact: true }, labels: {} },
+  budget: { monthly_usd: 0, daily_units: 1000, turn_units: 10000 },
+}
+
+const storedView: AssistantAdminView = {
+  settings: storedSettings,
+  month_used_usd: 0,
+  env_keys: [],
+  secrets_prefix: 'yumdrake/assistant/',
+  labels: [],
+}
+
+function withSettings(patch: Partial<AssistantSettings>, viewPatch: Partial<AssistantAdminView> = {}) {
+  return formProblems({ ...storedSettings, ...patch }, { ...storedView, ...viewPatch })
+}
+
+describe('the Bedrock model list', () => {
+  it('offers the three models the spike found, by their ids', () => {
+    expect(BEDROCK_MODELS.map((model) => model.id)).toEqual([
+      'anthropic.claude-haiku-5-5',
+      'anthropic.claude-sonnet-5-5',
+      'anthropic.claude-opus-5-5',
+    ])
+  })
+})
+
+describe('formProblems', () => {
+  it('finds no problem in settings the server accepts', () => {
+    expect(formProblems(storedSettings, storedView)).toEqual({})
+  })
+
+  it('refuses a Bedrock model with a cross-region prefix, on that field', () => {
+    expect(withSettings({ models: { fast: 'anthropic.claude-haiku-5-5', deep: 'us.anthropic.claude-sonnet-5-5' } })).toHaveProperty(
+      'models-deep',
+    )
+  })
+
+  it('a monthly cap needs all four prices', () => {
+    const problems = withSettings({
+      budget: { monthly_usd: 5, daily_units: 1000, turn_units: 10000 },
+      prices: { fast: { in: 1, out: 0 }, deep: { in: 3, out: 15 } },
+    })
+    expect(Object.keys(problems)).toEqual(['monthly-cap'])
+  })
+
+  it('a key provider outside the environment needs a secret name with the secrets prefix', () => {
+    const problems = withSettings({
+      provider: 'anthropic',
+      providers: { ...storedSettings.providers, anthropic: { key_secret: 'other/key' } },
+    })
+    expect(Object.keys(problems)).toEqual(['credential'])
+  })
+
+  it('a key provider whose key is in the environment needs no secret name', () => {
+    const problems = withSettings(
+      { provider: 'anthropic', providers: { ...storedSettings.providers, anthropic: { key_secret: '' } } },
+      { env_keys: ['anthropic'] },
+    )
+    expect(problems).toEqual({})
+  })
+
+  it('keeps prices and budget numbers within the server ranges, each on its own field', () => {
+    const problems = withSettings({
+      prices: { fast: { in: 10001, out: 5 }, deep: { in: 3, out: 15 } },
+      budget: { monthly_usd: 0, daily_units: 0, turn_units: 10000 },
+    })
+    expect(Object.keys(problems).sort()).toEqual(['daily-units', 'price-fast-in'])
+  })
+})

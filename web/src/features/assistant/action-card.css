@@ -1,0 +1,24 @@
+.action-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--line2);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+}
+.action-card-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+.action-card-reason {
+  margin: 0;
+  color: var(--ink2);
+}
+.action-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}

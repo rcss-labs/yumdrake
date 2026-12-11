@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { isFinalRunState } from "../../api/types";
 import type {
+  AssistantCitation,
   Check,
   ConfigItem,
   Plan,
@@ -11,6 +12,8 @@ import type {
   RunStep,
 } from "../../api/types";
 import { Card, DataTable, Loading, Note, Tag, type DataColumn } from "../../ui";
+import { useAssistant } from "../assistant/context";
+import { PlanSummaryCard } from "./PlanSummaryCard";
 import { RequiredRuns } from "./RequiredRuns";
 import { batchPlanText, describeStep, failedChecks, fallbackItems, taskNotes } from "./planModel";
 import { afterPhases, phaseOf, phaseTitle } from "./phases";
@@ -97,11 +100,26 @@ function KeyList({ label, keys }: { label: string; keys: string[] }) {
   );
 }
 
-function ConfigEntry({ item }: { item: ConfigItem }) {
+/** Whether a config citation of the assistant names this file and key of this service. */
+function citesConfigKey(citation: AssistantCitation | null, service: string, item: ConfigItem) {
+  if (citation?.kind !== "config" || citation.service !== service || citation.file !== item.name) return false;
+  const keys = item.keys;
+  return keys != null && [...keys.added, ...keys.removed, ...keys.changed].includes(citation.key ?? "");
+}
+
+function ConfigEntry({ item, focused }: { item: ConfigItem; focused: boolean }) {
   const keys =
     item.kind === "env" && item.change === "changed" ? item.keys : null;
+  const entry = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    if (focused) entry.current?.scrollIntoView?.();
+  }, [focused]);
   return (
-    <li className="plan-config-item">
+    <li
+      ref={entry}
+      className={focused ? "plan-config-item plan-config-item-focus" : "plan-config-item"}
+      aria-current={focused ? "true" : undefined}
+    >
       <span className="plan-config-head">
         <span className="plan-mono">{item.name}</span>
         <Tag data-change={item.change}>
@@ -219,6 +237,7 @@ function columnsFor(
   restore: boolean,
   steps: RunStep[],
   withTasks: boolean,
+  focus: AssistantCitation | null,
 ): DataColumn<PlanService>[] {
   const tasksColumn: DataColumn<PlanService>[] = withTasks
     ? [
@@ -293,7 +312,11 @@ function columnsFor(
           ) : (
             <ul className="plan-config">
               {service.config.map((item) => (
-                <ConfigEntry key={`${item.kind}/${item.name}`} item={item} />
+                <ConfigEntry
+                  key={`${item.kind}/${item.name}`}
+                  item={item}
+                  focused={citesConfigKey(focus, service.name, item)}
+                />
               ))}
             </ul>
           )}
@@ -308,6 +331,7 @@ function columnsFor(
 
 export function PlanPanel({ run }: { run: RunDetail }) {
   const { data: plan, error, isPending, refetch } = useRunPlan(run.id);
+  const { focus } = useAssistant();
 
   // A 404 means "not planned yet". When the run's state moves past resolving (a state event on an open page),
   // ask again, so the plan appears without a reload, also for a person who cannot start the run.
@@ -368,6 +392,7 @@ export function PlanPanel({ run }: { run: RunDetail }) {
         </Note>
       )}
       <RequiredRuns met={plan.requires_met} />
+      <PlanSummaryCard runId={run.id} label={run.label} environment={run.environment} page="run" />
       <details open={OPEN_STATES.includes(run.state)}>
         <summary>
           <span className="plan-title">Plan</span>
@@ -417,6 +442,7 @@ export function PlanPanel({ run }: { run: RunDetail }) {
               plan.services.some(
                 (service) => service.desired_count !== undefined,
               ),
+              focus,
             )}
             rows={plan.services}
             rowKey={(service) => service.name}
