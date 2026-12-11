@@ -24,7 +24,8 @@ export type Action =
   | "manage_schedules"
   | "view_audit"
   | "freeze"
-  | "lift_freeze";
+  | "lift_freeze"
+  | "use_assistant";
 
 export const ALL_ACTIONS: readonly Action[] = [
   "view",
@@ -44,6 +45,7 @@ export const ALL_ACTIONS: readonly Action[] = [
   "view_audit",
   "freeze",
   "lift_freeze",
+  "use_assistant",
 ];
 
 /** A grant as the server sends it: an empty label or environment, or folder_id 0, means "any". */
@@ -2277,4 +2279,126 @@ export interface TriggersResponse {
 /** One trigger with its last 20 firings, newest first. */
 export interface TriggerDetail extends Trigger {
   firings: TriggerFiring[];
+}
+
+// ---- Assistant ------------------------------------------------------------
+
+export type AssistantTask = "explain_failure" | "plan_summary" | "ask" | "explain_job" | "explain_sync";
+
+export interface AssistantPageContext {
+  page: "run" | "approval" | "job" | "inventory" | "overview" | "queue" | "other";
+  run_id?: number;
+  job_id?: number;
+  environment?: string;
+}
+
+export interface AssistantStatus {
+  available: boolean;
+  enabled: boolean;
+  may_use: boolean;
+  level: "explain" | "suggest";
+  provider: string;
+  models: { fast: string; deep: string };
+  day_used: number;
+  day_cap: number;
+  month_exhausted: boolean;
+}
+
+export interface AssistantChatRequest {
+  task: AssistantTask;
+  message: string;
+  context: AssistantPageContext;
+  conversation_id?: string;
+}
+
+export type AssistantToolStatus = "ok" | "denied" | "policy" | "error";
+
+export interface AssistantCitation {
+  n: number;
+  handle: string;
+  kind: "log" | "config" | "doc" | "run" | "audit" | "job";
+  quote: string;
+  run_id?: number;
+  leg_id?: number;
+  seq?: number;
+  service?: string;
+  file?: string;
+  key?: string;
+  guide?: string;
+  heading?: string;
+  audit_id?: number;
+  job_id?: number;
+}
+
+export interface AssistantCard {
+  id: string;
+  kind: "run" | "rerun_failed" | "cancel";
+  run_id?: number;
+  job_id?: number;
+  params: Record<string, unknown>;
+  reason: string;
+}
+
+export type AssistantEvent =
+  | { type: "meta"; conversation_id: string; provider: string; model: string }
+  | { type: "tool"; name: string; args: string; status: AssistantToolStatus }
+  | { type: "text"; delta: string }
+  | { type: "cite"; citation: AssistantCitation }
+  | { type: "card"; card: AssistantCard }
+  | { type: "risk"; level: "low" | "medium" | "high"; note: string }
+  | { type: "usage"; in: number; out: number }
+  | { type: "error"; code: string; message: string; provider?: string }
+  | { type: "done"; reason: string };
+
+export interface AssistantConversationSummary {
+  id: string;
+  task: AssistantTask;
+  title: string;
+  updated_at: string;
+}
+
+export interface AssistantStoredMessage {
+  role: "user" | "assistant";
+  text: string;
+  tools: { name: string; args: string; status: AssistantToolStatus }[];
+  citations: AssistantCitation[];
+  cards: AssistantCard[];
+  risk?: { level: string; note: string };
+}
+
+export interface AssistantConversation extends AssistantConversationSummary {
+  context: AssistantPageContext;
+  messages: AssistantStoredMessage[];
+}
+
+/** What may be sent to the provider for data of one label. */
+export interface AssistantLabelPolicy {
+  send: "bedrock_only" | "any" | "none";
+  redact: boolean;
+}
+
+/** Mirror of store.AssistantSettings. */
+export interface AssistantSettings {
+  enabled: boolean;
+  level: "explain" | "suggest";
+  provider: "bedrock" | "anthropic" | "openai" | "gemini" | "fake";
+  providers: {
+    bedrock: { region: string };
+    anthropic: { key_secret: string };
+    openai: { key_secret: string };
+    gemini: { key_secret: string };
+  };
+  models: { fast: string; deep: string };
+  /** US dollars per million tokens. */
+  prices: { fast: { in: number; out: number }; deep: { in: number; out: number } };
+  policy: { default: AssistantLabelPolicy; labels: Record<string, AssistantLabelPolicy> };
+  budget: { monthly_usd: number; daily_units: number; turn_units: number };
+}
+
+export interface AssistantAdminView {
+  settings: AssistantSettings;
+  month_used_usd: number;
+  env_keys: string[];
+  secrets_prefix: string;
+  labels: string[];
 }

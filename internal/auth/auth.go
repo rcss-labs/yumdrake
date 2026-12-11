@@ -34,7 +34,13 @@ const (
 	// Freeze and LiftFreeze are scoped by label or environment (never folder).
 	Freeze     Action = "freeze"
 	LiftFreeze Action = "lift_freeze"
+	// UseAssistant is scoped like Run. It spends money, so only an admin hands it out.
+	UseAssistant Action = "use_assistant"
 )
+
+// ViaAssistant is Principal.Via of a request made with the assistant's
+// delegated token.
+const ViaAssistant = "assistant"
 
 // knownActions is the closed set of actions. Anything else is refused for
 // everyone, admins included, so a typo can never be granted by accident.
@@ -42,7 +48,7 @@ var knownActions = map[Action]bool{
 	View: true, ViewLogs: true, Run: true, Cancel: true, Approve: true, Restore: true,
 	ManageJobs: true, ManageConnections: true, ManageAccess: true, ManageSecrets: true, ManageSchedules: true, ViewAudit: true,
 	ViewInventory: true, ManageInventory: true, ViewSecrets: true,
-	Freeze: true, LiftFreeze: true,
+	Freeze: true, LiftFreeze: true, UseAssistant: true,
 }
 
 // KnownAction reports whether name is an action this program knows. It is what
@@ -82,11 +88,13 @@ type Principal struct {
 	Admin bool
 	// Grants are the owner's grants, whatever the token's own limits are.
 	Grants []store.Grant
-	Via    string // "session" or "token"
+	Via    string // "session", "token" or ViaAssistant
 	// TokenID is the token that made the request (zero for a session).
 	TokenID int64
 	// Token is what the token that made the request may do; nil for a session.
 	Token *TokenScope
+	// AssistantRequestID is the assistant request the token belongs to; set only when Via is ViaAssistant.
+	AssistantRequestID string
 	// Source is where the account comes from: "saml", "local" or "service".
 	Source string
 	// LastSignInAt is the user's last SSO sign-in (nil when they never signed in that way).

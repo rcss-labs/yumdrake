@@ -38,12 +38,16 @@ const LIST_FIELDS: ReadonlySet<string> = new Set([
   'approval_labels',
   'approvals',
   'changed',
+  'cards',
   'checks',
+  'citations',
   'common',
   'config',
   'connections',
+  'conversations',
   'ended',
   'entries',
+  'env_keys',
   'env_files',
   'environments',
   'failures',
@@ -59,6 +63,7 @@ const LIST_FIELDS: ReadonlySet<string> = new Set([
   'lines',
   'locks',
   'mappings',
+  'messages',
   'needs',
   'problems',
   'removed',
@@ -67,6 +72,7 @@ const LIST_FIELDS: ReadonlySet<string> = new Set([
   'steps',
   'tokens',
   'tomls',
+  'tools',
   'users',
 ])
 
@@ -126,7 +132,12 @@ async function toApiError(response: Response): Promise<ApiError> {
  * Resolves to undefined for 204. Rejects with ApiError; a request that never completed
  * (network failure or timeout) has status 0 and code "network".
  */
-export async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
+export async function api<T>(
+  method: string,
+  path: string,
+  body?: unknown,
+  options?: { headers?: Record<string, string> },
+): Promise<T> {
   const controller = new AbortController()
   let timedOut = false
   const timer = setTimeout(() => {
@@ -139,7 +150,10 @@ export async function api<T>(method: string, path: string, body?: unknown): Prom
     response = await fetch(path, {
       method,
       credentials: 'same-origin',
-      headers: body === undefined ? { Accept: 'application/json' } : { Accept: 'application/json', 'Content-Type': 'application/json' },
+      headers: {
+        ...(body === undefined ? { Accept: 'application/json' } : { Accept: 'application/json', 'Content-Type': 'application/json' }),
+        ...options?.headers,
+      },
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: controller.signal,
     })

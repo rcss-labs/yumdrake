@@ -64,7 +64,7 @@ var errGrantTooWide = errors.New("you may only manage grants for an action and s
 var adminOnlyGrantActions = map[string]bool{
 	string(auth.ManageAccess): true, string(auth.ManageConnections): true, string(auth.ViewAudit): true,
 	string(auth.ManageJobs): true, string(auth.ManageSecrets): true,
-	string(auth.ViewSecrets): true,
+	string(auth.ViewSecrets): true, string(auth.UseAssistant): true,
 }
 
 // checkGrantAllowed is the rule for a caller without Admin: not an admin-only
