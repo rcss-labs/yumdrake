@@ -260,6 +260,8 @@ export function RunTab({ job }: { job: JobDetail }) {
     setSearchParams(
       (current) => {
         const next = new URLSearchParams(current)
+        // The card proposed one environment; a run elsewhere is the person's own, not the assistant's.
+        if (current.get('env') !== name) next.delete('assistant_card')
         next.set('tab', 'run')
         next.set('env', name)
         return next
