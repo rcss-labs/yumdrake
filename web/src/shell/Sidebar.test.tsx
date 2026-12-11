@@ -68,3 +68,11 @@ describe('the Queue item in the sidebar', () => {
     expect(links.indexOf('/queue')).toBe(links.indexOf('/runs') + 1)
   })
 })
+
+describe('the Ask Yumdrake button in the sidebar', () => {
+  it('is not drawn without the assistant', async () => {
+    renderApp(<App />, { me: adminMe })
+    await screen.findByRole('navigation', { name: 'Main' })
+    expect(screen.queryByRole('button', { name: /Ask Yumdrake/ })).toBeNull()
+  })
+})
