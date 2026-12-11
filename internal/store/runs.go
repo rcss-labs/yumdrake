@@ -159,6 +159,12 @@ type RunFilter struct {
 	Query    string
 	BeforeID int64 // only runs with a smaller id, for paging
 	Limit    int   // default 50, at most 500
+	// Label matches the run's label exactly; empty for any.
+	Label string
+	// Service keeps the runs with an ordinary step leg of this service; empty for any.
+	Service string
+	// Since keeps the runs created at or after it; zero for any.
+	Since time.Time
 }
 
 const (
@@ -301,6 +307,28 @@ func LockRun(ctx context.Context, tx DBTX, id int64) (Run, error) {
 
 // ListRuns returns runs newest first (by id).
 func ListRuns(ctx context.Context, db DBTX, f RunFilter) ([]Run, error) {
+	query, args := runListQuery(f)
+	rows, err := db.Query(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list runs: %w", mapError(err))
+	}
+	defer rows.Close()
+	runs := []Run{}
+	for rows.Next() {
+		r, err := scanRun(rows)
+		if err != nil {
+			return nil, fmt.Errorf("list runs: %w", mapError(err))
+		}
+		runs = append(runs, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list runs: %w", mapError(err))
+	}
+	return runs, nil
+}
+
+// runListQuery builds the SQL of ListRuns and its arguments.
+func runListQuery(f RunFilter) (string, []any) {
 	var where []string
 	var args []any
 	add := func(cond string, v any) {
@@ -325,6 +353,15 @@ func ListRuns(ctx context.Context, db DBTX, f RunFilter) ([]Run, error) {
 	if f.BeforeID != 0 {
 		add("id < $%d", f.BeforeID)
 	}
+	if f.Label != "" {
+		add("label = $%d", f.Label)
+	}
+	if f.Service != "" {
+		add(`EXISTS (SELECT 1 FROM legs l WHERE l.run_id = runs.id AND l.kind = 'step' AND l.version <> '' AND l.service = $%d)`, f.Service)
+	}
+	if !f.Since.IsZero() {
+		add("created_at >= $%d", f.Since)
+	}
 	limit := f.Limit
 	if limit <= 0 {
 		limit = defaultRunListLimit
@@ -338,24 +375,7 @@ func ListRuns(ctx context.Context, db DBTX, f RunFilter) ([]Run, error) {
 		query += " WHERE " + strings.Join(where, " AND ")
 	}
 	query += fmt.Sprintf(" ORDER BY id DESC LIMIT $%d", len(args))
-
-	rows, err := db.Query(ctx, query, args...)
-	if err != nil {
-		return nil, fmt.Errorf("list runs: %w", mapError(err))
-	}
-	defer rows.Close()
-	runs := []Run{}
-	for rows.Next() {
-		r, err := scanRun(rows)
-		if err != nil {
-			return nil, fmt.Errorf("list runs: %w", mapError(err))
-		}
-		runs = append(runs, r)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("list runs: %w", mapError(err))
-	}
-	return runs, nil
+	return query, args
 }
 
 // escapeLike makes s match literally inside a LIKE pattern.
