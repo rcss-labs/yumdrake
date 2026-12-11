@@ -13,6 +13,16 @@ resource "aws_ecs_cluster" "this" {
     name  = "containerInsights"
     value = "enabled"
   }
+
+  # Service Connect lets the orchestrator and the assistant find each other by
+  # name. Absent unless the assistant is enabled, so a deployment without it
+  # plans no change to the cluster.
+  dynamic "service_connect_defaults" {
+    for_each = var.assistant_enabled ? [1] : []
+    content {
+      namespace = aws_service_discovery_http_namespace.assistant[0].arn
+    }
+  }
 }
 
 # Fargate for the orchestrator and the first runners, Fargate Spot for the runners scaling adds.
@@ -65,19 +75,23 @@ locals {
   # owner's password (the "password" field of the secret RDS manages) together
   # with the two service passwords it sets. Check that your version of the
   # application's database driver reads PGPASSWORD (see the README).
-  orchestrator_secrets = [
+  orchestrator_secrets = concat([
     { name = "PGPASSWORD", valueFrom = aws_secretsmanager_secret.service["orchestrator-database"].arn },
     { name = "YUMDRAKE_VALKEY_PASSWORD", valueFrom = aws_secretsmanager_secret.service["orchestrator-cache"].arn },
-  ]
+    ], var.assistant_enabled ? [
+    { name = "YUMDRAKE_ASSISTANT_SHARED_KEY", valueFrom = aws_secretsmanager_secret.service["assistant-shared-key"].arn },
+  ] : [])
   runner_secrets = [
     { name = "PGPASSWORD", valueFrom = aws_secretsmanager_secret.service["runner-database"].arn },
     { name = "YUMDRAKE_VALKEY_PASSWORD", valueFrom = aws_secretsmanager_secret.service["runner-cache"].arn },
   ]
-  migrate_secrets = [
+  migrate_secrets = concat([
     { name = "PGPASSWORD", valueFrom = "${aws_db_instance.this.master_user_secret[0].secret_arn}:password::" },
     { name = "YUMDRAKE_ORCHESTRATOR_DATABASE_PASSWORD", valueFrom = aws_secretsmanager_secret.service["orchestrator-database"].arn },
     { name = "YUMDRAKE_RUNNER_DATABASE_PASSWORD", valueFrom = aws_secretsmanager_secret.service["runner-database"].arn },
-  ]
+    ], var.assistant_enabled ? [
+    { name = "YUMDRAKE_ASSISTANT_DATABASE_PASSWORD", valueFrom = aws_secretsmanager_secret.service["assistant-database"].arn },
+  ] : [])
 
   # What the orchestrator and the migrate task share: the migrate task loads the
   # orchestrator's settings too, and only its database URL differs.
@@ -112,7 +126,10 @@ locals {
     { name = "YUMDRAKE_MIGRATE_ON_START", value = "false" },
     # The load balancer is the only proxy whose X-Forwarded-For is believed.
     { name = "YUMDRAKE_TRUSTED_PROXIES", value = join(",", var.load_balancer_subnet_cidrs) },
-  ])
+    ], var.assistant_enabled ? [
+    # The assistant's Service Connect name (assistant.tf).
+    { name = "YUMDRAKE_ASSISTANT_URL", value = "http://assistant:8090" },
+  ] : [])
 
   migrate_environment = concat(local.orchestrator_base_environment, [
     { name = "YUMDRAKE_DATABASE_URL", value = local.migrate_database_url },
@@ -161,7 +178,8 @@ resource "aws_ecs_task_definition" "orchestrator" {
       image     = local.orchestrator_image
       essential = true
 
-      portMappings           = [{ containerPort = 8080, protocol = "tcp" }]
+      # The port is named only when Service Connect publishes it.
+      portMappings           = [merge({ containerPort = 8080, protocol = "tcp" }, var.assistant_enabled ? { name = "orchestrator" } : {})]
       environment            = local.orchestrator_environment
       secrets                = local.orchestrator_secrets
       readonlyRootFilesystem = true
@@ -215,6 +233,25 @@ resource "aws_ecs_service" "orchestrator" {
     target_group_arn = aws_lb_target_group.orchestrator.arn
     container_name   = "orchestrator"
     container_port   = 8080
+  }
+
+  # Publishes orchestrator:8080 to the assistant, and lets this service find
+  # assistant:8090. Absent when the assistant is off.
+  dynamic "service_connect_configuration" {
+    for_each = var.assistant_enabled ? [1] : []
+    content {
+      enabled   = true
+      namespace = aws_service_discovery_http_namespace.assistant[0].arn
+
+      service {
+        port_name      = "orchestrator"
+        discovery_name = "orchestrator"
+        client_alias {
+          port     = 8080
+          dns_name = "orchestrator"
+        }
+      }
+    }
   }
 
   depends_on = [aws_lb_listener.https]
