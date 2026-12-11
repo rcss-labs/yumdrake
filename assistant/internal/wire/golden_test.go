@@ -1,0 +1,31 @@
+package wire
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"testing"
+)
+
+// The golden file is byte-identical to internal/assistantproxy's side (test/e2e checks that), so the envelope the
+// orchestrator marshals is read here without loss.
+func TestGoldenEnvelopeSurvivesARoundTrip(t *testing.T) {
+	golden, err := os.ReadFile("testdata/envelope.golden.json")
+	if err != nil {
+		t.Fatalf("read the golden envelope: %v", err)
+	}
+	decoder := json.NewDecoder(bytes.NewReader(golden))
+	decoder.DisallowUnknownFields()
+	var envelope Envelope
+	if err := decoder.Decode(&envelope); err != nil {
+		t.Fatalf("the golden envelope has a field the assistant does not know: %v", err)
+	}
+	again, err := json.MarshalIndent(envelope, "", "  ")
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	again = append(again, '\n')
+	if !bytes.Equal(again, golden) {
+		t.Fatalf("the envelope changed on a round trip:\n got: %s\nwant: %s", again, golden)
+	}
+}
