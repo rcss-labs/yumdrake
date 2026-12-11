@@ -251,3 +251,39 @@ func TestAssistantGrantedPeople(t *testing.T) {
 		t.Fatalf("granted rose by %d; want 3 (admin group, grant group, both counted once; disabled and ungranted not)", after-before)
 	}
 }
+
+func TestAssistantUsageByPersonKeepsDeletedUsers(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := newPool(t)
+	s := &usageSeed{t: t, pool: pool}
+	p := usagePeriod2032()
+	day := p.From.AddDate(0, 0, 6)
+	const goneID = int64(987650002)
+	kept := s.user("Kept", false)
+	s.request(kept.ID, day, "ask", OutcomeDone, 10, 400)
+	s.request(goneID, day, "ask", OutcomeDone, 20, 700)
+
+	got, err := AssistantUsageByPerson(ctx, pool, p, p.To)
+	if err != nil {
+		t.Fatalf("AssistantUsageByPerson: %v", err)
+	}
+	var gone *AssistantPersonUsage
+	var cost int64
+	for i, row := range got {
+		cost += row.CostMicros
+		if row.UserID == goneID {
+			gone = &got[i]
+		}
+	}
+	if gone == nil || gone.Name != "Deleted user #987650002" || gone.Email != "" || gone.Answers != 1 || gone.CostMicros != 700 {
+		t.Fatalf("deleted user's row = %+v; want a named row with its 1 answer and 700 micros", gone)
+	}
+	totals, err := AssistantUsageTotalsFor(ctx, pool, p)
+	if err != nil {
+		t.Fatalf("AssistantUsageTotalsFor: %v", err)
+	}
+	if cost != totals.CostMicros || int64(len(got)) != totals.ActivePeople {
+		t.Fatalf("people add up to %d micros and %d people; totals say %d and %d", cost, len(got), totals.CostMicros, totals.ActivePeople)
+	}
+}

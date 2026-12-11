@@ -10,15 +10,15 @@ import (
 // then by name. UnitsToday counts from today whatever the period.
 func AssistantUsageByPerson(ctx context.Context, db DBTX, p AssistantPeriod, today time.Time) ([]AssistantPersonUsage, error) {
 	rows, err := db.Query(ctx, `
-SELECT u.id,
-       CASE WHEN u.name = '' THEN u.email ELSE u.name END AS name,
-       u.email,
+SELECT s.user_id,
+       coalesce(nullif(u.name, ''), u.email, 'Deleted user #' || s.user_id) AS name,
+       coalesce(u.email, ''),
        coalesce((SELECT array_agg(DISTINCT g.name ORDER BY g.name)
                    FROM group_members gm JOIN groups g ON g.id = gm.group_id
-                  WHERE gm.user_id = u.id), '{}') AS group_names,
+                  WHERE gm.user_id = s.user_id), '{}') AS group_names,
        s.answers, s.cost_micros, s.limit_hits, s.last_at,
        coalesce((SELECT sum(r.units_in + r.units_out) FROM assistant_requests r
-                  WHERE r.user_id = u.id AND r.started_at >= $3), 0) AS units_today
+                  WHERE r.user_id = s.user_id AND r.started_at >= $3), 0) AS units_today
   FROM (SELECT user_id,
                count(*) AS answers,
                sum(cost_micros) AS cost_micros,
@@ -27,8 +27,8 @@ SELECT u.id,
           FROM assistant_requests
          WHERE started_at >= $1 AND started_at < $2
          GROUP BY user_id) s
-  JOIN users u ON u.id = s.user_id
- ORDER BY s.cost_micros DESC, name, u.id`, p.From, p.To, today)
+  LEFT JOIN users u ON u.id = s.user_id
+ ORDER BY s.cost_micros DESC, name, s.user_id`, p.From, p.To, today)
 	if err != nil {
 		return nil, fmt.Errorf("assistant usage by person: %w", mapError(err))
 	}
@@ -61,22 +61,33 @@ WITH members AS (
       FROM assistant_requests
      WHERE started_at >= $1 AND started_at < $2
      GROUP BY user_id, task
-), per_group AS (
+), per_task AS (
     SELECT m.group_id, r.task,
            sum(r.answers) AS answers, sum(r.cost_micros) AS cost_micros, sum(r.limit_hits) AS limit_hits
       FROM members m JOIN reqs r ON r.user_id = m.user_id
      GROUP BY m.group_id, r.task
+), totals AS (
+    SELECT group_id, sum(answers)::bigint AS answers, sum(cost_micros)::bigint AS cost_micros,
+           sum(limit_hits)::bigint AS limit_hits
+      FROM per_task
+     GROUP BY group_id
+), top_task AS (
+    SELECT DISTINCT ON (group_id) group_id, task
+      FROM per_task
+     ORDER BY group_id, answers DESC, task
+), people AS (
+    SELECT m.group_id, count(*) AS members, count(a.user_id) AS active
+      FROM members m
+      LEFT JOIN (SELECT DISTINCT user_id FROM reqs) a ON a.user_id = m.user_id
+     GROUP BY m.group_id
 )
-SELECT g.id, g.name,
-       (SELECT count(*) FROM members m WHERE m.group_id = g.id),
-       (SELECT count(DISTINCT m.user_id) FROM members m JOIN reqs r ON r.user_id = m.user_id WHERE m.group_id = g.id),
-       coalesce((SELECT sum(answers) FROM per_group pg WHERE pg.group_id = g.id), 0)::bigint,
-       coalesce((SELECT sum(cost_micros) FROM per_group pg WHERE pg.group_id = g.id), 0)::bigint,
-       coalesce((SELECT sum(limit_hits) FROM per_group pg WHERE pg.group_id = g.id), 0)::bigint,
-       coalesce((SELECT pg.task FROM per_group pg WHERE pg.group_id = g.id
-                  ORDER BY pg.answers DESC, pg.task LIMIT 1), '')
+SELECT g.id, g.name, p.members, p.active,
+       coalesce(t.answers, 0), coalesce(t.cost_micros, 0), coalesce(t.limit_hits, 0),
+       coalesce(tt.task, '')
   FROM groups g
- WHERE EXISTS (SELECT 1 FROM members m WHERE m.group_id = g.id)
+  JOIN people p ON p.group_id = g.id
+  LEFT JOIN totals t ON t.group_id = g.id
+  LEFT JOIN top_task tt ON tt.group_id = g.id
  ORDER BY 6 DESC, g.name, g.id`, p.From, p.To)
 	if err != nil {
 		return nil, fmt.Errorf("assistant usage by group: %w", mapError(err))

@@ -6,6 +6,7 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -17,8 +18,6 @@ import (
 const (
 	activityDefaultLimit = 50
 	activityMaxLimit     = 500
-	// csvPageSize is how many rows the CSV export reads from the store at a time.
-	csvPageSize = 500
 )
 
 // usageScope is what every usage handler needs: the period, the zone, and the
@@ -489,51 +488,50 @@ func (s *server) getAssistantActivityCSV(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	ctx := r.Context()
-	filter := query.filter
-	filter.Limit = csvPageSize
-	rows, err := store.ListAssistantActivity(ctx, s.Pool, filter)
-	if err != nil {
-		s.internalError(w, r, err)
-		return
-	}
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="assistant-activity-`+query.view.From+`-`+query.view.To+`.csv"`)
-	out := csv.NewWriter(w)
-	_ = out.Write(activityCSVHeader)
-	emails := map[int64]string{}
-	for {
-		for _, row := range rows {
-			email, known := emails[row.UserID]
-			if !known {
-				if user, err := store.UserByID(ctx, s.Pool, row.UserID); err == nil {
-					email = user.Email
-				}
-				emails[row.UserID] = email
-			}
-			_ = out.Write(csvRecord(row, email))
-		}
-		if len(rows) < csvPageSize {
-			break
-		}
-		last := rows[len(rows)-1]
-		filter.Before, filter.BeforeID = &last.StartedAt, last.RequestID
-		if rows, err = store.ListAssistantActivity(ctx, s.Pool, filter); err != nil {
-			// The status line is gone; a cut-off file is the best that can be said.
-			s.Log.Error("assistant activity export failed", "error", err.Error())
-			break
-		}
+	err := writeActivityCSV(w, func(fn func(store.AssistantActivityRow) error) error {
+		return store.EachAssistantActivity(ctx, s.Pool, query.filter, fn)
+	})
+	if err != nil {
+		// The status line is gone; the marker line tells the reader the file is cut off.
+		s.Log.Error("assistant activity export failed", "error", err.Error())
 	}
-	out.Flush()
 }
 
-func csvRecord(row store.AssistantActivityRow, email string) []string {
+// incompleteCSVMarker ends an export that stopped on an error after its first
+// line was sent, so a reader can tell it from a complete file.
+const incompleteCSVMarker = "# export incomplete\n"
+
+// writeActivityCSV writes the header, then a record for every row each hands
+// to its callback. When each fails it writes incompleteCSVMarker and returns
+// the error.
+func writeActivityCSV(w io.Writer, each func(func(store.AssistantActivityRow) error) error) error {
+	out := csv.NewWriter(w)
+	if err := out.Write(activityCSVHeader); err != nil {
+		return err
+	}
+	err := each(func(row store.AssistantActivityRow) error {
+		return out.Write(csvRecord(row))
+	})
+	out.Flush()
+	if err == nil {
+		err = out.Error()
+	}
+	if err != nil {
+		_, _ = io.WriteString(w, incompleteCSVMarker)
+	}
+	return err
+}
+
+func csvRecord(row store.AssistantActivityRow) []string {
 	runID, jobID := activityContextIDs(row.Context)
 	seconds := ""
 	if row.EndedAt != nil {
 		seconds = strconv.FormatFloat(row.EndedAt.Sub(row.StartedAt).Seconds(), 'f', 3, 64)
 	}
 	return []string{
-		row.StartedAt.UTC().Format(time.RFC3339), csvText(row.Name), csvText(email), row.Task, csvID(runID), csvID(jobID),
+		row.StartedAt.UTC().Format(time.RFC3339), csvText(row.Name), csvText(row.Email), row.Task, csvID(runID), csvID(jobID),
 		strconv.FormatInt(row.Reads, 10), strconv.FormatInt(row.UnitsIn, 10), strconv.FormatInt(row.UnitsOut, 10),
 		strconv.FormatFloat(dollars(row.CostMicros), 'f', 6, 64), seconds, row.Outcome, row.CardUsed,
 	}

@@ -5,6 +5,8 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"testing"
 	"time"
 )
@@ -271,5 +273,71 @@ func TestListAssistantActivityReadsAndCardUsed(t *testing.T) {
 	}
 	if noCards.EndedAt == nil {
 		t.Fatalf("ended_at is nil; want the request's end time")
+	}
+}
+
+func TestListAssistantActivityNamesDeletedUsersAndCarriesEmail(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := newPool(t)
+	eve := activityTestUser(t, pool, "activity-eve@example.com", "Eve Activity")
+	const goneID = int64(987650001)
+	day := time.Date(2033, 8, 1, 0, 0, 0, 0, time.UTC)
+	insertActivityRequest(t, pool, activityRequest("5a000000-0000-4000-8000-0000000000e1", eve, day.Add(time.Hour), OutcomeDone))
+	insertActivityRequest(t, pool, activityRequest("5a000000-0000-4000-8000-0000000000e2", goneID, day.Add(2*time.Hour), OutcomeDone))
+
+	rows, err := ListAssistantActivity(ctx, pool, AssistantActivityFilter{From: day, To: day.Add(24 * time.Hour), Limit: 10})
+	if err != nil {
+		t.Fatalf("ListAssistantActivity: %v", err)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("rows = %+v; want the two requests, the deleted user's included", rows)
+	}
+	if rows[0].UserID != goneID || rows[0].Name != "Deleted user #987650001" || rows[0].Email != "" {
+		t.Fatalf("deleted user's row = %+v; want name \"Deleted user #987650001\" and no email", rows[0])
+	}
+	if rows[1].Name != "Eve Activity" || rows[1].Email != "activity-eve@example.com" {
+		t.Fatalf("eve's row = %+v; want her name and email", rows[1])
+	}
+}
+
+func TestEachAssistantActivityStreamsEveryRowAndStopsOnError(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := newPool(t)
+	fay := activityTestUser(t, pool, "activity-fay@example.com", "Fay Activity")
+	day := time.Date(2033, 9, 1, 0, 0, 0, 0, time.UTC)
+	for i := range 5 {
+		id := fmt.Sprintf("5a000000-0000-4000-8000-0000000000f%d", i+1)
+		insertActivityRequest(t, pool, activityRequest(id, fay, day.Add(time.Duration(i)*time.Minute), OutcomeDone))
+	}
+	filter := AssistantActivityFilter{From: day, To: day.Add(24 * time.Hour), UserID: fay, Limit: 2}
+
+	var starts []time.Time
+	err := EachAssistantActivity(ctx, pool, filter, func(r AssistantActivityRow) error {
+		starts = append(starts, r.StartedAt)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("EachAssistantActivity: %v", err)
+	}
+	if len(starts) != 5 {
+		t.Fatalf("got %d rows; want all 5 whatever Limit says", len(starts))
+	}
+	if !starts[0].After(starts[4]) {
+		t.Fatalf("rows are not newest first: %v", starts)
+	}
+
+	stop := errors.New("stop here")
+	calls := 0
+	err = EachAssistantActivity(ctx, pool, filter, func(AssistantActivityRow) error {
+		calls++
+		if calls == 3 {
+			return stop
+		}
+		return nil
+	})
+	if !errors.Is(err, stop) || calls != 3 {
+		t.Fatalf("err = %v after %d calls; want the callback's error after 3", err, calls)
 	}
 }
