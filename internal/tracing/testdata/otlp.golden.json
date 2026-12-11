@@ -1,0 +1,87 @@
+{
+  "resourceSpans": [
+    {
+      "resource": {
+        "attributes": [
+          {
+            "key": "service.name",
+            "value": {
+              "stringValue": "yumdrake"
+            }
+          },
+          {
+            "key": "deployment.environment",
+            "value": {
+              "stringValue": "test"
+            }
+          }
+        ]
+      },
+      "scopeSpans": [
+        {
+          "scope": {
+            "name": "github.com/rcss-labs/yumdrake"
+          },
+          "spans": [
+            {
+              "traceId": "0102030405060708090a0b0c0d0e0f10",
+              "spanId": "1112131415161718",
+              "name": "run",
+              "kind": 1,
+              "startTimeUnixNano": "1700000000000000000",
+              "endTimeUnixNano": "1700000001500000000",
+              "attributes": [
+                {
+                  "key": "yumdrake.run.id",
+                  "value": {
+                    "intValue": "42"
+                  }
+                },
+                {
+                  "key": "yumdrake.run.kind",
+                  "value": {
+                    "stringValue": "apply"
+                  }
+                },
+                {
+                  "key": "yumdrake.run.approval.required",
+                  "value": {
+                    "boolValue": true
+                  }
+                },
+                {
+                  "key": "yumdrake.run.approval.wait_ms",
+                  "value": {
+                    "doubleValue": 12.5
+                  }
+                }
+              ],
+              "links": [
+                {
+                  "traceId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "spanId": "bbbbbbbbbbbbbbbb"
+                }
+              ],
+              "status": {
+                "code": 1
+              }
+            },
+            {
+              "traceId": "0102030405060708090a0b0c0d0e0f10",
+              "spanId": "2122232425262728",
+              "parentSpanId": "1112131415161718",
+              "name": "leg",
+              "kind": 1,
+              "startTimeUnixNano": "1700000000250000000",
+              "endTimeUnixNano": "1700000000750000000",
+              "status": {
+                "code": 2,
+                "message": "plan failed"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
