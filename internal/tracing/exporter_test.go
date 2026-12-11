@@ -301,6 +301,46 @@ func TestExporterHonoursRetryAfter(t *testing.T) {
 	}
 }
 
+func TestRetryDelayCapsAnOverflowingRetryAfter(t *testing.T) {
+	for _, header := range []string{"9999999999", "9223372036854775807", "9223372037"} {
+		if got := retryDelay(1, header, time.Second); got != maxRetryWait {
+			t.Errorf("Retry-After %s gave %v, want %v", header, got, maxRetryWait)
+		}
+	}
+}
+
+func TestExporterDeliversTheGoodSpansOfABatchWithABadOne(t *testing.T) {
+	rec := newRecorder(t)
+	log, buf := testLogger()
+	o := testOptions(rec.srv.URL)
+	o.Encode = nil // the real encoder
+	o.Log = log
+	o.FlushEvery = time.Hour
+	o.BatchSize = 3
+	e := NewExporter(o)
+	startExporter(t, e)
+
+	good := func(name string) Span {
+		return Span{TraceID: TraceID{1}, SpanID: SpanID{1}, Name: name, Start: time.Unix(1700000000, 0), End: time.Unix(1700000001, 0)}
+	}
+	inverted := good("inverted")
+	inverted.End = inverted.Start.Add(-time.Second)
+	e.Emit(good("a"))
+	e.Emit(inverted)
+	e.Emit(good("b"))
+
+	reqs := rec.waitFor(t, 1)
+	if got := strings.Join(encodedSpanNames(t, reqs[0].body), ","); got != "a,b" {
+		t.Errorf("delivered spans = %q, want a,b", got)
+	}
+	if !strings.Contains(buf.String(), "skipped=1") {
+		t.Errorf("no log of the skipped count:\n%s", buf.String())
+	}
+	if strings.Contains(buf.String(), "inverted") {
+		t.Errorf("the log names a span:\n%s", buf.String())
+	}
+}
+
 func TestRetryDelayIsCapped(t *testing.T) {
 	if got := retryDelay(1, "3600", time.Second); got != maxRetryWait {
 		t.Errorf("Retry-After 3600 gave %v, want %v", got, maxRetryWait)
@@ -422,6 +462,92 @@ func TestShutdownReturnsWithinItsDeadline(t *testing.T) {
 	}
 	if d := time.Since(start); d > 2*time.Second {
 		t.Fatalf("Shutdown took %v with a 200ms deadline", d)
+	}
+}
+
+func TestExporterReadsOnlyTheStartOfAResponse(t *testing.T) {
+	small := `{"partialSuccess":{"rejectedSpans":"5"}}`
+	// The report sits past the 1 MiB the exporter reads, so it is never seen.
+	huge := `{"padding":"` + strings.Repeat("x", 2*maxResponseRead) + `","partialSuccess":{"rejectedSpans":"5"}}`
+	for name, tc := range map[string]struct {
+		body    string
+		wantLog bool
+	}{"small body is read": {small, true}, "huge body is cut at the limit": {huge, false}} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.Copy(io.Discard, r.Body)
+				_, _ = io.WriteString(w, tc.body)
+			}))
+			defer srv.Close()
+			log, buf := testLogger()
+			o := testOptions(srv.URL)
+			o.Log = log
+			e := NewExporter(o)
+			e.Emit(span("a"))
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if err := e.Shutdown(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Contains(buf.String(), "rejected"); got != tc.wantLog {
+				t.Fatalf("rejected spans logged = %v, want %v:\n%s", got, tc.wantLog, buf.String())
+			}
+		})
+	}
+}
+
+func TestShutdownSendsABatchRunWasCutOffFrom(t *testing.T) {
+	var (
+		mu        sync.Mutex
+		delivered []string
+		calls     int
+	)
+	firstSeen := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body) // the server notices a closed connection once the body is read
+		mu.Lock()
+		calls++
+		first := calls == 1
+		mu.Unlock()
+		if first {
+			// Hold the first request until the exporter gives up on it.
+			close(firstSeen)
+			<-r.Context().Done()
+			return
+		}
+		var names []string
+		_ = json.Unmarshal(body, &names)
+		mu.Lock()
+		delivered = append(delivered, names...)
+		mu.Unlock()
+	}))
+	defer srv.Close()
+
+	o := testOptions(srv.URL)
+	o.Timeout = 30 * time.Second
+	o.BatchSize = 2
+	o.FlushEvery = time.Hour
+	e := NewExporter(o)
+	runDone := make(chan struct{})
+	go func() { defer close(runDone); e.Run(context.Background()) }()
+
+	e.Emit(span("a"))
+	e.Emit(span("b"))
+	select {
+	case <-firstSeen:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the first request never arrived")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := e.Shutdown(ctx); err != nil {
+		t.Fatalf("Shutdown: %v", err)
+	}
+	<-runDone
+	mu.Lock()
+	defer mu.Unlock()
+	if strings.Join(delivered, ",") != "a,b" {
+		t.Fatalf("delivered = %v (calls %d), want the interrupted batch a,b", delivered, calls)
 	}
 }
 

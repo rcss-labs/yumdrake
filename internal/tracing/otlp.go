@@ -4,6 +4,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"math"
 	"strconv"
 )
 
@@ -69,27 +70,37 @@ const (
 )
 
 // EncodeRequest encodes spans as an OTLP/HTTP JSON export request, one
-// resource with one scope. It refuses a span without a trace or span id, with
-// an empty name, or that ends before it starts, and an attribute whose value is
-// not a string, int64, bool or float64. encoding/json does all the escaping.
+// resource with one scope. A span without a trace or span id, with an empty
+// name, that ends before it starts, or with an attribute whose value is not a
+// string, int64, bool or float64 is left out, so one bad span cannot cost the
+// batch. encoding/json does all the escaping.
 func EncodeRequest(res Resource, spans []Span) ([]byte, error) {
+	body, _, err := encodeRequest(res, spans)
+	return body, err
+}
+
+// encodeRequest is EncodeRequest that also says how many spans it left out.
+func encodeRequest(res Resource, spans []Span) ([]byte, int, error) {
 	out := make([]otlpSpan, 0, len(spans))
-	for i, s := range spans {
+	skipped := 0
+	for _, s := range spans {
 		encoded, err := encodeSpan(s)
 		if err != nil {
-			return nil, fmt.Errorf("tracing: span %d (%q): %w", i, s.Name, err)
+			skipped++
+			continue
 		}
 		out = append(out, encoded)
 	}
 	resourceAttrs, err := encodeAttrs(res.Attrs)
 	if err != nil {
-		return nil, fmt.Errorf("tracing: resource: %w", err)
+		return nil, skipped, fmt.Errorf("tracing: resource: %w", err)
 	}
 	request := exportRequest{ResourceSpans: []resourceSpans{{
 		Resource:   otlpResource{Attributes: resourceAttrs},
 		ScopeSpans: []scopeSpans{{Scope: otlpScope{Name: ScopeName}, Spans: out}},
 	}}}
-	return json.Marshal(request)
+	body, err := json.Marshal(request)
+	return body, skipped, err
 }
 
 func encodeSpan(s Span) (otlpSpan, error) {
@@ -168,6 +179,11 @@ func encodeAnyValue(v any) (anyValue, error) {
 	case bool:
 		return anyValue{BoolValue: &x}, nil
 	case float64:
+		// JSON has no NaN or infinity; keep the attribute as text.
+		if math.IsNaN(x) || math.IsInf(x, 0) {
+			text := strconv.FormatFloat(x, 'g', -1, 64)
+			return anyValue{StringValue: &text}, nil
+		}
 		return anyValue{DoubleValue: &x}, nil
 	default:
 		return anyValue{}, fmt.Errorf("unsupported type %T", v)

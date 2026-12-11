@@ -387,6 +387,18 @@ func TestObservabilityTracesEndToEnd(t *testing.T) {
 		}
 		return runSpans >= 1 && legSpans >= len(done.Legs)
 	})
+	// Longer than the orchestrator's 5 s flush: a late duplicate run span would
+	// arrive within it.
+	holdsFor(t, 7*time.Second, "exactly one yumdrake.run span", func() bool {
+		n := 0
+		for _, sp := range receiver.snapshot() {
+			if sp.Name == "yumdrake.run" {
+				n++
+			}
+		}
+		return n == 1
+	})
+	spans = receiver.snapshot()
 
 	var runSpan receivedSpan
 	runSpans := 0
