@@ -55,7 +55,7 @@ func TestRenamingAJobInItsFileKeepsItsFreezeAndIsAudited(t *testing.T) {
 		t.Fatalf("the freeze lost its other jobs: %v", got.Jobs)
 	}
 
-	entries, err := store.ListAudit(ctx, h.pool, 0, 50)
+	entries, err := store.ListAudit(ctx, h.pool, store.AuditFilter{Limit: 50})
 	if err != nil {
 		t.Fatal(err)
 	}

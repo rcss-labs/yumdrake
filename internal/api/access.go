@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	valkey "github.com/valkey-io/valkey-go"
@@ -31,6 +32,10 @@ const (
 
 // environmentPattern is what an environment name looks like in the inventory.
 var environmentPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+
+// auditActionPattern is what an action= filter of the audit list may hold: an
+// action name, or a prefix of one that ends in a dot.
+var auditActionPattern = regexp.MustCompile(`^[a-z0-9_.]{1,100}$`)
 
 // errUserHasHistory is returned when a user to delete is named by runs, approvals,
 // freezes, schedules or audit entries.
@@ -1007,8 +1012,31 @@ func (s *server) listAudit(w http.ResponseWriter, r *http.Request) {
 		}
 		limit = min(parsed, maxAuditLimit)
 	}
+	filter := store.AuditFilter{Before: before, Limit: limit + 1, TargetType: query.Get("target_type"), TargetID: query.Get("target_id")}
+	if raw := query.Get("action"); raw != "" {
+		if !auditActionPattern.MatchString(raw) {
+			invalid(w, "action must be up to 100 lower-case letters, digits, dots or underscores")
+			return
+		}
+		filter.Action = raw
+	}
+	if raw := query.Get("actor"); raw != "" {
+		if utf8.RuneCountInString(raw) > 320 {
+			invalid(w, "actor must be at most 320 characters")
+			return
+		}
+		filter.Actor = raw
+	}
+	if raw := query.Get("since"); raw != "" {
+		since, err := parseSince(raw, time.Now())
+		if err != nil {
+			invalid(w, err.Error())
+			return
+		}
+		filter.Since = since
+	}
 	// One row more than asked for tells whether an older page exists.
-	entries, err := store.ListAudit(r.Context(), s.Pool, before, limit+1)
+	entries, err := store.ListAudit(r.Context(), s.Pool, filter)
 	if err != nil {
 		s.internalError(w, r, err)
 		return

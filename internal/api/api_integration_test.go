@@ -226,7 +226,7 @@ func (h *harness) rebuild(change func(*Deps)) {
 
 func (h *harness) auditEntries() []store.AuditEntry {
 	h.t.Helper()
-	entries, err := store.ListAudit(context.Background(), h.pool, 0, 200)
+	entries, err := store.ListAudit(context.Background(), h.pool, store.AuditFilter{Limit: 200})
 	if err != nil {
 		h.t.Fatalf("ListAudit: %v", err)
 	}

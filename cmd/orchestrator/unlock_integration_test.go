@@ -72,7 +72,7 @@ func TestUnlockClearsEveryCounterOfAnEmail(t *testing.T) {
 		}
 	}
 
-	entries, err := store.ListAudit(ctx, openPool(t, dbURL), 0, 20)
+	entries, err := store.ListAudit(ctx, openPool(t, dbURL), store.AuditFilter{Limit: 20})
 	if err != nil {
 		t.Fatalf("ListAudit: %v", err)
 	}
@@ -94,7 +94,7 @@ func TestUnlockRefusesWhatItCannotDo(t *testing.T) {
 	if got.code != 1 || got.stdout != "" || !strings.Contains(got.stderr, "no user") {
 		t.Errorf("unlock of an unknown email = %d, stdout %q, stderr %q; want 1 and \"no user\"", got.code, got.stdout, got.stderr)
 	}
-	entries, _ := store.ListAudit(context.Background(), openPool(t, dbURL), 0, 20)
+	entries, _ := store.ListAudit(context.Background(), openPool(t, dbURL), store.AuditFilter{Limit: 20})
 	for _, e := range entries {
 		if e.Action == "auth.unlock" {
 			t.Errorf("an audit entry was written for an unknown email")
