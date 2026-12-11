@@ -115,6 +115,7 @@ services:
       PGPASSWORD: ${YUMDRAKE_DATABASE_PASSWORD:?set YUMDRAKE_DATABASE_PASSWORD in .env (copy .env.example)}
       YUMDRAKE_ORCHESTRATOR_DATABASE_PASSWORD: ${YUMDRAKE_ORCHESTRATOR_DATABASE_PASSWORD:?set YUMDRAKE_ORCHESTRATOR_DATABASE_PASSWORD in .env (copy .env.example)}
       YUMDRAKE_RUNNER_DATABASE_PASSWORD: ${YUMDRAKE_RUNNER_DATABASE_PASSWORD:?set YUMDRAKE_RUNNER_DATABASE_PASSWORD in .env (copy .env.example)}
+      YUMDRAKE_ASSISTANT_DATABASE_PASSWORD: ${YUMDRAKE_ASSISTANT_DATABASE_PASSWORD:-}
       YUMDRAKE_PUBLIC_URL: ${YUMDRAKE_PUBLIC_URL:?set YUMDRAKE_PUBLIC_URL in .env (the address people open, for example https://yumdrake.example.com)}
     depends_on:
       postgres:
@@ -150,6 +151,8 @@ services:
       # The migrate service has already applied the migrations as the owner.
       YUMDRAKE_MIGRATE_ON_START: "false"
       YUMDRAKE_PUBLIC_URL: ${YUMDRAKE_PUBLIC_URL:?set YUMDRAKE_PUBLIC_URL in .env (the address people open, for example https://yumdrake.example.com)}
+      YUMDRAKE_ASSISTANT_URL: ${YUMDRAKE_ASSISTANT_URL:-}
+      YUMDRAKE_ASSISTANT_SHARED_KEY: ${YUMDRAKE_ASSISTANT_SHARED_KEY:-}
       YUMDRAKE_LOG_ARCHIVE_DIR: /var/lib/yumdrake/log-archive
       AWS_ACCESS_KEY_ID: ${YUMDRAKE_ORCHESTRATOR_AWS_ACCESS_KEY_ID:-}
       AWS_SECRET_ACCESS_KEY: ${YUMDRAKE_ORCHESTRATOR_AWS_SECRET_ACCESS_KEY:-}
@@ -228,6 +231,44 @@ services:
         limits:
           cpus: "1.0"
           memory: 512m
+
+  # Opt-in: runs only with the assistant profile (COMPOSE_PROFILES=assistant in .env).
+  # It has no published port; the orchestrator reaches it on the internal network.
+  assistant:
+    image: ${YUMDRAKE_IMAGE_REPO:?set YUMDRAKE_IMAGE_REPO in .env (for example ghcr.io/rcss-labs)}/yumdrake-assistant:${YUMDRAKE_VERSION:?set YUMDRAKE_VERSION in .env (a release tag such as v1.0.0)}
+    profiles: ["assistant"]
+    restart: unless-stopped
+    environment:
+      YUMDRAKE_ASSISTANT_DATABASE_URL: postgres://yumdrake_assistant@postgres:5432/yumdrake?sslmode=disable
+      PGPASSWORD: ${YUMDRAKE_ASSISTANT_DATABASE_PASSWORD:?set YUMDRAKE_ASSISTANT_DATABASE_PASSWORD in .env (copy .env.example)}
+      YUMDRAKE_ASSISTANT_SHARED_KEY: ${YUMDRAKE_ASSISTANT_SHARED_KEY:?set YUMDRAKE_ASSISTANT_SHARED_KEY in .env (copy .env.example)}
+      YUMDRAKE_ORCHESTRATOR_URL: http://orchestrator:8080
+      YUMDRAKE_ASSISTANT_MIGRATE_ON_START: "true"
+      YUMDRAKE_ASSISTANT_ANTHROPIC_API_KEY: ${YUMDRAKE_ASSISTANT_ANTHROPIC_API_KEY:-}
+      YUMDRAKE_ASSISTANT_OPENAI_API_KEY: ${YUMDRAKE_ASSISTANT_OPENAI_API_KEY:-}
+      YUMDRAKE_ASSISTANT_GEMINI_API_KEY: ${YUMDRAKE_ASSISTANT_GEMINI_API_KEY:-}
+      AWS_REGION: ${AWS_REGION:-}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      orchestrator:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "/yumdrake-assistant", "healthcheck"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 30s
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256m
 
 volumes:
   postgres-data:
