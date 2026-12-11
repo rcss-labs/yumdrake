@@ -271,7 +271,7 @@ func TestSetServicePasswordsLetsTheRoleLogIn(t *testing.T) {
 	}
 
 	// An empty secret leaves that role alone; a new one is stored as a SCRAM verifier.
-	if err := db.SetServicePasswords(context.Background(), ownerURL, "", ""); err != nil {
+	if err := db.SetServicePasswords(context.Background(), ownerURL, "", "", ""); err != nil {
 		t.Fatalf("SetServicePasswords with no secrets: %v", err)
 	}
 	var verifier string
