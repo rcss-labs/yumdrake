@@ -7,6 +7,7 @@ import { queueFixture } from '../../test/handlers'
 import { renderApp } from '../../test/render'
 import { failNext, server } from '../../test/server'
 import { QueuePage } from './QueuePage'
+import { AssistantContext } from '../assistant/context'
 
 const path = '/api/v1/queue'
 
@@ -125,5 +126,18 @@ describe('the queue page', () => {
       await vi.advanceTimersByTimeAsync(5_000)
     })
     await vi.waitFor(() => expect(screen.queryByText(/Could not refresh/)).not.toBeInTheDocument())
+  })
+})
+
+describe('the assistant page context', () => {
+  it('reports its page to the assistant', async () => {
+    const setPage = vi.fn()
+    const assistant = { status: undefined, visible: false, open: vi.fn(), setPage, focus: null, setFocus: vi.fn() }
+    renderApp(
+      <AssistantContext.Provider value={assistant}>
+        <QueuePage />
+      </AssistantContext.Provider>,
+    )
+    await vi.waitFor(() => expect(setPage).toHaveBeenCalledWith({ page: 'queue' }))
   })
 })

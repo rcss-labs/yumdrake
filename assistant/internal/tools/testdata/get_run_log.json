@@ -1,0 +1,9 @@
+{
+  "lines": [
+    {"leg_id": 301, "seq": 1, "at": "2026-12-10T09:16:00Z", "level": "info", "text": "starting task billing:2.30.0"},
+    {"leg_id": 301, "seq": 2, "at": "2026-12-10T09:16:02Z", "level": "error", "text": "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"},
+    {"leg_id": 302, "seq": 4, "at": "2026-12-10T09:16:05Z", "level": "warn", "text": "retrying health check"}
+  ],
+  "next": "cur-abc123",
+  "gaps": [{"leg_id": 301, "from_seq": 3, "to_seq": 5, "note": "archive expired"}]
+}

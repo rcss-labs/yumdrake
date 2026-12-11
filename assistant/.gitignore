@@ -1,2 +1,2 @@
-internal/docs/content/*.md
+internal/docs/content/**/*.md
 bin/

@@ -53,7 +53,7 @@ PostgreSQL roles belong to the whole cluster, not to one database. Run one Yumdr
 
 ## Health endpoints
 
-Both services serve:
+The orchestrator and the runner serve:
 
 - `GET /healthz`: liveness. Always `200` with `{"status":"ok"}`. Runs no checks.
 - `GET /readyz`: readiness. Runs the `postgres` and `valkey` checks, each with a 2-second timeout, and answers `200` with status `ok`, or `503` with status `unavailable`. The body lists each check as `ok` or `failed`. The orchestrator's body also reports the notification queue.
@@ -107,6 +107,55 @@ Consider adding alarms on `ExpiredLeases` (runners dying mid-step) and `SyncAge`
 - **Retention.** An archived log is deleted, with its index row, `YUMDRAKE_LOG_ARCHIVE_RETENTION` after it was archived (`8760h`, 365 days, by default; `0` keeps it forever). The run's log then shows "older log lines for this step are no longer available" for that leg. On S3 also set the bucket's lifecycle rule to the same time: `log_archive_retention_days` in the Terraform example sets both (365 by default). Logs that are not archived stay in PostgreSQL until you remove them, so set an archive.
 - **Config copies** are deleted after 30 days, in the runner's artifact directory and in the S3 bucket (a lifecycle rule in the Terraform example).
 - **The audit log** is append-only and is not pruned.
+
+## The assistant
+
+The assistant is the optional service described in [Turning on the assistant](installation.md#turning-on-the-assistant) and [The assistant on ECS](installation.md#the-assistant-on-ecs). Its settings are in [Configuration](configuration.md).
+
+### Health
+
+The assistant serves on `YUMDRAKE_ASSISTANT_HTTP_ADDR` (`:8090`), with no key needed for these two:
+
+- `GET /healthz`: liveness. Always `200`.
+- `GET /readyz`: readiness. `200` when the assistant can reach its database, `503` when it cannot.
+
+`yumdrake-assistant healthcheck` calls `/healthz` on the service's own address with a 3-second timeout. The container health checks use it.
+
+### Logs and retention
+
+The assistant's logs hold ids, sizes and timings only. They never hold message text, tool results, tokens or keys.
+
+- **Conversations** are kept in the assistant's own `assistant` schema. A conversation is deleted 30 days after its last update (`YUMDRAKE_ASSISTANT_RETENTION`, `720h` by default). The assistant checks hourly, and only one copy of it runs the check at a time.
+- **Usage records**, which the budgets are counted from, are kept 400 days. The orchestrator deletes older ones hourly.
+- **Cards** offered in an answer are kept 24 hours.
+- **Access tokens** for one answer last up to 5 minutes and are revoked when the answer ends. Their rows are deleted a day after they expire.
+- **Open requests** that have not finished after 10 minutes are closed as failed, by the same hourly sweep.
+- **Deleting a user** asks the assistant to delete that user's conversations. If the assistant cannot be reached, the user is still deleted and retention removes the rest.
+
+### Keys
+
+- **Provider keys** named in Admin, Assistant are read from Secrets Manager on first use and cached for 5 minutes. A new value takes effect when the cached one expires. The name must start with the prefix in `YUMDRAKE_ASSISTANT_SECRETS_PREFIX` (`yumdrake/assistant/` by default).
+- **A key in the environment**, `YUMDRAKE_ASSISTANT_<PROVIDER>_API_KEY`, takes precedence over a secret name, and no secret is read for that provider.
+- **The shared key** (`YUMDRAKE_ASSISTANT_SHARED_KEY`) is held by the orchestrator and the assistant only, and both must have the same value. Rotate it like the other service passwords; see [Database and Valkey passwords](how-to/rotate-secrets-and-tokens.md#database-and-valkey-passwords). Change it on both services, then restart them.
+- **The assistant's database password** is set by `migrate`. To change it, change the value where it is kept, then run `migrate` again so the role gets the new password.
+
+### Budgets
+
+Limits are set in Admin, Assistant. One unit is one token, input plus output, and cached input counts as input.
+
+- Each person's daily allowance defaults to 400,000 units, and a single answer defaults to at most 60,000 units.
+- The monthly cap defaults to 300 dollars. Cost is counted from the price per million input tokens and per million output tokens that an administrator types for each model slot, `fast` and `deep`. The monthly cap cannot be saved until both slots have prices.
+- When a person reaches the daily or the monthly limit, the next question is refused with the error code `assistant_budget` (HTTP `429`). The panel says which limit was reached and when it resets. The daily count follows the installation's time zone.
+- When an answer reaches its per-answer limit, the assistant stops and says so.
+- Two answers running at the same time can go over a cap by one answer.
+
+**To raise a cap**, open Admin, Assistant, change the daily units, the units per answer or the monthly dollars, and save. The page shows the month's use.
+
+### When the assistant is down
+
+- If `YUMDRAKE_ASSISTANT_URL` is not set, the assistant does not exist in the installation: its routes answer `404` and no part of it is shown.
+- If it is set but the assistant cannot be reached, the Ask Yumdrake button still shows. A question then fails with the message "The assistant is not reachable. Try again shortly." (error code `assistant_unavailable`, HTTP `503`).
+- **To stop the assistant without a deploy**, turn off Enabled in Admin, Assistant. The change takes effect at once.
 
 ## Backup and restore
 

@@ -1,0 +1,3 @@
+{"rows":[
+{"label":"production","fields":{"id":7,"name":"nightly billing","job_id":"billing-job","environment":"prod","when":"Mon-Fri 20:00 Europe/Berlin","timezone":"Europe/Berlin","state":"active","pause_reason":"","next_fire_at":"2026-12-14T19:00:00Z","last_firing":{"outcome":"fired","fired_at":"2026-12-11T19:00:00Z","run_id":4812}}}
+]}

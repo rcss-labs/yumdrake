@@ -1,0 +1,7 @@
+{"id": "plan-4801", "run_id": 4801, "environment": "prod", "label": "production",
+ "services": [
+  {"name": "api", "group": "core", "version": "2.30.0", "previous_version": "2.29.0", "image_digest": "sha256:aa11",
+   "config": [{"kind": "env", "name": "api.env", "change": "modified", "keys": {"added": [], "removed": [], "changed": ["LOG_LEVEL"], "hidden": 0}}]},
+  {"name": "ledger", "group": "core", "version": "1.4.0", "previous_version": "1.4.0", "image_digest": "sha256:cd34", "config": []}
+ ],
+ "checks": [], "requires_met": []}

@@ -1,10 +1,12 @@
-import { screen, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { App } from '../../App'
 import { renderApp } from '../../test/render'
 import {
   accessManagerMe,
+  assistantStatusFixture,
+  mockState,
   adminMe,
   auditorMe,
   connectionsManagerMe,
@@ -90,5 +92,26 @@ describe('the admin page', () => {
   it('shows page not found for an unknown section', async () => {
     renderApp(<App />, { route: '/admin/nonsense', me: adminMe })
     expect(await screen.findByRole('heading', { name: 'Page not found' })).toBeInTheDocument()
+  })
+})
+
+describe('the assistant section in the admin page', () => {
+  it('is listed to an administrator when the assistant is available', async () => {
+    mockState().assistantStatus = { ...assistantStatusFixture, available: true, enabled: true, may_use: true }
+    renderApp(<App />, { route: '/admin/users', me: adminMe })
+    expect(await screen.findByRole('tab', { name: 'Assistant' })).toBeInTheDocument()
+  })
+
+  it('is not listed when the assistant is not available', async () => {
+    const { names } = await tabNames(adminMe)
+    await waitFor(() => expect(requests.find((request) => request.path === '/api/v1/assistant/status')?.status).toBe(200))
+    expect(names).not.toContain('Assistant')
+  })
+
+  it('is not listed to a connections manager, even when the assistant is available', async () => {
+    mockState().assistantStatus = { ...assistantStatusFixture, available: true, enabled: true, may_use: true }
+    const { names } = await tabNames(connectionsManagerMe, '/admin/aws')
+    await waitFor(() => expect(requests.find((request) => request.path === '/api/v1/assistant/status')?.status).toBe(200))
+    expect(names).not.toContain('Assistant')
   })
 })

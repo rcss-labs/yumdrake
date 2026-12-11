@@ -1,0 +1,8 @@
+{
+  "rows": [
+    {"label": "production", "handles": ["run:4812"], "fields": {"id": 4812, "job_id": "billing-api", "environment": "prod", "label": "production", "state": "failed", "wait_reason": "", "end_reason": "step failed", "requested_by_name": "Dana Ops", "via": "web", "created_at": "2026-12-10T09:14:00Z", "finished_at": "2026-12-10T09:17:30Z", "failures": [{"leg_id": 301, "service": "billing", "step": "deploy", "detail": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx… (clipped, 50 more characters)"}]}},
+    {"label": "development", "handles": ["run:4811"], "fields": {"id": 4811, "job_id": "billing-api", "environment": "dev", "label": "development", "state": "succeeded", "wait_reason": "", "end_reason": "", "requested_by_name": "", "via": "schedule", "created_at": "2026-12-10T06:00:00Z", "finished_at": "2026-12-10T06:04:10Z", "failures": []}}
+  ],
+  "hidden": [],
+  "notes": ["next_before: 4810"]
+}

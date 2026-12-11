@@ -48,9 +48,22 @@ func Resolve(ctx context.Context, db store.DBTX, userID int64, via string) (Prin
 // no handler that reads it is fooled); Can and CanSomewhere still use it for
 // the "the owner could do it" half. Errors are those of Resolve.
 func ResolveToken(ctx context.Context, db store.DBTX, tok store.Token) (Principal, error) {
-	p, err := Resolve(ctx, db, tok.UserID, "token")
+	// Never trust the kind alone: an assistant row that is not exactly the
+	// read-only, limited credential it is minted as is refused.
+	assistant := tok.Kind == "assistant"
+	if assistant && (tok.FullAccess || !tok.ReadOnly || tok.AssistantRequestID == nil) {
+		return Principal{}, ErrBadToken
+	}
+	via := "token"
+	if assistant {
+		via = ViaAssistant
+	}
+	p, err := Resolve(ctx, db, tok.UserID, via)
 	if err != nil {
 		return Principal{}, err
+	}
+	if assistant {
+		p.AssistantRequestID = *tok.AssistantRequestID
 	}
 	p.TokenID = tok.ID
 	p.Token = &TokenScope{Full: tok.FullAccess, ReadOnly: tok.ReadOnly, Grants: tok.Grants}

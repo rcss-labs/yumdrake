@@ -31,7 +31,7 @@ func newPool(t *testing.T) *pgxpool.Pool {
 
 func entries(t *testing.T, pool store.DBTX) []store.AuditEntry {
 	t.Helper()
-	list, err := store.ListAudit(context.Background(), pool, 0, 100)
+	list, err := store.ListAudit(context.Background(), pool, store.AuditFilter{Limit: 100})
 	if err != nil {
 		t.Fatalf("ListAudit: %v", err)
 	}

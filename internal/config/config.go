@@ -132,6 +132,19 @@ type Orchestrator struct {
 	// (YUMDRAKE_METRICS_DIMENSIONS, "Name=value,Name=value").
 	Metrics           string
 	MetricsDimensions map[string]string
+	// AssistantURL (YUMDRAKE_ASSISTANT_URL) is the assistant's internal address,
+	// an absolute http or https URL with a host and no path, query or user info.
+	// AssistantSharedKey (YUMDRAKE_ASSISTANT_SHARED_KEY, at least 32 characters)
+	// signs the calls to it. Both are empty when the assistant is not configured
+	// and must be set together. AssistantDatabasePassword
+	// (YUMDRAKE_ASSISTANT_DATABASE_PASSWORD, optional) is the password of the
+	// assistant's database role, read by migrate. AssistantAllowFake
+	// (YUMDRAKE_ASSISTANT_ALLOW_FAKE, "true" or "false", default false) lets the
+	// fake provider be used.
+	AssistantURL              string
+	AssistantSharedKey        Secret
+	AssistantDatabasePassword Secret
+	AssistantAllowFake        bool
 
 	SyncSettings
 }
@@ -473,12 +486,65 @@ func loadOrchestrator(l *loader) (Orchestrator, error) {
 		l.fail("YUMDRAKE_METRICS", `must be "" or "emf"`)
 	}
 	cfg.MetricsDimensions = l.metricDimensions("YUMDRAKE_METRICS_DIMENSIONS")
+	l.loadAssistant(&cfg)
 	cfg.SyncSettings = l.loadSyncSettings()
 
 	if err := l.err(); err != nil {
 		return Orchestrator{}, err
 	}
 	return cfg, nil
+}
+
+// loadAssistant reads the assistant's settings. The URL and the shared key are
+// set together or not at all; messages name the missing one and never echo a
+// value.
+func (l *loader) loadAssistant(cfg *Orchestrator) {
+	const urlVariable, keyVariable = "YUMDRAKE_ASSISTANT_URL", "YUMDRAKE_ASSISTANT_SHARED_KEY"
+	rawURL, rawKey := l.getenv(urlVariable), l.getenv(keyVariable)
+	switch {
+	case rawURL == "" && rawKey != "":
+		l.fail(urlVariable, "is required when "+keyVariable+" is set")
+	case rawURL != "" && rawKey == "":
+		l.fail(keyVariable, "is required when "+urlVariable+" is set")
+	}
+	if rawURL != "" {
+		cfg.AssistantURL = rawURL
+		if reason := validateAssistantURL(rawURL); reason != "" {
+			l.fail(urlVariable, reason)
+		}
+	}
+	if rawKey != "" {
+		cfg.AssistantSharedKey = Secret(rawKey)
+		if len(rawKey) < 32 {
+			l.fail(keyVariable, "must be at least 32 characters")
+		}
+		l.refusePlaceholder(keyVariable, rawKey)
+	}
+	cfg.AssistantDatabasePassword = Secret(l.getenv("YUMDRAKE_ASSISTANT_DATABASE_PASSWORD"))
+	l.refusePlaceholder("YUMDRAKE_ASSISTANT_DATABASE_PASSWORD", cfg.AssistantDatabasePassword.Reveal())
+	switch raw := l.valueOr("YUMDRAKE_ASSISTANT_ALLOW_FAKE", "false"); raw {
+	case "true":
+		cfg.AssistantAllowFake = true
+	case "false":
+	default:
+		l.fail("YUMDRAKE_ASSISTANT_ALLOW_FAKE", `must be "true" or "false"`)
+	}
+}
+
+// validateAssistantURL returns the reason raw is not an absolute http or https
+// URL with a host and no path, query or user info, or "" when it is.
+func validateAssistantURL(raw string) string {
+	if reason := validateHTTPURL(raw); reason != "" {
+		return reason
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "is not a valid URL"
+	}
+	if u.Path != "" || u.RawQuery != "" || u.ForceQuery || u.User != nil {
+		return "must be a bare address such as http://assistant:8090, with no path, query or user info"
+	}
+	return ""
 }
 
 // LoadRunner reads the runner configuration from getenv.

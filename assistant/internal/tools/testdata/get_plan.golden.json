@@ -1,0 +1,13 @@
+{
+  "rows": [
+    {"label": "production", "handles": [], "fields": {"name": "billing", "group": "core", "version": "2.31.0", "previous_version": "2.30.0", "image_digest": "sha256:ab12"}},
+    {"label": "production", "handles": ["cfg:4812:billing:billing.env:FEATURE_X"], "fields": {"service": "billing", "file": "billing.env", "key": "FEATURE_X", "change": "added"}},
+    {"label": "production", "handles": ["cfg:4812:billing:billing.env:DB_POOL_MAX"], "fields": {"service": "billing", "file": "billing.env", "key": "DB_POOL_MAX", "change": "changed"}},
+    {"label": "production", "handles": [], "fields": {"name": "ledger", "group": "core", "version": "1.4.0", "previous_version": "1.4.0", "image_digest": "sha256:cd34"}},
+    {"label": "production", "handles": [], "fields": {"name": "health", "service": "billing", "status": "passed", "detail": ""}},
+    {"label": "production", "handles": [], "fields": {"name": "schema", "service": "billing", "status": "failed", "detail": "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz… (clipped, 50 more characters)"}},
+    {"label": "production", "handles": [], "fields": {"run_id": 4790, "job": "db-migrate", "environment": "prod", "finished_at": "2026-12-09T12:00:00Z"}}
+  ],
+  "hidden": [],
+  "notes": []
+}

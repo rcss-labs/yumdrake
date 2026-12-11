@@ -4,6 +4,7 @@ import { errorMessage } from '../api/client'
 import type { Action, Me } from '../api/types'
 import { canSomewhere } from '../auth/permissions'
 import { useMe, useSignOut } from '../auth/session'
+import { AskButton } from '../features/assistant/AskButton'
 import { useApprovals } from '../features/runs/queries'
 import { Icon, type IconName } from '../ui'
 import { Logo } from '../ui/Logo'
@@ -106,6 +107,7 @@ export function Sidebar() {
         <Logo />
         Yumdrake
       </div>
+      <AskButton />
       <nav aria-label="Main" className="shell-navlist">
         {groups.map((group) => (
           <div key={group[0]?.to} className="shell-navgroup">

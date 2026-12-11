@@ -1,8 +1,10 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { Inventory, Me } from '../../api/types'
+import { AssistantContext, type AssistantApi } from '../assistant/context'
+import { S } from '../assistant/strings'
 import { renderApp } from '../../test/render'
 import {
   connectionsManagerMe,
@@ -748,5 +750,54 @@ describe('a service with a health block', () => {
     await userEvent.click(toggle)
     const detail = document.getElementById(toggle.getAttribute('aria-controls')!)!
     expect(within(detail).getByText('Health address https://api.dev-02.example.com/health must answer 200')).toBeInTheDocument()
+  })
+})
+
+describe('the assistant on a failed sync', () => {
+  const failedSync: Inventory = {
+    ...inventoryFixture,
+    sync_error: 'GitHub could not be reached',
+    sync_error_at: '2026-11-27T09:00:00Z',
+  }
+
+  function assistantVisible(open = vi.fn()): AssistantApi {
+    return { status: undefined, visible: true, open, setPage: () => {}, focus: null, setFocus: () => {} }
+  }
+
+  function showWithAssistant(assistant: AssistantApi, me: Me = inventoryViewerMe) {
+    return renderApp(
+      <AssistantContext.Provider value={assistant}>
+        <InventoryPage />
+      </AssistantContext.Provider>,
+      { route: '/inventory', me },
+    )
+  }
+
+  it('draws nothing when the assistant is not visible', async () => {
+    server.use(http.get('/api/v1/inventory', () => HttpResponse.json(failedSync)))
+    showInventory()
+    expect(await screen.findByText('GitHub could not be reached')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: S.explainSync })).not.toBeInTheDocument()
+  })
+
+  it('no button without a sync error', async () => {
+    showWithAssistant(assistantVisible())
+    await environmentsTable()
+    expect(screen.queryByRole('button', { name: S.explainSync })).not.toBeInTheDocument()
+  })
+
+  it('the button opens explain_sync', async () => {
+    server.use(http.get('/api/v1/inventory', () => HttpResponse.json(failedSync)))
+    const open = vi.fn()
+    showWithAssistant(assistantVisible(open))
+    await userEvent.click(await screen.findByRole('button', { name: S.explainSync }))
+    expect(open).toHaveBeenCalledWith({ task: 'explain_sync', context: { page: 'inventory' } })
+  })
+
+  it('no button for a person without view_inventory', async () => {
+    server.use(http.get('/api/v1/inventory', () => HttpResponse.json(failedSync)))
+    showWithAssistant(assistantVisible(), connectionsManagerMe)
+    expect(await screen.findByText('You do not have access')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: S.explainSync })).not.toBeInTheDocument()
   })
 })

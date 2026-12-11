@@ -188,7 +188,7 @@ type StoredMessage struct {
 type TestRequest struct {
 	Provider string            `json:"provider"`
 	Model    string            `json:"model"`
-	Config   map[string]string `json:"config,omitempty"`
+	Config   map[string]string `json:"provider_config,omitempty"`
 }
 
 // TestResult is the answer of POST /v1/test.

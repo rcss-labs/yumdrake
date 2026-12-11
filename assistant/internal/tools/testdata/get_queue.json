@@ -1,0 +1,14 @@
+{
+  "runs": [
+    {"id": 4820, "job_id": "billing", "job_name": "Billing", "environment": "prod", "label": "production", "state": "queued", "wait_reason": "waiting for run #4812", "blocked_by_run_id": 4812, "waiting_since": "2026-12-11T09:05:00Z", "waited_seconds": 900, "legs_running": 0, "legs_queued": 2},
+    {"id": 4821, "job_id": "ledger", "job_name": "Ledger", "environment": "staging", "label": "non-production", "state": "queued", "wait_reason": "waiting for a free runner slot while the deploy window for the staging environment stays closed until the next scheduled window opens tonight after the nightly rebuild completes and every earlier job in the staging queue has finished its legs", "blocked_by_run_id": null, "waiting_since": "2026-12-11T09:20:00Z", "waited_seconds": 300, "legs_running": 0, "legs_queued": 1}
+  ],
+  "locks": [
+    {"resource": "billing-prod-db", "run_id": 4812, "acquired_at": "2026-12-11T08:55:00Z"}
+  ],
+  "runners": [],
+  "free_slots": 4,
+  "queued_legs": 3,
+  "oldest_queued_at": "2026-12-11T09:05:00Z",
+  "runner_gone_after_seconds": 60
+}

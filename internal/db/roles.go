@@ -25,6 +25,7 @@ import (
 const (
 	OrchestratorRole = "yumdrake_orchestrator"
 	RunnerRole       = "yumdrake_runner"
+	AssistantRole    = "yumdrake_assistant"
 )
 
 const (
@@ -50,12 +51,13 @@ func WithPassword(rawURL string, password config.Secret) (string, error) {
 	return u.String(), nil
 }
 
-// SetServicePasswords gives the orchestrator and runner roles a password and
-// the right to log in, using the owner connection in ownerURL. An empty secret
-// leaves that role as it is. The password goes to the server as a SCRAM-SHA-256
-// verifier computed here, so the plain value is never in a statement the
-// server could log. Only role names are ever logged or returned in errors.
-func SetServicePasswords(ctx context.Context, ownerURL string, orchestrator, runner config.Secret) error {
+// SetServicePasswords gives the orchestrator, runner and assistant roles a
+// password and the right to log in, using the owner connection in ownerURL. An
+// empty secret leaves that role as it is. The password goes to the server as a
+// SCRAM-SHA-256 verifier computed here, so the plain value is never in a
+// statement the server could log. Only role names are ever logged or returned
+// in errors.
+func SetServicePasswords(ctx context.Context, ownerURL string, orchestrator, runner, assistant config.Secret) error {
 	conn, err := pgx.Connect(ctx, ownerURL)
 	if err != nil {
 		return redactedError("connect as the database owner", ownerURL, err)
@@ -65,7 +67,7 @@ func SetServicePasswords(ctx context.Context, ownerURL string, orchestrator, run
 	for _, entry := range []struct {
 		role     string
 		password config.Secret
-	}{{OrchestratorRole, orchestrator}, {RunnerRole, runner}} {
+	}{{OrchestratorRole, orchestrator}, {RunnerRole, runner}, {AssistantRole, assistant}} {
 		if entry.password.Reveal() == "" {
 			continue
 		}

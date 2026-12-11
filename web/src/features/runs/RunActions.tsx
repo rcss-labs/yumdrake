@@ -2,6 +2,8 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useCan } from '../../api/hooks'
+import { useAssistant } from '../assistant/context'
+import { S } from '../assistant/strings'
 import { ApiError } from '../../api/error'
 import { useMe } from '../../auth/session'
 import type { RunDetail } from '../../api/types'
@@ -35,6 +37,7 @@ const mayPlanAgain = ['invalidated', 'rejected', 'expired']
 export function RunActions({ run, reload }: RunActionsProps) {
   const can = useCan()
   const me = useMe()
+  const assistant = useAssistant()
   const navigate = useNavigate()
   const [confirming, setConfirming] = useState<Confirming | null>(null)
   const [busy, setBusy] = useState(false)
@@ -121,6 +124,16 @@ export function RunActions({ run, reload }: RunActionsProps) {
   }
   if ((state === 'waiting_approval' || state === 'queued' || state === 'running') && mayCancel) {
     buttons.push({ name: 'Cancel', onClick: () => setConfirming('cancel') })
+  }
+  if (assistant.visible && (state === 'failed' || state === 'partially_succeeded') && can('use_assistant', target)) {
+    buttons.push({
+      name: S.explainFailure,
+      onClick: () =>
+        assistant.open({
+          task: 'explain_failure',
+          context: { page: 'run', run_id: run.id, job_id: run.job_source_id, environment: run.environment },
+        }),
+    })
   }
   const progress = serviceProgress(run)
   const changed = changedServices(run)

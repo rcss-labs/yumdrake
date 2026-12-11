@@ -100,7 +100,7 @@ func TestCreateAdminReadsPasswordFromStdin(t *testing.T) {
 		t.Fatalf("groups = %+v, want the admin group Administrators", groups)
 	}
 
-	entries, err := store.ListAudit(ctx, pool, 0, 20)
+	entries, err := store.ListAudit(ctx, pool, store.AuditFilter{Limit: 20})
 	if err != nil {
 		t.Fatalf("ListAudit: %v", err)
 	}
