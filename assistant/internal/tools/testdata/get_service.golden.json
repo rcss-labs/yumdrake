@@ -1,0 +1,51 @@
+{
+  "status": "ok",
+  "rows": [
+    {
+      "label": "",
+      "handles": [],
+      "fields": {
+        "name": "billing",
+        "file": "services/billing.yaml",
+        "versions": {"pattern": "^1\\.", "sort": "semver", "limit": 20},
+        "environments": {
+          "dev": {"ecs_service": "billing-dev", "ecr_repository": "billing"},
+          "prod-eu": {"ecs_service": "billing-prod", "ecr_repository": "billing"}
+        },
+        "line": 2,
+        "source": "name: billing\nowner: payments\nenvironments: dev, prod-eu\n"
+      }
+    },
+    {
+      "label": "dev",
+      "handles": [],
+      "fields": {
+        "environment": "dev",
+        "cell": {"state": "ok", "version": "1.8.2", "task_definition": "billing:41", "by_yumdrake": true, "run_id": 4812, "last_deploy_failed": false},
+        "deployments": [
+          {"run_id": 4812, "leg_id": 3, "version": "1.8.2", "state": "succeeded", "at": "2026-12-10T09:15:00Z", "by": "pavel"}
+        ],
+        "config": [
+          {
+            "run_id": 4812,
+            "at": "2026-12-10T09:15:00Z",
+            "items": [{"kind": "file", "name": "billing.env", "destination": "/etc/billing/billing.env", "checksum": "3fa1c09d2b7e"}]
+          }
+        ]
+      }
+    },
+    {
+      "label": "prod",
+      "handles": [],
+      "fields": {
+        "environment": "prod-eu",
+        "cell": {"state": "ok", "version": "1.7.9", "task_definition": "billing:38", "by_yumdrake": true, "run_id": 4790, "last_deploy_failed": false},
+        "deployments": [
+          {"run_id": 4790, "leg_id": 2, "version": "1.7.9", "state": "succeeded", "at": "2026-12-08T14:02:00Z", "by": "ci"}
+        ],
+        "config": []
+      }
+    }
+  ],
+  "notes": []
+}

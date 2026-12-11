@@ -1,0 +1,11 @@
+{
+  "/api/v1/inventory": {
+    "commit": "9f3c2a1",
+    "environments": [
+      {"name": "dev", "label": "dev", "aws_account": "111122223333", "config_fallback": true},
+      {"name": "prod-eu", "label": "prod", "aws_account": "444455556666", "config_fallback": false}
+    ],
+    "accounts": [],
+    "services": []
+  }
+}
