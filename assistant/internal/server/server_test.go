@@ -22,7 +22,7 @@ func (f runnerFunc) Run(ctx context.Context, e wire.Envelope, emit agent.Emit) e
 
 func newTestServer(t *testing.T, run runnerFunc) (*Server, *httptest.Server) {
 	t.Helper()
-	s := New(Deps{SharedKey: testKey, Runner: run})
+	s := New(Deps{SharedKey: testKey, Runner: run, Conversations: newMemStore(), Tester: &fakeTester{}})
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
 	return s, ts
