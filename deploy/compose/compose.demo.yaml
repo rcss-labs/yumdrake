@@ -177,6 +177,12 @@ services:
   # and shared key are the demo's own values in demo.env; nothing is published on the host.
   assistant:
     profiles: !reset []
+    build:
+      context: ../..
+      dockerfile: deploy/docker/assistant.Dockerfile
+      args:
+        VERSION: ${VERSION:-demo}
+        COMMIT: ${COMMIT:-unknown}
     environment:
       YUMDRAKE_ASSISTANT_ALLOW_FAKE: "true"
       YUMDRAKE_ASSISTANT_FAKE_SCRIPTS: /demo/assistant-scripts.json

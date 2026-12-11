@@ -22,6 +22,10 @@ type demoOverlayDoc struct {
 }
 
 type demoOverlayService struct {
+	Build struct {
+		Context    string `yaml:"context"`
+		Dockerfile string `yaml:"dockerfile"`
+	} `yaml:"build"`
 	Profiles    any            `yaml:"profiles"`
 	Environment map[string]any `yaml:"environment"`
 	Volumes     []string       `yaml:"volumes"`
@@ -53,6 +57,12 @@ func TestDemoRunsTheAssistantWithTheFakeProviderOnly(t *testing.T) {
 	}
 	if got := assistant.Environment["YUMDRAKE_ASSISTANT_FAKE_SCRIPTS"]; fmt.Sprint(got) != "/demo/assistant-scripts.json" {
 		t.Errorf("the demo's assistant has YUMDRAKE_ASSISTANT_FAKE_SCRIPTS %v, want /demo/assistant-scripts.json", got)
+	}
+	// The demo builds every image from the checkout; without a build the assistant's image would be pulled
+	// from YUMDRAKE_IMAGE_REPO, which the demo (and demo-check) never publishes, and the stack never starts.
+	if assistant.Build.Context != "../.." || assistant.Build.Dockerfile != "deploy/docker/assistant.Dockerfile" {
+		t.Errorf("the demo's assistant builds from %q with %q, want ../.. and deploy/docker/assistant.Dockerfile",
+			assistant.Build.Context, assistant.Build.Dockerfile)
 	}
 	if !containsString(assistant.Volumes, demoScriptsMount) {
 		t.Errorf("the demo's assistant volumes %v do not mount the scripts read-only (%s)", assistant.Volumes, demoScriptsMount)
