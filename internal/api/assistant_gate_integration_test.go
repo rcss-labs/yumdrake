@@ -380,3 +380,20 @@ func TestOtherPrincipalsAreUntouched(t *testing.T) {
 		t.Errorf("other principals wrote %d assistant.read entries", got)
 	}
 }
+
+// A person with use_assistant but without view_logs must be refused before the
+// read is audited, so a refused log read leaves no assistant.read row.
+func TestAssistantLogReadWithoutViewLogsIsNotAudited(t *testing.T) {
+	f := newRunFixture(t)
+	devRun := f.newRun(f.jobID, devEnvironment, "s1")
+	userID, _ := f.person("logs-no-view", store.Grant{Action: "use_assistant"})
+	token, _ := f.assistantTokenFor(userID, store.ProviderBedrock)
+
+	path := fmt.Sprintf("/api/v1/runs/%d/log", devRun)
+	if code, _ := f.status(token, "GET", path); code != http.StatusForbidden {
+		t.Fatalf("log read without view_logs = %d, want 403", code)
+	}
+	if got := len(f.assistantReads()); got != 0 {
+		t.Errorf("refused log read wrote %d assistant.read entries, want 0", got)
+	}
+}
