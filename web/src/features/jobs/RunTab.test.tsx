@@ -73,6 +73,18 @@ describe('the assistant card on the Run tab', () => {
     await waitFor(() => expect(headers).toEqual(['card-7']))
   })
 
+  it('choosing another environment than the card proposed drops the card, so the run is not labelled via the assistant', async () => {
+    const headers = recordStarts()
+    const { location } = renderRunTab(1, '&env=hetzner-02&assistant_card=card-7')
+    expect(selectedValue(await environmentSelect())).toBe('hetzner-02')
+    await chooseOption(userEvent, await environmentSelect(), 'hetzner-03 (dev)')
+    await waitFor(() => expect(location().search).not.toContain('assistant_card'))
+    expect(location().search).toContain('env=hetzner-03')
+    await pickBackend()
+    await userEvent.click(await planButton())
+    await waitFor(() => expect(headers).toEqual([null]))
+  })
+
   it('no card, no header', async () => {
     const headers = recordStarts()
     renderRunTab(1)

@@ -36,7 +36,7 @@ describe('the assistant panel', () => {
     const panel = screen.getByRole('complementary', { name: S.panelTitle })
     expect(within(panel).getByText(/bedrock/)).toHaveTextContent('haiku-fast')
     expect(within(panel).getByText(S.footer)).toBeInTheDocument()
-    expect(within(panel).getByText(S.unitsToday(1200, 50000))).toBeInTheDocument()
+    expect(within(panel).getByText(S.unitsToday(1200, 50000))).toHaveTextContent('1,200 of 50,000 units used today')
   })
 
   it('moves focus to the composer on opening', async () => {
@@ -96,6 +96,25 @@ describe('the assistant panel', () => {
     await userEvent.click(chip as HTMLElement)
     expect(screen.getByLabelText('focus')).toHaveTextContent('log:99:3:9')
     expect(location().pathname).toBe('/runs/99')
+  })
+
+  it('a doc citation chip navigates inside the app, with the guide encoded, and keeps the conversation', async () => {
+    setStatus()
+    answerChat(
+      frame('text', { delta: 'See the guide.' }) +
+        frame('cite', { citation: { n: 1, handle: 'doc:turn on/it#enable-it', kind: 'doc', quote: 'q', guide: 'turn on/it', heading: 'Enable it' } }) +
+        frame('done', { reason: 'stop' }),
+    )
+    const { location } = await openPanel({ task: 'explain_failure', context: { page: 'run', run_id: 4812 } })
+    const chip = await screen.findByRole('link', { name: 'Citation 1' })
+    expect(chip).toHaveAttribute('href', '/how-to/turn%20on%2Fit#enable-it')
+    let defaultPrevented = false
+    document.addEventListener('click', (event) => { defaultPrevented = event.defaultPrevented }, { once: true })
+    await userEvent.click(chip)
+    expect(defaultPrevented).toBe(true)
+    expect(location().pathname).toBe('/how-to/turn%20on%2Fit')
+    expect(location().hash).toBe('#enable-it')
+    expect(screen.getByText('See the guide.')).toBeInTheDocument()
   })
 
   it('Escape closes and returns focus', async () => {

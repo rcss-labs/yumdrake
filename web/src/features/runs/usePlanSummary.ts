@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { AssistantCitation } from '../../api/types'
 import { S } from '../assistant/strings'
-import { streamChat } from '../assistant/stream'
+import { AssistantRequestError, streamChat } from '../assistant/stream'
 
 export type PlanSummaryState = 'idle' | 'loading' | 'done' | 'error'
 
@@ -61,7 +61,11 @@ export function usePlanSummary(runId: number): PlanSummary {
       },
     ).catch((caught: unknown) => {
       if (next.signal.aborted) return
-      setError(caught instanceof Error ? caught.message : String(caught))
+      if (caught instanceof AssistantRequestError && caught.code === 'too_many_requests') {
+        setError(S.tooManyTurns)
+      } else {
+        setError(caught instanceof Error ? caught.message : String(caught))
+      }
       setState('error')
     })
   }, [runId])

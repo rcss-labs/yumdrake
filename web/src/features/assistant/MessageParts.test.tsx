@@ -65,6 +65,19 @@ describe('CitationChip', () => {
     expect(screen.getByRole('link')).toHaveAttribute('href', '/how-to/turn-on')
   })
 
+  it('encodes the guide in a doc link', () => {
+    render(<CitationChip citation={{ ...base, kind: 'doc', guide: 'a b/c', handle: 'doc:a b/c#x' }} onOpen={() => {}} />)
+    expect(screen.getByRole('link')).toHaveAttribute('href', '/how-to/a%20b%2Fc#x')
+  })
+
+  it('opens a doc citation through onOpen instead of following the link', async () => {
+    const onOpen = vi.fn()
+    const citation: AssistantCitation = { ...base, kind: 'doc', guide: 'turn-on', handle: 'doc:turn-on' }
+    render(<CitationChip citation={citation} onOpen={onOpen} />)
+    await userEvent.click(screen.getByRole('link'))
+    expect(onOpen).toHaveBeenCalledWith(citation)
+  })
+
   it('is a button, not a link, for a doc citation without a guide', () => {
     render(<CitationChip citation={{ ...base, kind: 'doc', handle: 'doc:?' }} onOpen={() => {}} />)
     expect(screen.queryByRole('link')).not.toBeInTheDocument()

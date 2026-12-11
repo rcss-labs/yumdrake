@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AssistantContext, type AssistantApi, type AssistantOpenRequest } from './context'
 import { AskButton } from './AskButton'
+import { ConfirmDialog } from '../../ui/Dialog'
 import { S } from './strings'
 
 function assistantApi(visible: boolean): AssistantApi {
@@ -72,5 +73,21 @@ describe('the Ask Yumdrake button', () => {
     document.body.appendChild(dialog)
     fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
     expect(api.open).not.toHaveBeenCalled()
+  })
+
+  it('the shortcut is ignored while a real ConfirmDialog is open, and works again once it closes', () => {
+    const api = assistantApi(true)
+    const dialog = (open: boolean) => (
+      <AssistantContext.Provider value={api}>
+        <AskButton />
+        <ConfirmDialog open={open} title="Sure?" body="This does a thing." confirmLabel="Do it" onConfirm={() => {}} onCancel={() => {}} />
+      </AssistantContext.Provider>
+    )
+    const { rerender } = render(dialog(true))
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
+    expect(api.open).not.toHaveBeenCalled()
+    rerender(dialog(false))
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
+    expect(api.open).toHaveBeenCalledTimes(1)
   })
 })

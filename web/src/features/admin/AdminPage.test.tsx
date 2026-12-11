@@ -1,5 +1,6 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { delay, http, HttpResponse } from 'msw'
 import { describe, expect, it } from 'vitest'
 import { App } from '../../App'
 import { renderApp } from '../../test/render'
@@ -13,12 +14,17 @@ import {
   jobManagerMe,
   requests,
   secretsManagerMe,
+  server,
 } from '../../test/server'
 import type { Me } from '../../api/types'
+import { assistantKeys } from '../assistant/queries'
 
 async function tabNames(me: Me, route = '/admin/users') {
   const rendered = renderApp(<App />, { route, me })
   const list = await screen.findByRole('tablist', { name: 'Admin sections' })
+  // The assistant tab depends on /assistant/status: read the tabs only after it has answered and the page has rendered it.
+  await waitFor(() => expect(rendered.queryClient.getQueryState(assistantKeys.status)?.status).toBe('success'))
+  await act(async () => {})
   return { rendered, names: within(list).getAllByRole('tab').map((tab) => tab.textContent) }
 }
 
@@ -104,14 +110,30 @@ describe('the assistant section in the admin page', () => {
 
   it('is not listed when the assistant is not available', async () => {
     const { names } = await tabNames(adminMe)
-    await waitFor(() => expect(requests.find((request) => request.path === '/api/v1/assistant/status')?.status).toBe(200))
     expect(names).not.toContain('Assistant')
   })
 
   it('is not listed to a connections manager, even when the assistant is available', async () => {
     mockState().assistantStatus = { ...assistantStatusFixture, available: true, enabled: true, may_use: true }
     const { names } = await tabNames(connectionsManagerMe, '/admin/aws')
-    await waitFor(() => expect(requests.find((request) => request.path === '/api/v1/assistant/status')?.status).toBe(200))
-    expect(names).not.toContain('Assistant')
+    expect(names).toEqual(['General', 'AWS accounts', 'GitHub', 'Git sources', 'Slack', 'System health'])
+  })
+
+  it('shows the loading state, not no-access, at /admin/assistant while the status is pending', async () => {
+    mockState().assistantStatus = { ...assistantStatusFixture, available: true, enabled: true, may_use: true }
+    server.use(http.get('/api/v1/assistant/status', async () => {
+      await delay(150)
+      return HttpResponse.json({ ...assistantStatusFixture, available: true, enabled: true, may_use: true })
+    }))
+    // Record every moment the no-access page is on screen while the page loads.
+    let noAccessShown = false
+    const watcher = new MutationObserver(() => {
+      if (screen.queryByText('You do not have access')) noAccessShown = true
+    })
+    watcher.observe(document.body, { childList: true, subtree: true })
+    renderApp(<App />, { route: '/admin/assistant', me: adminMe })
+    expect(await screen.findByRole('tab', { name: 'Assistant', selected: true })).toBeInTheDocument()
+    watcher.disconnect()
+    expect(noAccessShown).toBe(false)
   })
 })

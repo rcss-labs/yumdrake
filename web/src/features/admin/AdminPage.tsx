@@ -4,7 +4,7 @@ import { useMe } from '../../auth/session'
 import { useAssistantStatus } from '../assistant/queries'
 import { NoAccess } from '../../shell/NoAccess'
 import { NotFound } from '../../shell/NotFound'
-import { PageHeader, Tabs } from '../../ui'
+import { Loading, PageHeader, Tabs } from '../../ui'
 import { adminSections } from './sections'
 
 const PANEL_ID = 'admin-section-panel'
@@ -13,7 +13,8 @@ export function AdminPage() {
   const me = useMe()
   const navigate = useNavigate()
   const { section: slug } = useParams()
-  const assistantStatus = useAssistantStatus().data
+  const status = useAssistantStatus()
+  const assistantStatus = status.data
 
   const visible = adminSections.filter(
     (section) => canSomewhere(me, section.action) && (section.visible?.(me, assistantStatus) ?? true),
@@ -30,6 +31,8 @@ export function AdminPage() {
     return <NotFound />
   }
   if (!visible.includes(requested)) {
+    // A section that depends on the assistant's status is not known to be hidden until the status has answered.
+    if (requested.visible && status.isPending && canSomewhere(me, requested.action)) return <Loading />
     return <NoAccess />
   }
 

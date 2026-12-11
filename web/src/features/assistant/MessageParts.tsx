@@ -38,11 +38,11 @@ export function citationLabel(citation: AssistantCitation): string {
 }
 
 // The handle of a doc citation is doc:<guide>#<heading-id>; the part after # is the anchor.
-function docHref(citation: AssistantCitation): string | undefined {
+export function docHref(citation: AssistantCitation): string | undefined {
   if (!citation.guide) return undefined
   const anchorStart = citation.handle.indexOf('#')
   const anchor = anchorStart === -1 ? '' : citation.handle.slice(anchorStart)
-  return `/how-to/${citation.guide}${anchor}`
+  return `/how-to/${encodeURIComponent(citation.guide)}${anchor}`
 }
 
 export function CitationChip({
@@ -69,7 +69,19 @@ export function CitationChip({
   }
   if (href) {
     return (
-      <a className="msg-chip" href={href} title={label} aria-label={`Citation ${citation.n}`} {...quoteEvents}>
+      <a
+        className="msg-chip"
+        href={href}
+        title={label}
+        aria-label={`Citation ${citation.n}`}
+        onClick={(event) => {
+          // A plain click goes through the router so the conversation stays; modified clicks keep the browser's behaviour.
+          if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+          event.preventDefault()
+          onOpen(citation)
+        }}
+        {...quoteEvents}
+      >
         {content}
       </a>
     )
