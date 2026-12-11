@@ -272,7 +272,7 @@ func (e *Engine) createIn(ctx context.Context, tx pgx.Tx, pr prepared, p auth.Pr
 		detail["trigger_id"] = *triggerID
 	}
 	if err := audit.Record(ctx, tx, &p, now, audit.Event{
-		Action: "run.create", TargetType: "run", TargetID: fmt.Sprint(created.ID), Detail: detail,
+		Action: "run.create", TargetType: "run", TargetID: fmt.Sprint(created.ID), Detail: withCardDetail(ctx, detail),
 	}); err != nil {
 		return store.Run{}, err
 	}
@@ -509,7 +509,7 @@ func (e *Engine) Cancel(ctx context.Context, p auth.Principal, runID int64) erro
 		if err := store.AppendRunLine(ctx, tx, runID, "warn", fmt.Sprintf("Cancel requested by %s while %s.", displayName(p), run.State), now); err != nil {
 			return err
 		}
-		if err := e.record(ctx, tx, &p, "run.cancel", runID, map[string]any{"state": run.State}); err != nil {
+		if err := e.record(ctx, tx, &p, "run.cancel", runID, withCardDetail(ctx, map[string]any{"state": run.State})); err != nil {
 			return err
 		}
 		o.runChanged = true
