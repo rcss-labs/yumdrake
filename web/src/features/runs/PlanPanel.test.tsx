@@ -1,10 +1,13 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Plan, RunDetail } from "../../api/types";
 import { runIds } from "../../test/fixtures";
 import { delayNext, failNext, mockState, requests } from "../../test/server";
 import { renderApp } from "../../test/render";
 import { PlanPanel } from "./PlanPanel";
+import { AssistantContext, type AssistantApi } from "../assistant/context";
+import type { AssistantCitation } from "../../api/types";
+import { S } from "../assistant/strings";
 
 function runOf(id: number): RunDetail {
   return mockState().runs.find((run) => run.id === id)!;
@@ -413,5 +416,75 @@ describe("PlanPanel after the run has failed its preflight", () => {
     expect(
       await screen.findByRole("table", { name: /plan/i }),
     ).toBeInTheDocument();
+  });
+
+  it("highlights the config key a citation names, and scrolls it into view", async () => {
+    const run = runOf(runIds.planned);
+    const plan = mockState().plans[run.id]!;
+    const service = plan.services[0]!;
+    service.config = [
+      {
+        kind: "env",
+        name: "billing.env",
+        source: "",
+        destination: "",
+        sha256: "",
+        size: 0,
+        previous_exists: true,
+        change: "changed",
+        keys: {
+          added: [],
+          removed: [],
+          changed: ["PAYMENT_WEBHOOK_SECRET", "LOG_LEVEL"],
+        },
+      },
+    ];
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+    const focus: AssistantCitation = {
+      n: 1,
+      handle: "cfg:1:" + service.name + ":billing.env:PAYMENT_WEBHOOK_SECRET",
+      kind: "config",
+      quote: "",
+      service: service.name,
+      file: "billing.env",
+      key: "PAYMENT_WEBHOOK_SECRET",
+    };
+    const api: AssistantApi = {
+      status: undefined,
+      visible: false,
+      open: vi.fn(),
+      setPage: vi.fn(),
+      focus,
+      setFocus: vi.fn(),
+    };
+    renderApp(
+      <AssistantContext.Provider value={api}>
+        <PlanPanel run={run} />
+      </AssistantContext.Provider>,
+    );
+    await screen.findByRole("table", { name: /plan/i });
+    const entry = screen.getByText("billing.env").closest("li");
+    expect(entry).toHaveAttribute("aria-current", "true");
+    expect(entry).toHaveClass("plan-config-item-focus");
+    expect(scrollIntoView).toHaveBeenCalled();
+  });
+
+  it("draws the plan summary above the plan only when the assistant is visible", async () => {
+    const run = runOf(runIds.planned);
+    const api: AssistantApi = {
+      status: undefined,
+      visible: true,
+      open: vi.fn(),
+      setPage: vi.fn(),
+      focus: null,
+      setFocus: vi.fn(),
+    };
+    renderApp(
+      <AssistantContext.Provider value={api}>
+        <PlanPanel run={run} />
+      </AssistantContext.Provider>,
+    );
+    expect(await screen.findByText(S.planSummary)).toBeInTheDocument();
   });
 });
