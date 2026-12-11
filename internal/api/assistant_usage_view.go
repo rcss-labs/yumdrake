@@ -15,7 +15,7 @@ const (
 
 // Alert kinds.
 const (
-	alertLimitReached = "limit_reached" // a person's answers were refused by the daily limit 3+ times in the last 7 days
+	alertLimitReached = "limit_reached" // a person's answers were refused by the daily or monthly limit 3+ times in the last 7 days
 	alertErrorBurst   = "error_burst"   // one day holds 10+ errors and at least half the period's errors
 	alertOverPace     = "over_pace"     // this month's projected spend is over the monthly cap
 )
