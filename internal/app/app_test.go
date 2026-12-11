@@ -279,19 +279,30 @@ func TestOnRunFinalKeepsTheWorkspaceCleanup(t *testing.T) {
 	cleanup := func(context.Context, int64) { calls = append(calls, "cleanup") }
 	trace := func(context.Context, int64) { calls = append(calls, "trace") }
 
-	chainRunFinal(cleanup, trace)(context.Background(), 1)
-	if got := strings.Join(calls, ","); got != "cleanup,trace" {
-		t.Errorf("with tracing on, calls = %q, want cleanup then trace", got)
+	chainRunFinal(trace, cleanup)(context.Background(), 1)
+	if got := strings.Join(calls, ","); got != "trace,cleanup" {
+		t.Errorf("with tracing on, calls = %q, want the span before the (slow) cleanup", got)
+	}
+
+	// The cleanup is not skipped when the span step panics.
+	calls = nil
+	panicking := func(context.Context, int64) { calls = append(calls, "trace"); panic("span step failed") }
+	func() {
+		defer func() { _ = recover() }()
+		chainRunFinal(panicking, cleanup)(context.Background(), 1)
+	}()
+	if got := strings.Join(calls, ","); got != "trace,cleanup" {
+		t.Errorf("when the span step panics, calls = %q, want the cleanup to still run", got)
 	}
 
 	calls = nil
-	chainRunFinal(cleanup, nil)(context.Background(), 1)
+	chainRunFinal(nil, cleanup)(context.Background(), 1)
 	if got := strings.Join(calls, ","); got != "cleanup" {
 		t.Errorf("with tracing off, calls = %q, want cleanup only", got)
 	}
 
 	calls = nil
-	chainRunFinal(nil, trace)(context.Background(), 1)
+	chainRunFinal(trace, nil)(context.Background(), 1)
 	if got := strings.Join(calls, ","); got != "trace" {
 		t.Errorf("without a workspace, calls = %q, want trace only", got)
 	}

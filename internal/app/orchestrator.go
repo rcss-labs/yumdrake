@@ -136,13 +136,14 @@ func OrchestratorExtension(cfg config.Orchestrator) func(context.Context, *slog.
 		versionService := versions.New(versions.Config{
 			Discovery: discoveryProvider, Valkey: client, KeyPrefix: cfg.ValkeyKeyPrefix, AWS: cfg.AWS, GitHub: githubBranches})
 		// Spans: the exporter exists only when traces are enabled. The run's root
-		// span is built from the engine's run-final hook, after the cleanup.
+		// span is built from the engine's run-final hook, before the cleanup: the cleanup
+		// can take minutes and shutdown waits for the span only a few seconds.
 		instance, _ := os.Hostname()
 		tracer, tracerLoops, tracerShutdown := NewTracer(cfg.Traces, OrchestratorServiceName, instance, log)
 		onRunFinal := workspaceCleanup(awsConfig, cfg.Common, log)
 		finals := &runFinalsInFlight{}
 		if tracer.Enabled() {
-			onRunFinal = finals.track(chainRunFinal(onRunFinal, traceRunFinal(pool, tracer, log)))
+			onRunFinal = chainRunFinal(finals.track(traceRunFinal(pool, tracer, log)), onRunFinal)
 		}
 		runEngine := engine.New(engine.Deps{
 			Versions:   versionService,
@@ -270,7 +271,7 @@ func OrchestratorExtension(cfg config.Orchestrator) func(context.Context, *slog.
 		if tracer.Enabled() {
 			background = append(background, tracerLoops...)
 			// The last spans are sent only after the engine loop and the run-final
-			// hooks it started have stopped, and within TracerShutdownTimeout.
+			// span steps of the run-final hooks have stopped (not their cleanup), and within TracerShutdownTimeout.
 			background = append(background, func(ctx context.Context) {
 				<-ctx.Done()
 				deadline, cancel := context.WithTimeout(context.Background(), TracerShutdownTimeout)

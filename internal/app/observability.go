@@ -131,12 +131,13 @@ func chainRunFinal(first, second func(context.Context, int64)) func(context.Cont
 		return first
 	}
 	return func(ctx context.Context, runID int64) {
+		// second is deferred so it still runs if first panics.
+		defer second(ctx, runID)
 		first(ctx, runID)
-		second(ctx, runID)
 	}
 }
 
-// runFinalsInFlight counts the run-final hooks that are running, so shutdown
+// runFinalsInFlight counts the span hooks that are running, so shutdown
 // can wait for their spans before it closes the exporter.
 type runFinalsInFlight struct{ running atomic.Int64 }
 
