@@ -111,10 +111,12 @@ else
 	go test -race -tags "e2e floci" -timeout 45m ./test/e2e/...
 endif
 
-images: ## Build the yumdrake-orchestrator and yumdrake-runner images (tag :dev)
-	@for svc in orchestrator runner; do \
+images: ## Build the yumdrake-orchestrator, yumdrake-runner and yumdrake-assistant images (tag :dev)
+	@for svc in orchestrator runner assistant; do \
+		version="$(VERSION)"; \
+		if [ "$$svc" = assistant ]; then version="$$(git describe --tags --always --dirty --match 'v[0-9]*' 2>/dev/null || echo dev)"; fi; \
 		docker build -f deploy/docker/$$svc.Dockerfile \
-			--build-arg VERSION="$(VERSION)" --build-arg COMMIT="$(COMMIT)" \
+			--build-arg VERSION="$$version" --build-arg COMMIT="$(COMMIT)" \
 			-t yumdrake-$$svc:dev . || exit 1; \
 	done
 
