@@ -2,7 +2,6 @@ package api
 
 import (
 	"cmp"
-	"errors"
 	"fmt"
 	"math"
 	"slices"
@@ -11,10 +10,6 @@ import (
 
 	"github.com/rcss-labs/yumdrake/internal/store"
 )
-
-// errUsageCalcTODO is still referenced by assistant_usage_refs.go; delete it
-// together with that file.
-var errUsageCalcTODO = errors.New("api: assistant usage calculation not implemented")
 
 const (
 	errorBurstMinErrors = 10
