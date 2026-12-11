@@ -25,6 +25,8 @@ export const S = {
   reviewAndConfirm: 'Review and confirm',
   runsAsYou: 'Runs as you',
   missingGrant: (action: string) => `You need "${action}" here to do this.`,
+  cannotRerun: 'This run can no longer be re-run: it has not ended, or every service updated.',
+  cannotCancel: 'This run has already finished or is already being cancelled.',
 
   // How a tool line of an answer reads.
   toolDenied: 'not allowed',
