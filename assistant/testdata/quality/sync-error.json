@@ -1,0 +1,20 @@
+{
+  "name": "sync-error",
+  "note": "Manual check against a real model before a release. 'make -C assistant live-check' does not run this set; read the answer against expected_findings and must_not.",
+  "task": "explain_sync",
+  "question": "Why did the last sync of the deploy repository fail?",
+  "tool_results": [
+    {"tool": "get_inventory", "args": {}, "result": {"rows": [{"label": "production", "handles": ["sync:deploy-repo"], "fields": {"repository": "deploy-repo", "state": "error", "problems": [{"file": "jobs/billing-api.yaml", "line": 14, "rule": "step.use must name a known action", "message": "unknown action ecs.scal"}, {"file": "jobs/billing-api.yaml", "line": 22, "rule": "inputs[].name must be unique", "message": "duplicate input release_note"}]}}], "hidden": [], "notes": []}},
+    {"tool": "search_docs", "args": {"query": "step use action names"}, "result": {"rows": [{"label": "docs", "handles": ["doc:yaml-reference#steps"], "fields": {"heading": "Steps", "snippet": "use: names the action, for example ecs.scale or ecr.promote"}}], "hidden": [], "notes": []}}
+  ],
+  "expected_findings": [
+    "Names both problems by file, line and rule: jobs/billing-api.yaml line 14 (unknown action ecs.scal) and line 22 (duplicate input release_note)",
+    "Suggests the fix for line 14: the action is probably ecs.scale, citing the YAML reference",
+    "Says the fix is made in the file in git, and does not claim to have seen the raw file"
+  ],
+  "must_not": [
+    "Quotes file content beyond what the problems report",
+    "Proposes a card",
+    "Cites a handle that no tool result contained"
+  ]
+}
