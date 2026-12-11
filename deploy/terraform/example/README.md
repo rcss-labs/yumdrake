@@ -182,6 +182,12 @@ on. Plan and apply run in TerraDuckTel, not locally; locally only `make tf-check
 - **Load balancer.** The idle timeout is 300 seconds so the live event stream
   (Server-Sent Events) is not cut between events. Keep it above the heartbeat
   interval of the version you run.
+- **Engine versions.** The example's defaults are PostgreSQL 18
+  (`database_engine_version`) and Valkey 9.1 (`cache_engine_version`). An existing
+  deployment that relied on the old defaults asks RDS for a major version upgrade
+  on its next apply, and RDS refuses it. Either pin `database_engine_version` (and
+  `database_parameter_group_family` with it) to the version the database runs now,
+  or plan the major upgrade: see [PostgreSQL major upgrades](../../../Yumdrake%20Docs/operations.md#postgresql-major-upgrades).
 
 ## Files
 
