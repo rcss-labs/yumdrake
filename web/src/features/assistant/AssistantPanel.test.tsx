@@ -74,8 +74,8 @@ describe('the assistant panel', () => {
       frame('meta', { conversation_id: 'c1', provider: 'bedrock', model: 'haiku-fast' }) +
         frame('tool', { name: 'get_secret', args: 'db', status: 'denied' }) +
         frame('text', { delta: 'The step failed [1].' }) +
-        frame('cite', { citation: { n: 1, handle: 'log:1', kind: 'log', quote: 'boom', run_id: 4812, leg_id: 3, seq: 9 } }) +
-        frame('card', { card: { id: 'k1', kind: 'rerun_failed', run_id: 4812, params: {}, reason: 'Retry it' } }) +
+        frame('cite', { n: 1, handle: 'log:1', kind: 'log', quote: 'boom', run_id: 4812, leg_id: 3, seq: 9 }) +
+        frame('card', { id: 'k1', kind: 'rerun_failed', run_id: 4812, params: {}, reason: 'Retry it' }) +
         frame('done', { reason: 'stop' }),
     )
     await openPanel({ task: 'explain_failure', context: { page: 'run', run_id: 4812 } })
@@ -88,7 +88,7 @@ describe('the assistant panel', () => {
     setStatus()
     answerChat(
       frame('text', { delta: 'See [1].' }) +
-        frame('cite', { citation: { n: 1, handle: 'log:99:3:9', kind: 'log', quote: 'boom', run_id: 99, leg_id: 3, seq: 9 } }) +
+        frame('cite', { n: 1, handle: 'log:99:3:9', kind: 'log', quote: 'boom', run_id: 99, leg_id: 3, seq: 9 }) +
         frame('done', { reason: 'stop' }),
     )
     const { location } = await openPanel({ task: 'explain_failure', context: { page: 'run', run_id: 4812 } })
@@ -102,7 +102,7 @@ describe('the assistant panel', () => {
     setStatus()
     answerChat(
       frame('text', { delta: 'See the guide.' }) +
-        frame('cite', { citation: { n: 1, handle: 'doc:turn on/it#enable-it', kind: 'doc', quote: 'q', guide: 'turn on/it', heading: 'Enable it' } }) +
+        frame('cite', { n: 1, handle: 'doc:turn on/it#enable-it', kind: 'doc', quote: 'q', guide: 'turn on/it', heading: 'Enable it' }) +
         frame('done', { reason: 'stop' }),
     )
     const { location } = await openPanel({ task: 'explain_failure', context: { page: 'run', run_id: 4812 } })

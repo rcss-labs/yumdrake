@@ -32,6 +32,30 @@ async function run(): Promise<AssistantEvent[]> {
   return events
 }
 
+describe('wire frames as the Go service and relay emit them', () => {
+  // Byte-for-byte what json.Marshal of wire.Cite / wire.Card / wire.Risk / wire.Usage / wire.ToolLine writes (payload at the top level).
+  const wire =
+    'event: tool\ndata: {"name":"get_run","args":"{\\"run_id\\":42}","status":"ok"}\n\n' +
+    'event: cite\ndata: {"n":1,"handle":"run:42:leg:1:seq:3","kind":"log","quote":"boom","run_id":42,"leg_id":1,"seq":3}\n\n' +
+    'event: card\ndata: {"id":"k1","kind":"run","run_id":42,"params":{"environment":"env-a"},"reason":"retry it"}\n\n' +
+    'event: risk\ndata: {"level":"high","note":"touches prod"}\n\n' +
+    'event: usage\ndata: {"in":10,"out":5}\n\n' +
+    'event: error\ndata: {"code":"provider_failed","message":"nope"}\n\n' +
+    'event: done\ndata: {"reason":"error"}\n\n'
+
+  it('nests the cite and card payloads and keeps the other events flat', () => {
+    expect(parseAll(wire)).toEqual([
+      { type: 'tool', name: 'get_run', args: '{"run_id":42}', status: 'ok' },
+      { type: 'cite', citation: { n: 1, handle: 'run:42:leg:1:seq:3', kind: 'log', quote: 'boom', run_id: 42, leg_id: 1, seq: 3 } },
+      { type: 'card', card: { id: 'k1', kind: 'run', run_id: 42, params: { environment: 'env-a' }, reason: 'retry it' } },
+      { type: 'risk', level: 'high', note: 'touches prod' },
+      { type: 'usage', in: 10, out: 5 },
+      { type: 'error', code: 'provider_failed', message: 'nope' },
+      { type: 'done', reason: 'error' },
+    ])
+  })
+})
+
 describe('createSSEParser', () => {
   const fixture =
     frame('meta', { conversation_id: 'c1', provider: 'bedrock', model: 'm' }) +

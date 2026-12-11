@@ -101,7 +101,6 @@ test('explain a failed run and follow a citation', async ({ page }) => {
   // Product bug: the assistant's cite and card events carry the citation and the card at the top level, but web/src/features/assistant/stream.ts
   // reads event.citation and event.card, so the panel crashes ("Cannot read properties of undefined (reading 'n')"). Remove this line when it is fixed;
   // the scenario passed with that one line of stream.ts changed.
-  test.fixme(true, 'the web stream parser does not match the cite and card events of the assistant')
   const watch = await signedIn(page, people.asker)
   await page.goto(`${baseURL}/runs/${failedRun}`)
   await page.getByRole('button', { name: 'Explain failure' }).click()
@@ -156,7 +155,6 @@ test('confirm a rerun_failed card', async ({ page }) => {
   // Product bug: the assistant's cite and card events carry the citation and the card at the top level, but web/src/features/assistant/stream.ts
   // reads event.citation and event.card, so the panel crashes ("Cannot read properties of undefined (reading 'n')"). Remove this line when it is fixed;
   // the scenario passed with that one line of stream.ts changed.
-  test.fixme(true, 'the web stream parser does not match the cite and card events of the assistant')
   const watch = await signedIn(page, people.asker)
   await page.goto(`${baseURL}/runs/${failedRun}`)
   await page.getByRole('button', { name: /^Ask Yumdrake/ }).click()
