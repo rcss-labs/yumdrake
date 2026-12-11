@@ -29,7 +29,7 @@ describe('AssistantAlerts', () => {
 
   it('names the person at the daily limit and opens the settings', async () => {
     const { onOpenSettings } = setup(assistantUsageFixture.alerts)
-    expect(screen.getByText('Noa Ben-David reached the daily limit 9 times in the last 7 days.')).toBeInTheDocument()
+    expect(screen.getByText('Noa Ben-David reached a limit 9 times in the last 7 days.')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Change limits' }))
     expect(onOpenSettings).toHaveBeenCalledTimes(1)
   })

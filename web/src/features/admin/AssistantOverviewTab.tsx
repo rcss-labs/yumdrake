@@ -128,13 +128,14 @@ export function AssistantOverviewTab({ usage }: OverviewTabProps) {
       </section>
 
       <Panel title={U.overview.spendPerDay}>
-        {pace !== null && (
-          <p className="aov-pace">
-            <span className="aov-pace-swatch" aria-hidden="true" />
-            {`${U.overview.paceSeries}: ${money(pace)} a day`}
-          </p>
-        )}
-        <BarChart caption={U.overview.spendPerDay} days={chartDays} series={spentSeries} height={180} />
+        <BarChart
+          caption={U.overview.spendPerDay}
+          days={chartDays}
+          series={spentSeries}
+          height={180}
+          formatValue={money}
+          reference={pace === null ? undefined : { value: pace, label: `${U.overview.paceSeries}: ${money(pace)} a day` }}
+        />
       </Panel>
 
       <div className="aov-grid">

@@ -43,12 +43,15 @@ describe('AssistantOverviewTab', () => {
   it('names the spend chart and the even pace for the cap in a month', () => {
     renderTab()
     expect(screen.getByRole('group', { name: 'Spend per day' })).toBeInTheDocument()
-    expect(screen.getByText('Even pace for the cap: $4.84 a day')).toBeInTheDocument()
+    const chart = screen.getByRole('group', { name: 'Spend per day' })
+    expect(within(chart).getByText('Even pace for the cap: $4.84 a day')).toBeInTheDocument()
+    expect(chart.querySelector('[data-reference]')).not.toBeNull()
   })
 
   it('skips the pace line outside a month', () => {
     renderTab({ ...assistantUsageFixture, period: { key: '7d', from: '2026-12-05', to: '2026-12-11' } })
     expect(screen.queryByText(/Even pace for the cap/)).not.toBeInTheDocument()
+    expect(screen.getByRole('group', { name: 'Spend per day' }).querySelector('[data-reference]')).toBeNull()
   })
 
   it('lists what people ask with answers and cost', () => {

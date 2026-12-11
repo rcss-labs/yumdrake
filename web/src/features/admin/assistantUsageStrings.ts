@@ -45,7 +45,7 @@ export const U = {
       `At this month's pace the assistant will spend ${projected}, over the ${cap} cap. Answers stop when the cap is reached.`,
     errorBurst: (count: number, day: string) => `${count} errors happened on ${day}.`,
     limitReached: (name: string, count: number) =>
-      `${name} reached the daily limit ${count} times in the last 7 days.`,
+      `${name} reached a limit ${count} times in the last 7 days.`,
     changeLimits: 'Change limits',
     seeAnswers: 'See those answers',
   },

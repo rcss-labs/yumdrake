@@ -24,15 +24,20 @@ export interface BarChartProps {
   height?: number
   /** Names the chart and its table. */
   caption: string
+  /** A dashed horizontal line across the plot at `value`; the scale grows to include it. `label` names it in the legend. */
+  reference?: { value: number; label: string }
+  /** Formats a value for the axis ticks, the readout and the table. Ticks may then be fractional. */
+  formatValue?: (value: number) => string
 }
 
 const maxTicks = 5
 
 const valueOf = (day: BarChartDay, key: string) => day.values.find((entry) => entry.key === key)?.value ?? 0
 
-/** Whole numbers from 0 to `max`, at most five of them. */
-function ticksFor(max: number): number[] {
+/** Five evenly spaced ticks from 0 to `max` when `fractional`; otherwise whole numbers, at most five of them. */
+function ticksFor(max: number, fractional: boolean): number[] {
   if (max <= 0) return [0]
+  if (fractional) return Array.from({ length: maxTicks }, (_, index) => (max * index) / (maxTicks - 1))
   const gaps = Math.min(max, maxTicks - 1)
   return Array.from(new Set(Array.from({ length: gaps + 1 }, (_, index) => Math.round((max * index) / gaps))))
 }
@@ -57,7 +62,8 @@ export function visibleLabelIndexes(count: number, slotWidth: number): Set<numbe
   return shown
 }
 
-export function BarChart({ days, series, height, caption }: BarChartProps) {
+export function BarChart({ days, series, height, caption, reference, formatValue }: BarChartProps) {
+  const format = formatValue ?? String
   const [shown, setShown] = useState<number | null>(null)
   const [axisWidth, setAxisWidth] = useState(0)
   // Measures the axis when it appears and whenever it is resized.
@@ -70,11 +76,13 @@ export function BarChart({ days, series, height, caption }: BarChartProps) {
   }, [])
 
   const totals = days.map((day) => series.reduce((sum, entry) => sum + valueOf(day, entry.key), 0))
-  const max = Math.max(0, ...totals)
+  const barMax = Math.max(0, ...totals)
+  // The scale reaches the reference so a line above every bar is still drawn; an empty chart stays empty.
+  const max = barMax > 0 && reference ? Math.max(barMax, reference.value) : barMax
   const readoutFor = (day: BarChartDay) =>
-    `${day.title}: ${series.map((entry) => `${valueOf(day, entry.key)} ${entry.label.toLowerCase()}`).join(', ')}`
+    `${day.title}: ${series.map((entry) => `${format(valueOf(day, entry.key))} ${entry.label.toLowerCase()}`).join(', ')}`
   const periodReadout = `${days.length} days: ${series
-    .map((entry) => `${days.reduce((sum, day) => sum + valueOf(day, entry.key), 0)} ${entry.label.toLowerCase()}`)
+    .map((entry) => `${format(days.reduce((sum, day) => sum + valueOf(day, entry.key), 0))} ${entry.label.toLowerCase()}`)
     .join(', ')}`
   const focused = shown === null ? undefined : days[shown]
   // Each day's slot is the axis width less its 4px side padding, shared by the days.
@@ -92,13 +100,22 @@ export function BarChart({ days, series, height, caption }: BarChartProps) {
             {entry.label}
           </li>
         ))}
+        {reference && (
+          <li>
+            <span className="ui-chart-swatch ui-chart-swatch-reference" aria-hidden="true" />
+            {reference.label}
+          </li>
+        )}
       </ul>
       <div className={height === undefined ? 'ui-chart-plot ui-chart-plot-fill' : 'ui-chart-plot'} style={height === undefined ? undefined : { height }}>
-        {ticksFor(max).map((tick) => (
+        {ticksFor(max, formatValue !== undefined).map((tick) => (
           <div key={tick} className="ui-chart-grid" style={{ bottom: max === 0 ? 0 : `${(tick / max) * 100}%` }} aria-hidden="true">
-            <span data-tick>{tick}</span>
+            <span data-tick>{format(tick)}</span>
           </div>
         ))}
+        {max > 0 && reference && (
+          <div className="ui-chart-reference" data-reference style={{ bottom: `${(Math.min(reference.value, max) / max) * 100}%` }} aria-hidden="true" />
+        )}
         {max === 0 ? (
           <p className="ui-chart-empty">No runs in this period</p>
         ) : (
@@ -152,7 +169,7 @@ export function BarChart({ days, series, height, caption }: BarChartProps) {
               <tr key={day.title}>
                 <th scope="row">{day.title}</th>
                 {series.map((entry) => (
-                  <td key={entry.key}>{valueOf(day, entry.key)}</td>
+                  <td key={entry.key}>{format(valueOf(day, entry.key))}</td>
                 ))}
               </tr>
             ))}

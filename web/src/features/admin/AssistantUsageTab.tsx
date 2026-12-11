@@ -143,6 +143,8 @@ function DetailPanel({ view, subject, usage, period, onOpenActivity, onOpenSetti
             <BarChart
               caption={view === 'people' ? U.usage.perDayAgainstLimit : U.usage.perDayGroup}
               height={160}
+              formatValue={units}
+              reference={limit === null ? undefined : { value: limit, label: `Daily limit ${units(limit)}` }}
               days={chartDays(detail.data.days, limit)}
               series={
                 limit === null

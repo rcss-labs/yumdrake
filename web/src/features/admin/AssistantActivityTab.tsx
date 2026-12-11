@@ -5,6 +5,7 @@ import { Button, Card, DataTable, EmptyState, ErrorState, Field, Loading, Note, 
 import type { ActivityTabProps } from './assistantTabs'
 import { activityCsvHref, useAssistantActivity } from './assistantUsageQueries'
 import { U } from './assistantUsageStrings'
+import './assistant-activity.css'
 
 const outcomeOrder: AssistantOutcome[] = ['open', 'done', 'error', 'cancelled', 'budget', 'timeout']
 
@@ -91,16 +92,16 @@ export function AssistantActivityTab({ period, people, outcome, userId, onFilter
             ))}
           </Select>
         </Field>
+        <Note>{U.activity.privacyNote}</Note>
         <a className="ui-btn ui-btn-default" href={activityCsvHref(filter)} download>
           {U.activity.exportCsv}
         </a>
       </div>
-      <Note>{U.activity.privacyNote}</Note>
 
       {activity.isPending && <Loading />}
       {activity.isError && !activity.data && <ErrorState error={activity.error} onRetry={() => void activity.refetch()} />}
       {activity.data && (
-        <Card flush>
+        <Card flush className="assistant-activity-table">
           <DataTable
             label="Assistant activity"
             columns={columns}

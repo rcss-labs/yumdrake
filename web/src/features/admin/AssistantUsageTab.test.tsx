@@ -86,7 +86,16 @@ describe('AssistantUsageTab', () => {
     await waitFor(() => expect(requested).toContain('/api/v1/admin/assistant/usage/groups/21?period=this_month'))
     await user.click(within(table).getByRole('button', { name: 'Web' }))
     await waitFor(() => expect(requested).toContain('/api/v1/admin/assistant/usage/groups/22?period=this_month'))
-    expect(await screen.findByRole('group', { name: U.usage.perDayGroup })).toBeInTheDocument()
+    const groupChart = await screen.findByRole('group', { name: U.usage.perDayGroup })
+    expect(groupChart.querySelector('[data-reference]')).toBeNull()
+  })
+
+  it('draws the daily limit as a reference line on a person chart', async () => {
+    await renderTab()
+    const chart = await screen.findByRole('group', { name: U.usage.perDayAgainstLimit })
+    expect(chart.querySelector('[data-reference]')).not.toBeNull()
+    const limit = assistantUsageFixture.daily_limit_units.toLocaleString('en-US')
+    expect(within(within(chart).getByRole('list', { name: 'Legend' })).getByText(`Daily limit ${limit}`)).toBeInTheDocument()
   })
 
   it('splits a group spend by member', async () => {
