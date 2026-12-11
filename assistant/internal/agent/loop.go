@@ -496,9 +496,10 @@ func (r *riskFilter) Write(delta string, out func(string)) {
 	}
 }
 
-// Close judges a first line that never got its newline.
+// Close judges a first line that never got its newline. A model call that wrote no text leaves the filter
+// waiting, because the risk line is the start of the first text of the turn, whichever call produces it.
 func (r *riskFilter) Close(out func(string)) {
-	if r.active {
+	if r.active && r.buf != "" {
 		r.release(r.buf, "", "", out)
 	}
 }

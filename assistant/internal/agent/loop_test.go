@@ -797,3 +797,33 @@ func TestExactlyOneDone(t *testing.T) {
 		})
 	}
 }
+
+func TestRiskLineAfterToolOnlyCall(t *testing.T) {
+	cases := []struct {
+		name     string
+		second   string
+		wantRisk *wire.Risk
+		wantText string
+	}{
+		{"risk line in the later call", "RISK: medium: reason\nBody.",
+			&wire.Risk{Level: "medium", Note: "reason"}, "Body."},
+		{"no risk line in the later call", "Nothing unusual.\nSecond line.", nil, "Nothing unusual.\nSecond line."},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			tool := &stubTool{name: "get_plan"}
+			s := newSetup([][]provider.Event{callRound(call("p1", "get_plan", `{}`)), answer(c.second)}, tool)
+			s.loop.Task = "plan_summary"
+			out := s.run("go")
+			if !reflect.DeepEqual(out.Risk, c.wantRisk) || out.Text != c.wantText {
+				t.Fatalf("risk = %+v text = %q, want %+v %q", out.Risk, out.Text, c.wantRisk, c.wantText)
+			}
+			if got := len(s.rec.all(wire.EventRisk)); (c.wantRisk == nil) != (got == 0) {
+				t.Fatalf("%d risk events", got)
+			}
+			if s.rec.text() != out.Text {
+				t.Fatalf("streamed text %q differs from outcome %q", s.rec.text(), out.Text)
+			}
+		})
+	}
+}

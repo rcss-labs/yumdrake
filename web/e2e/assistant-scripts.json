@@ -20,13 +20,12 @@
       "match": "Summarise this plan",
       "calls": [
         [
-          { "Kind": 1, "Text": "RISK: medium: rolls backend-api to a new version in production.\n" },
           { "Kind": 2, "ToolCall": { "ID": "p1", "Name": "get_plan", "Args": { "run_id": "__APPROVAL_RUN_ID__" } } },
           { "Kind": 4, "Usage": { "In": 40, "Out": 10 } },
           { "Kind": 5, "StopReason": "tool_use" }
         ],
         [
-          { "Kind": 1, "Text": "One service changes and nothing else is touched." },
+          { "Kind": 1, "Text": "RISK: medium: rolls backend-api to a new version in production.\nOne service changes and nothing else is touched." },
           { "Kind": 4, "Usage": { "In": 60, "Out": 30 } },
           { "Kind": 5, "StopReason": "end" }
         ]
