@@ -51,6 +51,10 @@ func (l jobsFakeLabels) LabelOf(_ context.Context, environment string) (string, 
 	return UnknownLabel, nil
 }
 
+func (jobsFakeLabels) LabelOfRun(context.Context, int64) (string, error) {
+	return UnknownLabel, nil
+}
+
 func jobsTool(t *testing.T, api APIClient, name string) Tool {
 	t.Helper()
 	deps := Deps{API: api, Labels: jobsFakeLabels{"stg-eu": "staging", "prod-eu": "production"}}
