@@ -181,7 +181,7 @@ func TestMintWritesNoAuditEntry(t *testing.T) {
 	if _, _, err := NewAssistantToken(ctx, pool, owner.ID, testAssistantRequestID, time.Now()); err != nil {
 		t.Fatalf("NewAssistantToken: %v", err)
 	}
-	entries, err := store.ListAudit(ctx, pool, 0, 100)
+	entries, err := store.ListAudit(ctx, pool, store.AuditFilter{Limit: 100})
 	if err != nil {
 		t.Fatalf("ListAudit: %v", err)
 	}
