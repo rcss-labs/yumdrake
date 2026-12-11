@@ -66,7 +66,7 @@ func (m *memStore) List(_ context.Context, userID int64, limit int) ([]convo.Con
 	return out, nil
 }
 
-func (m *memStore) Append(context.Context, int64, string, []convo.Message, []redact.Entry, time.Time) error {
+func (m *memStore) Append(context.Context, int64, string, []convo.Message, []redact.Entry, []string, time.Time) error {
 	return nil
 }
 

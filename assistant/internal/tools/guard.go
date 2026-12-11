@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/rcss-labs/yumdrake/assistant/internal/provider"
 	"github.com/rcss-labs/yumdrake/assistant/internal/redact"
@@ -19,11 +20,52 @@ const (
 	citeQuoteMaxChars = 200
 )
 
+// LabelSet collects the labels whose data a turn let reach the provider.
+type LabelSet struct {
+	mu     sync.Mutex
+	labels map[string]bool
+}
+
+// Add records labels; it is safe for concurrent use.
+func (s *LabelSet) Add(labels ...string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.labels == nil {
+		s.labels = map[string]bool{}
+	}
+	for _, label := range labels {
+		s.labels[label] = true
+	}
+}
+
+// Labels is the recorded labels, sorted.
+func (s *LabelSet) Labels() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]string, 0, len(s.labels))
+	for label := range s.labels {
+		out = append(out, label)
+	}
+	sort.Strings(out)
+	return out
+}
+
 // Guard is the single place where the data policy and redaction are applied to what a provider may see.
 type Guard struct {
 	Policy   wire.Policy
 	Provider string
 	Redactor redact.Redactor
+	// Seen, when set, records the label of every row and page context that passes to the provider.
+	Seen *LabelSet
+}
+
+// Allows reports whether today's policy lets data of label go to the guard's provider.
+func (g Guard) Allows(label string) bool { return g.allows(g.labelPolicy(label)) }
+
+func (g Guard) see(labels ...string) {
+	if g.Seen != nil {
+		g.Seen.Add(labels...)
+	}
 }
 
 func (g Guard) redactor() redact.Redactor {
@@ -70,6 +112,7 @@ func (g Guard) Apply(res Result) Result {
 				continue
 			}
 			redactAll = redactAll || p.Redact
+			g.see(row.Label)
 		}
 		out.Rows = append(out.Rows, row)
 	}

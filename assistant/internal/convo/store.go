@@ -52,9 +52,9 @@ func (s *PGStore) Get(ctx context.Context, userID int64, id string) (Conversatio
 	var c Conversation
 	var contextJSON []byte
 	err := s.pool.QueryRow(ctx, `
-		SELECT id::text, user_id, task, title, context::text, provider, created_at, updated_at
+		SELECT id::text, user_id, task, title, context::text, provider, labels, created_at, updated_at
 		FROM assistant.conversations WHERE id = $1::uuid AND user_id = $2`, id, userID).
-		Scan(&c.ID, &c.UserID, &c.Task, &c.Title, &contextJSON, &c.Provider, &c.CreatedAt, &c.UpdatedAt)
+		Scan(&c.ID, &c.UserID, &c.Task, &c.Title, &contextJSON, &c.Provider, &c.Labels, &c.CreatedAt, &c.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Conversation{}, nil, nil, ErrNotFound
 	}
@@ -95,7 +95,7 @@ func (s *PGStore) Get(ctx context.Context, userID int64, id string) (Conversatio
 
 func (s *PGStore) List(ctx context.Context, userID int64, limit int) ([]Conversation, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT id::text, user_id, task, title, context::text, provider, created_at, updated_at
+		SELECT id::text, user_id, task, title, context::text, provider, labels, created_at, updated_at
 		FROM assistant.conversations WHERE user_id = $1
 		ORDER BY updated_at DESC LIMIT $2`, userID, limit)
 	if err != nil {
@@ -107,12 +107,12 @@ func (s *PGStore) List(ctx context.Context, userID int64, limit int) ([]Conversa
 func scanConversation(row pgx.CollectableRow) (Conversation, error) {
 	var c Conversation
 	var contextJSON []byte
-	err := row.Scan(&c.ID, &c.UserID, &c.Task, &c.Title, &contextJSON, &c.Provider, &c.CreatedAt, &c.UpdatedAt)
+	err := row.Scan(&c.ID, &c.UserID, &c.Task, &c.Title, &contextJSON, &c.Provider, &c.Labels, &c.CreatedAt, &c.UpdatedAt)
 	c.Context = contextJSON
 	return c, err
 }
 
-func (s *PGStore) Append(ctx context.Context, userID int64, id string, msgs []Message, entries []redact.Entry, now time.Time) error {
+func (s *PGStore) Append(ctx context.Context, userID int64, id string, msgs []Message, entries []redact.Entry, labels []string, now time.Time) error {
 	if !uuidPattern.MatchString(id) {
 		return ErrNotFound
 	}
@@ -124,8 +124,10 @@ func (s *PGStore) Append(ctx context.Context, userID int64, id string, msgs []Me
 
 	// The update checks ownership and locks the row, so concurrent appends take turns.
 	tag, err := tx.Exec(ctx, `
-		UPDATE assistant.conversations SET updated_at = $3
-		WHERE id = $1::uuid AND user_id = $2`, id, userID, now)
+		UPDATE assistant.conversations
+		SET updated_at = $3,
+		    labels = ARRAY(SELECT DISTINCT l FROM unnest(labels || $4::text[]) AS l ORDER BY l)
+		WHERE id = $1::uuid AND user_id = $2`, id, userID, now, nonNil(labels))
 	if err != nil {
 		return fmt.Errorf("touch conversation: %w", err)
 	}
@@ -159,6 +161,14 @@ func (s *PGStore) Append(ctx context.Context, userID int64, id string, msgs []Me
 		return fmt.Errorf("commit append: %w", err)
 	}
 	return nil
+}
+
+// nonNil keeps a nil slice from becoming a SQL NULL, which would empty the union.
+func nonNil(labels []string) []string {
+	if labels == nil {
+		return []string{}
+	}
+	return labels
 }
 
 func (s *PGStore) FindPlanSummary(ctx context.Context, userID int64, runID int64, manifestID string) (string, bool, error) {
