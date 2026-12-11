@@ -216,6 +216,6 @@ It is useful for:
 
 Its answers cite the log lines and config keys they rely on. A citation opens that line in the Console, or highlights that key in the plan's diff.
 
-When an administrator sets the assistant's level to **Suggest actions**, an answer can also offer a card: a run, a re-run of the failed services, or a cancel. A card names its target. It runs only when the person presses **Review and confirm** and confirms it, in their own session and under their own grant, and the normal rules still apply: approvals, freezes, `requires` and quotas. At the level **Read and explain** there are no cards.
+When an administrator sets the assistant's level to **Suggest actions**, an answer can also offer a card: a run, a re-run of the failed services, or a cancel. A card names its target: a run card prefills only the job and environment, and versions and inputs are not carried over. The card itself grants nothing. It runs only when the person presses **Review and confirm** and confirms it, in their own session and under their own grant, and the normal rules still apply: approvals, freezes, `requires` and quotas. At the level **Read and explain** there are no cards.
 
 Using the assistant needs the `use_assistant` grant on the page's target, or, on a page with no target, on at least one label, environment or folder. An administrator turns the assistant on in Admin > Assistant; until then it does not appear.

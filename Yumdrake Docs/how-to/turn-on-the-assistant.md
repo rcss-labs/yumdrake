@@ -35,7 +35,7 @@ It reads as you. It uses a read-only token that lasts five minutes and carries o
 
 It can explain a failed run, summarise a plan for an approver, answer questions about state (why a run is queued, what differs between two environments, who deployed what), and explain a job. Its answers link to the log lines and config keys they cite.
 
-It can propose three things, each as a card: a run, a re-run of the failed steps, or a cancel. A card does nothing until you confirm it in the web with your own session, and then the normal checks apply: the plan, approvals and freezes. A run started from a card shows **via assistant** on its run page.
+It can propose three things, each as a card: a run, a re-run of the failed services, or a cancel. A card does nothing until you confirm it in the web with your own session, and then the normal checks apply: the plan, approvals and freezes. A run started from a card shows **via assistant** on its run page.
 
 It cannot approve, reject or freeze anything, roll a service back to an earlier version, or write anything at all.
 
