@@ -385,6 +385,28 @@ describe('the groups and permissions section', () => {
     expect(post?.body).toMatchObject({ group_id: 2, action: 'manage_schedules', label: 'dev' })
   })
 
+  it('offers Use the assistant with label, environment and folder fields', async () => {
+    const user = userEvent.setup()
+    await openGroups()
+    const form = await startGrant(user, 'QA', 'Use the assistant')
+    expect(within(form).getByRole('radio', { name: 'Specific labels' })).toBeInTheDocument()
+    expect(within(form).getByRole('radio', { name: 'Specific environments' })).toBeInTheDocument()
+    expect(within(form).getByLabelText('Folder')).toBeInTheDocument()
+  })
+
+  it('saving a use_assistant grant sends action use_assistant with its scope', async () => {
+    const user = userEvent.setup()
+    await openGroups()
+    const form = await startGrant(user, 'QA', 'Use the assistant')
+    await chooseScope(user, form, 'Specific labels')
+    await tick(user, form, 'Labels', 'dev')
+    await user.click(within(form).getByRole('button', { name: 'Add grant' }))
+    const row = await within(group('QA')).findByRole('row', { name: /Use the assistant/ })
+    expect(row).toHaveTextContent('Label dev')
+    const post = requests.filter((r) => r.method === 'POST' && r.path === '/api/v1/admin/grants').at(-1)
+    expect(post?.body).toMatchObject({ group_id: 2, action: 'use_assistant', label: 'dev' })
+  })
+
   it('shows a grant error next to the add form', async () => {
     const user = userEvent.setup()
     await openGroups()

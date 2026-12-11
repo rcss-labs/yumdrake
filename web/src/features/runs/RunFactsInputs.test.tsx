@@ -31,3 +31,14 @@ describe("the facts of a run with inputs", () => {
     expect(screen.getByText("true")).toBeInTheDocument();
   });
 });
+
+describe("the facts of a run started from the assistant", () => {
+  it('reads "via assistant" under who started it', async () => {
+    const run = {
+      ...mockState().runs.find((candidate) => candidate.id === runIds.planned)!,
+      via: "assistant",
+    };
+    renderApp(<RunFacts run={run} />);
+    expect(await screen.findByText("via assistant")).toBeInTheDocument();
+  });
+});
