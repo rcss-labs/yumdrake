@@ -259,21 +259,6 @@ func TestShutdownContextStopReleasesWatcherWithoutExiting(t *testing.T) {
 	}
 }
 
-// /metrics is served only by the extra listener: on the main handler it is just
-// another path, so it reaches the web application.
-func TestMetricsAreNotServedOnTheMainHandler(t *testing.T) {
-	web := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "web application") })
-	handler := serviceHandler(okHandler(), Extension{Handlers: map[string]http.Handler{"/api/v1/": okHandler()}}, web)
-	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
-	if body := rec.Body.String(); body != "web application" {
-		t.Errorf("GET /metrics on the main handler = %q, want the web application", body)
-	}
-	if strings.Contains(rec.Body.String(), "yumdrake_") {
-		t.Error("the main handler served an exposition")
-	}
-}
-
 func TestOnRunFinalKeepsTheWorkspaceCleanup(t *testing.T) {
 	var calls []string
 	cleanup := func(context.Context, int64) { calls = append(calls, "cleanup") }

@@ -284,3 +284,78 @@ func TestTraceRunFinalNeverPanicsOnANilPool(t *testing.T) {
 		t.Errorf("no warning logged: %q", logs.String())
 	}
 }
+
+// /metrics is served only by the extra listener: on the main listener of the
+// real orchestrator it is just another path, so it reaches the web application.
+func TestMetricsAreNotServedOnTheMainListener(t *testing.T) {
+	metricsAddr := freeAddr(t)
+	mainAddr := freeAddr(t)
+	env := map[string]string{
+		"YUMDRAKE_DATABASE_URL":     migrateddb.New(t),
+		"YUMDRAKE_VALKEY_ADDR":      os.Getenv("YUMDRAKE_TEST_VALKEY_ADDR"),
+		"YUMDRAKE_HTTP_ADDR":        mainAddr,
+		"YUMDRAKE_LOCAL_SECRET_KEY": appSecretKey,
+		"YUMDRAKE_ENV":              "dev", // the keys are public, which only dev accepts
+		"YUMDRAKE_PUBLIC_URL":       "http://" + mainAddr,
+		"YUMDRAKE_MIGRATE_ON_START": "false",
+		"YUMDRAKE_LOG_LEVEL":        "error",
+		"YUMDRAKE_METRICS":          "prometheus",
+		"YUMDRAKE_METRICS_ADDR":     metricsAddr,
+		"YUMDRAKE_METRICS_TOKEN":    testMetricsToken,
+
+		"YUMDRAKE_LOCAL_SHARED_SECRET_KEY": config.DemoSharedSecretKey,
+		"YUMDRAKE_LOCAL_DEPLOY_PUBLIC_KEY": config.DemoDeployPublicKey,
+	}
+	cfg, err := config.LoadOrchestrator(func(k string) string { return env[k] })
+	if err != nil {
+		t.Fatalf("LoadOrchestrator: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	exited := make(chan int, 1)
+	go func() { exited <- Run(ctx, NewOrchestratorService(cfg), io.Discard) }()
+	defer func() {
+		cancel()
+		select {
+		case <-exited:
+		case <-time.After(30 * time.Second):
+			t.Error("orchestrator did not stop within 30s")
+		}
+	}()
+
+	// The extra listener answers with the exposition once the service is up.
+	req, err := http.NewRequest(http.MethodGet, "http://"+metricsAddr+"/metrics", nil) //nolint:noctx // local test server
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+testMetricsToken)
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		resp, err := http.DefaultClient.Do(req) //nolint:gosec // local test server
+		if err == nil {
+			raw, _ := io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+			if resp.StatusCode == http.StatusOK && strings.Contains(string(raw), "yumdrake_build_info") {
+				break
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the metrics listener never served the exposition (last error %v)", err)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	main, err := http.NewRequest(http.MethodGet, "http://"+mainAddr+"/metrics", nil) //nolint:noctx // local test server
+	if err != nil {
+		t.Fatal(err)
+	}
+	main.Header.Set("Authorization", "Bearer "+testMetricsToken)
+	resp, err := http.DefaultClient.Do(main) //nolint:gosec // local test server
+	if err != nil {
+		t.Fatalf("GET /metrics on the main listener: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	raw, _ := io.ReadAll(resp.Body)
+	if strings.Contains(string(raw), "yumdrake_") && strings.Contains(string(raw), "# TYPE") {
+		t.Errorf("the main listener served an exposition: %.200s", raw)
+	}
+}
