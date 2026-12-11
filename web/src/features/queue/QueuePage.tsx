@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom'
 import type { QueueLock, QueueRun, QueueView } from '../../api/types'
+import { useAssistantPage } from '../assistant/context'
 import { Card, DataTable, ErrorState, Loading, Note, PageHeader, StatusPill, Time, formatDuration, type DataColumn } from '../../ui'
 import { durationWords, plural } from './format'
 import { RefreshNote } from './RefreshNote'
@@ -84,6 +85,7 @@ function Backlog({ queue, asOf }: { queue: QueueView; asOf: number }) {
 }
 
 export function QueuePage() {
+  useAssistantPage({ page: 'queue' })
   const query = useQueue()
   const header = <PageHeader title="Queue" lead="Runs that are active or waiting, and the locks they hold. Refreshed every 5 seconds." />
   if (query.isPending) {
