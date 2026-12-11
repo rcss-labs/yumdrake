@@ -301,6 +301,46 @@ func TestExporterHonoursRetryAfter(t *testing.T) {
 	}
 }
 
+func TestRetryDelayCapsAnOverflowingRetryAfter(t *testing.T) {
+	for _, header := range []string{"9999999999", "9223372036854775807", "9223372037"} {
+		if got := retryDelay(1, header, time.Second); got != maxRetryWait {
+			t.Errorf("Retry-After %s gave %v, want %v", header, got, maxRetryWait)
+		}
+	}
+}
+
+func TestExporterDeliversTheGoodSpansOfABatchWithABadOne(t *testing.T) {
+	rec := newRecorder(t)
+	log, buf := testLogger()
+	o := testOptions(rec.srv.URL)
+	o.Encode = nil // the real encoder
+	o.Log = log
+	o.FlushEvery = time.Hour
+	o.BatchSize = 3
+	e := NewExporter(o)
+	startExporter(t, e)
+
+	good := func(name string) Span {
+		return Span{TraceID: TraceID{1}, SpanID: SpanID{1}, Name: name, Start: time.Unix(1700000000, 0), End: time.Unix(1700000001, 0)}
+	}
+	inverted := good("inverted")
+	inverted.End = inverted.Start.Add(-time.Second)
+	e.Emit(good("a"))
+	e.Emit(inverted)
+	e.Emit(good("b"))
+
+	reqs := rec.waitFor(t, 1)
+	if got := strings.Join(encodedSpanNames(t, reqs[0].body), ","); got != "a,b" {
+		t.Errorf("delivered spans = %q, want a,b", got)
+	}
+	if !strings.Contains(buf.String(), "skipped=1") {
+		t.Errorf("no log of the skipped count:\n%s", buf.String())
+	}
+	if strings.Contains(buf.String(), "inverted") {
+		t.Errorf("the log names a span:\n%s", buf.String())
+	}
+}
+
 func TestRetryDelayIsCapped(t *testing.T) {
 	if got := retryDelay(1, "3600", time.Second); got != maxRetryWait {
 		t.Errorf("Retry-After 3600 gave %v, want %v", got, maxRetryWait)

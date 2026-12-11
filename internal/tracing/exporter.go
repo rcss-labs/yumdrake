@@ -45,7 +45,8 @@ type Options struct {
 	QueueSize   int           // zero: 2048
 	BatchSize   int           // zero: 512
 	FlushEvery  time.Duration // zero: 5s
-	// Encode builds the request body; nil: EncodeRequest. Tests pass their own.
+	// Encode builds the request body; nil: EncodeRequest, which leaves out a span
+	// it cannot encode and the exporter logs how many. Tests pass their own.
 	Encode func(Resource, []Span) ([]byte, error)
 }
 
@@ -58,6 +59,7 @@ type Options struct {
 // to.
 type Exporter struct {
 	opts   Options
+	encode func(Resource, []Span) ([]byte, int, error)
 	client *http.Client
 	log    *slog.Logger
 
@@ -92,9 +94,6 @@ func NewExporter(o Options) *Exporter {
 	if o.FlushEvery <= 0 {
 		o.FlushEvery = defaultFlushEvery
 	}
-	if o.Encode == nil {
-		o.Encode = EncodeRequest
-	}
 	log := o.Log
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
@@ -109,8 +108,17 @@ func NewExporter(o Options) *Exporter {
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		}
 	}
+	encode := encodeRequest
+	if o.Encode != nil {
+		custom := o.Encode
+		encode = func(r Resource, spans []Span) ([]byte, int, error) {
+			body, err := custom(r, spans)
+			return body, 0, err
+		}
+	}
 	e := &Exporter{
 		opts:      o,
+		encode:    encode,
 		client:    client,
 		log:       log,
 		queue:     make(chan Span, o.QueueSize),
@@ -316,10 +324,16 @@ func (e *Exporter) Shutdown(ctx context.Context) error {
 // send posts one batch with bounded retries. The error says what failed and
 // never holds a header, a body or the endpoint.
 func (e *Exporter) send(ctx context.Context, batch []Span) error {
-	body, err := e.opts.Encode(e.opts.Resource, batch)
+	body, skipped, err := e.encode(e.opts.Resource, batch)
 	if err != nil {
 		e.log.Warn("trace export dropped a batch: encoding failed", "spans", len(batch))
 		return errors.New("tracing: encoding failed")
+	}
+	if skipped > 0 {
+		e.log.Warn("trace export left out spans it could not encode", "skipped", skipped, "spans", len(batch))
+		if skipped >= len(batch) {
+			return nil
+		}
 	}
 	if e.opts.Gzip {
 		var buf bytes.Buffer
@@ -376,7 +390,10 @@ func retryableStatus(code int) bool {
 // maxRetryWait.
 func retryDelay(attempt int, retryAfter string, base time.Duration) time.Duration {
 	if secs, err := strconv.Atoi(retryAfter); err == nil && secs >= 0 {
-		return min(time.Duration(secs)*time.Second, maxRetryWait)
+		if secs >= int(maxRetryWait/time.Second) { // before multiplying: no overflow
+			return maxRetryWait
+		}
+		return time.Duration(secs) * time.Second
 	}
 	d := base << (attempt - 1)
 	jitter := 0.75 + rand.Float64()*0.5 //nolint:gosec // backoff jitter, not a secret

@@ -90,6 +90,15 @@ func TestRunSpanTimes(t *testing.T) {
 			wantEnd:   at(10 * time.Minute),
 		},
 		{
+			name: "a leg queued after the run finished (clock skew) starts where it ends",
+			run:  withTimes(testRun(7), ptr(at(0)), ptr(at(10*time.Minute))),
+			legs: []store.Leg{
+				{Kind: "step", QueuedAt: ptr(at(10*time.Minute + 3*time.Second))},
+			},
+			wantStart: at(10 * time.Minute),
+			wantEnd:   at(10 * time.Minute),
+		},
+		{
 			name:      "no finish time ends where it starts",
 			run:       withTimes(testRun(7), ptr(at(0)), nil),
 			wantStart: at(0),

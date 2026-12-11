@@ -3,6 +3,7 @@ package tracing
 import (
 	"bytes"
 	"encoding/json"
+	"math"
 	"os"
 	"strings"
 	"testing"
@@ -135,12 +136,7 @@ func TestEncodeWritesInt64AsString(t *testing.T) {
 	}
 }
 
-func TestEncodeRefusesBadSpans(t *testing.T) {
-	valid := otlpTestSpan()
-	if _, err := EncodeRequest(otlpTestResource(), []Span{valid}); err != nil {
-		t.Fatalf("a valid span must encode, got %v", err)
-	}
-
+func badSpanCases() map[string]Span {
 	badInt := otlpTestSpan()
 	badInt.Attrs = []Attr{{Key: "yumdrake.test.int", Value: 7}}
 	zeroTrace := otlpTestSpan()
@@ -151,21 +147,90 @@ func TestEncodeRefusesBadSpans(t *testing.T) {
 	emptyName.Name = ""
 	endBeforeStart := otlpTestSpan()
 	endBeforeStart.End = endBeforeStart.Start.Add(-time.Second)
-
-	cases := map[string]Span{
+	return map[string]Span{
 		"int attribute":    badInt,
 		"zero trace id":    zeroTrace,
 		"zero span id":     zeroSpan,
 		"empty name":       emptyName,
 		"end before start": endBeforeStart,
 	}
-	for name, span := range cases {
-		if _, err := EncodeRequest(otlpTestResource(), []Span{span}); err == nil {
-			t.Errorf("%s: EncodeRequest returned no error", name)
+}
+
+// encodedSpanNames lists the span names of an encoded request.
+func encodedSpanNames(t *testing.T, raw []byte) []string {
+	t.Helper()
+	var doc struct {
+		ResourceSpans []struct {
+			ScopeSpans []struct {
+				Spans []struct {
+					Name string `json:"name"`
+				} `json:"spans"`
+			} `json:"scopeSpans"`
+		} `json:"resourceSpans"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("encoded request is not JSON: %v", err)
+	}
+	var names []string
+	for _, sp := range doc.ResourceSpans[0].ScopeSpans[0].Spans {
+		names = append(names, sp.Name)
+	}
+	return names
+}
+
+func TestEncodeSkipsBadSpansAndKeepsTheRest(t *testing.T) {
+	for name, bad := range badSpanCases() {
+		first, last := otlpTestSpan(), otlpTestSpan()
+		first.Name, last.Name = "first", "last"
+		bad.Name = "bad-" + strings.ReplaceAll(name, " ", "-")
+		if name == "empty name" {
+			bad.Name = ""
+		}
+		body, skipped, err := encodeRequest(otlpTestResource(), []Span{first, bad, last})
+		if err != nil {
+			t.Fatalf("%s: encodeRequest failed the whole batch: %v", name, err)
+		}
+		if skipped != 1 {
+			t.Errorf("%s: skipped = %d, want 1", name, skipped)
+		}
+		if got := strings.Join(encodedSpanNames(t, body), ","); got != "first,last" {
+			t.Errorf("%s: spans = %q, want first,last", name, got)
+		}
+		public, err := EncodeRequest(otlpTestResource(), []Span{first, bad, last})
+		if err != nil || strings.Join(encodedSpanNames(t, public), ",") != "first,last" {
+			t.Errorf("%s: EncodeRequest = %v, %v", name, encodedSpanNames(t, public), err)
 		}
 	}
-	if _, err := EncodeRequest(otlpTestResource(), []Span{badInt}); err == nil || !strings.Contains(err.Error(), "yumdrake.test.int") {
-		t.Errorf("int attribute error = %v, want one that names the key", err)
+}
+
+func TestEncodeSkipsAWholeBatchOfBadSpans(t *testing.T) {
+	bad := badSpanCases()["end before start"]
+	_, skipped, err := encodeRequest(otlpTestResource(), []Span{bad, bad})
+	if err != nil || skipped != 2 {
+		t.Fatalf("skipped, err = %d, %v; want 2, nil", skipped, err)
+	}
+}
+
+func TestEncodeWritesNonFiniteFloatsAsStrings(t *testing.T) {
+	span := otlpTestSpan()
+	span.Attrs = []Attr{
+		{Key: "a", Value: math.NaN()},
+		{Key: "b", Value: math.Inf(1)},
+		{Key: "c", Value: math.Inf(-1)},
+		{Key: "d", Value: 1.5},
+	}
+	got, skipped, err := encodeRequest(otlpTestResource(), []Span{span})
+	if err != nil || skipped != 0 {
+		t.Fatalf("skipped, err = %d, %v; want a span that encodes", skipped, err)
+	}
+	if !json.Valid(got) {
+		t.Fatalf("not valid JSON: %s", got)
+	}
+	out := string(got)
+	for _, want := range []string{`"stringValue":"NaN"`, `"stringValue":"+Inf"`, `"stringValue":"-Inf"`, `"doubleValue":1.5`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("encoded request lacks %s: %s", want, out)
+		}
 	}
 }
 

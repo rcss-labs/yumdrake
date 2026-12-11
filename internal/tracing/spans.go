@@ -64,7 +64,8 @@ func RunSpan(in RunSpanInput) Span {
 }
 
 // runTimes is the span's start and end. The start is the earliest queue time
-// of a leg that is not resolve, else the start of the run, else its end.
+// of a leg that is not resolve, else the start of the run, else its end; never
+// after the end.
 func runTimes(run store.Run, legs []store.Leg) (start, end time.Time) {
 	var first *time.Time
 	for _, leg := range legs {
@@ -86,6 +87,11 @@ func runTimes(run store.Run, legs []store.Leg) (start, end time.Time) {
 	end = start
 	if run.FinishedAt != nil {
 		end = *run.FinishedAt
+	}
+	// The queue time comes from the database clock and the finish time from the
+	// engine's, so skew can put the end first; an inverted span is refused.
+	if end.Before(start) {
+		start = end
 	}
 	return start, end
 }
