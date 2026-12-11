@@ -10,6 +10,14 @@ export function isMacPlatform(): boolean {
   return /mac|iphone|ipad|ipod/i.test(platform)
 }
 
+/**
+ * True while a modal is open: an element marked aria-modal, or a native dialog. The app opens every dialog with
+ * showModal; `dialog[open]` is checked instead of `dialog:modal` because jsdom does not know :modal.
+ */
+function modalOpen(): boolean {
+  return document.querySelector('[aria-modal="true"], dialog[open]') !== null
+}
+
 /** Calls onTrigger on Cmd+K (macOS) or Ctrl+K elsewhere, unless a modal dialog is open. Registers nothing when disabled. */
 export function useAskShortcut(enabled: boolean, onTrigger: () => void): void {
   useEffect(() => {
@@ -18,7 +26,7 @@ export function useAskShortcut(enabled: boolean, onTrigger: () => void): void {
       if (event.key.toLowerCase() !== 'k') return
       const usesMac = isMacPlatform()
       if (usesMac ? !event.metaKey : !event.ctrlKey) return
-      if (document.querySelector('[aria-modal="true"]')) return
+      if (modalOpen()) return
       event.preventDefault()
       onTrigger()
     }
