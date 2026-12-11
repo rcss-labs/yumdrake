@@ -90,7 +90,7 @@ describe('useConversation', () => {
   })
 
   it("budget refusal shows the server's sentence", async () => {
-    const message = "You have used today's assistant allowance (400,000 units). It resets at 00:00 on 12 Dec."
+    const message = "You have used today's assistant allowance (50,000 units). It resets at 00:00 on 12 Dec."
     server.use(
       http.post('/api/v1/assistant/chat', () =>
         HttpResponse.json({ error: { code: 'assistant_budget', message } }, { status: 429 }),

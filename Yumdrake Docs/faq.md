@@ -103,8 +103,8 @@ Because the active provider may not see some of the data. In a list that spans l
 Because a limit was reached. The assistant stops and says which limit it hit and when it resets. The limits are set by an administrator in Admin > Assistant, with these defaults:
 
 - 60 000 units for one answer, where one unit is one token, input and output together;
-- 400 000 units per person per day, counted in the installation's time zone;
-- $300 per month, from the prices the administrator entered for each model;
+- 50 000 units per person per day, counted in the installation's time zone;
+- $10 per month, from the prices the administrator entered for each model;
 - 120 seconds for one answer.
 
 If a limit is already reached when a person asks, the question does not start. A person may have two answers open at the same time.

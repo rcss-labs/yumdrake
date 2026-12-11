@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { AssistantAdminView, AssistantSettings } from '../../api/types'
 import { BEDROCK_MODELS, formProblems } from './assistantForm'
+import { S } from '../assistant/strings'
 
 const storedSettings: AssistantSettings = {
   enabled: true,
@@ -81,5 +82,19 @@ describe('formProblems', () => {
       budget: { monthly_usd: 0, daily_units: 0, turn_units: 10000 },
     })
     expect(Object.keys(problems).sort()).toEqual(['daily-units', 'price-fast-in'])
+  })
+
+  it('caps the month at 1000 dollars, a day at 1000 to 1000000 units and an answer at 200000 units', () => {
+    const prices = { fast: { in: 1, out: 5 }, deep: { in: 3, out: 15 } }
+    expect(withSettings({ prices, budget: { monthly_usd: 1000, daily_units: 1000000, turn_units: 200000 } })).toEqual({})
+    const problems = withSettings({ prices, budget: { monthly_usd: 1001, daily_units: 999, turn_units: 200001 } })
+    expect(problems).toEqual({
+      'monthly-cap': S.admin.problems.monthlyRange,
+      'daily-units': S.admin.problems.dailyRange,
+      'turn-units': S.admin.problems.turnRange,
+    })
+    expect(withSettings({ prices, budget: { monthly_usd: 10, daily_units: 1000001, turn_units: 60000 } })).toEqual({
+      'daily-units': S.admin.problems.dailyRange,
+    })
   })
 })

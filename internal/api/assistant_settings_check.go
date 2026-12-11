@@ -104,13 +104,13 @@ func checkAssistantSettings(s store.AssistantSettings, info assistantproxy.Info,
 			return fmt.Sprintf("prices.%s is out of range", price.name)
 		}
 	}
-	if n.Budget.DailyUnits < 1 || n.Budget.DailyUnits > 100000000 {
+	if n.Budget.DailyUnits < 1000 || n.Budget.DailyUnits > 1000000 {
 		return "budget.daily_units is out of range"
 	}
-	if n.Budget.TurnUnits < 1000 || n.Budget.TurnUnits > 1000000 {
+	if n.Budget.TurnUnits < 1000 || n.Budget.TurnUnits > 200000 {
 		return "budget.turn_units is out of range"
 	}
-	if !(n.Budget.MonthlyUSD >= 0 && n.Budget.MonthlyUSD <= 1000000) {
+	if !(n.Budget.MonthlyUSD >= 0 && n.Budget.MonthlyUSD <= 1000) {
 		return "budget.monthly_usd is out of range"
 	}
 	if n.Budget.MonthlyUSD > 0 && !pricesSet(n) {

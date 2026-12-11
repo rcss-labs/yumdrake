@@ -67,8 +67,17 @@ func TestCheckAssistantSettings(t *testing.T) {
 			want: "budget.daily_units is out of range"},
 		{name: "turn units out of range", change: func(s *store.AssistantSettings) { s.Budget.TurnUnits = 999 },
 			want: "budget.turn_units is out of range"},
-		{name: "monthly cap out of range", change: func(s *store.AssistantSettings) { s.Budget.MonthlyUSD = 1000001 },
+		{name: "monthly cap out of range", change: func(s *store.AssistantSettings) { s.Budget.MonthlyUSD = 1000.01 },
 			want: "budget.monthly_usd is out of range"},
+		{name: "monthly cap at its top", change: func(s *store.AssistantSettings) { s.Budget.MonthlyUSD = 1000 }, want: ""},
+		{name: "daily units below 1000", change: func(s *store.AssistantSettings) { s.Budget.DailyUnits = 999 },
+			want: "budget.daily_units is out of range"},
+		{name: "daily units above a million", change: func(s *store.AssistantSettings) { s.Budget.DailyUnits = 1000001 },
+			want: "budget.daily_units is out of range"},
+		{name: "daily units at their top", change: func(s *store.AssistantSettings) { s.Budget.DailyUnits = 1000000 }, want: ""},
+		{name: "turn units above 200000", change: func(s *store.AssistantSettings) { s.Budget.TurnUnits = 200001 },
+			want: "budget.turn_units is out of range"},
+		{name: "turn units at their top", change: func(s *store.AssistantSettings) { s.Budget.TurnUnits = 200000 }, want: ""},
 		{name: "monthly cap needs prices", change: func(s *store.AssistantSettings) {
 			s.Prices = store.AssistantPrices{}
 		}, want: "set the four prices before a monthly cap"},
@@ -153,5 +162,12 @@ func TestNormalize(t *testing.T) {
 	}
 	if got.Policy.Labels["prod"].Send != "any" {
 		t.Errorf(`Labels["prod"].Send = %q, want any`, got.Policy.Labels["prod"].Send)
+	}
+}
+
+func TestAssistantBudgetDefaults(t *testing.T) {
+	got := store.DefaultAssistantSettings().Budget
+	if want := (store.AssistantBudget{MonthlyUSD: 10, DailyUnits: 50000, TurnUnits: 60000}); got != want {
+		t.Fatalf("default budget = %+v, want %+v", got, want)
 	}
 }

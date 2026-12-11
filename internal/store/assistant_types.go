@@ -165,7 +165,7 @@ func DefaultAssistantSettings() AssistantSettings {
 			Default: LabelPolicy{Send: SendBedrockOnly, Redact: true},
 			Labels:  map[string]LabelPolicy{},
 		},
-		Budget: AssistantBudget{MonthlyUSD: 300, DailyUnits: 400000, TurnUnits: 60000},
+		Budget: AssistantBudget{MonthlyUSD: 10, DailyUnits: 50000, TurnUnits: 60000},
 	}
 }
 

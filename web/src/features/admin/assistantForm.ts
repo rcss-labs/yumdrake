@@ -39,15 +39,15 @@ export function formProblems(settings: AssistantSettings, view: AssistantAdminVi
   const pricesSet = (['fast', 'deep'] as const).every(
     (slot) => settings.prices[slot].in > 0 && settings.prices[slot].out > 0,
   )
-  if (!(monthly >= 0 && monthly <= 1000000)) {
+  if (!(monthly >= 0 && monthly <= 1000)) {
     problems['monthly-cap'] = S.admin.problems.monthlyRange
   } else if (monthly > 0 && !pricesSet) {
     problems['monthly-cap'] = S.admin.problems.capNeedsPrices
   }
-  if (!(daily >= 1 && daily <= 100000000)) {
+  if (!(daily >= 1000 && daily <= 1000000)) {
     problems['daily-units'] = S.admin.problems.dailyRange
   }
-  if (!(turn >= 1000 && turn <= 1000000)) {
+  if (!(turn >= 1000 && turn <= 200000)) {
     problems['turn-units'] = S.admin.problems.turnRange
   }
 

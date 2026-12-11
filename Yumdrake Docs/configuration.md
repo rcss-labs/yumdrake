@@ -252,9 +252,9 @@ An administrator sets these in the web application, under **Admin > Assistant**.
 | Prices | none; the administrator types them | Input and output price per million tokens, for `fast` and for `deep`. They turn the units used into the monthly dollar cap. |
 | Level | Read and explain | "Read and explain" lets the assistant read and explain. "Suggest actions" also lets it propose a run, a re-run of failed legs or a cancel, which the person must confirm. |
 | Data policy | `bedrock_only` with redaction on, for any label without its own row | Per environment label: `send` is `bedrock_only`, `any` or `none`, and `redact` is on or off. Prod and preprod start with `bedrock_only` and redaction on. When a label's policy does not allow the active provider, the assistant refuses to use that label's data and answers from what it may read. |
-| Daily units per person | 400 000 | Units one person may use in a day, counted in the installation time zone. One unit is one token, input plus output. Over the cap the request is refused with `429` and code `assistant_budget`. |
-| Units per answer | 60 000 | Most units one answer may use. The assistant stops there and says so. |
-| Monthly cap | $300 | Most dollars the month may cost, from the prices above. Over the cap the request is refused with code `assistant_budget`. |
+| Daily units per person | 50 000 | Units one person may use in a day, counted in the installation time zone. One unit is one token, input plus output. From 1000 to 1 000 000. Over the cap the request is refused with `429` and code `assistant_budget`. |
+| Units per answer | 60 000 | Most units one answer may use, from 1000 to 200 000; it is also cut to what is left of the day. The assistant stops there and says so. |
+| Monthly cap | $10 | Most dollars the month may cost, from the prices above; from 0 (no cap) to 1000. Over the cap the request is refused with code `assistant_budget`. |
 
 ### Bedrock
 
