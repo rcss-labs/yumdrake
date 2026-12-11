@@ -230,6 +230,8 @@ type server struct {
 	keys keyCache
 	// streams counts the open event streams against the limits.
 	streams streamLimiter
+	// assistantTurns counts the assistant answers in progress against their own limits.
+	assistantTurns streamLimiter
 }
 
 // New returns the handler for the whole /api/v1 tree and the /saml endpoints
