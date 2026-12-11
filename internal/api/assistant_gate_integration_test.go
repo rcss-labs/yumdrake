@@ -53,9 +53,6 @@ func (f *runFixture) assistantTokenFor(userID int64, provider string) (token, re
 func (f *runFixture) person(name string, grants ...store.Grant) (int64, []store.Grant) {
 	f.t.Helper()
 	ctx := context.Background()
-	// Migration 00039 does not add use_assistant to grants_action_check, so no
-	// group could hold the grant; the test widens the check on its own database.
-	f.exec(`ALTER TABLE grants DROP CONSTRAINT IF EXISTS grants_action_check`)
 	u := f.newUser(name)
 	group, err := store.CreateGroup(ctx, f.pool, "g-"+uniqueEmail(f.t, name), false)
 	if err != nil {
