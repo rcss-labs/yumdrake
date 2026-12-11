@@ -38,7 +38,14 @@ export function createSSEParser(onEvent: (event: AssistantEvent) => void): { pus
     if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
       return
     }
-    onEvent({ ...parsed, type: name } as AssistantEvent)
+    // The service sends cite and card payloads at the top level; the web's event shape nests them.
+    if (name === 'cite') {
+      onEvent({ type: 'cite', citation: parsed } as AssistantEvent)
+    } else if (name === 'card') {
+      onEvent({ type: 'card', card: parsed } as AssistantEvent)
+    } else {
+      onEvent({ ...parsed, type: name } as AssistantEvent)
+    }
   }
 
   function drain(): void {
