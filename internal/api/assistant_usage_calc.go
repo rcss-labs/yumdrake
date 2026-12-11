@@ -1,37 +1,150 @@
 package api
 
 import (
+	"cmp"
 	"errors"
+	"fmt"
+	"math"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/rcss-labs/yumdrake/internal/store"
 )
 
+// errUsageCalcTODO is still referenced by assistant_usage_refs.go; delete it
+// together with that file.
 var errUsageCalcTODO = errors.New("api: assistant usage calculation not implemented")
+
+const (
+	errorBurstMinErrors = 10
+	limitAlertMinHits   = 3
+	limitAlertMaxPeople = 3
+	usageDayLayout      = "2006-01-02"
+)
 
 // resolveUsagePeriod turns a ?period= key into its range in zone; "" is
 // this_month. this_month and last_month are calendar months; 7d and 30d end
 // at the end of today and start 7 or 30 local days earlier, today included.
 func resolveUsagePeriod(key string, now time.Time, zone string) (store.AssistantPeriod, assistantUsagePeriod, error) {
-	return store.AssistantPeriod{}, assistantUsagePeriod{}, errUsageCalcTODO
+	if key == "" {
+		key = periodThisMonth
+	}
+	var from, to time.Time
+	var err error
+	switch key {
+	case periodThisMonth:
+		from, err = monthStart(now, zone)
+		to = from.AddDate(0, 1, 0)
+	case periodLastMonth:
+		to, err = monthStart(now, zone)
+		from = to.AddDate(0, -1, 0)
+	case period7Days, period30Days:
+		var today time.Time
+		today, err = dayStart(now, zone)
+		back := 6
+		if key == period30Days {
+			back = 29
+		}
+		from = today.AddDate(0, 0, -back)
+		to = today.AddDate(0, 0, 1)
+	default:
+		return store.AssistantPeriod{}, assistantUsagePeriod{}, fmt.Errorf("api: unknown usage period %q", key)
+	}
+	if err != nil {
+		return store.AssistantPeriod{}, assistantUsagePeriod{}, err
+	}
+	view := assistantUsagePeriod{
+		Key:  key,
+		From: from.Format(usageDayLayout),
+		To:   to.AddDate(0, 0, -1).Format(usageDayLayout),
+	}
+	return store.AssistantPeriod{From: from, To: to, Zone: zone}, view, nil
 }
 
 // projectedMonthUSD extends this month's spend at its pace so far to the
 // whole month: spent / elapsed days * days in month, elapsed counting today.
 func projectedMonthUSD(spentUSD float64, now time.Time, zone string) (float64, error) {
-	return 0, errUsageCalcTODO
+	monthFirst, err := monthStart(now, zone)
+	if err != nil {
+		return 0, err
+	}
+	elapsedDays := now.In(monthFirst.Location()).Day()
+	daysInMonth := monthFirst.AddDate(0, 1, -1).Day()
+	projected := spentUSD / float64(elapsedDays) * float64(daysInMonth)
+	return math.Round(projected*100) / 100, nil
 }
 
 // readCategory puts an assistant.read route pattern in logs, runs,
-// definitions or other.
+// definitions or other. A route that names both logs and runs is logs.
 func readCategory(route string) string {
-	return "other"
+	switch {
+	case strings.Contains(route, "/logs"):
+		return "logs"
+	case strings.Contains(route, "/runs"):
+		return "runs"
+	case strings.Contains(route, "/jobs"),
+		strings.Contains(route, "/environments"),
+		strings.Contains(route, "/inventory"),
+		strings.Contains(route, "/services"):
+		return "definitions"
+	default:
+		return "other"
+	}
 }
 
 // usageAlerts derives the alerts of the usage screen, in the order
-// over_pace, error_burst, limit_reached (most hits first).
+// over_pace, error_burst, limit_reached (most hits first). It never returns nil.
 func usageAlerts(in usageAlertInput) []assistantAlert {
-	return nil
+	alerts := []assistantAlert{}
+	if in.ProjectedUSD != nil && in.MonthlyCapUSD > 0 && *in.ProjectedUSD > in.MonthlyCapUSD {
+		alerts = append(alerts, assistantAlert{Kind: alertOverPace, Severity: "warning", ProjectedUSD: *in.ProjectedUSD})
+	}
+	if burst, ok := errorBurstDay(in.ErrorsByDay); ok {
+		alerts = append(alerts, assistantAlert{Kind: alertErrorBurst, Severity: "error", Day: burst.Day, Count: burst.Count})
+	}
+	people := []personCount{}
+	for _, person := range in.LimitHits7d {
+		if person.Count >= limitAlertMinHits {
+			people = append(people, person)
+		}
+	}
+	// Ties on hits are ordered by name, then id, so the list is stable.
+	slices.SortFunc(people, func(a, b personCount) int {
+		return cmp.Or(cmp.Compare(b.Count, a.Count), strings.Compare(a.Name, b.Name), cmp.Compare(a.UserID, b.UserID))
+	})
+	for _, person := range people[:min(len(people), limitAlertMaxPeople)] {
+		alerts = append(alerts, assistantAlert{
+			Kind:     alertLimitReached,
+			Severity: "warning",
+			UserID:   person.UserID,
+			Name:     person.Name,
+			Count:    person.Count,
+		})
+	}
+	return alerts
+}
+
+// errorBurstDay returns the one day with the most errors when that day has
+// at least errorBurstMinErrors and at least half of all the period's errors.
+// A tie for the most errors names no single day, so it is not a burst.
+func errorBurstDay(days []dayCount) (dayCount, bool) {
+	var total int64
+	var top dayCount
+	topDays := 0
+	for _, day := range days {
+		total += day.Count
+		switch {
+		case day.Count > top.Count:
+			top, topDays = day, 1
+		case day.Count == top.Count:
+			topDays++
+		}
+	}
+	if topDays != 1 || top.Count < errorBurstMinErrors || 2*top.Count < total {
+		return dayCount{}, false
+	}
+	return top, true
 }
 
 // usageAlertInput is what usageAlerts needs.
