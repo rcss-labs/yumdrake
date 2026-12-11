@@ -58,7 +58,7 @@ export const assistantUsageFixture: AssistantUsageView = {
   ],
 }
 
-/** An empty period: no answers, empty lists, no alerts. */
+/** An empty period as the server answers it: no answers or people, but every group that has members is still listed. */
 export const emptyUsageFixture: AssistantUsageView = {
   ...assistantUsageFixture,
   period: { key: 'last_month', from: '2026-11-01', to: '2026-11-30' },
@@ -74,7 +74,10 @@ export const emptyUsageFixture: AssistantUsageView = {
   ],
   reads: { total: 0, logs: 0, runs: 0, definitions: 0, other: 0 },
   people: [],
-  groups: [],
+  groups: [
+    { group_id: 21, name: 'On-call', members: 3, active: 0, answers: 0, cost_usd: 0, limit_hits: 0, top_task: '' },
+    { group_id: 22, name: 'Web', members: 2, active: 0, answers: 0, cost_usd: 0, limit_hits: 0, top_task: '' },
+  ],
   alerts: [],
 }
 

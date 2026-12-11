@@ -656,12 +656,12 @@ These five routes feed the administrator's usage screens (see [The assistant's u
 Query parameters:
 
 - `period`: `this_month` (the default), `last_month`, `7d` (the last seven days, today included) or `30d` (the last thirty days, today included). Any other value is `400` with `invalid`. The usage routes and the activity routes take it.
-- `outcome` (activity only): how the answer ended: `open`, `done`, `error`, `cancelled`, `budget` or `timeout`. Any other value is `400`.
-- `user` (activity only): a user id. Only that person's answers are listed.
+- `outcome` (activity and activity CSV): how the answer ended: `open`, `done`, `error`, `cancelled`, `budget` or `timeout`. Any other value is `400`.
+- `user` (activity and activity CSV): a user id. Only that person's answers are listed.
 - `before` (activity only): the `next` value of the previous page. Leave it out for the first page.
 - `limit` (activity only): the number of answers on a page. The default is 50 and the maximum is 500.
 
-`GET .../usage/groups/{id}` answers `404` for an unknown group. `{id}` must be a positive integer on both detail routes; anything else is `400`.
+`GET .../usage/groups/{id}` answers `404` for an unknown group, and `GET .../usage/people/{id}` for an unknown person. `{id}` must be a positive integer on both detail routes; anything else is `400`.
 
 The usage answer has these fields. Money is US dollars. `days` are `YYYY-MM-DD` in the installation's time zone.
 
@@ -679,6 +679,8 @@ The usage answer has these fields. Money is US dollars. `days` are `YYYY-MM-DD` 
 - `alerts`: `kind` (`over_pace`, `error_burst` or `limit_reached`), `severity` (`warning` or `error`), and the fields that kind sets: `projected_usd`; `day` and `count`; or `user_id`, `name` and `count`.
 
 A person's or a group's answer has `period`, `days` and `tasks`. A group's answer also has `member_costs`, with the same fields as `people`.
+
+In an activity item, `run_id` and `job_id` are left out when the answer was not about a run or a job. In a group's answer, `member_costs` is left out when it is empty.
 
 The activity answer has `items` and `next`. Each item has `request_id`, `user_id`, `name`, `started_at`, `ended_at` (`null` while open), `task`, `provider`, `model`, `run_id`, `job_id`, `reads`, `units`, `cost_usd`, `outcome` and `card_used` (the kind of the card that was used, or `""`). `next` is the cursor for `before=`, and `""` on the last page. The cursor is opaque: pass it back as it came.
 

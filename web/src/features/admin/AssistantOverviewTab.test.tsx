@@ -23,7 +23,7 @@ describe('AssistantOverviewTab', () => {
   it('shows the summary figures', () => {
     renderTab()
     expect(within(tile('Spent')).getByText('$41.80')).toBeInTheDocument()
-    expect(within(tile('Spent')).getByText('of $150 cap')).toBeInTheDocument()
+    expect(within(tile('Spent')).getByText('of $150.00 cap')).toBeInTheDocument()
     expect(within(tile('Spent')).getByText('On pace for $117.80 by the end of the month (79% of the cap).')).toBeInTheDocument()
     expect(within(tile('Answers')).getByText('1,268')).toBeInTheDocument()
     expect(within(tile('Answers')).getByText('92% finished')).toBeInTheDocument()
@@ -97,8 +97,26 @@ describe('AssistantOverviewTab', () => {
     expect(screen.queryByText(/NaN|Infinity/)).not.toBeInTheDocument()
   })
 
-  it('does not divide by a zero cap', () => {
+  it('treats a zero cap as no cap: no cap text, no meter, a pace without a percentage', () => {
     renderTab({ ...assistantUsageFixture, monthly_cap_usd: 0 })
+    const spent = tile('Spent')
     expect(document.body).not.toHaveTextContent(/NaN|Infinity/)
+    expect(spent).not.toHaveTextContent(/cap/)
+    expect(spent.querySelector('.aov-meter')).toBeNull()
+    expect(within(spent).getByText('On pace for $117.80 by the end of the month.')).toBeInTheDocument()
+  })
+
+  it('shows the cap and the meter only for a calendar month', () => {
+    renderTab({ ...assistantUsageFixture, projected_usd: null, period: { key: '30d', from: '2026-11-12', to: '2026-12-11' } })
+    const spent = tile('Spent')
+    expect(within(spent).getByText('$41.80')).toBeInTheDocument()
+    expect(spent).not.toHaveTextContent(/cap/)
+    expect(spent.querySelector('.aov-meter')).toBeNull()
+  })
+
+  it('writes dollar amounts with thousands separators and costs per answer with three decimals', () => {
+    renderTab({ ...assistantUsageFixture, monthly_cap_usd: 1500, totals: { ...assistantUsageFixture.totals, cost_usd: 1234.5 } })
+    expect(within(tile('Spent')).getByText('$1,234.50')).toBeInTheDocument()
+    expect(within(tile('Spent')).getByText('of $1,500.00 cap')).toBeInTheDocument()
   })
 })

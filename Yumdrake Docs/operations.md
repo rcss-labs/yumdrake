@@ -158,7 +158,7 @@ Answers that stream at once are limited too: 2 open answers per person and 50 pe
 Administrators see the assistant's use in Admin, Assistant, on four tabs. The period at the top sets the days shown: this month (the default), last month, the last 7 days or the last 30 days. Days follow the installation's time zone.
 
 - **Overview** shows the spend against the monthly cap. For this month it also shows the projected spend for the whole month. It shows the answers and how many of them finished, the people who used the assistant against the people granted `use_assistant`, the cost and units per answer, and the answer time (median and 90th percentile). It charts the spend by day and lists what people asked, how the answers ended, how often a suggested action was used, and what the assistant read.
-- **Usage** shows the same use per person and per group. Select a row to see its days and its tasks. A person's row shows the units used today against the daily limit. A group's row shows how many of its members used the assistant.
+- **Usage** shows the same use per person and per group. Select a person to see their days and the tasks they asked about. Select a group to see its days and how its members share the spend. A person's row shows the units used today against the daily limit. A group's row shows how many of its members used the assistant.
 - **Activity** lists the answers, newest first. Filter it by how an answer ended or by person. **Export CSV** saves the same list for the period.
 - **Settings** is the form described under [Budgets](#budgets).
 
@@ -170,7 +170,7 @@ The alerts appear above the Overview and Usage tabs:
 
 - **Over pace**: this month's projected spend is more than the monthly cap. The projection is the spend so far, divided by the days elapsed so far and multiplied by the days in the month. It appears only for this month.
 - **Error burst**: one day has 10 or more errors, and that day holds at least half of the period's errors.
-- **Refused by the daily limit**: a person's questions were refused 3 or more times in the last 7 days, whatever period is selected. The page lists up to three such people, most refusals first. The "Change limits" link opens Settings.
+- **Reached a limit**: a person's questions were refused by a limit, the daily or the monthly one, 3 or more times in the last 7 days, whatever period is selected. The page lists up to three such people, most refusals first. The "Change limits" link opens Settings.
 
 The endpoints behind these screens are described in [Usage and activity](api-reference.md#usage-and-activity) in the API reference.
 

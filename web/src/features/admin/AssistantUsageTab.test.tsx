@@ -123,9 +123,33 @@ describe('AssistantUsageTab', () => {
     expect(onOpenSettings).toHaveBeenCalled()
   })
 
-  it('shows the empty state for a period with nobody', async () => {
+  it('shows the empty state for a period with no answers, though the server still lists groups', async () => {
+    expect(emptyUsageFixture.groups.length).toBeGreaterThan(0)
     await renderTab(emptyUsageFixture)
     expect(screen.getByText(U.usage.empty)).toBeInTheDocument()
     expect(screen.queryByRole('table')).not.toBeInTheDocument()
+  })
+
+  it('marks the day that used exactly the limit as a full day', async () => {
+    await renderTab()
+    const chart = await screen.findByRole('group', { name: U.usage.perDayAgainstLimit })
+    expect(chart.querySelectorAll('[data-series="full"]')).toHaveLength(1)
+    expect(within(chart).getByRole('button', { name: /^11 December 2026/ }).querySelector('[data-series="full"]')).not.toBeNull()
+  })
+
+  it('points each name button at the detail panel and announces a change of person', async () => {
+    const { user } = await renderTab()
+    const panel = (await screen.findByRole('heading', { name: 'Dana Levi', level: 3 })).closest('section') as HTMLElement
+    expect(panel).toHaveAttribute('aria-live', 'polite')
+    const button = screen.getByRole('button', { name: 'Noa Ben-David' })
+    expect(button).toHaveAttribute('aria-controls', panel.id)
+    expect(panel.id).not.toBe('')
+    await user.click(button)
+    expect(within(panel).getByRole('heading', { name: 'Noa Ben-David' })).toBeInTheDocument()
+  })
+
+  it('uses the shared money style: separators and two decimals', async () => {
+    await renderTab({ ...assistantUsageFixture, people: assistantUsageFixture.people.map((person) => ({ ...person, cost_usd: 1234.5 })) })
+    expect(screen.getAllByText('$1,234.50').length).toBeGreaterThan(0)
   })
 })

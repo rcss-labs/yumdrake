@@ -1,19 +1,8 @@
 import { Button, Note } from '../../ui'
 import type { AssistantAlert } from '../../api/types'
+import { dayLabels, money } from './assistantFormat'
 import type { AlertsProps } from './assistantTabs'
 import { U } from './assistantUsageStrings'
-
-const dollars = (amount: number) => `$${amount.toFixed(2)}`
-
-/** "2026-12-09" as "Dec 9"; the day is a calendar date, so no time zone is applied. */
-function dayLabel(day: string): string {
-  const [year, month, date] = day.split('-').map(Number)
-  return new Date(Date.UTC(year ?? 1970, (month ?? 1) - 1, date ?? 1)).toLocaleDateString(undefined, {
-    month: 'short',
-    day: 'numeric',
-    timeZone: 'UTC',
-  })
-}
 
 export function AssistantAlerts({ usage, onOpenActivity, onOpenSettings }: AlertsProps) {
   if (usage.alerts.length === 0) {
@@ -24,13 +13,13 @@ export function AssistantAlerts({ usage, onOpenActivity, onOpenSettings }: Alert
     switch (alert.kind) {
       case 'over_pace':
         return {
-          text: U.alerts.overPace(dollars(alert.projected_usd ?? 0), dollars(usage.monthly_cap_usd)),
+          text: U.alerts.overPace(money(alert.projected_usd ?? 0), money(usage.monthly_cap_usd)),
           action: U.alerts.changeLimits,
           run: onOpenSettings,
         }
       case 'error_burst':
         return {
-          text: U.alerts.errorBurst(alert.count ?? 0, dayLabel(alert.day ?? '')),
+          text: U.alerts.errorBurst(alert.count ?? 0, dayLabels(alert.day ?? '').label),
           action: U.alerts.seeAnswers,
           run: () => onOpenActivity({ outcome: 'error' }),
         }

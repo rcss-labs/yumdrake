@@ -5,12 +5,10 @@ import type { AssistantOutcome, AssistantUsageView } from '../../api/types'
 import { BarChart, Card, EmptyState, StatTile } from '../../ui'
 import type { BarChartDay } from '../../ui'
 import type { OverviewTabProps } from './assistantTabs'
+import { count, dayLabels, money, moneyFine } from './assistantFormat'
 import { U } from './assistantUsageStrings'
 import './assistant-overview.css'
 
-const count = (value: number) => value.toLocaleString('en-US')
-const money = (value: number) => `$${value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-const cap = (value: number) => (Number.isInteger(value) ? `$${count(value)}` : money(value))
 /** Whole percent of `part` in `whole`; 0 when there is no whole. */
 const percent = (part: number, whole: number) => (whole > 0 ? Math.round((part / whole) * 100) : 0)
 /** One decimal, none when whole: "92.4%", "3%". */
@@ -28,14 +26,6 @@ const outcomeColors: Record<AssistantOutcome, string> = {
 const outcomeOrder: AssistantOutcome[] = ['done', 'error', 'cancelled', 'budget', 'timeout', 'open']
 
 const spentSeries = [{ key: 'spent', label: U.overview.spentSeries, color: 'var(--accent)' }]
-
-/** "Dec 9" and "9 December 2026" from "2026-12-09", read as that calendar day in any time zone. */
-function dayLabels(date: string): { label: string; title: string } {
-  const parsed = new Date(`${date}T00:00:00Z`)
-  if (Number.isNaN(parsed.getTime())) return { label: date, title: date }
-  const format = (options: Intl.DateTimeFormatOptions) => parsed.toLocaleDateString('en-GB', { ...options, timeZone: 'UTC' })
-  return { label: format({ day: 'numeric', month: 'short' }), title: format({ day: 'numeric', month: 'long', year: 'numeric' }) }
-}
 
 /** The cap spread evenly over the days of the month the period covers; null for a period that is not a month. */
 function evenPacePerDay(usage: AssistantUsageView): number | null {
@@ -56,26 +46,34 @@ function Panel({ title, children }: { title: string; children: ReactNode }) {
 }
 
 function SpentTile({ usage }: { usage: AssistantUsageView }) {
-  const spentPercent = Math.min(100, usage.monthly_cap_usd > 0 ? (usage.totals.cost_usd / usage.monthly_cap_usd) * 100 : 0)
+  // The cap is a monthly figure: against a 7 or 30 day spend it would mislead, and 0 means there is none.
+  const showCap = usage.monthly_cap_usd > 0 && (usage.period.key === 'this_month' || usage.period.key === 'last_month')
+  const spentPercent = showCap ? Math.min(100, (usage.totals.cost_usd / usage.monthly_cap_usd) * 100) : 0
   const projectedPercent =
-    usage.projected_usd === null || usage.monthly_cap_usd <= 0 ? 0 : Math.min(100 - spentPercent, ((usage.projected_usd - usage.totals.cost_usd) / usage.monthly_cap_usd) * 100)
+    usage.projected_usd === null || !showCap ? 0 : Math.min(100 - spentPercent, ((usage.projected_usd - usage.totals.cost_usd) / usage.monthly_cap_usd) * 100)
   return (
     <div className="aov-tile-wide">
       <StatTile
         label={U.overview.spent}
         value={
           <>
-            {money(usage.totals.cost_usd)} <span className="aov-of">{U.overview.ofCap(cap(usage.monthly_cap_usd))}</span>
+            {money(usage.totals.cost_usd)} {showCap && <span className="aov-of">{U.overview.ofCap(money(usage.monthly_cap_usd))}</span>}
           </>
         }
         comparison={
           <>
-            <div className="aov-meter" aria-hidden="true">
-              <div className="aov-meter-spent" style={{ width: `${spentPercent}%` }} />
-              {projectedPercent > 0 && <div className="aov-meter-projected" style={{ left: `${spentPercent}%`, width: `${projectedPercent}%` }} />}
-            </div>
+            {showCap && (
+              <div className="aov-meter" aria-hidden="true">
+                <div className="aov-meter-spent" style={{ width: `${spentPercent}%` }} />
+                {projectedPercent > 0 && <div className="aov-meter-projected" style={{ left: `${spentPercent}%`, width: `${projectedPercent}%` }} />}
+              </div>
+            )}
             {usage.projected_usd !== null && (
-              <div>{U.overview.onPace(money(usage.projected_usd), percent(usage.projected_usd, usage.monthly_cap_usd))}</div>
+              <div>
+                {showCap
+                  ? U.overview.onPace(money(usage.projected_usd), percent(usage.projected_usd, usage.monthly_cap_usd))
+                  : U.overview.onPaceNoCap(money(usage.projected_usd))}
+              </div>
             )}
           </>
         }
@@ -121,7 +119,7 @@ export function AssistantOverviewTab({ usage }: OverviewTabProps) {
         />
         <StatTile
           label={U.overview.costPerAnswer}
-          value={`$${totals.cost_per_answer_usd.toFixed(3)}`}
+          value={moneyFine(totals.cost_per_answer_usd)}
           comparison={U.overview.unitsOnAverage(count(Math.round(totals.units_per_answer)))}
         />
         <StatTile label={U.overview.answerTime} value={seconds(totals.median_seconds)} comparison={U.overview.answerTimeNote(seconds(totals.p90_seconds))} />
@@ -134,6 +132,7 @@ export function AssistantOverviewTab({ usage }: OverviewTabProps) {
           series={spentSeries}
           height={180}
           formatValue={money}
+          emptyText={U.overview.noSpend}
           reference={pace === null ? undefined : { value: pace, label: `${U.overview.paceSeries}: ${money(pace)} a day` }}
         />
       </Panel>

@@ -73,7 +73,7 @@ describe('the assistant activity tab', () => {
     expect(within(dana).getByText('Explain a failed run')).toBeInTheDocument()
     expect(within(dana).getByRole('link', { name: 'Run #4812' })).toHaveAttribute('href', '/runs/4812')
     expect(within(dana).getByText('38,200')).toBeInTheDocument()
-    expect(within(dana).getByText('$0.11')).toBeInTheDocument()
+    expect(within(dana).getByText('$0.110')).toBeInTheDocument()
     expect(within(dana).getByText('14s')).toBeInTheDocument()
     expect(within(dana).getByText('Finished')).toBeInTheDocument()
     expect(within(dana).getByText('Rerun failed steps')).toBeInTheDocument()
@@ -110,6 +110,23 @@ describe('the assistant activity tab', () => {
     await screen.findByRole('table', { name: 'Assistant activity' })
     await chooseOption(userEvent, screen.getByLabelText('Person'), 'Noa Ben-David')
     expect(onFilterChange).toHaveBeenLastCalledWith({ outcome: 'done', userId: 12 })
+  })
+
+  it('keeps a person who is not in the list visible and clearable', async () => {
+    serveActivity()
+    const { onFilterChange } = renderTab({ userId: 99 })
+    await screen.findByRole('table', { name: 'Assistant activity' })
+    expect(selectedValue(screen.getByLabelText('Person'))).toBe('99')
+    expect(screen.getByLabelText('Person')).toHaveTextContent(U.activity.unknownPerson(99))
+    await chooseOption(userEvent, screen.getByLabelText('Person'), 'Everyone')
+    expect(onFilterChange).toHaveBeenLastCalledWith({ outcome: '', userId: 0 })
+  })
+
+  it('writes the cost with three decimals so a cent is not rounded away', async () => {
+    serveActivity({ ...activityFixture, items: [{ ...activityFixture.items[0]!, cost_usd: 0.004 }] })
+    renderTab()
+    const table = await screen.findByRole('table', { name: 'Assistant activity' })
+    expect(within(table).getByText('$0.004')).toBeInTheDocument()
   })
 
   it('asks the API for the period, the ended filter and the person', async () => {

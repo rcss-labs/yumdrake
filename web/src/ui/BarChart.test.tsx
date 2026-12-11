@@ -93,6 +93,12 @@ describe('BarChart', () => {
     expect(table.closest('.ui-visually-hidden')).not.toBeNull()
   })
 
+  it('says what the caller puts in emptyText when there is nothing to draw', () => {
+    render(<BarChart caption="Spend" days={days.map((day) => ({ ...day, values: [] }))} series={series} height={200} emptyText="No spend in this period" />)
+    expect(screen.getByText('No spend in this period')).toBeInTheDocument()
+    expect(screen.queryByText('No runs in this period')).not.toBeInTheDocument()
+  })
+
   it('shows an empty state instead of bars when every day is zero', () => {
     const { container } = show(days.map((day) => ({ ...day, values: day.values.map((v) => ({ ...v, value: 0 })) })))
     expect(screen.getByText('No runs in this period')).toBeInTheDocument()

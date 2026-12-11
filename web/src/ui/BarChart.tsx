@@ -28,6 +28,8 @@ export interface BarChartProps {
   reference?: { value: number; label: string }
   /** Formats a value for the axis ticks, the readout and the table. Ticks may then be fractional. */
   formatValue?: (value: number) => string
+  /** Shown instead of bars when every value is zero; defaults to "No runs in this period". */
+  emptyText?: string
 }
 
 const maxTicks = 5
@@ -62,7 +64,7 @@ export function visibleLabelIndexes(count: number, slotWidth: number): Set<numbe
   return shown
 }
 
-export function BarChart({ days, series, height, caption, reference, formatValue }: BarChartProps) {
+export function BarChart({ days, series, height, caption, reference, formatValue, emptyText = 'No runs in this period' }: BarChartProps) {
   const format = formatValue ?? String
   const [shown, setShown] = useState<number | null>(null)
   const [axisWidth, setAxisWidth] = useState(0)
@@ -117,7 +119,7 @@ export function BarChart({ days, series, height, caption, reference, formatValue
           <div className="ui-chart-reference" data-reference style={{ bottom: `${(Math.min(reference.value, max) / max) * 100}%` }} aria-hidden="true" />
         )}
         {max === 0 ? (
-          <p className="ui-chart-empty">No runs in this period</p>
+          <p className="ui-chart-empty">{emptyText}</p>
         ) : (
           <div className="ui-chart-bars">
             {days.map((day, index) => (

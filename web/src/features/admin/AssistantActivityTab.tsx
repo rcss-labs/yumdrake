@@ -3,6 +3,7 @@ import { errorMessage } from '../../api/client'
 import type { AssistantActivityItem, AssistantOutcome } from '../../api/types'
 import { Button, Card, DataTable, EmptyState, ErrorState, Field, Loading, Note, Select, StatusPill, Time, formatDuration, type DataColumn, type StatusKey } from '../../ui'
 import type { ActivityTabProps } from './assistantTabs'
+import { count, moneyFine } from './assistantFormat'
 import { activityCsvHref, useAssistantActivity } from './assistantUsageQueries'
 import { U } from './assistantUsageStrings'
 import './assistant-activity.css'
@@ -41,9 +42,9 @@ const columns: DataColumn<AssistantActivityItem>[] = [
   { key: 'started', header: U.activity.started, render: (item) => <Time iso={item.started_at} /> },
   { key: 'person', header: U.activity.person, render: (item) => item.name },
   { key: 'asked', header: U.activity.askedAbout, render: (item) => <Asked item={item} /> },
-  { key: 'reads', header: U.activity.reads, className: 'num', render: (item) => item.reads.toLocaleString('en-GB') },
-  { key: 'units', header: U.activity.units, className: 'num', render: (item) => item.units.toLocaleString('en-GB') },
-  { key: 'cost', header: U.activity.cost, className: 'num', render: (item) => `$${item.cost_usd.toFixed(2)}` },
+  { key: 'reads', header: U.activity.reads, className: 'num', render: (item) => count(item.reads) },
+  { key: 'units', header: U.activity.units, className: 'num', render: (item) => count(item.units) },
+  { key: 'cost', header: U.activity.cost, className: 'num', render: (item) => moneyFine(item.cost_usd) },
   {
     key: 'time',
     header: U.activity.time,
@@ -85,6 +86,9 @@ export function AssistantActivityTab({ period, people, outcome, userId, onFilter
         <Field label={U.activity.person}>
           <Select value={String(userId)} onChange={(event) => onFilterChange({ outcome, userId: Number(event.target.value) })}>
             <option value="0">{U.activity.everyone}</option>
+            {userId !== 0 && !people.some((person) => person.user_id === userId) && (
+              <option value={String(userId)}>{U.activity.unknownPerson(userId)}</option>
+            )}
             {people.map((person) => (
               <option key={person.user_id} value={String(person.user_id)}>
                 {person.name}
@@ -103,7 +107,7 @@ export function AssistantActivityTab({ period, people, outcome, userId, onFilter
       {activity.data && (
         <Card flush className="assistant-activity-table">
           <DataTable
-            label="Assistant activity"
+            label={U.activity.tableLabel}
             columns={columns}
             rows={items}
             rowKey={(item) => item.request_id}

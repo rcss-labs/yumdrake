@@ -7,7 +7,7 @@ import type { AssistantAdminView, AssistantSettings } from '../../api/types'
 import { renderApp } from '../../test/render'
 import { adminMe, assistantStatusFixture, mockState, server } from '../../test/server'
 import { selectedValue } from '../../test/select'
-import { assistantUsageFixture } from '../../test/assistantUsageFixtures'
+import { activityFixture, assistantUsageFixture } from '../../test/assistantUsageFixtures'
 import { BEDROCK_MODELS } from './assistantForm'
 
 const storedSettings: AssistantSettings = {
@@ -232,5 +232,55 @@ describe('the assistant admin section', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Change limits' }))
     expect(screen.getByRole('tab', { name: 'Settings' })).toHaveAttribute('aria-selected', 'true')
     expect(await screen.findByLabelText('AWS region')).toBeInTheDocument()
+  })
+  it('Settings works while the usage endpoint answers 500, and does not request usage', async () => {
+    serve()
+    let usageRequests = 0
+    server.use(
+      http.get('/api/v1/admin/assistant/usage', () => {
+        usageRequests += 1
+        return HttpResponse.json({ error: { code: 'internal', message: 'boom' } }, { status: 500 })
+      }),
+    )
+    await openShell('/admin/assistant?tab=settings')
+    expect(await screen.findByLabelText('AWS region')).toBeInTheDocument()
+    expect(usageRequests).toBe(0)
+  })
+
+  it('Activity lists answers while the usage endpoint answers 500', async () => {
+    serve()
+    server.use(
+      http.get('/api/v1/admin/assistant/usage', () => HttpResponse.json({ error: { code: 'internal', message: 'boom' } }, { status: 500 })),
+      http.get('/api/v1/admin/assistant/activity', () => HttpResponse.json(activityFixture)),
+    )
+    await openShell('/admin/assistant?tab=activity')
+    expect(await screen.findByRole('table', { name: 'Assistant activity' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Person')).toBeInTheDocument()
+  })
+
+  it('ignores a user in the address that is not a positive number', async () => {
+    serve()
+    serveUsage()
+    const users: Array<string | null> = []
+    server.use(
+      http.get('/api/v1/admin/assistant/activity', ({ request }) => {
+        users.push(new URL(request.url).searchParams.get('user'))
+        return HttpResponse.json(activityFixture)
+      }),
+    )
+    await openShell('/admin/assistant?tab=activity&user=-5')
+    await screen.findByRole('table', { name: 'Assistant activity' })
+    expect(users).toEqual([null])
+  })
+
+  it('"See those answers" clears a person chosen earlier', async () => {
+    serve()
+    serveUsage()
+    server.use(http.get('/api/v1/admin/assistant/activity', () => HttpResponse.json(activityFixture)))
+    const { location } = await openShell('/admin/assistant?tab=overview&user=12')
+    await userEvent.click(await screen.findByRole('button', { name: 'See those answers' }))
+    const query = new URLSearchParams(location().search)
+    expect(query.get('outcome')).toBe('error')
+    expect(query.has('user')).toBe(false)
   })
 })

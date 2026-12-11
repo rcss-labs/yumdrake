@@ -38,11 +38,12 @@ export function AssistantSection() {
   const tab: TabId = isTab(tabParam) ? tabParam : 'overview'
   const period: AssistantUsagePeriodKey = isPeriod(periodParam) ? periodParam : 'this_month'
   const outcome: AssistantOutcome | '' = isOutcome(outcomeParam) ? outcomeParam : ''
-  const userId = Number(params.get('user')) || 0
+  const userParam = Number(params.get('user'))
+  const userId = Number.isInteger(userParam) && userParam > 0 ? userParam : 0
 
-  const usage = useAssistantUsage(period)
+  const usage = useAssistantUsage(period, { enabled: tab !== 'settings' })
 
-  /** Changes some parameters at once; '' removes one. History keeps one entry per move. */
+  /** Changes some parameters at once; '' removes one. Moves replace the history entry, as the job page's tabs do. */
   const update = (changes: Record<string, string>) =>
     setParams((current) => {
       const next = new URLSearchParams(current)
@@ -51,7 +52,7 @@ export function AssistantSection() {
         else next.set(key, value)
       }
       return next
-    })
+    }, { replace: true })
 
   const openActivity: OpenActivity = (filter) =>
     update({ tab: 'activity', outcome: filter.outcome ?? '', user: filter.userId ? String(filter.userId) : '' })
@@ -62,22 +63,23 @@ export function AssistantSection() {
 
   const body = () => {
     if (tab === 'settings') return <AssistantSettingsTab />
-    if (usage.isPending) return <Loading />
-    if (usage.error || !usage.data) {
-      return <ErrorState error={usage.error} onRetry={() => void usage.refetch()} />
-    }
-    const data = usage.data
+    // Activity needs the usage answer only for its list of people, so it shows without it.
     if (tab === 'activity') {
       return (
         <AssistantActivityTab
           period={period}
-          people={data.people}
+          people={usage.data?.people ?? []}
           outcome={outcome}
           userId={userId}
           onFilterChange={(filter) => update({ outcome: filter.outcome, user: filter.userId ? String(filter.userId) : '' })}
         />
       )
     }
+    if (usage.isPending) return <Loading />
+    if (usage.error || !usage.data) {
+      return <ErrorState error={usage.error} onRetry={() => void usage.refetch()} />
+    }
+    const data = usage.data
     return (
       <>
         <AssistantAlerts usage={data} onOpenActivity={openActivity} onOpenSettings={openSettings} />

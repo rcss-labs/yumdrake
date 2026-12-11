@@ -34,8 +34,8 @@ export function activityQuery(filter: ActivityFilter): string {
   return params.toString()
 }
 
-export function useAssistantUsage(period: AssistantUsagePeriodKey) {
-  return useApiGet<AssistantUsageView>(usageKeys.usage(period), `/api/v1/admin/assistant/usage?period=${period}`)
+export function useAssistantUsage(period: AssistantUsagePeriodKey, options: { enabled?: boolean } = {}) {
+  return useApiGet<AssistantUsageView>(usageKeys.usage(period), `/api/v1/admin/assistant/usage?period=${period}`, options)
 }
 
 /** One person's or one group's days and tasks; disabled while id is 0. */

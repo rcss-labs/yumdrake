@@ -1,26 +1,16 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import type { AssistantGroupRow, AssistantPersonRow, AssistantSubjectUsageView } from '../../api/types'
 import { BarChart, Button, DataTable, EmptyState, ErrorState, Loading, Segmented, StatTile, Time } from '../../ui'
 import type { BarChartDay, DataColumn } from '../../ui'
 import type { UsageTabProps } from './assistantTabs'
+import { count as units, dayLabels, money } from './assistantFormat'
 import { useAssistantSubjectUsage } from './assistantUsageQueries'
 import { U } from './assistantUsageStrings'
 import './assistant-usage.css'
 
 type View = 'people' | 'groups'
 
-const money = (usd: number) => `$${usd.toFixed(2)}`
-const units = (count: number) => Math.round(count).toLocaleString('en-US')
 const percentOf = (part: number, whole: number) => (whole > 0 ? Math.round((part / whole) * 100) : 0)
-
-const months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
-
-/** "2026-12-01" as the chart's short and full labels, without going through a time zone. */
-function dayLabels(day: string): { label: string; title: string } {
-  const [year, month, date] = day.split('-').map(Number)
-  const name = months[(month ?? 1) - 1] ?? ''
-  return { label: `${date} ${name.slice(0, 3)}`, title: `${date} ${name} ${year}` }
-}
 
 function chartDays(days: AssistantSubjectUsageView['days'], limit: number | null): BarChartDay[] {
   return days.map((day) => {
@@ -79,13 +69,14 @@ function SplitList({ label, items }: { label: string; items: { key: string; name
 interface PanelProps {
   view: View
   subject: { id: number; name: string; answers: number; cost_usd: number; limit_hits: number; sub?: string }
+  panelId: string
   usage: UsageTabProps['usage']
   period: UsageTabProps['period']
   onOpenActivity: UsageTabProps['onOpenActivity']
   onOpenSettings: UsageTabProps['onOpenSettings']
 }
 
-function DetailPanel({ view, subject, usage, period, onOpenActivity, onOpenSettings }: PanelProps) {
+function DetailPanel({ panelId, view, subject, usage, period, onOpenActivity, onOpenSettings }: PanelProps) {
   const detail = useAssistantSubjectUsage(view, subject.id, period)
   const limit = view === 'people' ? usage.daily_limit_units : null
   const busiest = detail.data ? Math.max(0, ...detail.data.days.map((day) => day.units)) : 0
@@ -111,7 +102,7 @@ function DetailPanel({ view, subject, usage, period, onOpenActivity, onOpenSetti
   }
 
   return (
-    <section className="usage-panel" aria-label={subject.name}>
+    <section id={panelId} className="usage-panel" aria-label={subject.name} aria-live="polite">
       <header className="usage-panel-head">
         <div>
           <h3>{subject.name}</h3>
@@ -129,7 +120,7 @@ function DetailPanel({ view, subject, usage, period, onOpenActivity, onOpenSetti
           value={money(subject.cost_usd)}
           comparison={U.usage.ofAllSpend(percentOf(subject.cost_usd, usage.totals.cost_usd))}
         />
-        <StatTile label={U.usage.busiestDay} value={detail.data ? units(busiest) : undefined} empty="…" comparison="units" />
+        <StatTile label={U.usage.busiestDay} value={detail.data ? units(busiest) : undefined} empty="…" comparison={U.usage.unitsUnit} />
         <StatTile
           label={U.usage.limitReached}
           value={subject.limit_hits === 0 ? U.usage.never : U.usage.timesReached(subject.limit_hits)}
@@ -144,14 +135,15 @@ function DetailPanel({ view, subject, usage, period, onOpenActivity, onOpenSetti
               caption={view === 'people' ? U.usage.perDayAgainstLimit : U.usage.perDayGroup}
               height={160}
               formatValue={units}
-              reference={limit === null ? undefined : { value: limit, label: `Daily limit ${units(limit)}` }}
+              emptyText={U.usage.noUnits}
+              reference={limit === null ? undefined : { value: limit, label: U.usage.dailyLimitSeries(units(limit)) }}
               days={chartDays(detail.data.days, limit)}
               series={
                 limit === null
-                  ? [{ key: 'units', label: 'Units', color: 'var(--run)' }]
+                  ? [{ key: 'units', label: U.usage.unitsSeries, color: 'var(--run)' }]
                   : [
-                      { key: 'units', label: 'Units', color: 'var(--run)' },
-                      { key: 'full', label: 'Full day', color: 'var(--bad)' },
+                      { key: 'units', label: U.usage.unitsSeries, color: 'var(--run)' },
+                      { key: 'full', label: U.usage.fullDaySeries, color: 'var(--bad)' },
                     ]
               }
             />
@@ -175,8 +167,10 @@ export function AssistantUsageTab({ usage, period, onOpenActivity, onOpenSetting
   const [view, setView] = useState<View>('people')
   const [personId, setPersonId] = useState(0)
   const [groupId, setGroupId] = useState(0)
+  const panelId = useId()
 
-  if (usage.people.length === 0 && usage.groups.length === 0) {
+  // The server lists every group that has members, so an unused period still has groups.
+  if (usage.totals.answers === 0) {
     return <EmptyState title={U.usage.empty} />
   }
 
@@ -186,7 +180,7 @@ export function AssistantUsageTab({ usage, period, onOpenActivity, onOpenSetting
   const notUsed = usage.totals.granted_people - usage.totals.active_people
 
   const nameButton = (name: string, selected: boolean, onSelect: () => void) => (
-    <button type="button" className="usage-name" aria-current={selected || undefined} onClick={onSelect}>
+    <button type="button" className="usage-name" aria-controls={panelId} aria-current={selected || undefined} onClick={onSelect}>
       {name}
     </button>
   )
@@ -256,6 +250,7 @@ export function AssistantUsageTab({ usage, period, onOpenActivity, onOpenSetting
       {view === 'people' && person && (
         <>
           <DetailPanel
+            panelId={panelId}
             view="people"
             subject={{ id: person.user_id, name: person.name, answers: person.answers, cost_usd: person.cost_usd, limit_hits: person.limit_hits, sub: person.email }}
             usage={usage}
@@ -278,6 +273,7 @@ export function AssistantUsageTab({ usage, period, onOpenActivity, onOpenSetting
       {view === 'groups' && group && (
         <>
           <DetailPanel
+            panelId={panelId}
             view="groups"
             subject={{ id: group.group_id, name: group.name, answers: group.answers, cost_usd: group.cost_usd, limit_hits: group.limit_hits, sub: U.usage.activeOf(group.active, group.members) }}
             usage={usage}

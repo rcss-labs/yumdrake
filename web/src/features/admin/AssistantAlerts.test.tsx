@@ -27,6 +27,11 @@ describe('AssistantAlerts', () => {
     expect(onOpenActivity).toHaveBeenCalledWith({ outcome: 'error' })
   })
 
+  it('writes the day as the Overview does, day before month', () => {
+    setup([{ kind: 'error_burst', severity: 'error', day: '2026-12-09', count: 21 }])
+    expect(screen.getByText('21 errors happened on 9 Dec.')).toBeInTheDocument()
+  })
+
   it('names the person at the daily limit and opens the settings', async () => {
     const { onOpenSettings } = setup(assistantUsageFixture.alerts)
     expect(screen.getByText('Noa Ben-David reached a limit 9 times in the last 7 days.')).toBeInTheDocument()
