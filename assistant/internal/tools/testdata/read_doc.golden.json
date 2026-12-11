@@ -1,0 +1,15 @@
+{
+  "rows": [
+    {
+      "label": "",
+      "handles": ["doc:pass-values#pass-a-value"],
+      "fields": {
+        "guide": "pass-values",
+        "heading": "Pass a value",
+        "text": "Set a value under inputs in the job file, then read it in a step with the inputs prefix.",
+        "link": "/how-to/pass-values#pass-a-value"
+      }
+    }
+  ],
+  "notes": []
+}
