@@ -166,3 +166,16 @@ func contains(values []string, want string) bool {
 	}
 	return false
 }
+
+func TestObservabilityVariablesAreValidatedLikeTheApp(t *testing.T) {
+	mode := variableBlock(t, "metrics_mode")
+	if !strings.Contains(mode, `""`) {
+		t.Errorf("metrics_mode must accept the empty string (metrics off)")
+	}
+	if !strings.Contains(mode, "distinct(") {
+		t.Errorf("metrics_mode must refuse a repeated entry, as the app does")
+	}
+	if cidrs := variableBlock(t, "otlp_egress_cidr_blocks"); !strings.Contains(cidrs, "cidrhost(") || !strings.Contains(cidrs, "validation") {
+		t.Errorf("otlp_egress_cidr_blocks must validate every entry as a CIDR block")
+	}
+}

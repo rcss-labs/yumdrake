@@ -226,8 +226,11 @@ variable "metrics_mode" {
   default     = "emf"
 
   validation {
-    condition     = alltrue([for mode in split(",", var.metrics_mode) : contains(["emf", "prometheus"], mode)])
-    error_message = "metrics_mode is a comma-separated list of emf and prometheus, for example emf or emf,prometheus."
+    condition = var.metrics_mode == "" || (
+      alltrue([for mode in split(",", var.metrics_mode) : contains(["emf", "prometheus"], mode)]) &&
+      length(distinct(split(",", var.metrics_mode))) == length(split(",", var.metrics_mode))
+    )
+    error_message = "metrics_mode is empty (metrics off) or a comma-separated list of emf and prometheus without repeats, for example emf or emf,prometheus."
   }
 }
 
@@ -263,6 +266,11 @@ variable "otlp_egress_cidr_blocks" {
   description = "CIDR blocks the orchestrator and the runner may reach on otlp_port. Used only when otlp_endpoint is set. The default, an empty list, adds no rule: an https endpoint on 443 needs nothing, because HTTPS egress is already open."
   type        = list(string)
   default     = []
+
+  validation {
+    condition     = alltrue([for cidr in var.otlp_egress_cidr_blocks : can(cidrhost(cidr, 0))])
+    error_message = "Each otlp_egress_cidr_blocks entry must be a CIDR block, for example 10.0.0.0/16."
+  }
 }
 
 # ---------------------------------------------------------------- connected accounts

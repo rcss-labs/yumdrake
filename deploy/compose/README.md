@@ -222,8 +222,7 @@ docker compose -f compose.yaml -f compose.observability.yaml logs -f otel-collec
 ```
 
 Prometheus answers on `http://127.0.0.1:9090` (set `YUMDRAKE_PROMETHEUS_PORT` in `.env`
-to change it). With the overlay the orchestrator writes Prometheus metrics instead of
-EMF lines, and the orchestrator and runner send one trace per run. Nothing else is
+to change it). With the overlay the orchestrator serves Prometheus metrics, and the orchestrator and runner send one trace per run. Nothing else is
 published, and `compose.yaml` itself is unchanged.
 
 ## Troubleshooting
