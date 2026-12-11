@@ -33,7 +33,7 @@ func (s *server) assistantRoutes() []routeDef {
 
 // assistantConfigured answers 404 and reports false when this orchestrator has
 // no assistant service configured, so the assistant's routes look absent.
-func (s *server) assistantConfigured(w http.ResponseWriter) bool { //nolint:unused // used by the assistant handler tasks
+func (s *server) assistantConfigured(w http.ResponseWriter) bool {
 	if s.Assistant == nil {
 		notFound(w, "assistant")
 		return false
@@ -43,7 +43,7 @@ func (s *server) assistantConfigured(w http.ResponseWriter) bool { //nolint:unus
 
 // assistantEnabled loads the assistant settings and answers 404 and reports
 // false when an administrator has switched the assistant off.
-func (s *server) assistantEnabled(w http.ResponseWriter, r *http.Request) (store.AssistantSettings, bool) { //nolint:unused // used by the assistant handler tasks
+func (s *server) assistantEnabled(w http.ResponseWriter, r *http.Request) (store.AssistantSettings, bool) {
 	settings, err := store.LoadAssistantSettings(r.Context(), s.Pool)
 	if err != nil {
 		s.internalError(w, r, err)
@@ -58,7 +58,7 @@ func (s *server) assistantEnabled(w http.ResponseWriter, r *http.Request) (store
 
 // sessionOnly answers 403 and reports false unless the caller signed in with a
 // browser session: the assistant is not reachable with a bearer token.
-func sessionOnly(w http.ResponseWriter, r *http.Request) (auth.Principal, bool) { //nolint:unused // used by the assistant handler tasks
+func sessionOnly(w http.ResponseWriter, r *http.Request) (auth.Principal, bool) {
 	principal, _ := PrincipalFrom(r.Context())
 	if principal.Via != viaSession {
 		writeError(w, http.StatusForbidden, codeForbidden, "the assistant is used from a browser session")
