@@ -151,24 +151,24 @@ func TestMetricsServer(t *testing.T) {
 	if !ok || srv.Addr != "127.0.0.1:9464" || srv.Name == "" {
 		t.Fatalf("metricsServer = %+v, %v", srv, ok)
 	}
-	get := func(path, auth string) int {
+	get := func(path, auth string) (int, string) {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
 		if auth != "" {
 			req.Header.Set("Authorization", auth)
 		}
 		rec := httptest.NewRecorder()
 		srv.Handler.ServeHTTP(rec, req)
-		return rec.Code
+		return rec.Code, rec.Body.String()
 	}
-	if code := get("/metrics", ""); code != http.StatusUnauthorized {
+	if code, _ := get("/metrics", ""); code != http.StatusUnauthorized {
 		t.Errorf("/metrics without the token = %d, want 401", code)
 	}
-	if code := get("/", "Bearer "+testMetricsToken); code != http.StatusNotFound {
+	if code, _ := get("/", "Bearer "+testMetricsToken); code != http.StatusNotFound {
 		t.Errorf("/ = %d, want 404", code)
 	}
-	// The values are the collector's business; here the route is wired through to it.
-	if code := get("/metrics", "Bearer "+testMetricsToken); code != http.StatusOK && code != http.StatusServiceUnavailable {
-		t.Errorf("/metrics with the token = %d, want 200 (or 503 while the collector is a stub)", code)
+	code, body := get("/metrics", "Bearer "+testMetricsToken)
+	if code != http.StatusOK || !strings.Contains(body, "yumdrake_build_info") {
+		t.Errorf("/metrics with the token = %d, body lacks yumdrake_build_info: %.200q", code, body)
 	}
 }
 
