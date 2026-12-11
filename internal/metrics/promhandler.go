@@ -12,6 +12,9 @@ import (
 	"time"
 )
 
+// failureTTL is how long a failed collection is remembered.
+const failureTTL = time.Second
+
 // PromHandlerOptions configures the /metrics handler.
 type PromHandlerOptions struct {
 	Collect func(context.Context) ([]Family, error)
@@ -24,7 +27,8 @@ type PromHandlerOptions struct {
 
 // NewPromHandler returns the /metrics handler. It answers GET and HEAD only,
 // checks the bearer token (when one is set) before it collects anything, and
-// keeps one rendered body for TTL. Concurrent scrapes wait on one collection.
+// keeps one rendered body for TTL. Concurrent scrapes share one collection, and
+// a failed one is remembered for a second.
 func NewPromHandler(o PromHandlerOptions) http.Handler {
 	if o.TTL <= 0 {
 		o.TTL = 10 * time.Second
@@ -43,12 +47,19 @@ func NewPromHandler(o PromHandlerOptions) http.Handler {
 		tokenDigest = sha256.Sum256([]byte(o.Token))
 	}
 
-	// mu is held for the whole collection so that scrapes arriving meanwhile
-	// find the fresh body instead of collecting again.
+	// One collection runs at a time; scrapes arriving meanwhile wait for its
+	// result, success or failure. A failure is remembered for failureTTL so a
+	// database outage does not turn every scrape into a 5 s retry.
+	type collection struct {
+		done chan struct{}
+		body []byte // nil: the collection failed
+	}
 	var (
 		mu       sync.Mutex
 		body     []byte
 		cachedAt time.Time
+		failedAt time.Time
+		inflight *collection
 	)
 
 	authorised := func(r *http.Request) bool {
@@ -64,14 +75,28 @@ func NewPromHandler(o PromHandlerOptions) http.Handler {
 		return subtle.ConstantTimeCompare(given[:], tokenDigest[:]) == 1
 	}
 
-	// current returns a body no older than TTL, collecting when it must.
+	// current returns a body no older than TTL, collecting when it must. It
+	// never returns an old body after a failed collection.
 	current := func() ([]byte, bool) {
 		mu.Lock()
-		defer mu.Unlock()
 		if body != nil && o.Now().Sub(cachedAt) < o.TTL {
+			defer mu.Unlock()
 			return body, true
 		}
+		if !failedAt.IsZero() && o.Now().Sub(failedAt) < failureTTL {
+			mu.Unlock()
+			return nil, false
+		}
+		if c := inflight; c != nil {
+			mu.Unlock()
+			<-c.done
+			return c.body, c.body != nil
+		}
+		c := &collection{done: make(chan struct{})}
+		inflight = c
 		body = nil
+		mu.Unlock()
+
 		// The scrape that triggered this may hang up; the next one still
 		// wants the result, so the collection does not follow the request.
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(context.Background()), o.Timeout)
@@ -83,10 +108,19 @@ func NewPromHandler(o PromHandlerOptions) http.Handler {
 		}
 		if err != nil {
 			o.Log.Error("metrics: could not produce the exposition", "error", err)
-			return nil, false
 		}
-		body, cachedAt = buf.Bytes(), o.Now()
-		return body, true
+
+		mu.Lock()
+		if err == nil {
+			c.body = buf.Bytes()
+			body, cachedAt, failedAt = c.body, o.Now(), time.Time{}
+		} else {
+			failedAt = o.Now()
+		}
+		inflight = nil
+		mu.Unlock()
+		close(c.done)
+		return c.body, c.body != nil
 	}
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

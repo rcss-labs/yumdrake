@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -206,8 +208,15 @@ func TestHandlerAnswers503WhenCollectFails(t *testing.T) {
 		t.Fatalf("failure: %d %q", rec.Code, rec.Body.String())
 	}
 	fail.Store(false)
+	if rec := serve(h, http.MethodGet, ""); rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("request right after a failure: status = %d, want 503 (the failure is cached for a second)", rec.Code)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("collections = %d, want 1", calls.Load())
+	}
+	clock.advance(time.Second)
 	if rec := serve(h, http.MethodGet, ""); rec.Code != http.StatusOK {
-		t.Fatalf("next request after a failure: status = %d, want 200 (failure was cached)", rec.Code)
+		t.Fatalf("request a second after a failure: status = %d, want 200 (retry)", rec.Code)
 	}
 	if calls.Load() != 2 {
 		t.Fatalf("collections = %d, want 2", calls.Load())
@@ -264,5 +273,67 @@ func TestHandlerNeverLogsTheToken(t *testing.T) {
 		if strings.Contains(logs.String(), secret) {
 			t.Fatalf("a token reached the log")
 		}
+	}
+}
+
+func TestHandlerSharesAFailingCollectionAmongConcurrentScrapes(t *testing.T) {
+	const scrapers = 8
+	var calls atomic.Int32
+	release := make(chan struct{})
+	clock := &fakeClock{t: time.Unix(1000, 0)}
+	h := NewPromHandler(PromHandlerOptions{
+		Collect: func(context.Context) ([]Family, error) {
+			calls.Add(1)
+			<-release
+			return nil, errors.New("database is down")
+		},
+		Now: clock.now,
+		Log: slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)),
+	})
+	codes := make(chan int, scrapers)
+	var started sync.WaitGroup
+	for range scrapers {
+		started.Add(1)
+		go func() {
+			started.Done()
+			codes <- serve(h, http.MethodGet, "").Code
+		}()
+	}
+	started.Wait()
+	time.Sleep(50 * time.Millisecond) // let the scrapes queue behind the collection
+	close(release)
+	for range scrapers {
+		if code := <-codes; code != http.StatusServiceUnavailable {
+			t.Fatalf("status = %d, want 503", code)
+		}
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("collections = %d, want 1 shared by every waiting scrape", calls.Load())
+	}
+	clock.advance(time.Second)
+	if code := serve(h, http.MethodGet, "").Code; code != http.StatusServiceUnavailable {
+		t.Fatalf("retry status = %d, want 503 (still failing)", code)
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("collections = %d, want 2 (a scrape a second later retries)", calls.Load())
+	}
+}
+
+// The comparison must stay constant-time; no behavioural test can see timing,
+// so guard the source.
+func TestHandlerComparesTheTokenInConstantTime(t *testing.T) {
+	src, err := os.ReadFile("promhandler.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(src)
+	if !strings.Contains(text, "subtle.ConstantTimeCompare(") {
+		t.Error("promhandler.go does not use subtle.ConstantTimeCompare")
+	}
+	// Testing the token for emptiness (o.Token == "") is fine; comparing it
+	// with anything else is not.
+	comparison := regexp.MustCompile(`(==|!=)\s*o\.Token\b|\bo\.Token\s*(==|!=)\s*[^"\s]`)
+	if m := comparison.FindString(text); m != "" {
+		t.Errorf("promhandler.go compares the token with an operator: %q", m)
 	}
 }

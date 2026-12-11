@@ -4,10 +4,13 @@ package metrics
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/rcss-labs/yumdrake/internal/store"
 )
@@ -143,8 +146,30 @@ func TestCollectProm(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for range 2 {
-		if err := store.RecordEvent(ctx, pool, "aws_throttled", now); err != nil {
+	// A distinct count per event kind, so a family fed from the wrong kind is caught.
+	for kind, count := range map[string]int{"lease_expired": 1, "log_persist_failed": 2, "aws_throttled": 3, "sync_failed": 4} {
+		for range count {
+			if err := store.RecordEvent(ctx, pool, kind, now); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	// Five notifications give up, through the store path that counts them.
+	for i := range 5 {
+		if err := store.EnqueueNotification(ctx, pool, store.Notification{RunID: live.ID, Kind: fmt.Sprintf("gave-up-%d", i), Channel: "#gave-up", Payload: []byte(`{}`)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var giveUpIDs []int64
+	rows, err := pool.Query(ctx, `SELECT id FROM notifications WHERE kind LIKE 'gave-up-%'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if giveUpIDs, err = pgx.CollectRows(rows, pgx.RowTo[int64]); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range giveUpIDs {
+		if err := store.MarkNotificationRetry(ctx, pool, id, "slack said no", now, true); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -171,11 +196,11 @@ func TestCollectProm(t *testing.T) {
 		"yumdrake_runner_utilization_ratio":       0.5, // 2 queued + 1 claimed + 1 running over 8 slots
 		"yumdrake_notifications_pending":          1,
 		"yumdrake_sync_age_seconds":               4000,
-		"yumdrake_lease_expirations_total":        0,
-		"yumdrake_log_persistence_failures_total": 0,
-		"yumdrake_aws_throttles_total":            2,
-		"yumdrake_sync_failures_total":            0,
-		"yumdrake_notification_failures_total":    0,
+		"yumdrake_lease_expirations_total":        1,
+		"yumdrake_log_persistence_failures_total": 2,
+		"yumdrake_aws_throttles_total":            3,
+		"yumdrake_sync_failures_total":            4,
+		"yumdrake_notification_failures_total":    5,
 	} {
 		if got := gauge(name); got != want {
 			t.Errorf("%s = %v, want %v", name, got, want)
