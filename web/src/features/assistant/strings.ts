@@ -112,4 +112,5 @@ export const S = {
     setInEnvironment: 'Set in the environment',
     bedrockModelsNote: 'Foundation-model ids of the region only; no inference profiles',
   },
+  riskLevel: { low: 'Low risk', medium: 'Medium risk', high: 'High risk' },
 } as const
