@@ -34,6 +34,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/store"
 	"github.com/rcss-labs/yumdrake/internal/testutil/awsseed"
 	"github.com/rcss-labs/yumdrake/internal/testutil/testdb"
+	"github.com/rcss-labs/yumdrake/internal/tracing"
 	"github.com/rcss-labs/yumdrake/internal/wake"
 	"github.com/rcss-labs/yumdrake/test/e2e/fakegithub"
 )
@@ -186,6 +187,9 @@ type engineOpts struct {
 	// job; orchestratorEnv adds environment variables to every orchestrator.
 	governance      bool
 	orchestratorEnv map[string]string
+	// runnerTracer is where the test runners send their leg spans; nil keeps
+	// tracing off, as in a runner started without trace settings.
+	runnerTracer tracing.Tracer
 }
 
 func (o engineOpts) withDefaults() engineOpts {
@@ -361,7 +365,8 @@ func (s *engineStack) startRunner(id string) *testRunner {
 	q := queue.New(pool, s.opts.lease, nil) // nil: the database clock, as in production
 	r := runner.New(q, sink, id, 8, s.opts.heartbeat, 100*time.Millisecond, quiet).
 		WithShutdownTimeout(10 * time.Second).
-		WithSettledNotifier(func(runID int64) { bus.Publish(context.Background(), wake.TopicRuns, runID) })
+		WithSettledNotifier(func(runID int64) { bus.Publish(context.Background(), wake.TopicRuns, runID) }).
+		WithTracer(s.opts.runnerTracer)
 	fake.Register(r, fake.Options{StepTime: s.opts.stepTime, SlowFor: s.opts.slowFor, World: s.world})
 
 	ctx, cancel := context.WithCancel(context.Background())
