@@ -70,6 +70,9 @@ services:
       YUMDRAKE_PUBLIC_URL: http://localhost:${YUMDRAKE_ORCHESTRATOR_PORT:-8080}
       YUMDRAKE_SYNC_INTERVAL: ${YUMDRAKE_SYNC_INTERVAL:-60s}
       YUMDRAKE_GITHUB_API_URL: ${YUMDRAKE_GITHUB_API_URL:-https://api.github.com}
+      # Empty unless the assistant profile runs (scripts/smoke.sh sets both for its own project).
+      YUMDRAKE_ASSISTANT_URL: ${YUMDRAKE_ASSISTANT_URL:-}
+      YUMDRAKE_ASSISTANT_SHARED_KEY: ${YUMDRAKE_ASSISTANT_SHARED_KEY:-}
     ports:
       - "127.0.0.1:${YUMDRAKE_ORCHESTRATOR_PORT:-8080}:8080"
     depends_on:
@@ -104,4 +107,69 @@ services:
       postgres:
         condition: service_healthy
       valkey:
+        condition: service_healthy
+  # Opt-in (--profile assistant). The role yumdrake_assistant is NOLOGIN until the
+  # migrate subcommand gives it a password, so this one-off runs it after the
+  # orchestrator (which has migrated the schema) is healthy.
+  assistant-migrate:
+    profiles: [assistant]
+    image: yumdrake-orchestrator:dev
+    build:
+      context: .
+      dockerfile: deploy/docker/orchestrator.Dockerfile
+      args:
+        VERSION: ${VERSION:-dev}
+        COMMIT: ${COMMIT:-unknown}
+    command: ["migrate"]
+    restart: "no"
+    environment:
+      YUMDRAKE_DATABASE_URL: postgres://yumdrake:yumdrake@postgres:5432/yumdrake?sslmode=disable
+      YUMDRAKE_VALKEY_ADDR: valkey:6379
+      # Development only: the same fixed public keys as the orchestrator service above.
+      YUMDRAKE_LOCAL_SECRET_KEY: ZGV2LW9ubHktaW5zZWN1cmUta2V5LTMyLWJ5dGVzISE=
+      YUMDRAKE_LOCAL_SHARED_SECRET_KEY: eXVtZHJha2UtZGVtby1zaGFyZWQtbm90LXNlY3JldCE=
+      YUMDRAKE_LOCAL_DEPLOY_PUBLIC_KEY: +lIEdAnKRDTXe/f0gHRr39gf/BoDaPXSx2/DGkMvPTU=
+      YUMDRAKE_ENV: dev
+      YUMDRAKE_PUBLIC_URL: http://localhost:${YUMDRAKE_ORCHESTRATOR_PORT:-8080}
+      YUMDRAKE_ASSISTANT_DATABASE_PASSWORD: ${YUMDRAKE_ASSISTANT_DATABASE_PASSWORD:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      orchestrator:
+        condition: service_healthy
+  assistant:
+    profiles: [assistant]
+    image: yumdrake-assistant:dev
+    build:
+      context: .
+      dockerfile: deploy/docker/assistant.Dockerfile
+      args:
+        VERSION: ${VERSION:-dev}
+        COMMIT: ${COMMIT:-unknown}
+    restart: "no"
+    # No ports: the orchestrator reaches it on the Compose network at http://assistant:8090.
+    environment:
+      YUMDRAKE_ASSISTANT_DATABASE_URL: postgres://yumdrake_assistant@postgres:5432/yumdrake?sslmode=disable
+      PGPASSWORD: ${YUMDRAKE_ASSISTANT_DATABASE_PASSWORD:-}
+      YUMDRAKE_ASSISTANT_SHARED_KEY: ${YUMDRAKE_ASSISTANT_SHARED_KEY:-}
+      YUMDRAKE_ORCHESTRATOR_URL: http://orchestrator:8080
+      YUMDRAKE_ASSISTANT_MIGRATE_ON_START: "true"
+      # The fake provider stays off unless the operator turns it on; its scripts are
+      # the read-only file mounted below and are read only with ALLOW_FAKE.
+      YUMDRAKE_ASSISTANT_ALLOW_FAKE: ${YUMDRAKE_ASSISTANT_ALLOW_FAKE:-false}
+      YUMDRAKE_ASSISTANT_FAKE_SCRIPTS: /fake/scripts.json
+      YUMDRAKE_ASSISTANT_ANTHROPIC_API_KEY: ${YUMDRAKE_ASSISTANT_ANTHROPIC_API_KEY:-}
+      YUMDRAKE_ASSISTANT_OPENAI_API_KEY: ${YUMDRAKE_ASSISTANT_OPENAI_API_KEY:-}
+      YUMDRAKE_ASSISTANT_GEMINI_API_KEY: ${YUMDRAKE_ASSISTANT_GEMINI_API_KEY:-}
+    volumes:
+      - ./scripts/testdata/assistant-fake-scripts.json:/fake/scripts.json:ro
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      assistant-migrate:
+        condition: service_completed_successfully
+      orchestrator:
         condition: service_healthy

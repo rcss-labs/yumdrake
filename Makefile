@@ -134,7 +134,7 @@ tf-check: ## Check the Terraform example: fmt and validate only, never plan or a
 		(cd "$$dir" && terraform init -backend=false -input=false >/dev/null && terraform validate); \
 	done
 
-smoke: ## Build and start the app profile in Compose and check it is healthy
+smoke: ## Build and start the app profile in Compose and check it is healthy (YUMDRAKE_SMOKE_ASSISTANT=1 also checks the assistant)
 	./scripts/smoke.sh
 
 compose-check: ## Run the production Compose setup (deploy/compose) for real: sign-in, restart, HTTPS front
