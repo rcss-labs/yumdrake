@@ -70,18 +70,26 @@ func projectedMonthUSD(spentUSD float64, now time.Time, zone string) (float64, e
 	return math.Round(projected*100) / 100, nil
 }
 
-// readCategory puts an assistant.read route pattern in logs, runs,
-// definitions or other. A route that names both logs and runs is logs.
-func readCategory(route string) string {
-	switch {
-	case strings.Contains(route, "/logs"):
-		return "logs"
-	case strings.Contains(route, "/runs"):
+// readCategory puts the route pattern the gate wrote into an assistant.read
+// audit entry ("GET /api/v1/runs/{id}/log") in logs, runs, definitions or
+// other. The run log is logs; the other run, approval and queue reads are
+// runs; jobs, inventory, folders, services, schedules and freezes are
+// definitions. A pattern it does not know is other.
+func readCategory(pattern string) string {
+	path := pattern
+	if _, rest, found := strings.Cut(pattern, " "); found {
+		path = rest
+	}
+	resource, _, _ := strings.Cut(strings.TrimPrefix(path, "/api/v1/"), "/")
+	switch resource {
+	case "runs":
+		if strings.HasSuffix(path, "/log") {
+			return "logs"
+		}
 		return "runs"
-	case strings.Contains(route, "/jobs"),
-		strings.Contains(route, "/environments"),
-		strings.Contains(route, "/inventory"),
-		strings.Contains(route, "/services"):
+	case "approvals", "queue":
+		return "runs"
+	case "jobs", "inventory", "folders", "services", "schedules", "freezes":
 		return "definitions"
 	default:
 		return "other"

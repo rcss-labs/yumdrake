@@ -189,28 +189,52 @@ func TestProjectedMonthUSD(t *testing.T) {
 	})
 }
 
+// readCategoryWant names the category of every pattern on the gate's
+// allow-list, so a route allowed later without a category fails the test below.
+var readCategoryWant = map[string]string{
+	"GET /api/v1/runs/{id}/log":             "logs",
+	"GET /api/v1/runs":                      "runs",
+	"GET /api/v1/runs/{id}":                 "runs",
+	"GET /api/v1/runs/{id}/plan":            "runs",
+	"GET /api/v1/approvals":                 "runs",
+	"GET /api/v1/queue":                     "runs",
+	"GET /api/v1/jobs":                      "definitions",
+	"GET /api/v1/jobs/{id}":                 "definitions",
+	"GET /api/v1/jobs/{id}/versions":        "definitions",
+	"GET /api/v1/jobs/{id}/triggers":        "definitions",
+	"GET /api/v1/jobs/{id}/triggers/{name}": "definitions",
+	"GET /api/v1/folders":                   "definitions",
+	"GET /api/v1/inventory":                 "definitions",
+	"GET /api/v1/inventory/services/{name}": "definitions",
+	"GET /api/v1/services/{name}":           "definitions",
+	"GET /api/v1/schedules":                 "definitions",
+	"GET /api/v1/schedules/{id}":            "definitions",
+	"GET /api/v1/freezes":                   "definitions",
+	"GET /api/v1/me":                        "other",
+	"GET /api/v1/analytics/overview":        "other",
+	"GET /api/v1/versions/running":          "other",
+	"GET /api/v1/settings/general":          "other",
+	"GET /api/v1/admin/audit":               "other",
+}
+
 func TestReadCategory(t *testing.T) {
-	cases := []struct {
-		route string
-		want  string
-	}{
-		{"/api/v1/runs/{id}/logs", "logs"},
-		{"/api/v1/logs", "logs"},
-		{"/api/v1/runs/{id}", "runs"},
-		{"/api/v1/runs", "runs"},
-		{"/api/v1/jobs/{id}", "definitions"},
-		{"/api/v1/environments", "definitions"},
-		{"/api/v1/inventory/hosts", "definitions"},
-		{"/api/v1/services/{id}", "definitions"},
-		{"/api/v1/users", "other"},
-		{"", "other"},
+	for pattern := range assistantAllowed {
+		if _, ok := readCategoryWant[pattern]; !ok {
+			t.Errorf("%q is allowed for the assistant but has no expected read category", pattern)
+		}
 	}
-	for _, tc := range cases {
-		t.Run(tc.route, func(t *testing.T) {
-			if got := readCategory(tc.route); got != tc.want {
-				t.Fatalf("readCategory(%q) = %q, want %q", tc.route, got, tc.want)
+	for pattern, want := range readCategoryWant {
+		t.Run(pattern, func(t *testing.T) {
+			if !assistantAllowed[pattern] {
+				t.Fatalf("%q is not on assistantAllowed", pattern)
+			}
+			if got := readCategory(pattern); got != want {
+				t.Fatalf("readCategory(%q) = %q, want %q", pattern, got, want)
 			}
 		})
+	}
+	if got := readCategory(""); got != "other" {
+		t.Errorf("readCategory(\"\") = %q, want other", got)
 	}
 }
 

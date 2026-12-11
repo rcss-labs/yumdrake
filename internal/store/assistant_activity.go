@@ -18,6 +18,31 @@ const (
 // are counted from the audit log from f.From on: a read cannot precede the
 // request it belongs to.
 func ListAssistantActivity(ctx context.Context, db DBTX, f AssistantActivityFilter) ([]AssistantActivityRow, error) {
+	var out []AssistantActivityRow
+	err := queryAssistantActivity(ctx, db, f, clampActivityLimit(f.Limit), func(r AssistantActivityRow) error {
+		out = append(out, r)
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list assistant activity: %w", err)
+	}
+	return out, nil
+}
+
+// EachAssistantActivity calls fn with every request f selects, newest first,
+// from one query: f.Limit is ignored and f.Before still applies. It stops at
+// the first error fn returns and returns it.
+func EachAssistantActivity(ctx context.Context, db DBTX, f AssistantActivityFilter, fn func(AssistantActivityRow) error) error {
+	if err := queryAssistantActivity(ctx, db, f, 0, fn); err != nil {
+		return fmt.Errorf("each assistant activity: %w", err)
+	}
+	return nil
+}
+
+// queryAssistantActivity runs the activity query and hands each row to fn. A
+// limit of 0 means no limit. The page of requests is chosen first, so the
+// audit reads and the cards are looked up only for its ids.
+func queryAssistantActivity(ctx context.Context, db DBTX, f AssistantActivityFilter, limit int, fn func(AssistantActivityRow) error) error {
 	args := []any{dbTime(f.From), dbTime(f.To)}
 	where := []string{"r.started_at >= $1", "r.started_at < $2"}
 	add := func(condition string, values ...any) {
@@ -33,49 +58,57 @@ func ListAssistantActivity(ctx context.Context, db DBTX, f AssistantActivityFilt
 	if f.Before != nil {
 		add(fmt.Sprintf("(r.started_at, r.id) < ($%d, $%d::uuid)", len(args)+1, len(args)+2), dbTime(*f.Before), f.BeforeID)
 	}
-	args = append(args, clampActivityLimit(f.Limit))
+	limitClause := ""
+	if limit > 0 {
+		args = append(args, limit)
+		limitClause = "\nLIMIT $" + strconv.Itoa(len(args))
+	}
 
-	query := `SELECT r.id, r.user_id, COALESCE(NULLIF(u.name, ''), u.email, ''), r.started_at, r.ended_at,
-       r.task, r.provider, r.model, r.context, COALESCE(reads.n, 0),
+	query := `WITH page AS (
+    SELECT r.* FROM assistant_requests r
+    WHERE ` + strings.Join(where, " AND ") + `
+    ORDER BY r.started_at DESC, r.id DESC` + limitClause + `
+)
+SELECT r.id, r.user_id, COALESCE(NULLIF(u.name, ''), u.email, 'Deleted user #' || r.user_id), COALESCE(u.email, ''),
+       r.started_at, r.ended_at, r.task, r.provider, r.model, r.context, COALESCE(reads.n, 0),
        r.units_in, r.units_out, r.cost_micros, r.outcome, COALESCE(card.kind, '')
-FROM assistant_requests r
+FROM page r
 LEFT JOIN users u ON u.id = r.user_id
 LEFT JOIN (
     SELECT detail->>'request' AS request_id, COUNT(*) AS n
     FROM audit_log
     WHERE action = 'assistant.read' AND at >= $1
+      AND detail->>'request' IN (SELECT id::text FROM page)
     GROUP BY detail->>'request'
 ) reads ON reads.request_id = r.id::text
-LEFT JOIN LATERAL (
-    SELECT c.kind FROM assistant_cards c
-    WHERE c.request_id = r.id AND c.used_at IS NOT NULL
-    ORDER BY c.used_at, c.id LIMIT 1
-) card ON true
-WHERE ` + strings.Join(where, " AND ") + `
-ORDER BY r.started_at DESC, r.id DESC
-LIMIT $` + strconv.Itoa(len(args))
+LEFT JOIN (
+    SELECT DISTINCT ON (request_id) request_id, kind
+    FROM assistant_cards
+    WHERE used_at IS NOT NULL AND created_at >= $1
+      AND request_id IN (SELECT id FROM page)
+    ORDER BY request_id, used_at, id
+) card ON card.request_id = r.id
+ORDER BY r.started_at DESC, r.id DESC`
 
 	rows, err := db.Query(ctx, query, args...)
 	if err != nil {
-		return nil, fmt.Errorf("list assistant activity: %w", mapError(err))
+		return mapError(err)
 	}
 	defer rows.Close()
-	var out []AssistantActivityRow
 	for rows.Next() {
 		var r AssistantActivityRow
 		var contextJSON []byte
-		if err := rows.Scan(&r.RequestID, &r.UserID, &r.Name, &r.StartedAt, &r.EndedAt,
+		if err := rows.Scan(&r.RequestID, &r.UserID, &r.Name, &r.Email, &r.StartedAt, &r.EndedAt,
 			&r.Task, &r.Provider, &r.Model, &contextJSON, &r.Reads,
 			&r.UnitsIn, &r.UnitsOut, &r.CostMicros, &r.Outcome, &r.CardUsed); err != nil {
-			return nil, fmt.Errorf("scan assistant activity: %w", err)
+			return fmt.Errorf("scan: %w", err)
 		}
 		r.Context = json.RawMessage(contextJSON)
-		out = append(out, r)
+		if err := fn(r); err != nil {
+			return err
+		}
 	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("list assistant activity: %w", mapError(err))
-	}
-	return out, nil
+	return mapError(rows.Err())
 }
 
 func clampActivityLimit(limit int) int {

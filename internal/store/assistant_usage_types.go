@@ -90,13 +90,15 @@ type AssistantGroupUsage struct {
 	TopTask    string
 }
 
-// AssistantActivityRow is one request for the activity list. Reads counts its
+// AssistantActivityRow is one request for the activity list. Name is "Deleted
+// user #<id>" when the person's account is gone. Reads counts its
 // assistant.read audit entries; CardUsed is the kind of the card used from it,
 // "" when none.
 type AssistantActivityRow struct {
 	RequestID  string
 	UserID     int64
 	Name       string
+	Email      string // "" when the user no longer exists
 	StartedAt  time.Time
 	EndedAt    *time.Time
 	Task       string

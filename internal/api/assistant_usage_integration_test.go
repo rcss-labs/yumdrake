@@ -122,6 +122,19 @@ func TestAssistantUsageView(t *testing.T) {
 		}
 	}
 	now := time.Now()
+	// Reads are counted over the whole log, so the split is checked against the baseline.
+	_, before := h.usageGet(session, "/usage")
+	readsBefore, _ := before["reads"].(map[string]any)
+	for _, route := range []string{
+		"GET /api/v1/runs/{id}/log", "GET /api/v1/runs/{id}/log", "GET /api/v1/runs/{id}", "GET /api/v1/jobs/{id}", "GET /api/v1/me",
+	} {
+		detail, _ := json.Marshal(map[string]any{"request": "r", "method": "GET", "route": route})
+		if err := store.InsertAudit(context.Background(), h.pool, store.AuditEntry{
+			At: now, Actor: "assistant", Action: "assistant.read", TargetType: "assistant_request", Detail: detail,
+		}); err != nil {
+			t.Fatalf("InsertAudit: %v", err)
+		}
+	}
 	h.seedUsage(
 		usageSeed{userID: alice.ID, at: now, task: "ask", outcome: "done", in: 100, out: 50, cost: 2_000_000},
 		usageSeed{userID: alice.ID, at: now, task: "explain_failure", outcome: "done", in: 10, out: 10, cost: 500_000},
@@ -161,8 +174,16 @@ func TestAssistantUsageView(t *testing.T) {
 			t.Errorf("%s = %v, want a list", key, body[key])
 		}
 	}
-	if reads, _ := body["reads"].(map[string]any); reads == nil {
-		t.Errorf("reads = %v, want an object", body["reads"])
+	reads, _ := body["reads"].(map[string]any)
+	if reads == nil {
+		t.Fatalf("reads = %v, want an object", body["reads"])
+	}
+	for key, added := range map[string]float64{"total": 5, "logs": 2, "runs": 1, "definitions": 1, "other": 1} {
+		got, _ := reads[key].(float64)
+		was, _ := readsBefore[key].(float64)
+		if got-was != added {
+			t.Errorf("reads.%s grew by %v, want %v (reads %v, before %v)", key, got-was, added, reads, readsBefore)
+		}
 	}
 	person := usageRowFor(t, body, "people", "user_id", alice.ID)
 	if person == nil || person["answers"] != float64(2) || person["cost_usd"] != 2.5 || person["units_today"] != float64(170) {
@@ -217,6 +238,28 @@ func TestAssistantUsageLimitAndErrorAlerts(t *testing.T) {
 	if !found {
 		t.Fatalf("alerts = %v, want limit_reached for alice with 3", alerts)
 	}
+}
+
+func TestAssistantUsageErrorBurstAlert(t *testing.T) {
+	h := newHarness(t)
+	session := h.usageAdmin()
+	alice := h.newUser("alice")
+	// Noon today, so the day is in this month whatever time the test runs at.
+	at := time.Now().UTC().Truncate(24 * time.Hour).Add(12 * time.Hour)
+	var rows []usageSeed
+	for range 10 {
+		rows = append(rows, usageSeed{userID: alice.ID, at: at, outcome: "error"})
+	}
+	h.seedUsage(rows...)
+	_, body := h.usageGet(session, "/usage")
+	alerts, _ := body["alerts"].([]any)
+	for _, a := range alerts {
+		alert, _ := a.(map[string]any)
+		if alert["kind"] == "error_burst" && alert["severity"] == "error" && alert["count"].(float64) >= 10 && alert["day"] != "" {
+			return
+		}
+	}
+	t.Fatalf("alerts = %v, want error_burst with 10+ errors", alerts)
 }
 
 func TestAssistantUsagePerson(t *testing.T) {
