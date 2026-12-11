@@ -200,7 +200,7 @@ func SetTokenPermissions(ctx context.Context, db DBTX, id, ownerID int64, perms 
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	before, err = scanToken(tx.QueryRow(ctx,
-		"SELECT "+tokenColumns+" FROM api_tokens WHERE id = $1 AND revoked_at IS NULL AND ($2::bigint = 0 OR user_id = $2) FOR UPDATE", id, ownerID))
+		"SELECT "+tokenColumns+" FROM api_tokens WHERE id = $1 AND kind = 'personal' AND revoked_at IS NULL AND ($2::bigint = 0 OR user_id = $2) FOR UPDATE", id, ownerID))
 	if err != nil {
 		return Token{}, Token{}, fmt.Errorf("set token permissions: %w", mapError(err))
 	}
@@ -265,7 +265,7 @@ func TouchToken(ctx context.Context, db DBTX, id int64, at time.Time) error {
 // first revocation time.
 func RevokeToken(ctx context.Context, db DBTX, id, userID int64, at time.Time) error {
 	tag, err := db.Exec(ctx,
-		"UPDATE api_tokens SET revoked_at = coalesce(revoked_at, $3) WHERE id = $1 AND user_id = $2",
+		"UPDATE api_tokens SET revoked_at = coalesce(revoked_at, $3) WHERE id = $1 AND user_id = $2 AND kind = 'personal'",
 		id, userID, dbTime(at))
 	if err != nil {
 		return fmt.Errorf("revoke token: %w", mapError(err))
@@ -278,7 +278,7 @@ func RevokeToken(ctx context.Context, db DBTX, id, userID int64, at time.Time) e
 
 // ListTokens returns the user's tokens, newest first.
 func ListTokens(ctx context.Context, db DBTX, userID int64) ([]Token, error) {
-	rows, err := db.Query(ctx, "SELECT "+tokenWithGrantsColumns+" FROM api_tokens t WHERE t.user_id = $1 ORDER BY t.id DESC", userID)
+	rows, err := db.Query(ctx, "SELECT "+tokenWithGrantsColumns+" FROM api_tokens t WHERE t.user_id = $1 AND t.kind = 'personal' ORDER BY t.id DESC", userID)
 	if err != nil {
 		return nil, fmt.Errorf("list tokens: %w", err)
 	}
@@ -320,7 +320,7 @@ type TokenWithOwner struct {
 func ListActiveTokensWithOwners(ctx context.Context, db DBTX) ([]TokenWithOwner, error) {
 	rows, err := db.Query(ctx, "SELECT "+tokenWithGrantsColumns+`, u.name, u.email, u.source
 		FROM api_tokens t JOIN users u ON u.id = t.user_id
-		WHERE t.revoked_at IS NULL ORDER BY t.id DESC`)
+		WHERE t.revoked_at IS NULL AND t.kind = 'personal' ORDER BY t.id DESC`)
 	if err != nil {
 		return nil, fmt.Errorf("list active tokens: %w", err)
 	}
@@ -345,7 +345,7 @@ func ListActiveTokensWithOwners(ctx context.Context, db DBTX) ([]TokenWithOwner,
 // its owner. ErrNotFound for an unknown or already revoked token.
 func RevokeTokenByID(ctx context.Context, db DBTX, id int64, at time.Time) (ownerID int64, err error) {
 	err = db.QueryRow(ctx,
-		"UPDATE api_tokens SET revoked_at = $2 WHERE id = $1 AND revoked_at IS NULL RETURNING user_id",
+		"UPDATE api_tokens SET revoked_at = $2 WHERE id = $1 AND kind = 'personal' AND revoked_at IS NULL RETURNING user_id",
 		id, dbTime(at)).Scan(&ownerID)
 	if err != nil {
 		return 0, fmt.Errorf("revoke token by id: %w", mapError(err))
