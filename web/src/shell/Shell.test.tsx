@@ -20,6 +20,7 @@ import {
 } from '../test/server'
 import { ErrorBoundary } from './ErrorBoundary'
 import { renderApp } from '../test/render'
+import { setStatus } from '../features/assistant/assistantTestKit'
 
 async function mainNav() {
   return within(await screen.findByRole('navigation', { name: 'Main' }))
@@ -144,6 +145,16 @@ describe('the application shell', () => {
     await mainNav()
     expect(screen.getAllByRole('main')).toHaveLength(1)
     expect(screen.getAllByRole('navigation', { name: 'Main' })).toHaveLength(1)
+  })
+
+  it('docks the assistant panel beside the page once the person opens it, and not before', async () => {
+    setStatus()
+    renderApp(<App />)
+    await mainNav()
+    expect(screen.queryByRole('complementary', { name: 'Assistant' })).not.toBeInTheDocument()
+    await userEvent.click(await screen.findByRole('button', { name: /Ask Yumdrake/ }))
+    expect(await screen.findByRole('complementary', { name: 'Assistant' })).toBeInTheDocument()
+    expect(screen.getAllByRole('main')).toHaveLength(1)
   })
 
   it('shows who is signed in and signs out', async () => {

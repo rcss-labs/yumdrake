@@ -7,6 +7,8 @@ export const S = {
   panelTitle: 'Assistant',
   footer: 'Reads with your permissions · read-only',
   send: 'Send',
+  stop: 'Stop',
+  close: 'Close',
   inputLabel: 'Ask the assistant',
   newConversation: 'New conversation',
   recent: 'Recent conversations',
