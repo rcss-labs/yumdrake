@@ -1,5 +1,5 @@
 // One run: where it stands, what can be done about it, its plan, its steps and its console.
-import { useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useCan } from '../../api/hooks'
 import type { Target } from '../../auth/permissions'
@@ -8,7 +8,8 @@ import type { RunDetail } from '../../api/types'
 import { isFinalRunState } from '../../api/types'
 import { Button, Card, ErrorState, Loading, Note, PageHeader, Time } from '../../ui'
 import { FreezeBanner } from '../freezes/FreezeBanner'
-import { Console } from './Console'
+import { useAssistant, useAssistantPage } from '../assistant/context'
+import { Console, type FocusLine } from './Console'
 import { PlanPanel } from './PlanPanel'
 import { Reconcile } from './Reconcile'
 import { RunActions } from './RunActions'
@@ -17,6 +18,7 @@ import { RunRefText } from './RunRefText'
 import { RunStatusPill } from './RunStatusPill'
 import { defaultStep, RunProgress } from './RunProgress'
 import { WhatFailed } from './WhatFailed'
+import { planningStep } from './consoleModel'
 import { plural, serviceProgress, updatedCount, withWarnings } from './runModel'
 import { useConsoleScope, type ConsoleScope } from './scope'
 import { useRunLive } from './useRunLive'
@@ -154,6 +156,9 @@ function RunView({ id }: { id: number }) {
   // An address that names no scope opens By step on the step that matters most; Full log is ?view=log.
   const opening = !chosen && run ? defaultStep(run) : undefined
   const scope: ConsoleScope = opening ? { kind: 'step', step: opening } : addressScope
+  // The run carries its job's name, not the numeric id the context asks for; the server finds the job from the run.
+  useAssistantPage({ page: 'run', run_id: id, environment: run?.environment })
+  const focusLine = useLogFocus(id, run, setScope)
 
   if (live.error && !run) {
     if (live.error instanceof ApiError && live.error.status === 404) {
@@ -210,7 +215,7 @@ function RunView({ id }: { id: number }) {
       {(failedStates.includes(run.state) || run.state === 'cancelled' || withWarnings(run)) && <WhatFailed run={run} onShowLog={setScope} />}
       <PlanPanel run={run} />
       <RunProgress run={run} scope={scope} onSelect={setScope} />
-      <Console run={run} live={live} scope={scope} />
+      <Console run={run} live={live} scope={scope} focusLine={focusLine} />
     </div>
   )
 }
@@ -226,4 +231,28 @@ function useRunWithLogAccess(id: number) {
     setTarget({ label: run.label, environment: run.environment, folderId: run.folder_id })
   }
   return live
+}
+
+/**
+ * The log line the assistant pointed at, when it is one of this run: the console is moved to the leg of
+ * the line once per citation, so the person can still choose another scope afterwards.
+ */
+function useLogFocus(id: number, run: RunDetail | undefined, setScope: (scope: ConsoleScope) => void): FocusLine | undefined {
+  const { focus } = useAssistant()
+  const citation = focus && focus.kind === 'log' && focus.run_id === id && focus.leg_id !== undefined && focus.seq !== undefined ? focus : null
+  const legId = citation?.leg_id
+  const seq = citation?.seq
+  const leg = run && legId !== undefined ? run.legs.find((candidate) => candidate.id === legId) : undefined
+  const appliedFor = useRef<FocusLine | undefined>(undefined)
+  useEffect(() => {
+    if (legId === undefined || seq === undefined) {
+      appliedFor.current = undefined
+      return
+    }
+    if (!leg || (appliedFor.current?.legId === legId && appliedFor.current.seq === seq)) return
+    appliedFor.current = { legId, seq }
+    if (leg.kind === 'step') setScope({ kind: 'leg', step: leg.step, service: leg.service })
+    else setScope({ kind: 'step', step: planningStep(leg.kind) })
+  }, [legId, seq, leg, setScope])
+  return legId !== undefined && seq !== undefined ? { legId, seq } : undefined
 }
