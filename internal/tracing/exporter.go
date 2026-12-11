@@ -165,8 +165,9 @@ func FromConfig(c config.Traces, service, version, instanceID string, log *slog.
 	})
 }
 
-// sampled decides by trace id; the two ends of the range need no hashing.
-func (e *Exporter) sampled(id TraceID) bool {
+// Sampled decides by trace id whether the trace is kept; the two ends of the
+// range need no hashing.
+func (e *Exporter) Sampled(id TraceID) bool {
 	switch {
 	case e.opts.SampleRatio >= 1:
 		return true
@@ -180,7 +181,7 @@ func (e *Exporter) sampled(id TraceID) bool {
 // goroutine: an unsampled span, a full queue and a stopped exporter all drop
 // the span.
 func (e *Exporter) Emit(s Span) {
-	if e == nil || !e.sampled(s.TraceID) {
+	if e == nil || !e.Sampled(s.TraceID) {
 		return
 	}
 	e.mu.RLock()

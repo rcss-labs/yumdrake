@@ -79,7 +79,19 @@ func traceRunFinal(pool *pgxpool.Pool, t tracing.Tracer, log *slog.Logger) func(
 		}()
 		ctx, cancel := context.WithTimeout(ctx, traceRunFinalTimeout)
 		defer cancel()
-		in, err := readRunSpanInput(ctx, pool, runID)
+		run, err := store.GetRun(ctx, pool, runID)
+		if err != nil {
+			log.Warn("could not build the span of a finished run", "run", runID, "error", err.Error())
+			return
+		}
+		// The run span is in the execution trace; skip the other reads when it
+		// is not kept.
+		if sampler, ok := t.(tracing.Sampler); ok {
+			if _, exec := tracing.RunTraceIDs(run.ID, run.CreatedAt); !sampler.Sampled(exec) {
+				return
+			}
+		}
+		in, err := readRunSpanInput(ctx, pool, run)
 		if err != nil {
 			log.Warn("could not build the span of a finished run", "run", runID, "error", err.Error())
 			return
@@ -88,11 +100,8 @@ func traceRunFinal(pool *pgxpool.Pool, t tracing.Tracer, log *slog.Logger) func(
 	}
 }
 
-func readRunSpanInput(ctx context.Context, pool *pgxpool.Pool, runID int64) (tracing.RunSpanInput, error) {
-	run, err := store.GetRun(ctx, pool, runID)
-	if err != nil {
-		return tracing.RunSpanInput{}, err
-	}
+func readRunSpanInput(ctx context.Context, pool *pgxpool.Pool, run store.Run) (tracing.RunSpanInput, error) {
+	runID := run.ID
 	legs, err := store.LegsOfRun(ctx, pool, runID)
 	if err != nil {
 		return tracing.RunSpanInput{}, err

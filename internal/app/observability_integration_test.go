@@ -260,6 +260,32 @@ func TestTraceRunFinalEmitsTheRunSpan(t *testing.T) {
 	}
 }
 
+// droppingTracer records spans and says no trace is sampled.
+type droppingTracer struct{ tracing.Recorder }
+
+func (*droppingTracer) Sampled(tracing.TraceID) bool { return false }
+
+func TestTraceRunFinalReadsOnlyTheRunForAnUnsampledTrace(t *testing.T) {
+	f := finishedRun(t)
+	acquires := func(tracer tracing.Tracer) int64 {
+		before := f.pool.Stat().AcquireCount()
+		traceRunFinal(f.pool, tracer, discardLogger())(context.Background(), f.run.ID)
+		return f.pool.Stat().AcquireCount() - before
+	}
+
+	unsampled := &droppingTracer{}
+	if n := acquires(unsampled); n != 1 {
+		t.Errorf("an unsampled run took %d database reads, want 1 (the run)", n)
+	}
+	if n := len(unsampled.Spans()); n != 0 {
+		t.Errorf("emitted %d spans for an unsampled run", n)
+	}
+	// The same run with a tracer that keeps it reads the legs and the approval too.
+	if n := acquires(&tracing.Recorder{}); n < 3 {
+		t.Errorf("a sampled run took %d database reads, want at least 3", n)
+	}
+}
+
 func TestTraceRunFinalSurvivesAMissingRun(t *testing.T) {
 	f := finishedRun(t)
 	var logs bytes.Buffer

@@ -58,6 +58,10 @@ type Tracer interface {
 	Enabled() bool
 }
 
+// Sampler is implemented by a Tracer that keeps only some traces. A caller that
+// would read a lot to build a span can ask first.
+type Sampler interface{ Sampled(TraceID) bool }
+
 // Noop is the Tracer that does nothing.
 type Noop struct{}
 
