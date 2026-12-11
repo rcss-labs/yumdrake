@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"regexp"
 	"strconv"
 	"time"
 	"unicode/utf8"
@@ -33,8 +32,6 @@ var assistantPages = map[string]bool{
 	"run": true, "approval": true, "job": true, "inventory": true, "overview": true, "queue": true, "other": true,
 }
 
-var uuidPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
-
 type assistantChatRequest struct {
 	Task           string                     `json:"task"`
 	Message        string                     `json:"message" text:"multiline"`
@@ -42,8 +39,8 @@ type assistantChatRequest struct {
 	ConversationID string                     `json:"conversation_id"`
 }
 
-// newRequestID returns a random version 4 UUID.
-func newRequestID() (string, error) {
+// newAssistantUUID returns a random version 4 UUID.
+func newAssistantUUID() (string, error) {
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {
 		return "", err
@@ -77,34 +74,6 @@ func (req assistantChatRequest) problem() string {
 	return ""
 }
 
-// canUseAssistantForJob applies use_assistant to a job: it needs the grant for
-// at least one environment the job offers. A job whose environments cannot be
-// resolved needs a grant unscoped by label and environment that covers its folder.
-func (s *server) canUseAssistantForJob(ctx context.Context, p auth.Principal, source store.JobSource) (bool, error) {
-	world, err := s.loadTriggerWorld(ctx, source)
-	if err != nil {
-		return false, err
-	}
-	offered := map[string]bool{}
-	for _, label := range world.job.Labels {
-		offered[label] = true
-	}
-	resolved := false
-	for environment, label := range world.labels {
-		if !offered[label] {
-			continue
-		}
-		resolved = true
-		if p.Can(auth.UseAssistant, auth.Target{Label: label, Environment: environment, FolderID: source.FolderID}) {
-			return true, nil
-		}
-	}
-	if resolved {
-		return false, nil
-	}
-	return p.Can(auth.UseAssistant, auth.Target{FolderID: source.FolderID}), nil
-}
-
 // resetTime is when a refused budget comes back: the start of the next month
 // or day in the installation zone.
 func resetTime(refusal string, now time.Time, zone string) (time.Time, error) {
@@ -135,26 +104,16 @@ func providerConfig(settings store.AssistantSettings) map[string]string {
 // moment the request row exists, one deferred block ends the turn however it
 // ends: it revokes the token, closes the row and gives the slot back.
 func (s *server) assistantChat(w http.ResponseWriter, r *http.Request) {
-	if s.Assistant == nil {
-		notFound(w, "assistant route")
+	if !s.assistantConfigured(w) {
 		return
 	}
 	ctx := r.Context()
-	settings, err := store.LoadAssistantSettings(ctx, s.Pool)
-	if err != nil {
-		s.internalError(w, r, err)
-		return
-	}
-	if !settings.Enabled {
-		notFound(w, "assistant route")
-		return
-	}
-	principal, ok := s.principal(w, r)
+	settings, ok := s.assistantEnabled(w, r)
 	if !ok {
 		return
 	}
-	if principal.Via != viaSession {
-		forbidden(w)
+	principal, ok := sessionOnly(w, r)
+	if !ok {
 		return
 	}
 	var req assistantChatRequest
@@ -194,7 +153,7 @@ func (s *server) assistantChat(w http.ResponseWriter, r *http.Request) {
 			s.internalError(w, r, err)
 			return
 		}
-		allowed, err := s.canUseAssistantForJob(ctx, principal, source)
+		allowed, err := s.assistantMayUseJob(r, principal, source)
 		if err != nil {
 			s.internalError(w, r, err)
 			return
@@ -265,7 +224,7 @@ func (s *server) assistantChat(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// From here the turn is booked: every way out ends it.
-	requestID, err := newRequestID()
+	requestID, err := newAssistantUUID()
 	if err != nil {
 		release()
 		s.internalError(w, r, err)
@@ -414,7 +373,7 @@ func (s *server) vetAndStoreCard(ctx context.Context, userID int64, requestID, l
 	if !found {
 		return c, false
 	}
-	id, err := newRequestID()
+	id, err := newAssistantUUID()
 	if err != nil {
 		return c, false
 	}
