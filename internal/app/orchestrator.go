@@ -135,6 +135,15 @@ func OrchestratorExtension(cfg config.Orchestrator) func(context.Context, *slog.
 		}
 		versionService := versions.New(versions.Config{
 			Discovery: discoveryProvider, Valkey: client, KeyPrefix: cfg.ValkeyKeyPrefix, AWS: cfg.AWS, GitHub: githubBranches})
+		// Spans: the exporter exists only when traces are enabled. The run's root
+		// span is built from the engine's run-final hook, after the cleanup.
+		instance, _ := os.Hostname()
+		tracer, tracerLoops, tracerShutdown := NewTracer(cfg.Traces, OrchestratorServiceName, instance, log)
+		onRunFinal := workspaceCleanup(awsConfig, cfg.Common, log)
+		finals := &runFinalsInFlight{}
+		if tracer.Enabled() {
+			onRunFinal = finals.track(chainRunFinal(onRunFinal, traceRunFinal(pool, tracer, log)))
+		}
 		runEngine := engine.New(engine.Deps{
 			Versions:   versionService,
 			DB:         pool,
@@ -144,7 +153,7 @@ func OrchestratorExtension(cfg config.Orchestrator) func(context.Context, *slog.
 			Publisher:  bus,
 			AWS:        cfg.AWS,
 			PublicURL:  cfg.PublicURL,
-			OnRunFinal: workspaceCleanup(awsConfig, cfg.Common, log),
+			OnRunFinal: onRunFinal,
 		})
 		// Archived legs are read back from the bucket or directory they were written to.
 		var archive logs.Archive
@@ -217,11 +226,13 @@ func OrchestratorExtension(cfg config.Orchestrator) func(context.Context, *slog.
 		// The queue is used only for Sweep, which compares against the database
 		// clock (nil) and does not need a lease length.
 		sweepQueue := queue.New(pool, 0, nil)
+		engineStopped := make(chan struct{})
 		background := []func(context.Context){func(ctx context.Context) {
 			log.Info("sync loop started", "interval", cfg.SyncInterval.String(), "github_api_url", cfg.GitHubAPIURL)
 			syncEngine.Run(ctx, cfg.SyncInterval)
 			log.Info("sync loop stopped")
 		}, func(ctx context.Context) {
+			defer close(engineStopped)
 			log.Info("engine loop started", "sweep_interval", cfg.SweepInterval.String())
 			runEngine.Loop(ctx, bus.Subscribe(ctx, wake.TopicRuns), cfg.SweepInterval, sweepQueue)
 			log.Info("engine loop stopped")
@@ -256,10 +267,31 @@ func OrchestratorExtension(cfg config.Orchestrator) func(context.Context, *slog.
 				log.Info("metrics emitter stopped")
 			})
 		}
+		if tracer.Enabled() {
+			background = append(background, tracerLoops...)
+			// The last spans are sent only after the engine loop and the run-final
+			// hooks it started have stopped, and within TracerShutdownTimeout.
+			background = append(background, func(ctx context.Context) {
+				<-ctx.Done()
+				deadline, cancel := context.WithTimeout(context.Background(), TracerShutdownTimeout)
+				defer cancel()
+				select {
+				case <-engineStopped:
+				case <-deadline.Done():
+				}
+				finals.wait(deadline)
+				tracerShutdown(deadline)
+			})
+		}
+		var servers []Server
+		if server, ok := metricsServer(cfg, pool, log); ok {
+			servers = append(servers, server)
+		}
 		return Extension{
 			Handlers:   map[string]http.Handler{"/api/v1/": handler, "/saml/": handler},
 			Background: background,
 			Health:     []health.Option{health.WithDetail("notifications", notificationStats(pool))},
+			Servers:    servers,
 		}, nil
 	}
 }
