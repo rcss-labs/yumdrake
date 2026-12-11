@@ -43,11 +43,14 @@ import (
 const (
 	usage = `usage: webstack [--binary bin/yumdrake-orchestrator] [--runner-binary web/.e2e-bin/webrunner] [--fixture internal/spec/testdata/valid]
                 [--aws-endpoint http://localhost:4577 [--aws-runner-binary bin/yumdrake-runner]]
+                [--assistant-binary web/.e2e-bin/yumdrake-assistant --assistant-scripts web/e2e/assistant-scripts.json]
 
 Needs YUMDRAKE_TEST_DATABASE_URL and YUMDRAKE_TEST_VALKEY_ADDR (see make dev-up).
 With --aws-endpoint the stack runs the production runner with real steps against
 that Floci instead of the fake steps: it seeds two random AWS accounts there and
 adds two people (a deployer and an approver) to the printed JSON.
+With YUMDRAKE_WEBSTACK_ASSISTANT=1 it also starts the assistant service with the fake provider, whose scripts
+come from --assistant-scripts, and seeds what assistant.spec.ts reads (see assistant.go).
 Exit codes: 0 stopped normally, 1 failure, 2 usage.
 `
 
@@ -70,6 +73,8 @@ type ready struct {
 	RunnerPID int `json:"runner_pid"`
 	// AWS is set only with --aws-endpoint: the seeded world and the two other people.
 	AWS *awsReady `json:"aws,omitempty"`
+	// Assistant is set only when YUMDRAKE_WEBSTACK_ASSISTANT=1: the assistant service and what it was seeded with.
+	Assistant *assistantReady `json:"assistant,omitempty"`
 }
 
 // awsReady is what the browser test needs to drive the Floci stack.
@@ -87,6 +92,9 @@ type awsReady struct {
 	ApproverPass    string `json:"approver_password"`
 }
 
+// assistantEnableVariable, set to 1, adds the assistant service (with the fake provider) to the stack.
+const assistantEnableVariable = "YUMDRAKE_WEBSTACK_ASSISTANT"
+
 func main() {
 	os.Exit(run())
 }
@@ -102,6 +110,8 @@ func run() int {
 	runnerBinary := flags.String("runner-binary", "web/.e2e-bin/webrunner", "path to the test runner (test/e2e/webrunner), which runs only fake steps; not the production bin/yumdrake-runner, which wires the real resolve and revalidate")
 	fixture := flags.String("fixture", "internal/spec/testdata/valid", "directory committed to the fake GitHub repository")
 	awsEndpoint := flags.String("aws-endpoint", "", "URL of a Floci to run real steps against (instead of the fake steps and the fixture)")
+	assistantBinary := flags.String("assistant-binary", "web/.e2e-bin/yumdrake-assistant", "the assistant service, started when "+assistantEnableVariable+"=1")
+	assistantScripts := flags.String("assistant-scripts", "web/e2e/assistant-scripts.json", "the fake provider's scripts, with the ids of the seeded runs left as placeholders")
 	awsRunnerBinary := flags.String("aws-runner-binary", "bin/yumdrake-runner", "the production runner, used with --aws-endpoint")
 	if err := flags.Parse(os.Args[1:]); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -135,6 +145,9 @@ func run() int {
 	mode := stackMode{runnerBinary: *runnerBinary, fixture: *fixture}
 	if *awsEndpoint != "" {
 		mode = stackMode{runnerBinary: *awsRunnerBinary, awsEndpoint: *awsEndpoint}
+	}
+	if os.Getenv(assistantEnableVariable) == "1" && *awsEndpoint == "" {
+		mode.assistantBinary, mode.assistantScripts = *assistantBinary, *assistantScripts
 	}
 	out, err := bringUp(ctx, cleanup, *binary, mode, adminURL, valkeyAddr)
 	if err != nil {
@@ -255,6 +268,9 @@ type stackMode struct {
 	runnerBinary string
 	fixture      string
 	awsEndpoint  string
+	// assistantBinary is empty unless the assistant is part of the stack; assistantScripts is the scripts template.
+	assistantBinary  string
+	assistantScripts string
 }
 
 func bringUp(ctx context.Context, cleanup *cleaner, binary string, mode stackMode, adminURL, valkeyAddr string) (ready, error) {
@@ -345,6 +361,13 @@ func bringUp(ctx context.Context, cleanup *cleaner, binary string, mode stackMod
 		// The visibility spec stops the runner and expects System health to say so; 20s is the smallest the setting allows.
 		"YUMDRAKE_RUNNER_GONE_AFTER=20s",
 	)
+	var assistant *assistantStack
+	if mode.assistantBinary != "" {
+		if assistant, err = newAssistantStack(); err != nil {
+			return ready{}, err
+		}
+		env = append(env, assistant.orchestratorEnv()...)
+	}
 	if world != nil {
 		// Real AWS calls go to Floci, with the platform account as the process's own identity (the runner writes
 		// the run's artifacts with it), as the Go end-to-end tests set it up.
@@ -444,6 +467,10 @@ func bringUp(ctx context.Context, cleanup *cleaner, binary string, mode stackMod
 		out          any
 	}
 	accountSteps := []step{{http.MethodPost, "/api/v1/admin/aws-accounts", map[string]any{"name": "web-e2e-dev", "account_id": "111111111111", "discovery": fakeKey, "deploy": fakeKey}, nil}}
+	if mode.assistantBinary != "" {
+		// The assistant spec also runs in prod (a run waiting for approval), which needs its account connected.
+		accountSteps = append(accountSteps, step{http.MethodPost, "/api/v1/admin/aws-accounts", map[string]any{"name": "web-e2e-prod", "account_id": "333333333333", "discovery": fakeKey, "deploy": fakeKey}, nil})
+	}
 	wantCommit, wantEnvironments, jobFile := commit, 5, jobPath
 	if world != nil {
 		// The seeded accounts, with keys Floci accepts: the account id is the access key id.
@@ -492,6 +519,11 @@ func bringUp(ctx context.Context, cleanup *cleaner, binary string, mode stackMod
 		return ready{}, err
 	}
 	out := ready{BaseURL: base, Email: adminEmail, Password: password, RunnerPID: runnerCmd.Process.Pid}
+	if assistant != nil {
+		if out.Assistant, err = assistant.seed(ctx, cleanup, api, env, base, job.ID, password, mode.assistantBinary, mode.assistantScripts); err != nil {
+			return ready{}, err
+		}
+	}
 	if world != nil {
 		if out.AWS, err = addPeople(api, world); err != nil {
 			return ready{}, err
@@ -596,7 +628,11 @@ func stopChild(name string, cmd *exec.Cmd, exited <-chan error) {
 }
 
 func waitUntil(ctx context.Context, what string, cond func() (bool, error)) error {
-	deadline := time.Now().Add(waitLimit)
+	return waitUntilWithin(ctx, what, waitLimit, cond)
+}
+
+func waitUntilWithin(ctx context.Context, what string, limit time.Duration, cond func() (bool, error)) error {
+	deadline := time.Now().Add(limit)
 	for {
 		ok, err := cond()
 		if err != nil {

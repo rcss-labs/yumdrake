@@ -1,0 +1,57 @@
+{
+  "scripts": [
+    {
+      "match": "Explain why this run failed",
+      "calls": [
+        [
+          { "Kind": 2, "ToolCall": { "ID": "c1", "Name": "get_run", "Args": { "run_id": "__FAILED_RUN_ID__" } } },
+          { "Kind": 2, "ToolCall": { "ID": "c2", "Name": "get_run_log", "Args": { "run_id": "__FAILED_RUN_ID__", "q": "unhealthy" } } },
+          { "Kind": 4, "Usage": { "In": 40, "Out": 20 } },
+          { "Kind": 5, "StopReason": "tool_use" }
+        ],
+        [
+          { "Kind": 1, "Text": "The service backend-api failed: its new tasks started but the target group never reported them healthy [[__FAILED_LOG_HANDLE__]]." },
+          { "Kind": 4, "Usage": { "In": 60, "Out": 30 } },
+          { "Kind": 5, "StopReason": "end" }
+        ]
+      ]
+    },
+    {
+      "match": "Summarise this plan",
+      "calls": [
+        [
+          { "Kind": 2, "ToolCall": { "ID": "p1", "Name": "get_plan", "Args": { "run_id": "__APPROVAL_RUN_ID__" } } },
+          { "Kind": 4, "Usage": { "In": 40, "Out": 10 } },
+          { "Kind": 5, "StopReason": "tool_use" }
+        ],
+        [
+          { "Kind": 1, "Text": "RISK: medium: rolls backend-api to a new version in production.\nOne service changes and nothing else is touched." },
+          { "Kind": 4, "Usage": { "In": 60, "Out": 30 } },
+          { "Kind": 5, "StopReason": "end" }
+        ]
+      ]
+    },
+    {
+      "match": "re-run the failed",
+      "calls": [
+        [
+          { "Kind": 2, "ToolCall": { "ID": "r1", "Name": "propose_action", "Args": { "kind": "rerun_failed", "run_id": "__FAILED_RUN_ID__", "reason": "Run the failed service again to see whether it recovers." } } },
+          { "Kind": 4, "Usage": { "In": 40, "Out": 20 } },
+          { "Kind": 5, "StopReason": "tool_use" }
+        ],
+        [
+          { "Kind": 1, "Text": "I can run the failed service again. Review the card and confirm it." },
+          { "Kind": 4, "Usage": { "In": 60, "Out": 20 } },
+          { "Kind": 5, "StopReason": "end" }
+        ]
+      ]
+    }
+  ],
+  "default": [
+    [
+      { "Kind": 1, "Text": "This is the scripted answer of the test provider." },
+      { "Kind": 4, "Usage": { "In": 600, "Out": 600 } },
+      { "Kind": 5, "StopReason": "end" }
+    ]
+  ]
+}
