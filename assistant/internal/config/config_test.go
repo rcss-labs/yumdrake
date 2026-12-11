@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -133,5 +134,28 @@ func TestSecretsNeverPrint(t *testing.T) {
 		if strings.Contains(out, secret) {
 			t.Errorf("formatted config holds a secret value: %q", out)
 		}
+	}
+}
+
+func TestLoadRefusesBedrockBearerToken(t *testing.T) {
+	const bearerValue = "bedrock-bearer-marker-value"
+	t.Setenv("AWS_BEARER_TOKEN_BEDROCK", bearerValue)
+	env := fakeEnv(requiredEnv())
+	process := func(name string) string {
+		if name == "AWS_BEARER_TOKEN_BEDROCK" {
+			return os.Getenv(name)
+		}
+		return env(name)
+	}
+	_, err := Load(process)
+	if err == nil {
+		t.Fatal("AWS_BEARER_TOKEN_BEDROCK set: no error")
+	}
+	const want = "AWS_BEARER_TOKEN_BEDROCK must not be set: the assistant calls Bedrock only with its IAM role"
+	if !strings.Contains(err.Error(), want) {
+		t.Errorf("error %q does not carry the refusal %q", err, want)
+	}
+	if strings.Contains(err.Error(), bearerValue) {
+		t.Errorf("error %q holds the token value", err)
 	}
 }
