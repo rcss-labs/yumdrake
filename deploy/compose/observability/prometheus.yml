@@ -1,0 +1,10 @@
+# Scrapes the orchestrator's metrics listener (YUMDRAKE_METRICS_ADDR, port 9464) on the internal network.
+# The listener has no token here; set authorization on the job if YUMDRAKE_METRICS_TOKEN is set.
+global:
+  scrape_interval: 15s
+
+scrape_configs:
+  - job_name: yumdrake-orchestrator
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["orchestrator:9464"]
