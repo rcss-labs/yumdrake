@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 	valkey "github.com/valkey-io/valkey-go"
 
 	"github.com/rcss-labs/yumdrake/internal/api"
+	"github.com/rcss-labs/yumdrake/internal/assistantproxy"
 	"github.com/rcss-labs/yumdrake/internal/auth"
 	"github.com/rcss-labs/yumdrake/internal/awsx"
 	"github.com/rcss-labs/yumdrake/internal/awsx/discovery"
@@ -168,6 +170,20 @@ func OrchestratorExtension(cfg config.Orchestrator) func(context.Context, *slog.
 				return store.SecretByName(ctx, pool, name)
 			}, secretsmanager.NewFromConfig(awsConfig), cfg.JobSecretsAccount, cfg.JobSecretsPrefix),
 		})
+		// The assistant is wired only when its URL is set; otherwise Deps.Assistant stays nil.
+		var assistant assistantproxy.Client
+		if cfg.AssistantURL != "" {
+			assistantURL, err := url.Parse(cfg.AssistantURL)
+			if err != nil {
+				return Extension{}, fmt.Errorf("assistant URL: %w", err)
+			}
+			client, err := assistantproxy.New(cfg.AssistantURL, cfg.AssistantSharedKey.Reveal(), nil)
+			if err != nil {
+				return Extension{}, fmt.Errorf("assistant: %w", err)
+			}
+			assistant = client
+			log.Info("assistant enabled", "host", assistantURL.Host)
+		}
 		handler := api.New(api.Deps{
 			Pool:                   pool,
 			Engine:                 syncEngine,
@@ -195,6 +211,8 @@ func OrchestratorExtension(cfg config.Orchestrator) func(context.Context, *slog.
 			WebhookSecrets:         secretsmanager.NewFromConfig(awsConfig),
 			Versions:               versionService,
 			GitHubBranches:         githubBranches,
+			Assistant:              assistant,
+			AssistantAllowFake:     cfg.AssistantAllowFake,
 		})
 		// The queue is used only for Sweep, which compares against the database
 		// clock (nil) and does not need a lease length.
@@ -221,6 +239,13 @@ func OrchestratorExtension(cfg config.Orchestrator) func(context.Context, *slog.
 				log.Info("log archive loop started", "interval", cfg.LogArchiveInterval.String(), "after", cfg.LogArchiveAfter.String())
 				archiveLoop(ctx, archiver, cfg.LogArchiveInterval, log)
 				log.Info("log archive loop stopped")
+			})
+		}
+		if assistant != nil {
+			background = append(background, func(ctx context.Context) {
+				log.Info("assistant sweep started", "interval", assistantSweepEvery.String())
+				assistantSweepLoop(ctx, pool, log)
+				log.Info("assistant sweep stopped")
 			})
 		}
 		if cfg.Metrics == "emf" {

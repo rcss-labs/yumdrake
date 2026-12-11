@@ -536,6 +536,13 @@ func (s *server) deleteUser(w http.ResponseWriter, r *http.Request) {
 	}
 	s.deleteUserSessions(r, id)
 	s.dropConfirmedDeviceSignIns(r, id)
+	if s.Assistant != nil {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
+		if err := s.Assistant.DeleteUserConversations(ctx, id); err != nil {
+			s.Log.Error("delete the assistant conversations of a deleted user", "user_id", id, "error", err.Error())
+		}
+		cancel()
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
