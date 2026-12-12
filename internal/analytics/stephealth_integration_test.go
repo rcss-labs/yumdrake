@@ -4,6 +4,7 @@ package analytics
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -23,6 +24,7 @@ type healthLeg struct {
 // started at start.
 type healthRun struct {
 	job, env, label, jobCommit, inventoryCommit, inputs string
+	channel                                             string // the job's notify.slack channel in the snapshot; "" for none
 	state                                               string // default: failed when a leg failed, else succeeded
 	start                                               time.Time
 	legs                                                []healthLeg
@@ -53,8 +55,12 @@ func (f *fixture) addHealth(h healthRun) (int64, []int64) {
 			}
 		}
 	}
+	snapshot := []byte(`{}`)
+	if h.channel != "" {
+		snapshot = []byte(fmt.Sprintf(`{"slack_channel":%q}`, h.channel))
+	}
 	run := store.Run{
-		Kind: "deploy", JobSourceID: f.sourceID, JobID: h.job, JobSnapshot: []byte(`{}`), InventorySnapshotID: f.snapshotID,
+		Kind: "deploy", JobSourceID: f.sourceID, JobID: h.job, JobSnapshot: snapshot, InventorySnapshotID: f.snapshotID,
 		JobCommit: h.jobCommit, InventoryCommit: h.inventoryCommit, Inputs: []byte(h.inputs),
 		Environment: h.env, Label: h.label, FolderID: f.folderID, Selection: []byte(`{}`),
 		State: "planned", RequestedBy: f.userID, Via: "web", CreatedAt: h.start,
@@ -504,5 +510,41 @@ func TestFailingRunsKeepsTheNewestUpToLimit(t *testing.T) {
 	got := f.failing("verify", "api", 2)
 	if len(got) != 2 || got[0].RunID != ids[2] || got[1].RunID != ids[1] {
 		t.Errorf("failing runs = %+v, want runs %d then %d", got, ids[2], ids[1])
+	}
+}
+
+func TestStepHealthFiltersByChannel(t *testing.T) {
+	f := newFixture(t, prodAndStaging...)
+	f.addHealth(healthRun{channel: "#a", start: day(15, 9, 0), legs: []healthLeg{leg("verify", "api", "failed", 60*time.Second)}})
+	f.addHealth(healthRun{channel: "#a", start: day(16, 9, 0), legs: []healthLeg{leg("verify", "api", "succeeded", 60*time.Second)}})
+	f.addHealth(healthRun{channel: "#b", start: day(17, 9, 0), legs: []healthLeg{leg("verify", "api", "succeeded", 60*time.Second), leg("deploy", "api", "succeeded", 60*time.Second)}})
+
+	if r := rowOf(t, f.health(StepHealthFilter{Channel: "#a"}), "verify", "api"); r.Attempts != 2 {
+		t.Errorf("#a attempts = %d, want 2", r.Attempts)
+	}
+	onlyA := f.health(StepHealthFilter{Channel: "#a"})
+	if len(onlyA.Rows) != 1 {
+		t.Errorf("#a rows = %+v, want only verify", onlyA.Rows)
+	}
+	if r := rowOf(t, f.health(StepHealthFilter{}), "verify", "api"); r.Attempts != 3 {
+		t.Errorf("any-channel attempts = %d, want 3", r.Attempts)
+	}
+
+	failing := func(channel string) []FailingRun {
+		got, err := LoadFailingRuns(context.Background(), f.pool, auth.Principal{},
+			FailingRunsFilter{StepHealthFilter: StepHealthFilter{Days: 7, Channel: channel}, Use: "verify", Service: "api", Limit: 10}, now)
+		if err != nil {
+			t.Fatalf("LoadFailingRuns: %v", err)
+		}
+		return got
+	}
+	if got := failing("#a"); len(got) != 1 {
+		t.Errorf("#a failing runs = %+v, want 1", got)
+	}
+	if got := failing("#b"); len(got) != 0 {
+		t.Errorf("#b failing runs = %+v, want none", got)
+	}
+	if got := failing(""); len(got) != 1 {
+		t.Errorf("any-channel failing runs = %+v, want 1", got)
 	}
 }
