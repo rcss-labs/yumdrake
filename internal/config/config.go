@@ -152,6 +152,8 @@ type Orchestrator struct {
 	AssistantSharedKey        Secret
 	AssistantDatabasePassword Secret
 	AssistantAllowFake        bool
+	// AuditStream is where audit events are sent and how often they are sealed.
+	AuditStream AuditStream
 
 	SyncSettings
 }
@@ -490,6 +492,7 @@ func loadOrchestrator(l *loader) (Orchestrator, error) {
 	}
 	cfg.Metrics = l.metricsExport("YUMDRAKE_METRICS")
 	l.metricsListener(&cfg)
+	cfg.AuditStream = l.auditStream()
 	cfg.MetricsDimensions = l.metricDimensions("YUMDRAKE_METRICS_DIMENSIONS")
 	l.loadAssistant(&cfg)
 	cfg.SyncSettings = l.loadSyncSettings()
