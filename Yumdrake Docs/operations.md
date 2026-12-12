@@ -261,7 +261,7 @@ Spans never hold:
 - **Run logs** are stored in PostgreSQL, and moved to an encrypted archive once a leg has been settled for `YUMDRAKE_LOG_ARCHIVE_AFTER` (1 hour), checked every `YUMDRAKE_LOG_ARCHIVE_INTERVAL` (1 minute). The archive is a directory (`YUMDRAKE_LOG_ARCHIVE_DIR`, the `log-archive` volume with Compose) or an S3 bucket (`YUMDRAKE_LOG_BUCKET`, on ECS). You can set only one of them. Archived logs are still served by the API and the web application.
 - **Retention.** An archived log is deleted, with its index row, `YUMDRAKE_LOG_ARCHIVE_RETENTION` after it was archived (`8760h`, 365 days, by default; `0` keeps it forever). The run's log then shows "older log lines for this step are no longer available" for that leg. On S3 also set the bucket's lifecycle rule to the same time: `log_archive_retention_days` in the Terraform example sets both (365 by default). Logs that are not archived stay in PostgreSQL until you remove them, so set an archive.
 - **Config copies** are deleted after 30 days, in the runner's artifact directory and in the S3 bucket (a lifecycle rule in the Terraform example).
-- **Notifications** that were sent or failed are deleted 30 days after they settled, once their run has finished. Pending notifications, and those of runs that have not finished, are kept.
+- **Notifications** that were sent or failed are deleted once they settled more than 30 days ago and their run finished more than 30 days ago. Runs waiting for reconciliation keep theirs. Notifications that belong to no run are deleted 30 days after they settled. Pending notifications are kept. The `failed` count in `/readyz` therefore covers only about the last 30 days.
 - **The audit log** is append-only and is not pruned.
 
 ## The assistant
