@@ -4,6 +4,8 @@ import { useState, type FormEvent } from 'react'
 import { ApiError } from '../../api/error'
 import type { RunDetail } from '../../api/types'
 import { Button, Field, Note } from '../../ui'
+import '../admin/connections.css'
+import './changewindow.css'
 import { useAskEmergencyStart, useConfirmEmergencyStart } from './actions'
 
 const holdable: RunDetail['state'][] = ['planned', 'waiting_approval', 'queued']
@@ -59,7 +61,7 @@ export function EmergencyStart({ run, reload }: EmergencyStartProps) {
     return (
       <form className="emergency-start" onSubmit={submit}>
         <Field label="Reason (who needs this and why)">
-          <textarea required maxLength={300} rows={3} value={reason} onChange={(event) => setReason(event.target.value)} />
+          <textarea className="conn-textarea" required maxLength={300} rows={3} value={reason} onChange={(event) => setReason(event.target.value)} />
         </Field>
         <div className="emergency-start-actions">
           <Button type="submit" variant="primary" loading={busy}>

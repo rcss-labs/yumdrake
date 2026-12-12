@@ -70,6 +70,56 @@ describe('asking for an emergency start', () => {
   })
 })
 
+describe('asking while the window is open', () => {
+  it('hides the button and sends no request when the run is inside its window', async () => {
+    const asks: unknown[] = []
+    server.use(http.post(askPath, () => { asks.push(true); return HttpResponse.json(runWith()) }))
+    renderApp(<EmergencyStart run={runWith({ change_window: { ...closed, open: true } })} reload={vi.fn()} />, { me: adminMe })
+    await sessionLoaded()
+    expect(screen.queryByRole('button', { name: 'Emergency start' })).not.toBeInTheDocument()
+    expect(asks).toEqual([])
+  })
+})
+
+describe('a refused ask', () => {
+  it('reloads the run and shows the server message on a 409', async () => {
+    server.use(
+      http.post(askPath, () =>
+        HttpResponse.json({ error: { code: 'conflict', message: 'the run changed: it has already started' } }, { status: 409 }),
+      ),
+    )
+    const reload = vi.fn()
+    renderApp(<EmergencyStart run={runWith()} reload={reload} />, { me: adminMe })
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Emergency start' }))
+    await userEvent.type(screen.getByRole('textbox', { name: 'Reason (who needs this and why)' }), 'hotfix')
+    await userEvent.click(screen.getByRole('button', { name: 'Ask for emergency start' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('the run changed: it has already started')
+    expect(reload).toHaveBeenCalled()
+  })
+})
+
+describe('the reason', () => {
+  it('is trimmed before it is sent', async () => {
+    const bodies: unknown[] = []
+    server.use(
+      http.post(askPath, async ({ request }) => {
+        bodies.push(await request.json())
+        return HttpResponse.json(runWith({ emergency_start: requested }))
+      }),
+    )
+    renderApp(<EmergencyStart run={runWith()} reload={vi.fn()} />, { me: adminMe })
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Emergency start' }))
+    await userEvent.type(screen.getByRole('textbox', { name: 'Reason (who needs this and why)' }), '  hotfix  ')
+    await userEvent.click(screen.getByRole('button', { name: 'Ask for emergency start' }))
+
+    await waitFor(() => expect(bodies).toHaveLength(1))
+    expect(bodies).toEqual([{ reason: 'hotfix' }])
+  })
+})
+
 describe('confirming an emergency start', () => {
   it('shows who asked and why, and posts the confirmation', async () => {
     let confirmed = 0
