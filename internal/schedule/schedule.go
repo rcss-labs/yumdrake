@@ -126,7 +126,7 @@ func (t Timing) Next(after time.Time) (time.Time, bool) {
 		if !wanted[time.Date(y, mo, d, 12, 0, 0, 0, time.UTC).Weekday()] {
 			continue
 		}
-		if at := resolveLocal(loc, y, mo, d, hour, minute); at.After(after) {
+		if at := ResolveLocal(loc, y, mo, d, hour, minute); at.After(after) {
 			return at.UTC(), true
 		}
 	}
@@ -154,10 +154,10 @@ func (t Timing) Between(from, to time.Time, limit int) []time.Time {
 	return times
 }
 
-// resolveLocal turns a wall-clock time in loc into an instant: the earliest
+// ResolveLocal turns a wall-clock time in loc into an instant: the earliest
 // instant that shows that wall-clock time, or, when none does, the first
 // instant after the gap.
-func resolveLocal(loc *time.Location, y int, mo time.Month, d, hour, minute int) time.Time {
+func ResolveLocal(loc *time.Location, y int, mo time.Month, d, hour, minute int) time.Time {
 	wall := time.Date(y, mo, d, hour, minute, 0, 0, time.UTC)
 	_, offBefore := wall.Add(-24 * time.Hour).In(loc).Zone()
 	_, offAfter := wall.Add(24 * time.Hour).In(loc).Zone()

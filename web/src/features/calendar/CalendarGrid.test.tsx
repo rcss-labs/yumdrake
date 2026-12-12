@@ -1,7 +1,7 @@
 import { render, screen, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { describe, expect, it } from 'vitest'
-import type { CalendarBand, CalendarDay, CalendarEntry, CalendarWeek } from './calendarModel'
+import type { CalendarBand, CalendarDay, CalendarEntry, CalendarWeek, WindowBand } from './calendarModel'
 import { CalendarGrid } from './CalendarGrid'
 
 const weekHref = (dayKey: string) => `/calendar?view=week&date=${dayKey}`
@@ -29,18 +29,23 @@ function day(date: Date, overrides: Partial<CalendarDay> = {}): CalendarDay {
   return { date, key: keyOf(date), inMonth: true, isToday: false, entries: [], ...overrides }
 }
 
-function week(monday: Date, bands: CalendarBand[] = [], dayOverrides: Partial<CalendarDay>[] = []): CalendarWeek {
+function week(
+  monday: Date,
+  bands: CalendarBand[] = [],
+  dayOverrides: Partial<CalendarDay>[] = [],
+  windowRows: WindowBand[][] = [],
+): CalendarWeek {
   const days = Array.from({ length: 7 }, (_, index) => {
     const date = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + index)
     return day(date, dayOverrides[index])
   })
-  return { key: keyOf(monday), days, bands }
+  return { key: keyOf(monday), days, bands, windowRows }
 }
 
 function renderGrid(props: Partial<Parameters<typeof CalendarGrid>[0]> & { weeks: CalendarWeek[] }) {
   return render(
     <MemoryRouter>
-      <CalendarGrid view="month" weekHref={weekHref} {...props} />
+      <CalendarGrid view="month" weekHref={weekHref} canOpenWindows {...props} />
     </MemoryRouter>,
   )
 }
@@ -132,4 +137,48 @@ describe('CalendarGrid', () => {
     expect(screen.getByRole('cell', { name: 'Mon 23 Nov' })).toHaveClass('cal-today')
     expect(screen.getByRole('cell', { name: 'Tue 24 Nov' })).not.toHaveClass('cal-today')
   })
+
+  it('renders a change window band with its accessible name, link, class and tooltip', () => {
+    const band = windowBand({ windowId: 3, startCol: 1 })
+    renderGrid({ weeks: [week(new Date(2026, 10, 23), [], [], [[band]])] })
+    const link = screen.getByRole('link', { name: 'Change window: Patch window, prod-01, Tue 24 Nov 09:00-16:00' })
+    expect(link).toHaveAttribute('href', '/admin/change-windows')
+    expect(link).toHaveClass('cal-band', 'cal-band-window')
+    expect(link).toHaveAttribute('title', 'Tue-Thu 09:00-16:00 Europe/Berlin, 09:00-16:00')
+    expect(link).toHaveTextContent('Patch window · prod-01')
+  })
+
+  it('draws the window spans of a row as bands in one table row', () => {
+    const bands = [0, 1, 2, 3, 4].map((col) => windowBand({ windowId: 20 + col, startCol: col, key: `window-${col}` }))
+    const { container } = renderGrid({ weeks: [week(new Date(2026, 10, 23), [], [], [bands])] })
+    expect(container.querySelectorAll('tr.cal-band-row')).toHaveLength(1)
+    expect(screen.getAllByRole('link', { name: /^Change window: / })).toHaveLength(5)
+  })
+
+  it('gives a window band no link when the viewer cannot open the change windows page', () => {
+    const band = windowBand({ windowId: 3, startCol: 1 })
+    renderGrid({ weeks: [week(new Date(2026, 10, 23), [], [], [[band]])], canOpenWindows: false })
+    expect(screen.queryByRole('link', { name: /^Change window: / })).not.toBeInTheDocument()
+    const note = screen.getByRole('note', { name: 'Change window: Patch window, prod-01, Tue 24 Nov 09:00-16:00' })
+    expect(note).toHaveClass('cal-band', 'cal-band-window')
+    expect(note).toHaveTextContent('Patch window · prod-01')
+  })
 })
+
+function windowBand(overrides: Partial<WindowBand>): WindowBand {
+  return {
+    key: 'window-3-2026-11-24T08:00:00.000Z-2026-11-23',
+    windowId: 3,
+    title: 'Patch window',
+    detail: 'prod-01',
+    startCol: 0,
+    span: 1,
+    href: '/admin/change-windows',
+    continuesBefore: false,
+    continuesAfter: false,
+    description: 'Tue-Thu 09:00-16:00 Europe/Berlin',
+    time: '09:00-16:00',
+    label: 'Change window: Patch window, prod-01, Tue 24 Nov 09:00-16:00',
+    ...overrides,
+  }
+}

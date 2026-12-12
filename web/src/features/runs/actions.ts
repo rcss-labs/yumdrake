@@ -13,5 +13,11 @@ export const useApproveRun = (runId: number) => useApiMutation<RunDetail, Approv
 export const useRejectRun = (runId: number) => useApiMutation<RunDetail, { comment?: string }>('POST', runPath(runId, 'reject'), { invalidate })
 export const useRerunFailed = (runId: number) => useApiMutation<RunDetail, RerunRequest>('POST', runPath(runId, 'rerun-failed'), { invalidate })
 export const useRestoreRun = (runId: number) => useApiMutation<RunDetail, RestoreRequest>('POST', runPath(runId, 'restore'), { invalidate })
+/** Asks to start a run outside its change windows; the reason is shown to the second person. */
+export const useAskEmergencyStart = (runId: number) =>
+  useApiMutation<RunDetail, { reason: string }>('POST', runPath(runId, 'emergency-start'), { invalidate })
+/** The second person's confirmation of the ask; the server refuses the person who asked. */
+export const useConfirmEmergencyStart = (runId: number) =>
+  useApiMutation<RunDetail, void>('POST', runPath(runId, 'emergency-start/confirm'), { invalidate })
 export const useRunAgain = (jobId: string) =>
   useApiMutation<RunDetail, CreateRunRequest>('POST', `/api/v1/jobs/${encodeURIComponent(jobId)}/runs`, { invalidate })

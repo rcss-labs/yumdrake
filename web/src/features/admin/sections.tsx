@@ -2,6 +2,7 @@ import type { ComponentType } from 'react'
 import type { Action, AssistantStatus, Me } from '../../api/types'
 import { AssistantSection } from './AssistantSection'
 import { AuditSection } from './AuditSection'
+import { ChangeWindowsSection } from './ChangeWindowsSection'
 import { AWSAccountsSection } from './AWSAccountsSection'
 import { GeneralSection } from './GeneralSection'
 import { GitHubSection } from './GitHubSection'
@@ -27,6 +28,13 @@ export interface AdminSection {
 /** In tab order. Each section component takes no props and makes requests only once it is shown. */
 export const adminSections: readonly AdminSection[] = [
   { slug: 'general', label: 'General', action: 'manage_connections', component: GeneralSection },
+  {
+    slug: 'change-windows',
+    label: 'Change windows',
+    action: 'manage_connections',
+    component: ChangeWindowsSection,
+    visible: (me) => me.admin,
+  },
   { slug: 'users', label: 'Users', action: 'manage_access', component: UsersSection },
   { slug: 'tokens', label: 'CLI tokens', action: 'manage_access', component: TokensSection },
   { slug: 'groups', label: 'Groups and permissions', action: 'manage_access', component: GroupsSection },

@@ -242,4 +242,158 @@ describe('buildWeeks', () => {
     expect(week?.bands).toHaveLength(1)
     expect(week?.bands[0]).toMatchObject({ startCol: 1, span: 2 })
   })
+
+  it('places a change window on its Tuesday column in the week it falls in', () => {
+    const data = fixture()
+    const starts = new Date(2026, 10, 24, 9).toISOString()
+    data.change_windows = [
+      {
+        window_id: 3,
+        name: 'Patch window',
+        environment: 'prod-01',
+        label: '',
+        description: 'Tue-Thu 09:00-16:00 Europe/Berlin',
+        starts_at: starts,
+        ends_at: new Date(2026, 10, 24, 16).toISOString(),
+      },
+    ]
+    const weeks = buildWeeks('month', new Date(2026, 10, 27), data, now)
+    const week = weeks.find((w) => w.key === '2026-11-23')
+    expect(week?.windowRows).toEqual([
+      [
+        {
+          key: `window-3-${starts}-2026-11-23`,
+          windowId: 3,
+          title: 'Patch window',
+          detail: 'prod-01',
+          startCol: 1,
+          span: 1,
+          href: '/admin/change-windows',
+          continuesBefore: false,
+          continuesAfter: false,
+          description: 'Tue-Thu 09:00-16:00 Europe/Berlin',
+          time: '09:00-16:00',
+          label: 'Change window: Patch window, prod-01, Tue 24 Nov 09:00-16:00',
+        },
+      ],
+    ])
+    expect(weeks.filter((w) => w.windowRows.length > 0)).toHaveLength(1)
+  })
+
+  it('names a label-scoped window by its label', () => {
+    const data = fixture()
+    data.change_windows = [
+      {
+        window_id: 4,
+        name: 'Prod evenings',
+        environment: '',
+        label: 'prod',
+        description: 'Mon 18:00-20:00 UTC',
+        starts_at: new Date(2026, 10, 23, 18).toISOString(),
+        ends_at: new Date(2026, 10, 23, 20).toISOString(),
+      },
+    ]
+    const [week] = buildWeeks('week', new Date(2026, 10, 27), data, now)
+    expect(week?.windowRows.flat()[0]).toMatchObject({
+      detail: 'label prod',
+      label: 'Change window: Prod evenings, label prod, Mon 23 Nov 18:00-20:00',
+    })
+  })
+
+  it('shows an end at local midnight of the next day as 24:00', () => {
+    const data = fixture()
+    data.change_windows = [
+      {
+        window_id: 6,
+        name: 'Late window',
+        environment: 'prod-01',
+        label: '',
+        description: 'Tue 22:00-24:00 Europe/Berlin',
+        starts_at: new Date(2026, 10, 24, 22).toISOString(),
+        ends_at: new Date(2026, 10, 25, 0).toISOString(),
+      },
+    ]
+    const [week] = buildWeeks('week', new Date(2026, 10, 27), data, now)
+    expect(week?.windowRows.flat()[0]).toMatchObject({
+      time: '22:00-24:00',
+      label: 'Change window: Late window, prod-01, Tue 24 Nov 22:00-24:00',
+    })
+  })
+
+  it('lays five single-day windows Monday to Friday in one row', () => {
+    const data = fixture()
+    data.change_windows = [0, 1, 2, 3, 4].map((offset) => ({
+      window_id: 10 + offset,
+      name: `Day ${offset}`,
+      environment: 'prod-01',
+      label: '',
+      description: 'Mon-Fri 09:00-16:00 Europe/Berlin',
+      starts_at: new Date(2026, 10, 23 + offset, 9).toISOString(),
+      ends_at: new Date(2026, 10, 23 + offset, 16).toISOString(),
+    }))
+    const [week] = buildWeeks('week', new Date(2026, 10, 27), data, now)
+    expect(week?.windowRows).toHaveLength(1)
+    expect(week?.windowRows[0]?.map((b) => [b.startCol, b.span])).toEqual([
+      [0, 1],
+      [1, 1],
+      [2, 1],
+      [3, 1],
+      [4, 1],
+    ])
+  })
+
+  it('puts two windows that overlap on Tuesday in two rows', () => {
+    const data = fixture()
+    const window = (id: number, startHour: number, endHour: number) => ({
+      window_id: id,
+      name: `Window ${id}`,
+      environment: 'prod-01',
+      label: '',
+      description: 'Tue 09:00-16:00 Europe/Berlin',
+      starts_at: new Date(2026, 10, 24, startHour).toISOString(),
+      ends_at: new Date(2026, 10, 24, endHour).toISOString(),
+    })
+    data.change_windows = [window(1, 9, 16), window(2, 10, 12)]
+    const [week] = buildWeeks('week', new Date(2026, 10, 27), data, now)
+    expect(week?.windowRows.map((row) => row.map((b) => b.windowId))).toEqual([[1], [2]])
+  })
+
+  it('splits a window that crosses local midnight into the two days it covers', () => {
+    const data = fixture()
+    data.change_windows = [
+      {
+        window_id: 5,
+        name: 'Night window',
+        environment: 'prod-01',
+        label: '',
+        description: 'Tue 23:00-01:00 Europe/Berlin',
+        starts_at: new Date(2026, 10, 24, 23).toISOString(),
+        ends_at: new Date(2026, 10, 25, 1).toISOString(),
+      },
+    ]
+    const [week] = buildWeeks('week', new Date(2026, 10, 27), data, now)
+    expect(week?.windowRows.flat()).toHaveLength(1)
+    expect(week?.windowRows.flat()[0]).toMatchObject({ startCol: 1, span: 2, continuesBefore: false, continuesAfter: false })
+  })
+
+  it('builds no window bands when the response has no change_windows field', () => {
+    const weeks = buildWeeks('month', new Date(2026, 10, 27), fixture(), now)
+    expect(weeks.every((w) => w.windowRows.length === 0)).toBe(true)
+  })
+
+  it('sorts window bands by start, then by window id', () => {
+    const data = fixture()
+    const span = (id: number, hour: number) => ({
+      window_id: id,
+      name: `Window ${id}`,
+      environment: 'prod-01',
+      label: '',
+      description: 'Wed',
+      starts_at: new Date(2026, 10, 25, hour).toISOString(),
+      ends_at: new Date(2026, 10, 25, hour + 1).toISOString(),
+    })
+    data.change_windows = [span(9, 14), span(7, 14), span(8, 9)]
+    const [week] = buildWeeks('week', new Date(2026, 10, 27), data, now)
+    expect(week?.windowRows.flat().map((b) => b.windowId)).toEqual([8, 7, 9])
+  })
 })
