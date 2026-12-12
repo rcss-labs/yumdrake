@@ -5,12 +5,20 @@ name: floci
 
 on:
   pull_request:
+    # The packages that have Floci tests, the AWS SDK versions (go.mod, go.sum) and the emulator's image.
     paths:
       - "internal/steps/**"
       - "internal/workspace/**"
       - "internal/awsx/**"
+      - "internal/artifacts/**"
+      - "internal/running/**"
+      - "internal/secrets/**"
+      - "internal/versions/**"
+      - "cmd/yumdrake-demo/**"
       - "test/awstest/**"
       - "**/*floci*_test.go"
+      - "go.mod"
+      - "go.sum"
       - "compose.yaml"
       - "Makefile"
       - ".github/workflows/floci.yml"
@@ -64,7 +72,6 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-          cache: false
       # Floci needs the Docker socket for ECS and ECR; postgres and valkey are the services above.
       - name: Start Floci
         run: docker compose up -d --wait floci

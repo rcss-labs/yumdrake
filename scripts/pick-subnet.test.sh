@@ -59,6 +59,14 @@ pick $'v6net fd00::/64\n' 172.29.77.0/24
 expect_status "IPv6 taken network ignored: exit 0" 0
 expect_stdout "IPv6 taken network ignored: first candidate picked" $'subnet=172.29.77.0/24\naddress=172.29.77.10'
 
+pick $'a 172.29.77.128/25\n' 172.29.77.0/24 10.213.77.0/24
+expect_stdout "taken network inside the candidate: second candidate picked" $'subnet=10.213.77.0/24\naddress=10.213.77.10'
+expect_stderr "taken network inside the candidate: stderr names the network" "pick-subnet: 172.29.77.0/24 overlaps a (172.29.77.128/25)"
+
+pick $'odd 172.29.77.23/24\n' 172.29.77.0/24 10.213.77.0/24
+expect_status "taken network with host bits set: read as its network, exit 0" 0
+expect_stdout "taken network with host bits set: second candidate picked" $'subnet=10.213.77.0/24\naddress=10.213.77.10'
+
 pick $'\n\na 172.29.0.0/16\n\n' 172.29.77.0/24 10.213.77.0/24
 expect_stdout "blank lines ignored: second candidate picked" $'subnet=10.213.77.0/24\naddress=10.213.77.10'
 

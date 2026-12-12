@@ -182,7 +182,7 @@ orchestrator (add it to its `environment`) to your proxy's address or range, so
 the sign-in limits count the real client and not the proxy. With the HTTPS
 front, `compose.tls.yaml` sets it to Caddy's fixed address
 (`172.29.77.10` in the fixed subnet `172.29.77.0/24`); change all three
-together if that subnet clashes with a network on your host. `make compose-check` picks another subnet for its own run when this one is taken on the host, and names the network in the way.
+together if that subnet clashes with a network on your host. `make compose-check` picks another subnet for its own run when a Docker network on the host already uses it, and names the network in the way.
 
 ## Who holds which credential
 

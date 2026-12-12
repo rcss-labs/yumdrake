@@ -25,7 +25,7 @@ internal CA):
   - /readyz and the sign-in page answer over HTTPS (verified against Caddy's
     own root certificate)
   - only caddy publishes ports; the orchestrator publishes none
-  - when 172.29.77.0/24 overlaps a network on the host, TLS mode moves to a
+  - when 172.29.77.0/24 overlaps a Docker network on this host, TLS mode moves to a
     free subnet for this run, and says so
 On exit the project is removed with `down -v --remove-orphans`.
 
@@ -329,7 +329,7 @@ fi
 tls_subnet="$(printf '%s\n' "$tls_pick" | sed -n 's/^subnet=//p')"
 tls_address="$(printf '%s\n' "$tls_pick" | sed -n 's/^address=//p')"
 if [ "$tls_subnet" != "172.29.77.0/24" ]; then
-	echo "compose-check: TLS mode uses $tls_subnet: 172.29.77.0/24 is in use on this host (see above)"
+	echo "compose-check: TLS mode uses $tls_subnet: 172.29.77.0/24 overlaps a Docker network on this host (see above)"
 	cat >"$tls_subnet_file" <<YAML
 networks:
   default:

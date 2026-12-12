@@ -133,7 +133,7 @@ The CLI has its own workflow, `.github/workflows/cli.yml`. It runs only when `cl
 | `build` | `make -C cli dist`, runs the Linux binary, and on pull requests uploads the archives as the `yumdrake-cli-dist` artifact |
 | `cli-ok` | Green when the three jobs passed. It does not exist on pull requests that leave the CLI alone, so do not require it; require `ci-ok`. |
 
-The `floci` workflow runs `make test-floci` on pull requests that touch `internal/steps`, `internal/workspace`, `internal/awsx` or `test/awstest` (or a Floci test file), and nightly on main. It can also be started by hand (`workflow_dispatch`). It is not part of the required `ci-ok` check. The other Floci runs are local QA tests, run on a maintainer's machine when a maintainer asks for a QA pass: `make test-e2e` with `YUMDRAKE_TEST_AWS_ENDPOINT=http://localhost:4577`, `make web-e2e` with `YUMDRAKE_E2E_AWS_ENDPOINT=http://localhost:4577`, and `make demo-check`.
+The `floci` workflow runs `make test-floci` on pull requests that touch a package with Floci tests (`internal/steps`, `internal/workspace`, `internal/awsx`, `internal/artifacts`, `internal/running`, `internal/secrets`, `internal/versions`, `cmd/yumdrake-demo`), `test/awstest`, a Floci test file, `go.mod` or `go.sum` (the AWS SDK versions), and nightly on main. It can also be started by hand (`workflow_dispatch`). It is not part of the required `ci-ok` check. The other Floci runs are local QA tests, run on a maintainer's machine when a maintainer asks for a QA pass: `make test-e2e` with `YUMDRAKE_TEST_AWS_ENDPOINT=http://localhost:4577`, `make web-e2e` with `YUMDRAKE_E2E_AWS_ENDPOINT=http://localhost:4577`, and `make demo-check`.
 
 Two release workflows publish on tags:
 

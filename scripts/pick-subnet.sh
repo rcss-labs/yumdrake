@@ -93,7 +93,7 @@ for number, line in enumerate(sys.stdin, 1):
     if len(fields) != 2:
         die("line " + str(number) + " of the taken networks is not NAME CIDR")
     try:
-        network = ipaddress.ip_network(fields[1], strict=True)
+        network = ipaddress.ip_network(fields[1], strict=False)  # Docker normalises subnets, but this input is not ours to trust
     except ValueError as error:
         die("invalid network on line " + str(number) + " " + repr(fields[1]) + ": " + str(error))
     if network.version == 4:
