@@ -34,6 +34,20 @@ func requireRefusedLink(t *testing.T, code, linkName string) {
 	}
 }
 
+func requireRefusedLinkWithReason(t *testing.T, code, reason string) {
+	t.Helper()
+	status, output, store := keepDist(t, code)
+	if status != StatusKeep {
+		t.Fatalf("status = %d, want %d\n%s", status, StatusKeep, output)
+	}
+	if !strings.Contains(output, reason) {
+		t.Errorf("the message does not say %q: %s", reason, output)
+	}
+	if len(store.puts) != 0 {
+		t.Errorf("uploaded %v", store.puts)
+	}
+}
+
 func TestAKeptFolderFollowsALinkToAFileInsideIt(t *testing.T) {
 	status, output, store := keepDist(t, "mkdir -p dist/sub\necho page > dist/index.html\nln -s index.html dist/latest.html\nln -s ../index.html dist/sub/up.html\n")
 	if status != 0 {
@@ -70,11 +84,11 @@ func TestAKeptFolderRefusesALinkThatLeavesIt(t *testing.T) {
 }
 
 func TestAKeptFolderRefusesADanglingLink(t *testing.T) {
-	requireRefusedLink(t, "mkdir dist\nln -s missing.txt dist/gone.txt\n", "gone.txt")
+	requireRefusedLinkWithReason(t, "mkdir dist\nln -s missing.txt dist/gone.txt\n", "gone.txt (it points at nothing)")
 }
 
 func TestAKeptFolderRefusesALinkToAFolder(t *testing.T) {
-	requireRefusedLink(t, "mkdir -p dist/sub\necho a > dist/sub/a.txt\nln -s sub dist/subalias\n", "subalias")
+	requireRefusedLinkWithReason(t, "mkdir -p dist/sub\necho a > dist/sub/a.txt\nln -s sub dist/subalias\n", "subalias (it points at a folder)")
 }
 
 func TestAKeptFolderRefusesALinkWhoseTargetOnlySharesThePrefix(t *testing.T) {
@@ -91,6 +105,27 @@ func TestAKeptFolderRefusesALinkWhoseNameHoldsALineBreak(t *testing.T) {
 	status, output, store := keepDist(t, "mkdir dist\necho a > dist/a\nln -s a \"dist/b\nc\"\n")
 	if status != StatusKeep || len(store.puts) != 0 {
 		t.Errorf("status %d, uploads %v\n%s", status, store.puts, output)
+	}
+}
+
+// The link's own path holds a line break, so its two fragments are the regular
+// files dist/q and dist/index.html, both inside dist: only the line-break check
+// refuses the link, which points at outside.txt.
+func TestAKeptFolderRefusesALinkWhoseFolderNameHoldsALineBreak(t *testing.T) {
+	code := "mkdir -p \"dist/q\ndist\"\n" +
+		"echo kept > dist/q\n" +
+		"echo page > dist/index.html\n" +
+		"echo secret > outside.txt\n" +
+		"ln -s ../../outside.txt \"dist/q\ndist/index.html\"\n"
+	status, output, store := keepDist(t, code)
+	if status != StatusKeep {
+		t.Fatalf("status = %d, want %d\n%s", status, StatusKeep, output)
+	}
+	if !strings.Contains(output, "line break") {
+		t.Errorf("the message does not mention a line break: %s", output)
+	}
+	if len(store.puts) != 0 {
+		t.Errorf("uploaded %v", store.puts)
 	}
 }
 

@@ -125,6 +125,7 @@ func Bootstrap(in BootstrapInput) (string, error) {
 	line("yd_checklinks() {")
 	line("while IFS= read -r yd_l; do")
 	line("yd_name=${yd_l#\"$2\"/}")
+	line("[ -e \"$yd_l\" ] || { printf '%%s' \"$yd_name (it points at nothing)\"; return 0; }")
 	line("yd_t=$(readlink -f -- \"$yd_l\" 2>/dev/null) || yd_t=")
 	line("case $yd_t in (\"$1\"/*) ;; (*) printf '%%s' \"$yd_name (it leaves the kept folder or points at nothing)\"; return 0;; esac")
 	line("if [ -d \"$yd_t\" ]; then printf '%%s' \"$yd_name (it points at a folder)\"; return 0; fi")
@@ -272,6 +273,7 @@ func writeKeep(b *strings.Builder, i int, u Upload) {
 	fmt.Fprintf(b, "yd_nl='\n'\n")
 	fmt.Fprintf(b, "yd_odd=$(find %s -path \"*$yd_nl*\" | head -n 1)\n", p)
 	fmt.Fprintf(b, "[ -z \"$yd_odd\" ] || %s\n", fail(quote("the kept folder "+u.Path+" holds a link and a name with a line break, which cannot be checked")))
+	// The check and the pack (tar -h) are separate steps, so a process the code left running could swap a link in between; this is not a boundary, because the code runs as the same user in the same container and could copy any file into the folder itself.
 	fmt.Fprintf(b, "yd_bad=$(find %s -type l | yd_checklinks \"$yd_real\" %s)\n", p, p)
 	fmt.Fprintf(b, "[ -z \"$yd_bad\" ] || yd_fail %d %s \"$yd_bad\"\n", StatusKeep, quote("the kept folder "+u.Path+" holds a link that cannot be kept in the workspace:"))
 	fmt.Fprintf(b, "fi\n")
