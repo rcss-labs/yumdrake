@@ -132,6 +132,7 @@ func TestWaveWaitsThreeWaves(t *testing.T) {
 func TestShapeWaitsOrdersStoredAndDerivedByStart(t *testing.T) {
 	stored := []store.RunWait{
 		{Kind: store.WaitLock, Reason: "lock held", StartedAt: waitsT0.Add(5 * time.Second), EndedAt: waitsAt(8 * time.Second)},
+		{Kind: store.WaitApproval, Reason: "needs approval", StartedAt: waitsT0.Add(10 * time.Second), EndedAt: waitsAt(12 * time.Second)},
 		{Kind: store.WaitCapacity, Reason: "no capacity", StartedAt: waitsT0.Add(20 * time.Second)},
 	}
 	legs := []store.Leg{
@@ -141,7 +142,7 @@ func TestShapeWaitsOrdersStoredAndDerivedByStart(t *testing.T) {
 
 	got := shapeWaits(stored, []store.RunStep{batchedStep()}, legs, waitsT0.Add(90*time.Second))
 
-	wantKinds := []string{store.WaitLock, store.WaitWave, store.WaitCapacity}
+	wantKinds := []string{store.WaitLock, store.WaitApproval, store.WaitWave, store.WaitCapacity}
 	if len(got) != len(wantKinds) {
 		t.Fatalf("got %d waits, want %d: %+v", len(got), len(wantKinds), got)
 	}
@@ -150,8 +151,8 @@ func TestShapeWaitsOrdersStoredAndDerivedByStart(t *testing.T) {
 			t.Errorf("wait %d kind = %q, want %q", i, got[i].Kind, kind)
 		}
 	}
-	if got[0].StepID != nil || got[2].StepID != nil {
-		t.Errorf("stored waits carry a step id: %v, %v", got[0].StepID, got[2].StepID)
+	if got[0].StepID != nil || got[1].StepID != nil || got[3].StepID != nil {
+		t.Errorf("stored waits carry a step id: %v, %v, %v", got[0].StepID, got[1].StepID, got[3].StepID)
 	}
 }
 
@@ -162,5 +163,85 @@ func TestShapeWaitsEmptyWhenNothingRecorded(t *testing.T) {
 	}
 	if len(got) != 0 {
 		t.Errorf("got %d waits, want none: %+v", len(got), got)
+	}
+}
+
+func retriedLeg(batch, try int, state string, queued, finished *time.Time) store.Leg {
+	leg := waveLeg(batch, state, queued, finished)
+	leg.Try = try
+	return leg
+}
+
+func requireOneClosedWave(t *testing.T, got []waitView, start, end time.Duration) {
+	t.Helper()
+	if len(got) != 1 {
+		t.Fatalf("got %d waits, want 1: %+v", len(got), got)
+	}
+	if !got[0].StartedAt.Equal(waitsT0.Add(start)) {
+		t.Errorf("StartedAt = %v, want T+%v", got[0].StartedAt, start)
+	}
+	if got[0].EndedAt == nil || !got[0].EndedAt.Equal(waitsT0.Add(end)) {
+		t.Errorf("EndedAt = %v, want T+%v", got[0].EndedAt, end)
+	}
+}
+
+func TestWaveWaitsSpanLatestFinishToEarliestQueue(t *testing.T) {
+	legs := []store.Leg{
+		waveLeg(1, "succeeded", waitsAt(0), waitsAt(10*time.Second)),
+		waveLeg(1, "succeeded", waitsAt(0), waitsAt(20*time.Second)),
+		waveLeg(2, "running", waitsAt(80*time.Second), nil),
+		waveLeg(2, "running", waitsAt(85*time.Second), nil),
+	}
+
+	got := waveWaits([]store.RunStep{batchedStep()}, legs, waitsT0.Add(100*time.Second))
+
+	requireOneClosedWave(t, got, 20*time.Second, 80*time.Second)
+}
+
+func TestWaveWaitsNoneWhileOneLegOfThePreviousWaveRuns(t *testing.T) {
+	legs := []store.Leg{
+		waveLeg(1, "succeeded", waitsAt(0), waitsAt(10*time.Second)),
+		waveLeg(1, "running", waitsAt(0), nil),
+		waveLeg(2, "pending", nil, nil),
+	}
+
+	got := waveWaits([]store.RunStep{batchedStep()}, legs, waitsT0.Add(30*time.Second))
+
+	if len(got) != 0 {
+		t.Errorf("got %d waits, want none: %+v", len(got), got)
+	}
+}
+
+func TestWaveWaitsRetriedLegPendingKeepsTheWait(t *testing.T) {
+	legs := []store.Leg{
+		waveLeg(1, "succeeded", waitsAt(0), waitsAt(10*time.Second)),
+		retriedLeg(2, 2, "pending", nil, nil),
+	}
+
+	got := waveWaits([]store.RunStep{batchedStep()}, legs, waitsT0.Add(200*time.Second))
+
+	requireOneClosedWave(t, got, 10*time.Second, 70*time.Second)
+}
+
+func TestWaveWaitsRetriedLegRequeuedEndsAtTheOpening(t *testing.T) {
+	legs := []store.Leg{
+		waveLeg(1, "succeeded", waitsAt(0), waitsAt(10*time.Second)),
+		retriedLeg(2, 2, "queued", waitsAt(200*time.Second), nil),
+	}
+
+	got := waveWaits([]store.RunStep{batchedStep()}, legs, waitsT0.Add(200*time.Second))
+
+	requireOneClosedWave(t, got, 10*time.Second, 70*time.Second)
+}
+
+func TestWaveWaitsCancelledDuringThePause(t *testing.T) {
+	legs := []store.Leg{
+		waveLeg(1, "succeeded", waitsAt(0), waitsAt(10*time.Second)),
+		waveLeg(2, "skipped", nil, waitsAt(40*time.Second)),
+	}
+
+	for _, now := range []time.Duration{40 * time.Second, 100 * time.Second} {
+		got := waveWaits([]store.RunStep{batchedStep()}, legs, waitsT0.Add(now))
+		requireOneClosedWave(t, got, 10*time.Second, 40*time.Second)
 	}
 }
