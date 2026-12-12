@@ -181,7 +181,7 @@ func (e *Engine) prepareRun(ctx context.Context, db store.DBTX, p auth.Principal
 	if err := checkWebhookSecret(ctx, db, job); err != nil {
 		return prepared{}, err
 	}
-	if err := checkCoralogixSecret(ctx, db, job); err != nil {
+	if err := checkMarkerSecrets(ctx, db, job); err != nil {
 		return prepared{}, err
 	}
 	if err := e.checkAccountsConnected(ctx, db, environment, built.Legs, inventory, built.Accounts); err != nil {
