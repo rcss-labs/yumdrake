@@ -33,7 +33,10 @@ build: web-build ## Build yumdrake-orchestrator, yumdrake-runner, yumdrake-valid
 cli-dist: ## Cross-compile the yumdrake CLI into cli/dist/ (see cli/Makefile)
 	$(MAKE) -C cli dist VERSION=$(VERSION) COMMIT=$(COMMIT)
 
-lint: ## Check gofmt, go vet and golangci-lint (root module; the CLI has cli-lint)
+# lint compiles the test files behind every build tag (no file excludes a tag, so this is a superset of the untagged build).
+LINT_TAGS := integration,floci,e2e
+
+lint: ## Check gofmt, go vet and golangci-lint (with the integration, floci and e2e tags; root module; the CLI has cli-lint)
 	@command -v golangci-lint >/dev/null 2>&1 || { \
 		echo "golangci-lint is not on PATH. Install it: brew install golangci-lint (https://golangci-lint.run/welcome/install/)" >&2; \
 		exit 2; }
@@ -43,8 +46,8 @@ lint: ## Check gofmt, go vet and golangci-lint (root module; the CLI has cli-lin
 		echo "$$unformatted" >&2; \
 		exit 1; \
 	fi
-	go vet ./...
-	golangci-lint run
+	go vet -tags $(LINT_TAGS) ./...
+	golangci-lint run --build-tags $(LINT_TAGS)
 
 test: ## Run unit tests with the race detector (root module; the CLI has cli-test)
 	go test -race ./...

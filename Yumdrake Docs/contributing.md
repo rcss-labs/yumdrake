@@ -71,7 +71,7 @@ Run `make help` for the list.
 | --- | --- |
 | `build` | Builds the web application, embeds it, and builds the four binaries into `bin/`. The CLI is built from the `cli/` module. |
 | `cli-dist` | Cross-compiles the CLI (module `cli/`) for Linux and macOS, amd64 and arm64, into `cli/dist/` with checksums. `make cli-dist VERSION=v0.1.0` sets the version it reports. |
-| `lint` | `gofmt`, `go vet` and `golangci-lint` for the server module (not `cli/`). |
+| `lint` | `gofmt`, `go vet` and `golangci-lint` for the server module (not `cli/`), run with the integration, floci and e2e build tags so tagged test files are linted too. |
 | `test` | Unit tests of the server module with the race detector (not `cli/`). |
 | `cli-lint`, `cli-test` | The same checks and tests inside the `cli/` module. |
 | `dev-up`, `dev-down` | Start and stop local PostgreSQL, Valkey and Floci. |
@@ -133,7 +133,7 @@ The CLI has its own workflow, `.github/workflows/cli.yml`. It runs only when `cl
 | `build` | `make -C cli dist`, runs the Linux binary, and on pull requests uploads the archives as the `yumdrake-cli-dist` artifact |
 | `cli-ok` | Green when the three jobs passed. It does not exist on pull requests that leave the CLI alone, so do not require it; require `ci-ok`. |
 
-CI runs no Floci tests. They are local QA tests, run on a maintainer's machine when a maintainer asks for a QA pass: `make dev-up test-floci`, `make test-e2e` with `YUMDRAKE_TEST_AWS_ENDPOINT=http://localhost:4577`, `make web-e2e` with `YUMDRAKE_E2E_AWS_ENDPOINT=http://localhost:4577`, and `make demo-check`.
+The `floci` workflow runs `make test-floci` on pull requests that touch `internal/steps`, `internal/workspace`, `internal/awsx` or `test/awstest` (or a Floci test file), and nightly on main. It can also be started by hand (`workflow_dispatch`). It is not part of the required `ci-ok` check. The other Floci runs are local QA tests, run on a maintainer's machine when a maintainer asks for a QA pass: `make test-e2e` with `YUMDRAKE_TEST_AWS_ENDPOINT=http://localhost:4577`, `make web-e2e` with `YUMDRAKE_E2E_AWS_ENDPOINT=http://localhost:4577`, and `make demo-check`.
 
 Two release workflows publish on tags:
 

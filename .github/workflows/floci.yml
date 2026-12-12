@@ -1,0 +1,74 @@
+# Runs the Floci (local AWS) tests, make test-floci, which CI's required check does not run (#47 took them out as
+# slow and flaky). On pull requests that touch the code they cover, and nightly on main. Not part of ci-ok, so a
+# flaky emulator never blocks a merge; start it by hand from the Actions tab when needed.
+name: floci
+
+on:
+  pull_request:
+    paths:
+      - "internal/steps/**"
+      - "internal/workspace/**"
+      - "internal/awsx/**"
+      - "test/awstest/**"
+      - "**/*floci*_test.go"
+      - "compose.yaml"
+      - "Makefile"
+      - ".github/workflows/floci.yml"
+  schedule:
+    - cron: "23 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: floci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  floci:
+    name: floci
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    # Same images, environment and health checks as the integration job in ci.yml.
+    services:
+      postgres:
+        image: postgres:19.0-alpine3.24
+        env:
+          POSTGRES_DB: yumdrake
+          POSTGRES_USER: yumdrake
+          POSTGRES_PASSWORD: yumdrake
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U yumdrake"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      valkey:
+        image: valkey/valkey:9.2.1-alpine3.24
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "valkey-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      YUMDRAKE_TEST_DATABASE_URL: postgres://yumdrake:yumdrake@localhost:5432/yumdrake?sslmode=disable
+      YUMDRAKE_TEST_VALKEY_ADDR: localhost:6379
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      # Floci needs the Docker socket for ECS and ECR; postgres and valkey are the services above.
+      - name: Start Floci
+        run: docker compose up -d --wait floci
+      - run: make test-floci
+      - name: Show Floci logs on failure
+        if: failure()
+        run: docker compose logs floci
