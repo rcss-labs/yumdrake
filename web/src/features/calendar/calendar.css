@@ -161,6 +161,48 @@
   text-decoration: underline;
 }
 
+/* Toolbar and legend */
+.cal-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.cal-nav {
+  display: flex;
+  gap: 6px;
+}
+.cal-title {
+  margin: 0 auto 0 4px;
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.cal-field {
+  min-width: 160px;
+}
+.cal-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin: 0 0 10px;
+  font-size: 12px;
+  color: var(--ink3);
+}
+.cal-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.cal-swatch-freeze {
+  width: 14px;
+  height: 8px;
+  border-radius: var(--r-sm);
+  background: var(--wait-b);
+  border-left: 3px solid var(--mute);
+}
+
 @media (max-width: 720px) {
   .cal-grid {
     min-width: 640px;
