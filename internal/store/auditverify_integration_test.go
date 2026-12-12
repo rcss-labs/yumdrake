@@ -9,9 +9,9 @@ import (
 	"time"
 )
 
-// insertAuditEvents appends n events one minute apart from start, all waiting
+// insertVerifyEvents appends n events one minute apart from start, all waiting
 // to be sealed, and returns their ids lowest first.
-func insertAuditEvents(t *testing.T, db DBTX, start time.Time, n int) []int64 {
+func insertVerifyEvents(t *testing.T, db DBTX, start time.Time, n int) []int64 {
 	t.Helper()
 	ctx := context.Background()
 	for i := 0; i < n; i++ {
@@ -67,7 +67,7 @@ func TestListAuditChainPagesInSeqOrder(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	pool := newPool(t)
-	ids := insertAuditEvents(t, pool, nanosecondNow(), 5)
+	ids := insertVerifyEvents(t, pool, nanosecondNow(), 5)
 	// Inserted highest seq first: the order must come from seq, not from insertion.
 	for i := len(ids) - 1; i >= 0; i-- {
 		linkRaw(t, pool, int64(i+1), ids[i], testHash(int64(i)), testHash(int64(i+1)))
@@ -109,7 +109,7 @@ func TestUnchainedAuditFindsEventsRemovedFromTheQueue(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	pool := newPool(t)
-	ids := insertAuditEvents(t, pool, nanosecondNow(), 3)
+	ids := insertVerifyEvents(t, pool, nanosecondNow(), 3)
 	if id, count, err := UnchainedAudit(ctx, pool); err != nil || id != 0 || count != 0 {
 		t.Fatalf("UnchainedAudit with every event queued = %d, %d, %v; want 0, 0", id, count, err)
 	}
@@ -132,7 +132,7 @@ func TestUnsealedAuditStats(t *testing.T) {
 	}
 
 	start := nanosecondNow()
-	ids := insertAuditEvents(t, pool, start, 3)
+	ids := insertVerifyEvents(t, pool, start, 3)
 	count, oldest, err = UnsealedAuditStats(ctx, pool)
 	if err != nil || count != 3 || oldest == nil || !oldest.Equal(dbTime(start)) {
 		t.Fatalf("UnsealedAuditStats = %d, %v, %v; want 3 and the first event's time", count, oldest, err)
