@@ -659,6 +659,7 @@ The assistant answers questions about runs, jobs, approvals and failures for a p
 | `GET /api/v1/assistant/conversations` | `view` | The caller's own conversations, newest first. |
 | `GET /api/v1/assistant/conversations/{id}` | `view` | One of the caller's conversations, with its messages. `404` for another person's or an unknown one. |
 | `DELETE /api/v1/assistant/conversations/{id}` | `view` | Deletes one of the caller's conversations. `204`; `404` as above. |
+| `POST /api/v1/assistant/palette` | `view`, and `use_assistant` for the person | Turns plain words from the command palette into a run form to fill in. Browser sessions only; a token gets `403`. Nothing runs. |
 | `GET /api/v1/admin/assistant` | `manage_connections`, administrators only | The settings, the month's spend, the names of the environment's keys, the secret prefix and the labels. |
 | `PUT /api/v1/admin/assistant` | the same | Saves the settings. Audited as `assistant.settings.update`. |
 | `POST /api/v1/admin/assistant/test` | the same | Asks the chosen provider and model for a one-line reply. |
@@ -721,6 +722,29 @@ A card is a proposal. Nothing runs until the person confirms it in the web, whic
 - `cancel`: `POST /api/v1/runs/{id}/cancel`
 
 The server accepts the card only when it belongs to the caller, has not been used, is of that kind and target, and was made within the last 24 hours. Then the new run's `via` is `assistant` (for `run` and `rerun_failed`; a cancel has no `via`, and its audit entry names the card instead). A missing, wrong, used or expired id never blocks the action: it goes ahead as the person's own action, with `via` `web`. The header never grants anything; the permission, the plan, approval and freezes apply as for any request. A bearer token that sends the header is recorded as `cli`.
+
+### POST /api/v1/assistant/palette
+
+```json
+{"text": "deploy web 1.4.2 to qa"}
+```
+
+`text` is 1 to 300 characters. The assistant uses the fast model, in one call, and it may only fill the run form: it reads the words into a job, an environment, input values and versions. Nothing runs. The answer is `200` with `{"outcome", "message", "matches"}`:
+
+- `outcome` is `fill` (one match to open filled in), `choose` (one or two matches for the person to pick from, when the assistant is unsure) or `none` (`message` says why).
+- Each match has `job_id`, `job_title`, `environment`, `inputs` (input values by name, accepted by the job's rules), `selection` (`{"group", "version", "services"}`, where `services` is empty for all of the group's services), `unresolved` (`{"field", "value", "reason"}`, what was not filled in, with `field` as `input <name>`, `group <id>` or `service <group>/<name>`) and `confidence`.
+
+The server drops any job or environment the person may not start or the data policy does not allow, and never fills a value the job's rules refuse. It counts against the same budget and per-person limits as the chat, is shown as task `palette_ask` in the usage screens, and is audited as `assistant.palette` without the text.
+
+Errors, before any answer. The checks run in this order, and the first that fails answers: `404` (not set up or switched off), `403` (no browser session), `400` (the text), `403` (no assistant access), `429` (budget, then answers in progress).
+
+| Status | When |
+| --- | --- |
+| 404 | The assistant is not set up or is switched off. Checked first. |
+| 403 | No browser session, or the person has no assistant access. |
+| 400 | `text` is empty, longer than 300 characters or not a string. |
+| 429 | The monthly budget or the person's daily allowance is used up, or answers are already in progress: two for the person, or the installation-wide cap. |
+| 503 | The assistant service cannot be reached. |
 
 ### GET /api/v1/assistant/conversations
 

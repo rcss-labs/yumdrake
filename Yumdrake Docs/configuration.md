@@ -4,7 +4,7 @@ The orchestrator and the runner are configured only through environment variable
 
 Durations are Go durations such as `20s`, `5m` or `168h`, and must be greater than zero unless a row says otherwise. Booleans must be exactly `true` or `false`.
 
-Both binaries also accept subcommands: `version` and `healthcheck` (which runs a health check against the service's own address). The orchestrator has more, `create-admin`, `unlock`, `migrate` and `verify-audit`, and the runner has `local-deploy-public-key`; see [Operations](operations.md).
+Both binaries also accept subcommands: `version` and `healthcheck` (which runs a health check against the service's own address). The orchestrator has more, `create-admin`, `unlock`, `migrate`, `verify-audit` and `backup-check`, and the runner has `local-deploy-public-key`; see [Operations](operations.md).
 
 Exit codes of both services: `0` clean shutdown, `1` start-up or serve failure, `2` configuration or usage error, `130` a second SIGINT or SIGTERM during shutdown forced an immediate exit.
 

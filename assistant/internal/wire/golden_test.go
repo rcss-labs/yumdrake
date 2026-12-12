@@ -50,3 +50,45 @@ func TestGoldenDigestRequestSurvivesARoundTrip(t *testing.T) {
 		t.Fatalf("the digest request changed on a round trip:\n got: %s\nwant: %s", again, golden)
 	}
 }
+
+func TestGoldenPaletteRequestSurvivesARoundTrip(t *testing.T) {
+	golden, err := os.ReadFile("testdata/palette.golden.json")
+	if err != nil {
+		t.Fatalf("read the golden palette request: %v", err)
+	}
+	decoder := json.NewDecoder(bytes.NewReader(golden))
+	decoder.DisallowUnknownFields()
+	var request PaletteRequest
+	if err := decoder.Decode(&request); err != nil {
+		t.Fatalf("the golden palette request has a field the assistant does not know: %v", err)
+	}
+	again, err := json.MarshalIndent(request, "", "  ")
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	again = append(again, '\n')
+	if !bytes.Equal(again, golden) {
+		t.Fatalf("the palette request changed on a round trip:\n got: %s\nwant: %s", again, golden)
+	}
+}
+
+func TestGoldenPaletteResultSurvivesARoundTrip(t *testing.T) {
+	golden, err := os.ReadFile("testdata/palette_result.golden.json")
+	if err != nil {
+		t.Fatalf("read the golden palette result: %v", err)
+	}
+	decoder := json.NewDecoder(bytes.NewReader(golden))
+	decoder.DisallowUnknownFields()
+	var result PaletteResult
+	if err := decoder.Decode(&result); err != nil {
+		t.Fatalf("the golden palette result has a field the assistant does not know: %v", err)
+	}
+	again, err := json.MarshalIndent(result, "", "  ")
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	again = append(again, '\n')
+	if !bytes.Equal(again, golden) {
+		t.Fatalf("the palette result changed on a round trip:\n got: %s\nwant: %s", again, golden)
+	}
+}

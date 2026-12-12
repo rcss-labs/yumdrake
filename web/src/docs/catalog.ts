@@ -57,7 +57,7 @@ export const guides: GuideEntry[] = [
   { file: 'write-the-yaml-files.md', group: 'start', summary: 'Accounts, services and jobs, block by block.', added: '2026-11-30' },
   { file: 'deploy-from-the-web.md', group: 'start', summary: 'Pick a job, choose versions, read the plan, run.', added: '2026-11-28' },
   { file: 'deploy-from-the-cli-or-a-pipeline.md', group: 'start', summary: 'The same run, started by a command or a token.', added: '2026-11-28' },
-  { file: 'find-anything-with-the-keyboard.md', group: 'start', summary: 'Cmd+K or Ctrl+K: jump to a page, job, service, run or environment.', added: '2026-12-12' },
+  { file: 'find-anything-with-the-keyboard.md', group: 'start', summary: 'Cmd+K or Ctrl+K: jump to a page, job, service, run or environment, or fill a run form from plain words.', added: '2026-12-12' },
   { file: 'deploy-a-frontend.md', group: 'deploy', summary: 'Build, publish to S3 and clear or switch the CDN.', added: '2026-12-01' },
   { file: 'deploy-a-lambda-function.md', group: 'deploy', summary: 'Publish a version, move the alias, call it.', added: '2026-12-03' },
   { file: 'promote-an-image.md', group: 'deploy', summary: 'Copy an image between repositories, then deploy.', added: '2026-12-03' },
@@ -80,6 +80,7 @@ export const guides: GuideEntry[] = [
   { file: 'find-flaky-steps.md', group: 'recover', summary: 'See which steps fail and pass when run again, and what they cost.', added: '2026-12-12' },
   { file: 'read-a-run-timeline.md', group: 'recover', summary: 'Where the time of a run went: its steps, and its waits.', added: '2026-12-12' },
   { file: 'run-yumdrake-highly-available.md', group: 'recover', summary: 'Two orchestrators behind a load balancer and three runners: what happens when one dies, what to watch, which settings matter.', added: '2026-12-12' },
+  { file: 'check-that-a-backup-restores.md', group: 'recover', summary: 'Restore the latest backup into a scratch database and check it, weekly.', added: '2026-12-12' },
   { file: 'require-approvals.md', group: 'control', summary: 'Which runs wait for a second person.', added: '2026-11-28' },
   { file: 'freeze-an-environment.md', group: 'control', summary: 'Stop new runs for a while.', added: '2026-11-28' },
   { file: 'limit-changes-to-change-windows.md', group: 'control', summary: 'Start runs only in set hours, and ask for an emergency start.', added: '2026-12-12' },
@@ -96,6 +97,7 @@ export const guides: GuideEntry[] = [
   { file: 'set-up-sso.md', group: 'setup', summary: 'Sign in with your identity provider.', added: '2026-11-28' },
   { file: 'change-or-reset-a-password.md', group: 'setup', summary: 'For accounts that do not use SSO.', added: '2026-11-29' },
   { file: 'turn-on-the-assistant.md', group: 'setup', summary: 'Switch on the optional assistant, then grant it to a group.', added: '2026-12-11' },
+  { file: 'scale-runners-on-queue-depth.md', group: 'setup', summary: 'Add runners when legs queue, remove idle ones, never stop a busy one.', added: '2026-12-12' },
 ]
 
 const YAML_GUIDE = 'how-to/write-the-yaml-files.md'

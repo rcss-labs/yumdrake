@@ -235,3 +235,97 @@ type DigestResult struct {
 	UnitsOut int64  `json:"units_out"`
 	Error    string `json:"error"`
 }
+
+// PaletteRequest is the body of POST /v1/palette: one model call that turns a person's words into a choice of
+// job, environment, inputs and versions for the run form. The model may call one tool, fill_run_form, and must;
+// nothing runs. It mirrors the root module's assistantproxy.PaletteRequest.
+type PaletteRequest struct {
+	RequestID      string            `json:"request_id"`
+	Provider       string            `json:"provider"`
+	Model          string            `json:"model"`
+	ProviderConfig map[string]string `json:"provider_config"`
+	Policy         Policy            `json:"policy"`
+	// Labels are the environment labels of the candidates, so the text is redacted by their policy.
+	Labels []string `json:"labels"`
+	// Text is the person's words, 1 to 300 characters.
+	Text string `json:"text"`
+	// Jobs are the only candidates: jobs the person may start, each with only the environments they may start it in.
+	Jobs     []PaletteJob `json:"jobs"`
+	MaxUnits int64        `json:"max_units"`
+}
+
+// PaletteJob is one candidate job.
+type PaletteJob struct {
+	ID           string               `json:"id"`
+	Title        string               `json:"title"`
+	Environments []PaletteEnvironment `json:"environments"`
+	Inputs       []PaletteInput       `json:"inputs"`
+	Groups       []PaletteGroup       `json:"groups"`
+}
+
+// PaletteEnvironment is one environment a candidate job may be started in.
+type PaletteEnvironment struct {
+	Name  string `json:"name"`
+	Label string `json:"label"`
+}
+
+// PaletteInput is one input a candidate job declares. Type is text, integer, boolean or choice.
+type PaletteInput struct {
+	Name    string   `json:"name"`
+	Title   string   `json:"title"`
+	Type    string   `json:"type"`
+	Options []string `json:"options,omitempty"`
+	Min     *int     `json:"min,omitempty"`
+	Max     *int     `json:"max,omitempty"`
+}
+
+// PaletteGroup is one service group of a candidate job.
+type PaletteGroup struct {
+	ID           string   `json:"id"`
+	Label        string   `json:"label"`
+	Services     []string `json:"services"`
+	NeedsVersion bool     `json:"needs_version"`
+}
+
+// MaxPaletteChoices is how many ranked choices a palette answer keeps at most.
+const MaxPaletteChoices = 3
+
+// Outcomes of a palette call; the same words as a digest call.
+const (
+	PaletteDone       = "done"
+	PaletteRefusal    = "refusal"
+	PaletteLimitUnits = "limit_units"
+	PaletteError      = "error"
+)
+
+// PaletteResult is the answer of POST /v1/palette. Choices are as the model gave them, best first, at most
+// MaxPaletteChoices, with redacted values restored; the orchestrator validates every one of them.
+type PaletteResult struct {
+	Outcome  string          `json:"outcome"`
+	Choices  []PaletteChoice `json:"choices"`
+	UnitsIn  int64           `json:"units_in"`
+	UnitsOut int64           `json:"units_out"`
+	Error    string          `json:"error"`
+}
+
+// PaletteChoice is one ranked reading of the words. Confidence is the model's own, from 0 to 1.
+type PaletteChoice struct {
+	JobID       string               `json:"job_id"`
+	Environment string               `json:"environment"`
+	Inputs      []PaletteValue       `json:"inputs"`
+	Selection   []PaletteGroupChoice `json:"selection"`
+	Confidence  float64              `json:"confidence"`
+}
+
+// PaletteValue is one input value, as text.
+type PaletteValue struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
+
+// PaletteGroupChoice is a version for one group and, when not empty, the only services of it to deploy.
+type PaletteGroupChoice struct {
+	Group    string   `json:"group"`
+	Version  string   `json:"version"`
+	Services []string `json:"services"`
+}
