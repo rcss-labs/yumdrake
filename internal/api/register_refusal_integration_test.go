@@ -4,6 +4,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"testing"
 
@@ -69,6 +70,22 @@ func TestRefusedJobRegistrationIsAudited(t *testing.T) {
 		}
 		if _, ok := detail["job_id"]; ok {
 			t.Errorf("detail has job_id %v, want none for a file with no id", detail["job_id"])
+		}
+	})
+
+	t.Run("GitHub unreachable answers 503 and is not audited as a refusal", func(t *testing.T) {
+		h := newHarness(t)
+		h.pushInventory("c1")
+		h.setInventorySource()
+		h.pushJob("j1")
+		h.src.setErr(errors.New("github unreachable"))
+
+		code, body := h.do("POST", "/api/v1/jobs", map[string]any{"repo": jobsRepo, "branch": "main", "path": jobPath})
+		if code != http.StatusServiceUnavailable {
+			t.Fatalf("registration with GitHub unreachable = %d %v, want 503", code, body)
+		}
+		if n := len(h.auditWith("job.register_refused")); n != 0 {
+			t.Fatalf("job.register_refused entries = %d, want 0 for a failure that is not a refusal (audit %v)", n, h.auditActions())
 		}
 	})
 

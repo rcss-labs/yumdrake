@@ -81,6 +81,14 @@ func TestPruneNotificationsDeletesOnlySettledMessagesOfFinishedRuns(t *testing.T
 	settle(t, oldPendingFinished, "pending", old)
 	recentSentFinished := insertRun(t, "succeeded", recent)
 	settle(t, recentSentFinished, "sent", recent)
+	// created long before the cutoff but sent after it: the sent time decides the age
+	oldCreatedRecentlySentFinished := insertRun(t, "succeeded", old)
+	enqueue(t, oldCreatedRecentlySentFinished, old)
+	if _, err := pool.Exec(ctx,
+		`UPDATE notifications SET state = 'sent', sent_at = $2 WHERE run_id = $1 AND kind = 'finished'`,
+		oldCreatedRecentlySentFinished, recent); err != nil {
+		t.Fatalf("settle notification: %v", err)
+	}
 	oldSentRunning := insertRun(t, "running", time.Time{})
 	settle(t, oldSentRunning, "sent", old)
 	oldSentReconciling := insertRun(t, "needs_reconciliation", old)
@@ -98,12 +106,13 @@ func TestPruneNotificationsDeletesOnlySettledMessagesOfFinishedRuns(t *testing.T
 		runID int64
 		kept  bool
 	}{
-		"old sent message of a finished run":             {oldSentFinished, false},
-		"old failed message of a finished run":           {oldFailedFinished, false},
-		"old pending message of a finished run":          {oldPendingFinished, true},
-		"recent sent message of a finished run":          {recentSentFinished, true},
-		"old sent message of an unfinished run":          {oldSentRunning, true},
-		"old sent message of a needs_reconciliation run": {oldSentReconciling, true},
+		"old sent message of a finished run":                  {oldSentFinished, false},
+		"old failed message of a finished run":                {oldFailedFinished, false},
+		"old pending message of a finished run":               {oldPendingFinished, true},
+		"recent sent message of a finished run":               {recentSentFinished, true},
+		"message created before the cutoff but sent after it": {oldCreatedRecentlySentFinished, true},
+		"old sent message of an unfinished run":               {oldSentRunning, true},
+		"old sent message of a needs_reconciliation run":      {oldSentReconciling, true},
 	} {
 		if got := exists(t, c.runID); got != c.kept {
 			t.Errorf("%s: kept = %v, want %v", name, got, c.kept)
