@@ -90,6 +90,13 @@ func TestSubstituteDoesNotRescanValues(t *testing.T) {
 	}
 }
 
+func TestSubstituteKeepingOutputsRefusesAValueThatFormsAnOutput(t *testing.T) {
+	_, err := SubstituteKeepingOutputs("{a}", map[string]string{"a": "{steps.x.y}"})
+	if err == nil || !strings.Contains(err.Error(), "would form an output placeholder") {
+		t.Fatalf("error = %v; a value that forms an output placeholder must be refused", err)
+	}
+}
+
 func TestTemplateNames(t *testing.T) {
 	names, err := TemplateNames("{env}/{version}/{env}/{{x}}")
 	if err != nil {

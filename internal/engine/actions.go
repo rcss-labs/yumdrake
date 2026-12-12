@@ -228,7 +228,7 @@ func (e *Engine) createIn(ctx context.Context, tx pgx.Tx, pr prepared, p auth.Pr
 	if err := e.attachFreezes(ctx, tx, legs, now); err != nil {
 		return store.Run{}, fmt.Errorf("create run: %w", err)
 	}
-	created, err := store.InsertRun(ctx, tx, run, pr.built.Steps, legs)
+	created, err := store.InsertRun(ctx, tx, run, withChangedAccounts(pr.built.Steps, pr.foreign), legs)
 	if err != nil {
 		return store.Run{}, fmt.Errorf("create run: %w", err)
 	}

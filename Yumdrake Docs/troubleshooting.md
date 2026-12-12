@@ -58,7 +58,7 @@ Start with **Admin, System health** (it lists problems in words) and the run's l
 | The run is `resolving` for a long time | No runner is running, or none can reach Valkey or the database. See System health. |
 | The run is `queued` with "frozen: ..." | A [freeze](how-to/freeze-an-environment.md) applies. |
 | The run is `queued` and another run is named | Another run holds the same ECS service or config destination. It will go on when that run finishes. |
-| "waiting for capacity in <env>" | The per-environment or per-account limit is reached. |
+| "waiting for capacity in <env>" or "waiting for capacity in AWS account <account id>" | The per-environment or per-account limit is reached. |
 | "The plan changed. Reload and review it again." | The run was planned again after you opened it. Reload and approve the new plan. |
 | The run ends `invalidated` | The environment changed between the plan and the start. Run again. |
 | The run ends `expired` | Nobody started it within an hour, or nobody approved it in time. |
