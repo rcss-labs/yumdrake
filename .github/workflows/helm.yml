@@ -12,6 +12,8 @@ on:
       - 'cmd/**'
       - 'internal/**'
       - 'assistant/**'
+      - 'web/**'
+      - 'deploy/compose/**'
       - 'go.mod'
       - 'go.sum'
       - 'Makefile'
@@ -27,6 +29,8 @@ on:
       - 'cmd/**'
       - 'internal/**'
       - 'assistant/**'
+      - 'web/**'
+      - 'deploy/compose/**'
       - 'go.mod'
       - 'go.sum'
       - 'Makefile'
@@ -40,10 +44,12 @@ concurrency:
 
 # The tools are downloaded as release binaries and checked against a sha256 kept
 # here, so a changed upload fails the job. Update the version and the checksum
-# together (the checksum is in the release's .sha256sum file).
+# together (the checksum is in the release's .sha256sum file; for kubectl it is the .sha256 file next to the binary on dl.k8s.io).
 env:
   HELM_VERSION: 3.19.0
   HELM_SHA256: a7f81ce08007091b86d8bd696eb4d86b8d0f2e1b9f6c714be62f82f96a594496
+  KUBECTL_VERSION: v1.37.4
+  KUBECTL_SHA256: dbb78632a3ce9f64c5dbe98bf4200d3063ef67f806745cdf95caf0e1497f4ca8
   KIND_VERSION: v0.33.0
   KIND_SHA256: aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
   # The node image of kind v0.33.0's release notes, by digest.
@@ -97,6 +103,13 @@ jobs:
           curl -fsSL -o "$RUNNER_TEMP/kind" "https://github.com/kubernetes-sigs/kind/releases/download/${KIND_VERSION}/kind-linux-amd64"
           echo "${KIND_SHA256}  $RUNNER_TEMP/kind" | sha256sum -c -
           chmod +x "$RUNNER_TEMP/kind"
+      - name: Install kubectl
+        run: |
+          set -euo pipefail
+          curl -fsSL -o "$RUNNER_TEMP/kubectl" "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/amd64/kubectl"
+          echo "${KUBECTL_SHA256}  $RUNNER_TEMP/kubectl" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/kubectl"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
       - name: Build the images
         run: make images
       - name: Create the kind cluster
