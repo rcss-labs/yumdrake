@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rcss-labs/yumdrake/internal/manifest"
 	"github.com/rcss-labs/yumdrake/internal/spec"
 	"github.com/rcss-labs/yumdrake/internal/store"
 )
@@ -19,14 +20,19 @@ import (
 // (444455556666) and that needs approval for prod.
 func (f *runFixture) addForeignJob() int64 {
 	f.t.Helper()
-	ctx := context.Background()
-	job := spec.Job{
+	return f.registerJob(spec.Job{
 		ID: "wipe-prod", Title: "wipe-prod", Labels: []string{"dev", "prod"},
 		Groups:   []spec.Group{{ID: "g", Services: []string{"s1", "s2", "s3", "s4"}}},
 		Steps:    []spec.Step{{Name: "deploy", Use: "ecs-deploy", Group: "g"}, {Name: "wipe", Use: "s3-action", Do: "delete", Group: "g", Target: "s3://bucket/old/", Account: "444455556666", MaxObjects: 5}},
 		Approval: &spec.Approval{Labels: []string{"prod"}},
-	}
-	source, err := store.CreateJobSource(ctx, f.pool, store.JobSource{FolderID: f.folderID, Repo: "acme/jobs", Branch: "main", Path: "wipe.yaml"})
+	}, "wipe.yaml")
+}
+
+// registerJob stores job as a good job read from path in the fixture's folder.
+func (f *runFixture) registerJob(job spec.Job, path string) int64 {
+	f.t.Helper()
+	ctx := context.Background()
+	source, err := store.CreateJobSource(ctx, f.pool, store.JobSource{FolderID: f.folderID, Repo: "acme/jobs", Branch: "main", Path: path})
 	if err != nil {
 		f.t.Fatalf("CreateJobSource: %v", err)
 	}
@@ -37,6 +43,17 @@ func (f *runFixture) addForeignJob() int64 {
 		f.t.Fatalf("SaveJobProblems: %v", err)
 	}
 	return source.ID
+}
+
+// addSiteJob registers a job whose step publishes a site of s1 to
+// s3://site-bucket/live/ in the prod account (444455556666).
+func (f *runFixture) addSiteJob() int64 {
+	f.t.Helper()
+	return f.registerJob(spec.Job{
+		ID: "publish-site", Title: "publish-site", Labels: []string{"dev", "prod"},
+		Groups: []spec.Group{{ID: "g", Services: []string{"s1"}}},
+		Steps:  []spec.Step{{Name: "deploy", Use: "ecs-deploy", Group: "g"}, {Name: "publish", Use: "s3-publish", From: "dist", Group: "g", To: "s3://site-bucket/live/", ToAccount: "444455556666"}},
+	}, "publish.yaml")
 }
 
 func TestCreatingARunThatChangesAnotherAccountNeedsRunThereAndShowsItInTheRunView(t *testing.T) {
@@ -168,5 +185,45 @@ func TestRunDetailSaysWhyTheStartIsRefusedForAnotherAccount(t *testing.T) {
 	body = f.getJSON(both, runPath(id, ""), http.StatusOK)
 	if refusals := asMap(t, body["foreign_refusals"], "foreign_refusals"); refusals["start"] != "" {
 		t.Errorf("foreign_refusals.start for a runner of both = %v, want empty", refusals["start"])
+	}
+}
+
+func TestServicePageSaysWhyTheRestoreIsRefusedForAnotherAccount(t *testing.T) {
+	f := newRunFixture(t)
+	jobID := f.addSiteJob()
+	id := f.newRun(jobID, devEnvironment, "s1")
+	f.storePlan(id, manifest.Manifest{
+		RunID: id, Environment: devEnvironment, Label: "dev", AWSAccount: "111122223333",
+		Services: []manifest.Service{{Name: "s1", Group: "g", Steps: []manifest.StepPlan{
+			{Name: "publish", Use: "s3-publish", From: "dist", To: "s3://site-bucket/live/", ToAccount: "444455556666"},
+		}}},
+		Checks: []manifest.Check{},
+	})
+	f.exec(`UPDATE legs l SET result = $2::jsonb FROM run_steps s WHERE s.id = l.step_id AND l.run_id = $1 AND s.name = 'publish' AND l.service = 's1'`, id,
+		fmt.Sprintf(`{"bucket":"site-bucket","prefix":"live/","archive":{"key":"manifests/%d/s1/previous/publish/publish.tgz","sha256":"%s","plan_key":"manifests/%d/s1/publish/publish.plan.json","plan_sha256":"%s"}}`,
+			id, strings.Repeat("a", 64), id, strings.Repeat("b", 64)))
+	f.exec(`INSERT INTO operations (leg_id, seq, name, key, state, at) SELECT l.id, 1, 'publish-objects', 'k', 'done', now() FROM legs l JOIN run_steps s ON s.id = l.step_id WHERE l.run_id = $1 AND s.name = 'publish' AND l.service = 's1'`, id)
+	f.exec(`UPDATE runs SET state = 'succeeded', finished_at = now() WHERE id = $1`, id)
+
+	devOnly := f.userWith("devrestorer", store.Grant{Action: "restore", Label: "dev"})
+	both := f.userWith("bothrestorer", store.Grant{Action: "restore", Label: "dev"}, store.Grant{Action: "restore", Label: "prod"})
+	environmentRefusal := func(token string) string {
+		body := f.getJSON(token, "/api/v1/services/s1", http.StatusOK)
+		for _, e := range asList(t, body["environments"], "environments") {
+			view := asMap(t, e, "environment")
+			if view["environment"] == devEnvironment {
+				refusal, _ := view["restore_refusal"].(string)
+				return refusal
+			}
+		}
+		t.Fatalf("no %s environment in the service page", devEnvironment)
+		return ""
+	}
+
+	if refusal := environmentRefusal(devOnly); !strings.Contains(refusal, "444455556666") {
+		t.Errorf("restore_refusal for a dev-only restorer = %q, want it to name account 444455556666", refusal)
+	}
+	if refusal := environmentRefusal(both); refusal != "" {
+		t.Errorf("restore_refusal for a restorer of both = %q, want empty", refusal)
 	}
 }
