@@ -9,6 +9,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -174,4 +176,110 @@ func TestWebhookSignatureChangesWithSecret(t *testing.T) {
 	if signatures[0] == signatures[1] {
 		t.Errorf("signature did not change with the secret: %q", signatures[0])
 	}
+}
+
+// TestWebhookSplitsABatchOn413 pins the fallback for a receiver that refuses
+// big bodies: the rejected batch is retried as one signed batch per event, in
+// order, so one oversized batch cannot block the stream forever.
+func TestWebhookSplitsABatchOn413(t *testing.T) {
+	events := webhookTestEvents(t, 3)
+	var sizes []int
+	var singleIDs []int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("read body: %v", err)
+			return
+		}
+		want := signBody([]byte(testWebhookSecret), body)
+		if !hmac.Equal([]byte(r.Header.Get(WebhookSignatureHeader)), []byte(want)) {
+			t.Errorf("signature header = %q, want %q", r.Header.Get(WebhookSignatureHeader), want)
+		}
+		var got struct {
+			Events []audit.ChainedEvent `json:"events"`
+		}
+		if err := json.Unmarshal(body, &got); err != nil {
+			t.Errorf("decode body: %v", err)
+			return
+		}
+		sizes = append(sizes, len(got.Events))
+		if len(got.Events) > 1 {
+			w.WriteHeader(http.StatusRequestEntityTooLarge)
+			return
+		}
+		singleIDs = append(singleIDs, got.Events[0].ID)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	target := NewWebhookTarget(nil, srv.URL, []byte(testWebhookSecret))
+	if err := target.Deliver(context.Background(), events); err != nil {
+		t.Fatalf("Deliver: %v", err)
+	}
+	if want := []int{3, 1, 1, 1}; !equalInts(sizes, want) {
+		t.Fatalf("batch sizes per request = %v, want %v", sizes, want)
+	}
+	if len(singleIDs) != 3 || singleIDs[0] != events[0].ID || singleIDs[1] != events[1].ID || singleIDs[2] != events[2].ID {
+		t.Errorf("single posts carried event IDs %v, want the three events in order", singleIDs)
+	}
+}
+
+// TestWebhookSingleEvent413Fails: a 413 for one event has nothing to split,
+// so it is reported as the refusal it is, with no retry.
+func TestWebhookSingleEvent413Fails(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+		w.WriteHeader(http.StatusRequestEntityTooLarge)
+	}))
+	defer srv.Close()
+
+	target := NewWebhookTarget(nil, srv.URL, []byte(testWebhookSecret))
+	err := target.Deliver(context.Background(), webhookTestEvents(t, 1))
+	if err == nil {
+		t.Fatal("Deliver returned nil for a 413 on one event")
+	}
+	if code := ErrorCode(err); code != "HTTP 413" {
+		t.Errorf("code = %q, want %q", code, "HTTP 413")
+	}
+	if calls != 1 {
+		t.Errorf("server called %d times, want 1", calls)
+	}
+}
+
+// TestWebhookTransportErrorHidesTheQuery: the query string can carry a token,
+// so a transport failure must name the host and path but never the query.
+func TestWebhookTransportErrorHidesTheQuery(t *testing.T) {
+	const token = "not-a-real-token-123"
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	closedURL := srv.URL
+	srv.Close()
+	parsed, err := url.Parse(closedURL)
+	if err != nil {
+		t.Fatalf("parse server URL: %v", err)
+	}
+
+	target := NewWebhookTarget(nil, closedURL+"/hook?token="+token, []byte(testWebhookSecret))
+	err = target.Deliver(context.Background(), webhookTestEvents(t, 1))
+	if err == nil {
+		t.Fatal("Deliver returned nil for a closed server")
+	}
+	if strings.Contains(err.Error(), token) {
+		t.Errorf("error text leaks the query token: %q", err.Error())
+	}
+	if !strings.Contains(err.Error(), parsed.Host) {
+		t.Errorf("error text %q does not name the host %q", err.Error(), parsed.Host)
+	}
+}
+
+func equalInts(a, b []int) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }
