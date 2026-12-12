@@ -138,7 +138,20 @@ func (t Timing) Next(after time.Time) (time.Time, bool) {
 // below 1, or the timing cannot fire (a bad time zone, a one-off outside the
 // range). Task B1 implements it.
 func (t Timing) Between(from, to time.Time, limit int) []time.Time {
-	return nil
+	if !from.Before(to) || limit < 1 {
+		return nil
+	}
+	var times []time.Time
+	after := from.Add(-time.Nanosecond)
+	for len(times) < limit {
+		next, ok := t.Next(after)
+		if !ok || !next.Before(to) {
+			break
+		}
+		times = append(times, next)
+		after = next
+	}
+	return times
 }
 
 // resolveLocal turns a wall-clock time in loc into an instant: the earliest
