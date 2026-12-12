@@ -347,7 +347,7 @@ func TestTickAlsoQueuesTheWebhook(t *testing.T) {
 	f := newServiceFixture(t)
 	older := f.shipRun()
 	newer := f.add(seedRun{state: "failed", channel: payments, title: "Deploy API", endReason: "boom", finished: serviceDue.Add(-2 * time.Hour)})
-	f.digest(store.TeamDigest{Enabled: true, WebhookURL: "https://hooks.example.com/digest", WebhookSecret: "digest-hook"})
+	f.digest(store.TeamDigest{Enabled: true, WebhookURL: "https://hooks.example.com/digest", WebhookSecret: "digest_hook"})
 
 	f.tick(f.service())
 
@@ -368,7 +368,7 @@ func TestTickAlsoQueuesTheWebhook(t *testing.T) {
 	if err := json.Unmarshal(payload, &row); err != nil {
 		t.Fatal(err)
 	}
-	if address != "https://hooks.example.com/digest" || row.SecretName != "digest-hook" {
+	if address != "https://hooks.example.com/digest" || row.SecretName != "digest_hook" {
 		t.Errorf("address %q, secret %q", address, row.SecretName)
 	}
 	if row.Body.Channel != payments || row.Body.SummaryBy != "template" || row.Body.Text != f.digestText(payments) ||
