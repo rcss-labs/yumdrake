@@ -91,7 +91,7 @@ func ListAudit(ctx context.Context, db DBTX, f AuditFilter) ([]AuditEntry, error
 	if !f.Since.IsZero() {
 		add("at >= $%d", dbTime(f.Since))
 	}
-	query := `SELECT id, at, actor_id, actor, action, target_type, target_id, detail::text FROM audit_log`
+	query := `SELECT ` + auditEntryColumns + ` FROM audit_log`
 	if len(where) > 0 {
 		query += " WHERE " + strings.Join(where, " AND ")
 	}
@@ -103,17 +103,38 @@ func ListAudit(ctx context.Context, db DBTX, f AuditFilter) ([]AuditEntry, error
 	defer rows.Close()
 	var out []AuditEntry
 	for rows.Next() {
-		var e AuditEntry
-		var detail *string
-		if err := rows.Scan(&e.ID, &e.At, &e.ActorID, &e.Actor, &e.Action, &e.TargetType, &e.TargetID, &detail); err != nil {
+		e, err := scanAuditEntry(rows)
+		if err != nil {
 			return nil, fmt.Errorf("scan audit: %w", err)
-		}
-		if detail != nil {
-			e.Detail = []byte(*detail)
 		}
 		out = append(out, e)
 	}
 	return out, rows.Err()
+}
+
+// auditEntryColumns are the audit_log columns scanAuditEntry reads, in its
+// order. Every read of an event that is hashed (sealing and verifying) uses
+// them, so both see the same bytes. Prefix them with the table alias "a." by
+// using auditEntryColumnsOf("a").
+const auditEntryColumns = `id, at, actor_id, actor, action, target_type, target_id, detail::text`
+
+// auditEntryColumnsOf is auditEntryColumns qualified by a table alias.
+func auditEntryColumnsOf(alias string) string {
+	return alias + ".id, " + alias + ".at, " + alias + ".actor_id, " + alias + ".actor, " + alias + ".action, " +
+		alias + ".target_type, " + alias + ".target_id, " + alias + ".detail::text"
+}
+
+// scanAuditEntry reads the columns of auditEntryColumns.
+func scanAuditEntry(r rowScanner) (AuditEntry, error) {
+	var e AuditEntry
+	var detail *string
+	if err := r.Scan(&e.ID, &e.At, &e.ActorID, &e.Actor, &e.Action, &e.TargetType, &e.TargetID, &detail); err != nil {
+		return AuditEntry{}, err
+	}
+	if detail != nil {
+		e.Detail = []byte(*detail)
+	}
+	return e, nil
 }
 
 // SQLSTATEs PostgreSQL reports for text that is not valid JSON.

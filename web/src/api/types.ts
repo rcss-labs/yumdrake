@@ -2070,6 +2070,63 @@ export interface Overview {
   environments: OverviewEnvironment[];
 }
 
+// ---- Step health (GET /api/v1/analytics/step-health) ------------------------------
+
+/** One step type (use) for one service over the period. service is "" for a step that is not run per service. */
+export interface StepHealthRow {
+  use: string;
+  service: string;
+  /** Tries of the legs: a leg on try 3 made 3 attempts. */
+  attempts: number;
+  failed_attempts: number;
+  /** 0..1: failed_attempts / attempts. */
+  failure_rate: number;
+  /** Later tries of a retried step plus failed legs whose next attempt had no change. */
+  retried: number;
+  passed_on_retry: number;
+  /** 0..1, null when nothing was retried. */
+  pass_on_retry_rate: number | null;
+  median_seconds: number | null;
+  p90_seconds: number | null;
+  /** Failed attempts' run time plus retry waits plus the run time of retries that passed. */
+  time_lost_seconds: number;
+  /** It failed, then passed on a retry with nothing changed. */
+  flaky: boolean;
+}
+
+export interface StepHealth {
+  from: string;
+  to: string;
+  /** Sorted by time lost, most first. */
+  steps: StepHealthRow[];
+}
+
+/** What happened after the failure. "" = not retried. */
+export type StepRetryOutcome = "" | "passed_in_run" | "passed" | "failed_again" | "changed";
+
+/** A run in which the step failed at least once (GET /api/v1/analytics/step-health/failures). */
+export interface StepFailingRun {
+  run_id: number;
+  job: string;
+  environment: string;
+  label: string;
+  /** The step's name in the job. */
+  step: string;
+  try: number;
+  /** The leg's final state. */
+  state: "failed" | "succeeded";
+  /** "" when it passed on a later try. */
+  failure: string;
+  at: string;
+  retry: StepRetryOutcome;
+  /** The run of the next attempt, for passed, failed_again and changed. */
+  retry_run_id: number | null;
+}
+
+export interface StepFailingRuns {
+  runs: StepFailingRun[];
+}
+
 // ---- Running versions and the service page (Plan 9) -----------------------------
 
 /** One service in one environment, as read from ECS. */

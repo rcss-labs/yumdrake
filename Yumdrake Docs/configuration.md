@@ -4,7 +4,7 @@ The orchestrator and the runner are configured only through environment variable
 
 Durations are Go durations such as `20s`, `5m` or `168h`, and must be greater than zero unless a row says otherwise. Booleans must be exactly `true` or `false`.
 
-Both binaries also accept subcommands: `version` and `healthcheck` (which runs a health check against the service's own address). The orchestrator has three more, `create-admin`, `unlock` and `migrate`, and the runner has `local-deploy-public-key`; see [Operations](operations.md).
+Both binaries also accept subcommands: `version` and `healthcheck` (which runs a health check against the service's own address). The orchestrator has more, `create-admin`, `unlock`, `migrate` and `verify-audit`, and the runner has `local-deploy-public-key`; see [Operations](operations.md).
 
 Exit codes of both services: `0` clean shutdown, `1` start-up or serve failure, `2` configuration or usage error, `130` a second SIGINT or SIGTERM during shutdown forced an immediate exit.
 
@@ -133,6 +133,22 @@ An administrator with `manage_connections` sets these instance-wide defaults in 
 | `YUMDRAKE_METRICS_ADDR` | `:9464` | No | `host:port` where `/metrics` is served. Read only with `prometheus`. It must not use the port of `YUMDRAKE_HTTP_ADDR`, and it is not the API port: do not route it through the public load balancer. |
 | `YUMDRAKE_METRICS_TOKEN` | empty | No | The bearer token that `/metrics` requires, as `Authorization: Bearer <token>`. Compared in constant time. At least 32 characters. Read only with `prometheus`; a token without `prometheus` is a configuration error. A wrong or missing token gets `401` with no detail. |
 | `YUMDRAKE_METRICS_DIMENSIONS` | empty | No | `Name=value,Name=value`: dimensions added to every metric. At most 30 pairs; names are unique, match `[A-Za-z0-9_.-]{1,255}`, and may not be `_aws` or a metric name. Values are not empty and hold no comma. EMF only: Prometheus does not use it, so add labels in the scrape configuration. |
+
+## Audit stream
+
+Orchestrator only. These variables send each audit event to a copy outside Yumdrake. Each target is off unless its variables are set. The hash chain is kept either way. The AWS targets use the orchestrator's own AWS identity. See [Stream the audit log](how-to/stream-the-audit-log.md).
+
+| Variable | Default | Rule |
+| --- | --- | --- |
+| `YUMDRAKE_AUDIT_S3_BUCKET` | empty | The S3 bucket, with Object Lock enabled. Same rule as `YUMDRAKE_LOG_BUCKET`. Turns the S3 target on. |
+| `YUMDRAKE_AUDIT_S3_PREFIX` | `audit/` | Put in front of the object keys. Empty means the default. At most 512 bytes, not starting with `/`, and ending with `/`. Needs the bucket. |
+| `YUMDRAKE_AUDIT_S3_RETENTION_DAYS` | `0` | Whole number from 0 to 36500. Each object is locked for this many days. `0` uses the bucket's default retention. Needs the bucket. |
+| `YUMDRAKE_AUDIT_S3_LOCK_MODE` | `COMPLIANCE` | `COMPLIANCE` or `GOVERNANCE`. Needs `YUMDRAKE_AUDIT_S3_RETENTION_DAYS` above 0. Needs the bucket. |
+| `YUMDRAKE_AUDIT_CLOUDWATCH_LOG_GROUP` | empty | The name of a log group that already exists, with letters, digits, `.`, `-`, `_`, `/` and `#`, at most 512 characters. Turns the CloudWatch target on. |
+| `YUMDRAKE_AUDIT_CLOUDWATCH_LOG_STREAM` | `yumdrake-audit` | At most 512 characters, with no `:` or `*`. Created when missing. Needs the log group. |
+| `YUMDRAKE_AUDIT_WEBHOOK_URL` | empty | An absolute `http` or `https` URL that receives signed batches. Turns the webhook target on. Needs `YUMDRAKE_AUDIT_WEBHOOK_SECRET`. |
+| `YUMDRAKE_AUDIT_WEBHOOK_SECRET` | none | At least 32 characters. Keys the HMAC of each request. Required with the URL. A `<placeholder>` value is refused. Never printed. Needs the URL. |
+| `YUMDRAKE_AUDIT_STREAM_INTERVAL` | `5s` | How often events are sealed and due deliveries are sent. From 1s to 5m. |
 
 ## Runner
 
