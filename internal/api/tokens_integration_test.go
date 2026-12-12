@@ -269,7 +269,7 @@ func TestDeviceRequestShowsWhoIsAsking(t *testing.T) {
 	// Started through the trusted proxy; the control character and the length are cut.
 	rec := h.requestFrom(sent{method: "POST", path: "/api/v1/cli/login"}, "10.0.0.1:5000", map[string]string{
 		"X-Forwarded-For": "203.0.113.7",
-		"User-Agent":      "yumdrake/1.2 \x07‮" + strings.Repeat("x", 400),
+		"User-Agent":      "yumdrake/1.2 \x07\u202e" + strings.Repeat("x", 400),
 	})
 	h.expect(rec, http.StatusOK, "")
 	userCode := decodeObject(t, rec)["user_code"].(string)

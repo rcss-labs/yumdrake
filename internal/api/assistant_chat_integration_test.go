@@ -226,7 +226,7 @@ func (c *chatFixture) refusal(sessionID string, body any) (int, string, string, 
 	return resp.StatusCode, decoded.Error.Code, decoded.Error.Message, resp.Header
 }
 
-func (c *chatFixture) adminSession() string { return c.runFixture.newSession(c.admin.ID) }
+func (c *chatFixture) adminSession() string { return c.newSession(c.admin.ID) }
 
 func (c *chatFixture) request(id string) store.AssistantRequest {
 	c.t.Helper()

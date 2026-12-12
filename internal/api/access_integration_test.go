@@ -214,7 +214,7 @@ func (h *harness) holdAdminLock() (pgx.Tx, int) {
 func (h *harness) waitForAdminLockWaiters(holderPID, n int) bool {
 	h.t.Helper()
 	key := store.AdminLockKey()
-	classID, objID := int64(uint32(uint64(key)>>32)), int64(uint32(uint64(key)))
+	classID, objID := int64(uint32(uint64(key)>>32)), int64(uint32(uint64(key))) //nolint:gosec // G115: the advisory-lock key is split into its two 32-bit halves, so only the bit pattern matters
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		var got int
