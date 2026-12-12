@@ -187,8 +187,12 @@ func registeredKinds(t *testing.T, env map[string]string) map[string]bool {
 	}
 	t.Cleanup(pool.Close)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	r := newRunner(cfg, pool, nil, nil, log)
-	if err := registerExecutors(context.Background(), cfg, pool, r, log); err != nil {
+	fakeOpts, err := fakeOptions(cfg)
+	if err != nil {
+		t.Fatalf("fakeOptions: %v", err)
+	}
+	r := newRunner(cfg, fakeOpts, pool, nil, nil, log)
+	if err := registerExecutors(context.Background(), cfg, fakeOpts, pool, r, log); err != nil {
 		t.Fatalf("registerExecutors: %v", err)
 	}
 	kinds := map[string]bool{}
@@ -238,8 +242,12 @@ func TestRunnerRegistersRealPublishAndInvalidationExecutors(t *testing.T) {
 	}
 	t.Cleanup(pool.Close)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	r := newRunner(cfg, pool, nil, nil, log)
-	if err := registerExecutors(context.Background(), cfg, pool, r, log); err != nil {
+	fakeOpts, err := fakeOptions(cfg)
+	if err != nil {
+		t.Fatalf("fakeOptions: %v", err)
+	}
+	r := newRunner(cfg, fakeOpts, pool, nil, nil, log)
+	if err := registerExecutors(context.Background(), cfg, fakeOpts, pool, r, log); err != nil {
 		t.Fatalf("registerExecutors: %v", err)
 	}
 	executors := r.Executors()
@@ -271,8 +279,12 @@ func TestFakeModeKeepsFakeDeploySteps(t *testing.T) {
 	}
 	t.Cleanup(pool.Close)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	r := newRunner(cfg, pool, nil, nil, log)
-	if err := registerExecutors(context.Background(), cfg, pool, r, log); err != nil {
+	fakeOpts, err := fakeOptions(cfg)
+	if err != nil {
+		t.Fatalf("fakeOptions: %v", err)
+	}
+	r := newRunner(cfg, fakeOpts, pool, nil, nil, log)
+	if err := registerExecutors(context.Background(), cfg, fakeOpts, pool, r, log); err != nil {
 		t.Fatalf("registerExecutors: %v", err)
 	}
 	executors := r.Executors()
