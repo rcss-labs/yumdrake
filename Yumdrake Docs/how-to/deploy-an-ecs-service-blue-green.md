@@ -18,7 +18,7 @@ So the job file does not set the strategy. It can only say what it expects. The 
 
 ## Set it up in Terraform
 
-Set the strategy and the bake time on `aws_ecs_service`, and the hooks and the traffic shift on the load balancer. This is an example to check against the AWS provider documentation for your provider version:
+Set the strategy, the bake time and the lifecycle hooks in `deployment_configuration` of `aws_ecs_service`, and the green target group and listener rules in `advanced_configuration` of its load balancer. The argument names below match the AWS provider documentation (December 2026); check them against your provider version:
 
 ```hcl
 resource "aws_ecs_service" "api" {
@@ -35,7 +35,10 @@ resource "aws_ecs_service" "api" {
   }
 
   load_balancer {
-    # ...
+    target_group_arn = aws_lb_target_group.blue.arn
+    container_name   = "api"
+    container_port   = 8080
+
     advanced_configuration {
       alternate_target_group_arn = aws_lb_target_group.green.arn
       production_listener_rule   = aws_lb_listener_rule.prod.arn
