@@ -20,8 +20,11 @@ import (
 
 // ECSOperations are the operation names of a config copy and an ECS deploy: a
 // service with one of them done is restored to its previous config files and
-// task definition.
-var ECSOperations = []string{"put-config", "update-service"}
+// task definition. "rollback-service-deployment" is a restore that had ECS roll
+// back a deployment in progress instead of updating the service; it changed the
+// service all the same. The ecsdeploy tests keep these names together with its
+// own.
+var ECSOperations = []string{"put-config", "update-service", "rollback-service-deployment"}
 
 // PublishOperations are the operation names of an s3-publish (or restore-publish)
 // step: a service with one of them done has a site to put back. They are the
