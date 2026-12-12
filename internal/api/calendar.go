@@ -1,10 +1,18 @@
 package api
 
 import (
+	"cmp"
+	"context"
+	"fmt"
 	"net/http"
+	"slices"
 	"time"
+	"unicode/utf8"
 
 	"github.com/rcss-labs/yumdrake/internal/auth"
+	"github.com/rcss-labs/yumdrake/internal/schedule"
+	"github.com/rcss-labs/yumdrake/internal/spec"
+	"github.com/rcss-labs/yumdrake/internal/store"
 )
 
 // The calendar answers "is anything frozen, what is scheduled and when did we
@@ -92,10 +100,140 @@ type calendarResponse struct {
 }
 
 // getCalendar serves GET /api/v1/calendar?from=&to=&environment=&label=.
-// Task B3 implements it; see docs/superpowers/plans/2026-12-12-calendar.md.
-func (s *server) getCalendar(w http.ResponseWriter, _ *http.Request) {
-	// Placeholder until B3: keeps the contract's names in use for the linter.
-	_ = []any{calendarMaxSpan, calendarFreezeLimit, calendarRunLimit, calendarOccurrencesPerSchedule, calendarOccurrenceLimit,
-		calendarFreezeView{}, calendarOccurrenceView{}, calendarRunView{}}
-	writeJSON(w, http.StatusNotImplemented, calendarResponse{})
+func (s *server) getCalendar(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+	from, errFrom := time.Parse(time.RFC3339, query.Get("from"))
+	to, errTo := time.Parse(time.RFC3339, query.Get("to"))
+	if errFrom != nil || errTo != nil {
+		invalid(w, "from and to must be RFC 3339 times")
+		return
+	}
+	if !to.After(from) {
+		invalid(w, "to must be after from")
+		return
+	}
+	if to.Sub(from) > calendarMaxSpan {
+		invalid(w, "the range may span at most 62 days")
+		return
+	}
+	environment, label := query.Get("environment"), query.Get("label")
+	if utf8.RuneCountInString(environment) > 200 {
+		invalid(w, "environment must be at most 200 characters")
+		return
+	}
+	if label != "" && !spec.ValidLabel(label) {
+		invalid(w, fmt.Sprintf("unknown label %q", label))
+		return
+	}
+	from, to = from.UTC(), to.UTC()
+	ctx := r.Context()
+	now := s.Now()
+
+	world, err := s.loadScheduleWorld(ctx)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	out := calendarResponse{
+		From: from, To: to,
+		Freezes: []calendarFreezeView{}, Occurrences: []calendarOccurrenceView{}, Runs: []calendarRunView{},
+	}
+	if out.Freezes, err = s.calendarFreezes(ctx, world, from, to, now, environment, label); err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	if out.Occurrences, out.OccurrencesTruncated, err = s.calendarOccurrences(ctx, world, from, to, now, environment, label); err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	if out.Runs, out.RunsTruncated, err = s.calendarRuns(ctx, world, from, to, environment, label); err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *server) calendarFreezes(ctx context.Context, world scheduleWorld, from, to, now time.Time, environment, label string) ([]calendarFreezeView, error) {
+	freezes, err := store.FreezesBetween(ctx, s.Pool, from, to, calendarFreezeLimit)
+	if err != nil {
+		return nil, err
+	}
+	names := map[int64]string{}
+	views := []calendarFreezeView{}
+	for _, f := range freezes {
+		if environment != "" && f.Environment != environment {
+			continue
+		}
+		if label != "" && world.labels[f.Environment] != label {
+			continue
+		}
+		name, err := s.personName(ctx, names, f.CreatedBy)
+		if err != nil {
+			return nil, err
+		}
+		views = append(views, calendarFreezeView{
+			ID: f.ID, Environment: f.Environment, Label: world.labels[f.Environment], Jobs: nonNilStrings(f.Jobs),
+			Reason: f.Reason, CreatedByName: name, StartsAt: f.CreatedAt.UTC(), EndsAt: endedAt(f).UTC(),
+			Active: f.LiftedAt == nil && f.ExpiresAt.After(now),
+		})
+	}
+	return views, nil
+}
+
+// calendarOccurrences expands the active schedules from max(from, now) to to.
+func (s *server) calendarOccurrences(ctx context.Context, world scheduleWorld, from, to, now time.Time, environment, label string) ([]calendarOccurrenceView, bool, error) {
+	schedules, err := store.ListSchedules(ctx, s.Pool, store.ScheduleFilter{Environment: environment, State: "active"})
+	if err != nil {
+		return nil, false, err
+	}
+	lower := from
+	if now.After(lower) {
+		lower = now
+	}
+	views := []calendarOccurrenceView{}
+	for _, sched := range schedules {
+		if label != "" && world.labels[sched.Environment] != label {
+			continue
+		}
+		timing := timingOf(sched)
+		when := schedule.Describe(timing)
+		for _, at := range timing.Between(lower, to, calendarOccurrencesPerSchedule) {
+			views = append(views, calendarOccurrenceView{
+				ScheduleID: sched.ID, Name: sched.Name, JobID: sched.JobID, JobTitle: sched.JobTitle, Environment: sched.Environment,
+				Label: world.labels[sched.Environment], At: at.UTC(), When: when,
+			})
+		}
+	}
+	slices.SortFunc(views, func(a, b calendarOccurrenceView) int {
+		if c := a.At.Compare(b.At); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.ScheduleID, b.ScheduleID)
+	})
+	truncated := len(views) > calendarOccurrenceLimit
+	if truncated {
+		views = views[:calendarOccurrenceLimit]
+	}
+	return views, truncated, nil
+}
+
+// calendarRuns lists the runs created in [from, to), oldest first. The store
+// returns the newest first, so a full page keeps the newest and says so.
+func (s *server) calendarRuns(ctx context.Context, world scheduleWorld, from, to time.Time, environment, label string) ([]calendarRunView, bool, error) {
+	runs, err := store.ListRuns(ctx, s.Pool, store.RunFilter{
+		Since: from, Until: to, Environment: environment, Label: label, Limit: calendarRunLimit,
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	views := make([]calendarRunView, 0, len(runs))
+	for i := len(runs) - 1; i >= 0; i-- {
+		run := runs[i]
+		views = append(views, calendarRunView{
+			ID: run.ID, Kind: run.Kind, JobID: run.JobID, JobTitle: world.sources[run.JobSourceID].Title,
+			Environment: run.Environment, Label: run.Label, State: run.State, Via: run.Via, ScheduleID: run.ScheduleID,
+			CreatedAt: run.CreatedAt.UTC(), StartedAt: utcPtr(run.StartedAt), FinishedAt: utcPtr(run.FinishedAt),
+		})
+	}
+	return views, len(runs) == calendarRunLimit, nil
 }
