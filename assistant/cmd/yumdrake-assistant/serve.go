@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/rcss-labs/yumdrake/assistant/internal/config"
 	"github.com/rcss-labs/yumdrake/assistant/internal/convo"
+	"github.com/rcss-labs/yumdrake/assistant/internal/digest"
 	"github.com/rcss-labs/yumdrake/assistant/internal/docs"
 	"github.com/rcss-labs/yumdrake/assistant/internal/provider"
 	"github.com/rcss-labs/yumdrake/assistant/internal/provider/fake"
@@ -91,6 +92,7 @@ func runService(ctx context.Context, cfg config.Config, logger *slog.Logger) err
 		Runner:        service,
 		Conversations: store,
 		Tester:        providers,
+		Digester:      &digest.Runner{Providers: providers, Log: logger},
 		Info: wire.Info{
 			Version:       version.String(),
 			SecretsPrefix: cfg.SecretsPrefix,

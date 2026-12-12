@@ -55,6 +55,7 @@ func TestEveryKeyedRouteNeedsTheSharedKey(t *testing.T) {
 		{"DELETE", "/v1/conversations/abc?user=1"},
 		{"DELETE", "/v1/users/1/conversations"},
 		{"POST", "/v1/test"},
+		{"POST", "/v1/digest"},
 		{"GET", "/v1/info"},
 	}
 	var want string
