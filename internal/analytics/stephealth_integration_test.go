@@ -261,6 +261,42 @@ func TestStepHealthRerunThatFailsAgainIsRetriedNotPassed(t *testing.T) {
 	}
 }
 
+func TestStepHealthInRunRetryThatStillFailsIsRetriedNotPassed(t *testing.T) {
+	f := newFixture(t, prodAndStaging...)
+	runID, _ := f.addHealth(healthRun{start: day(15, 9, 0), legs: []healthLeg{
+		{use: "verify", service: "api", state: "failed", try: 3, dur: 30 * time.Second},
+	}})
+
+	r := rowOf(t, f.health(StepHealthFilter{}), "verify", "api")
+	if r.Attempts != 3 || r.FailedAttempts != 3 || r.Retried != 1 || r.PassedOnRetry != 0 {
+		t.Errorf("attempts, failed, retried, passed = %d, %d, %d, %d, want 3, 3, 1, 0", r.Attempts, r.FailedAttempts, r.Retried, r.PassedOnRetry)
+	}
+	if r.PassOnRetryRate == nil || *r.PassOnRetryRate != 0 || r.Flaky {
+		t.Errorf("PassOnRetryRate, Flaky = %v, %v, want 0, false", r.PassOnRetryRate, r.Flaky)
+	}
+
+	runs := f.failing("verify", "api", 20)
+	if len(runs) != 1 || runs[0].RunID != runID || runs[0].Try != 3 || runs[0].Retry != RetryNone {
+		t.Errorf("failing runs = %+v, want the one run %d at try 3 with no retry outcome", runs, runID)
+	}
+}
+
+func TestStepHealthRerunPassedOnALaterTryCountsItsTimeOnce(t *testing.T) {
+	f := newFixture(t, prodAndStaging...)
+	f.addHealth(healthRun{start: day(15, 9, 0), legs: []healthLeg{leg("verify", "api", "failed", 60*time.Second)}})
+	f.addHealth(healthRun{start: day(16, 9, 0), legs: []healthLeg{
+		{use: "verify", service: "api", state: "succeeded", try: 2, dur: 40 * time.Second, failedTries: 20 * time.Second},
+	}})
+
+	r := rowOf(t, f.health(StepHealthFilter{}), "verify", "api")
+	if r.Retried != 2 || r.PassedOnRetry != 2 {
+		t.Errorf("retried, passed = %d, %d, want 2, 2", r.Retried, r.PassedOnRetry)
+	}
+	if r.TimeLost != 120*time.Second {
+		t.Errorf("TimeLost = %v, want 2m0s: the failed run, the failed try of the passing run and its passing try once", r.TimeLost)
+	}
+}
+
 func TestStepHealthNextAttemptIsPerJobEnvironmentStepAndService(t *testing.T) {
 	cases := map[string]func(*healthRun, *healthLeg){
 		"environment": func(r *healthRun, _ *healthLeg) { r.env = "prod-us" },

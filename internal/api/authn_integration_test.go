@@ -395,6 +395,8 @@ func TestEveryRouteEnforcesItsAction(t *testing.T) {
 		"GET /api/v1/settings/general":                   auth.View,
 		"PUT /api/v1/settings/general":                   auth.ManageConnections,
 		"GET /api/v1/analytics/overview":                 auth.View,
+		"GET /api/v1/analytics/step-health":              auth.View,
+		"GET /api/v1/analytics/step-health/failures":     auth.View,
 		"GET /api/v1/queue":                              auth.View,
 		"GET /api/v1/services/{name}":                    auth.View,
 		"GET /api/v1/system/health":                      auth.ManageConnections,

@@ -41,6 +41,7 @@ const countedLegs = `WITH r AS (
 			lead(r.id) OVER w AS next_run_id,
 			lead(l.state) OVER w AS next_state,
 			lead(round(extract(epoch FROM l.finished_at - l.started_at) * 1000000000)::bigint) OVER w AS next_dur_ns,
+			lead(l.try) OVER w AS next_try,
 			(lead(r.job_commit) OVER w = r.job_commit
 				AND lead(r.inventory_commit) OVER w = r.inventory_commit
 				AND lead(r.inputs) OVER w = r.inputs
@@ -85,7 +86,8 @@ func LoadStepHealth(ctx context.Context, db store.DBTX, _ auth.Principal, f Step
 				+ failed_tries_ns
 				+ (greatest(try, 1) - 1) * retry_wait_ns
 				+ CASE WHEN try > 1 AND state = 'succeeded' THEN coalesce(dur_ns, 0) ELSE 0 END
-				+ CASE WHEN passed_next THEN coalesce(next_dur_ns, 0) ELSE 0 END)::bigint AS lost_ns
+				-- a next attempt that passed on a later try already counts its passing try on its own leg
+				+ CASE WHEN passed_next AND next_try <= 1 THEN coalesce(next_dur_ns, 0) ELSE 0 END)::bigint AS lost_ns
 		FROM d GROUP BY use, service
 	)
 	SELECT use, service, attempts, failed_attempts, retried, passed, median_s::float8, p90_s::float8, lost_ns
