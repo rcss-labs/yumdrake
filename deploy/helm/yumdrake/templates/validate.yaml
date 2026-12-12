@@ -1,0 +1,2 @@
+{{- /* Renders nothing; fails the install when a required value is missing or wrong (see yumdrake.validate). */ -}}
+{{- include "yumdrake.validate" . -}}

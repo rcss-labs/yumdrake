@@ -1,0 +1,13 @@
+# The required values only (the render tests' base install).
+env: test
+owner: platform-team
+image:
+  tag: v1.2.3
+publicURL: https://yumdrake.example.com
+database:
+  host: postgres.example.internal
+valkey:
+  addr: valkey.example.internal:6379
+runner:
+  artifacts:
+    bucket: yumdrake-config-copies
