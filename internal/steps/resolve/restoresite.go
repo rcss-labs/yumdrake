@@ -113,7 +113,7 @@ func (s *serviceRun) restorePublish(ctx context.Context, site engine.PublishSour
 		return
 	}
 	var saved sitediff.Plan
-	if json.Unmarshal(data, &saved) != nil || saved.Version != 1 {
+	if json.Unmarshal(data, &saved) != nil || !sitediff.ReadableVersion(saved.Version) {
 		s.add(&s.sources, name, "failed", "the saved plan of run #"+fmt.Sprint(run)+" cannot be read")
 		return
 	}
@@ -151,7 +151,17 @@ func (s *serviceRun) restorePublish(ctx context.Context, site engine.PublishSour
 			return sum == md5 && object.Size == size, nil
 		}
 		return object.Size == size, nil // read when the step runs
-	}, nil)
+	}, func(object manifest.PinnedObject) (sitediff.Headers, error) {
+		var headers sitediff.Headers
+		err := s.call(ctx, "s3:HeadObject", object.Key, func(ctx context.Context) error {
+			out, callErr := api.HeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String(location.Bucket), Key: aws.String(object.Key)})
+			if callErr == nil {
+				headers = sitediff.Headers{ContentType: aws.ToString(out.ContentType), CacheControl: aws.ToString(out.CacheControl)}
+			}
+			return callErr
+		})
+		return headers, err
+	})
 	if err != nil {
 		s.add(&s.dest, reachable, "failed", ErrorDetail("comparing the live files", err))
 		return
@@ -164,6 +174,10 @@ func (s *serviceRun) restorePublish(ctx context.Context, site engine.PublishSour
 		return
 	}
 	plan.Unreadable = false
-	s.add(&s.dest, reachable, "passed", fmt.Sprintf("bucket %s answers to account %s; %s holds %d objects now: %d files will be put back, %d removed and %d left alone because they changed since run #%d",
-		location.Bucket, source.ToAccount, target, len(live), counts.PutBack, counts.Remove, counts.LeftAlone, run))
+	pronoun := "they"
+	if counts.LeftAlone == 1 {
+		pronoun = "it"
+	}
+	s.add(&s.dest, reachable, "passed", fmt.Sprintf("bucket %s answers to account %s; %s holds %s now: %s will be put back, %d removed and %d left alone because %s changed since run #%d",
+		location.Bucket, source.ToAccount, target, sitediff.Plural(len(live), "object", "objects"), sitediff.Plural(counts.PutBack, "file", "files"), counts.Remove, counts.LeftAlone, pronoun, run))
 }
