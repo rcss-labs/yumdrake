@@ -26,6 +26,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/awsx/discovery"
 	"github.com/rcss-labs/yumdrake/internal/config"
 	"github.com/rcss-labs/yumdrake/internal/db"
+	"github.com/rcss-labs/yumdrake/internal/digest"
 	"github.com/rcss-labs/yumdrake/internal/engine"
 	"github.com/rcss-labs/yumdrake/internal/health"
 	"github.com/rcss-labs/yumdrake/internal/logs"
@@ -42,6 +43,9 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/webui"
 	"github.com/rcss-labs/yumdrake/internal/workspace"
 )
+
+// digestEvery is how often the orchestrator looks for weekly digests that are due.
+const digestEvery = time.Minute
 
 // OrchestratorServiceName is the name the orchestrator logs under.
 const OrchestratorServiceName = "yumdrake-orchestrator"
@@ -186,6 +190,9 @@ func OrchestratorExtension(cfg config.Orchestrator) func(context.Context, *slog.
 		}).WithMarkers(markerSinks(cfg, discoveryProvider, jobSecret))
 		// The assistant is wired only when its URL is set; otherwise Deps.Assistant stays nil.
 		var assistant assistantproxy.Client
+		// summariser stays a nil interface when the assistant is not configured
+		// (a nil *HTTPClient in the interface would not be nil).
+		var summariser assistantproxy.Summariser
 		if cfg.AssistantURL != "" {
 			assistantURL, err := url.Parse(cfg.AssistantURL)
 			if err != nil {
@@ -196,6 +203,7 @@ func OrchestratorExtension(cfg config.Orchestrator) func(context.Context, *slog.
 				return Extension{}, fmt.Errorf("assistant: %w", err)
 			}
 			assistant = client
+			summariser = client
 			log.Info("assistant enabled", "host", assistantURL.Host)
 		}
 		handler := api.New(api.Deps{
@@ -260,6 +268,11 @@ func OrchestratorExtension(cfg config.Orchestrator) func(context.Context, *slog.
 				log.Info("log archive loop stopped")
 			})
 		}
+		background = append(background, func(ctx context.Context) {
+			log.Info("weekly digest loop started", "interval", digestEvery.String())
+			(&digest.Service{Pool: pool, Assistant: summariser, PublicURL: cfg.PublicURL, Now: time.Now, Log: log}).Run(ctx, digestEvery)
+			log.Info("weekly digest loop stopped")
+		})
 		if assistant != nil {
 			background = append(background, func(ctx context.Context) {
 				log.Info("assistant sweep started", "interval", assistantSweepEvery.String())
