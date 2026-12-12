@@ -61,9 +61,11 @@ var (
 	approvalWhen         = []string{"labels"}
 	requiresFields       = []string{"job", "label", "environment", "when", "same_version", "within"}
 	requiresWhen         = []string{"labels"}
-	notifyFields         = []string{"slack", "on", "webhook", "coralogix"}
+	notifyFields         = []string{"slack", "on", "webhook", "coralogix", "grafana", "datadog"}
 	webhookFields        = []string{"url", "secret"}
 	coralogixFields      = []string{"region", "secret", "application"}
+	grafanaFields        = []string{"url", "secret", "dashboard_uid"}
+	datadogFields        = []string{"site", "secret"}
 	stepFields           = []string{
 		"name", "use", "group", "max_parallel", "timeout", "stable_for", "count", "needs", "when",
 		"do", "from", "from_account", "to", "to_account", "target", "account", "max_objects",

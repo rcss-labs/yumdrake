@@ -534,6 +534,12 @@ type Job struct {
 	// Coralogix is where a version tag is created for each service a run
 	// deploys or restores; nil when there is none. notify.on does not filter it.
 	Coralogix *Coralogix `json:"coralogix,omitempty"`
+	// Grafana is where an annotation is created for each service a run
+	// deploys or restores; nil when there is none. notify.on does not filter it.
+	Grafana *Grafana `json:"grafana,omitempty"`
+	// Datadog is where a change event is posted for each service a run
+	// deploys or restores; nil when there is none. notify.on does not filter it.
+	Datadog *Datadog `json:"datadog,omitempty"`
 	// Inputs are the questions the person starting a run answers, in file order.
 	Inputs []Input `json:"inputs"`
 	// InputsTitle is the heading of the questions on the Run form; "" for the form's own heading.
