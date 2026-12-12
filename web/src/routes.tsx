@@ -11,6 +11,7 @@ import { SchedulesPage } from './features/schedules/SchedulesPage'
 import { InventoryPage } from './features/inventory/InventoryPage'
 import { SecretsPage } from './features/secrets/SecretsPage'
 import { OverviewPage } from './features/overview/OverviewPage'
+import { StepHealthPage } from './features/stephealth/StepHealthPage'
 import { JobPage } from './features/jobs/JobPage'
 import { JobsPage } from './features/jobs/JobsPage'
 import { QueuePage } from './features/queue/QueuePage'
@@ -33,6 +34,7 @@ export function AppRoutes() {
     <Suspense fallback={<Loading />}>
       <Routes>
         <Route path="/" element={<OverviewPage />} />
+        <Route path="/step-health" element={<StepHealthPage />} />
         <Route path="/jobs" element={<JobsPage />} />
         <Route path="/jobs/:id" element={<JobPage />} />
         <Route path="/runs" element={<RunsPage />} />

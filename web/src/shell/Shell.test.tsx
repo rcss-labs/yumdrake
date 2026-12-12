@@ -33,6 +33,7 @@ describe('the application shell', () => {
     // The label is the first span; Approvals may also carry a count badge once its request answers.
     expect(nav.getAllByRole('link').map((link) => link.querySelector('span')?.textContent)).toEqual([
       'Overview',
+      'Step health',
       'Jobs',
       'Runs',
       'Queue',

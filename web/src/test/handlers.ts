@@ -59,6 +59,7 @@ import { buildJobDefinition, createMockState, knownPassword, mePresets } from '.
 import type { MockState, StoredJob } from './fixtures'
 import { buildPlan, buildRun, fakeHash, runRow, standardLegs, summarizeLegs } from './runFixtures'
 import type { RunJob } from './runFixtures'
+import { stepFailingRuns, stepHealthFixture } from './stepHealthFixtures'
 
 // ---- State, request log, injected failures and delays ------------------------------
 
@@ -2620,4 +2621,10 @@ export const handlers: HttpHandler[] = [
     const days = Number(url.searchParams.get('days') ?? '14')
     return json(overviewFixture(days, url.searchParams.get('label') ?? ''))
   }),
+
+  // ---- Step health ----
+  route('GET', '/api/v1/analytics/step-health', view, () => json(stepHealthFixture())),
+  route('GET', '/api/v1/analytics/step-health/failures', view, ({ url }) =>
+    json({ runs: url.searchParams.get('use') === 'verify' ? stepFailingRuns.map((run) => ({ ...run })) : [] }),
+  ),
 ]

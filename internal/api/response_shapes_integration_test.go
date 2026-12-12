@@ -129,6 +129,9 @@ var notAListResponse = map[string]bool{
 	"GET /api/v1/settings/general": true,
 	// overviewResponse is checked for [] with no runs by TestOverviewWithNoRunsHasEmptyListsAndNullFigures.
 	"GET /api/v1/analytics/overview": true,
+	// Step health: TestStepHealthWithNoRunsAnswersEmptySteps and TestStepFailingRunsValidatesUseAndLimit check the [] of steps and runs.
+	"GET /api/v1/analytics/step-health":          true,
+	"GET /api/v1/analytics/step-health/failures": true,
 	// The run routes need runs, so TestGetRunIncludesFailureSummary,
 	// TestListRunsFilters and TestLogEndpointFiltersPagesAndNeedsViewLogs check
 	// their lists with nullSlices; the event stream is not JSON.
