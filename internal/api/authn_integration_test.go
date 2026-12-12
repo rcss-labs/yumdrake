@@ -423,6 +423,7 @@ func TestEveryRouteEnforcesItsAction(t *testing.T) {
 		"DELETE /api/v1/admin/secrets/{id}":              auth.ManageSecrets,
 		"GET /api/v1/assistant/status":                   auth.View,
 		"POST /api/v1/assistant/chat":                    auth.View,
+		"POST /api/v1/assistant/palette":                 auth.View,
 		"GET /api/v1/assistant/conversations":            auth.View,
 		"GET /api/v1/assistant/conversations/{id}":       auth.View,
 		"DELETE /api/v1/assistant/conversations/{id}":    auth.View,
