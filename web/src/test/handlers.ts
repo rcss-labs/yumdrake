@@ -248,6 +248,9 @@ const secretRotateByProblem = (rotateBy: string): string =>
   rotateBy === '' || secretDatePattern.test(rotateBy) ? '' : 'rotate_by must be a date like 2026-12-01'
 /** Overdue from the day after the rotate-by date, judged on the UTC day. */
 const secretIsOverdue = (rotateBy: string | null): boolean => rotateBy !== null && rotateBy < new Date().toISOString().slice(0, 10)
+/** A rotate-by date before today (UTC) is refused when set or changed. */
+const secretRotateByIsPast = (rotateBy: string): boolean => rotateBy !== '' && rotateBy < new Date().toISOString().slice(0, 10)
+const secretRotateByIsAfterToday = (rotateBy: string): boolean => rotateBy > new Date().toISOString().slice(0, 10)
 
 function recordAudit(action: string, targetType: string, targetId: string | number, detail: Record<string, unknown> = {}) {
   const entry: AuditEntry = {
@@ -2560,6 +2563,9 @@ export const handlers: HttpHandler[] = [
     if (secretOwnerProblem(owner) !== '') {
       return invalid(secretOwnerProblem(owner))
     }
+    if (secretRotateByIsPast(rotateBy)) {
+      return invalid('rotate_by cannot be in the past')
+    }
     if (state.secrets.some((secret) => secret.name === name)) {
       return conflict('a secret with that name already exists')
     }
@@ -2580,7 +2586,7 @@ export const handlers: HttpHandler[] = [
       overdue: secretIsOverdue(rotateBy === '' ? null : rotateBy),
     }
     state.secrets.push(created)
-    recordAudit('secret.create', 'secret', created.id, { name, label, arn })
+    recordAudit('secret.create', 'secret', created.id, { name, label, arn, rotate_by: rotateBy, owner })
     return json(created, 201)
   }),
 
@@ -2615,13 +2621,19 @@ export const handlers: HttpHandler[] = [
     if (secretOwnerProblem(owner) !== '') {
       return invalid(secretOwnerProblem(owner))
     }
+    if (rotateBy !== (secret.rotate_by ?? '') && secretRotateByIsPast(rotateBy)) {
+      return invalid('rotate_by cannot be in the past')
+    }
+    // Marking rotated clears a rotate-by date that has come, unless the request sends a date.
+    const clearsRotateBy = rotated && !('rotate_by' in request) && rotateBy !== '' && !secretRotateByIsAfterToday(rotateBy)
+    const storedRotateBy = clearsRotateBy ? '' : rotateBy
     // A rotation is recorded at the real clock so the page can show it as today.
     if (rotated || arn !== secret.arn) {
       secret.value_changed_at = new Date().toISOString()
     }
     secret.label = label
     secret.arn = arn
-    secret.rotate_by = rotateBy === '' ? null : rotateBy
+    secret.rotate_by = storedRotateBy === '' ? null : storedRotateBy
     secret.owner = owner
     secret.overdue = secretIsOverdue(secret.rotate_by)
     secret.updated_by = me?.id ?? null
@@ -2631,8 +2643,8 @@ export const handlers: HttpHandler[] = [
       name: secret.name,
       label,
       arn,
-      ...('rotate_by' in request ? { rotate_by: rotateBy } : {}),
-      ...('owner' in request ? { owner } : {}),
+      rotate_by: storedRotateBy,
+      owner,
       ...(rotated ? { rotated: true } : {}),
     })
     return json(secret)

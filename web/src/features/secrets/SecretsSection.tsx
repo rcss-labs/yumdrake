@@ -329,7 +329,7 @@ export function SecretsSection({ readOnly = false }: { readOnly?: boolean }) {
       <ConfirmDialog
         open={rotating !== null}
         title={`Mark ${rotating?.name ?? ''} rotated?`}
-        body="Records now as when the value last changed. Do this after you change the value in AWS Secrets Manager. Set a new rotate-by date if there is one."
+        body="Records now as when the value last changed. Do this after you change the value in AWS Secrets Manager. A rotate-by date that has passed is cleared; set the next one with Edit."
         confirmLabel="Mark rotated"
         onConfirm={confirmRotated}
         onCancel={() => setRotating(null)}
