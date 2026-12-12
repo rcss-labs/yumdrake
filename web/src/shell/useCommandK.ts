@@ -19,7 +19,7 @@ function modalOpen(): boolean {
 }
 
 /** Calls onTrigger on Cmd+K (macOS) or Ctrl+K elsewhere, unless a modal dialog is open. Registers nothing when disabled. */
-export function useAskShortcut(enabled: boolean, onTrigger: () => void): void {
+export function useCommandK(enabled: boolean, onTrigger: () => void): void {
   useEffect(() => {
     if (!enabled) return
     function onKeyDown(event: KeyboardEvent) {
