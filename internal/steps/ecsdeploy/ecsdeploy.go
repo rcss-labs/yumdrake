@@ -213,6 +213,8 @@ type leg struct {
 	revisionTD     map[string]string // service revision ARN -> task definition ARN
 	updateIntended time.Time         // when this attempt began its first UpdateService
 	savedRollout   []byte            // the Rollout last checkpointed
+	saveFailing    bool              // the last checkpoint of the Rollout failed
+	deploymentFail bool              // the last read of the service deployment failed (rolling legs ignore it)
 }
 
 // Execute puts the service on its target task definition and judges the rollout.
@@ -757,12 +759,25 @@ func (r *leg) wait() queue.Outcome {
 		obs := Observation{Elapsed: clock.Now().Sub(start), PreviousTaskDefinition: r.service.PreviousTaskDefinition}
 		svc, err := r.describeService()
 		readAction := "ecs:DescribeServices"
+		skipRollout := false
 		var deployment *ecstypes.ServiceDeployment
 		if err == nil {
-			deployment, err = r.readServiceDeployment(isNative(strategyOf(svc)) || r.viaRollback)
+			needed := isNative(strategyOf(svc)) || r.viaRollback
+			deployment, err = r.readServiceDeployment(needed)
 			var failed *deploymentReadError
 			if errors.As(err, &failed) {
 				readAction = failed.action
+			}
+			if err != nil && !needed && r.ctx.Err() == nil {
+				// A rolling leg is judged from the service; the service deployment
+				// is a refinement. Not knowing it this round is not a failed read.
+				if !r.deploymentFail {
+					r.deploymentFail = true
+					r.env.Log("warn", fmt.Sprintf("%s failed (%s); judging this round from the service alone.", readAction, codeOf(err)))
+				}
+				err, deployment, skipRollout = nil, nil, true
+			} else if err == nil {
+				r.deploymentFail = false
 			}
 		}
 		switch {
@@ -773,7 +788,11 @@ func (r *leg) wait() queue.Outcome {
 			stableSince = time.Time{} // a round that saw nothing cannot count towards stability
 			if !failing {
 				failing, failingSince = true, clock.Now()
-				r.env.Log("warn", fmt.Sprintf("The service could not be read (%s); trying again.", codeOf(err)))
+				if readAction == "ecs:DescribeServices" {
+					r.env.Log("warn", fmt.Sprintf("The service could not be read (%s); trying again.", codeOf(err)))
+				} else {
+					r.env.Log("warn", fmt.Sprintf("%s failed (%s); trying again.", readAction, codeOf(err)))
+				}
 			}
 			obs.ReadFailures = clock.Now().Sub(failingSince)
 			if obs.ReadFailures >= ReadFailureLimit {
@@ -792,10 +811,19 @@ func (r *leg) wait() queue.Outcome {
 			if r.apiGone && (isNative(strategyOf(svc)) || r.viaRollback) {
 				return r.deploymentUnreadable(svc)
 			}
+			if r.viaRollback && deployment != nil && deployment.Status == ecstypes.ServiceDeploymentStatusRollbackSuccessful && aws.ToString(svc.TaskDefinition) != ours {
+				// The service was read before the deployment: read it again so a
+				// rollback that finished in between is not taken for another revision.
+				if again, err := r.describeService(); err == nil {
+					svc = again
+				}
+			}
 			obs.Service = svc
 			obs.Strategy, obs.Deployment = strategyOf(svc), deployment
 			obs.BreakerRollback, obs.ECSRollback = breakerRollsBack(svc), r.viaRollback
-			r.recordRollout(svc, deployment)
+			if !skipRollout {
+				r.recordRollout(svc, deployment)
+			}
 			legacy, _, _ := ourDeployments(svc, ours)
 			var since time.Time
 			if legacy != nil && legacy.CreatedAt != nil {

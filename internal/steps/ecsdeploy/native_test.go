@@ -232,3 +232,40 @@ func TestJudgeECSRollbackRestore(t *testing.T) {
 		}
 	}
 }
+
+func TestJudgeECSRollbackToAnotherRevisionFailsAtOnce(t *testing.T) {
+	o := ecsdeploy.Observation{
+		Service:     ecstypes.Service{TaskDefinition: aws.String(previous), DesiredCount: 2, RunningCount: 2},
+		ECSRollback: true,
+		Deployment: &ecstypes.ServiceDeployment{
+			Status:   ecstypes.ServiceDeploymentStatusRollbackSuccessful,
+			Rollback: &ecstypes.Rollback{ServiceRevisionArn: aws.String("arn:service-revision/other")},
+		},
+	}
+	v := ecsdeploy.Judge(o, ours, timeout) // the restore's target is ours, the service is on previous
+	if v.State != "failed" || v.Short != "ECS rolled back to another revision" || !strings.Contains(v.Detail, "arn:service-revision/other") {
+		t.Errorf("verdict = %+v", v)
+	}
+}
+
+func TestJudgeRollingRollbackFailedIsUnknownEvenAfterThePrimaryFlipped(t *testing.T) {
+	o := healthy()
+	o.Service.TaskDefinition = aws.String(previous)
+	o.Service.Deployments = []ecstypes.Deployment{deployment(previous, "PRIMARY", ecstypes.DeploymentRolloutStateCompleted, "")}
+	o.Deployment = &ecstypes.ServiceDeployment{Status: ecstypes.ServiceDeploymentStatusRollbackFailed}
+	if v := ecsdeploy.Judge(o, ours, timeout); v.State != "unknown" || v.Short != "ECS could not roll back" {
+		t.Errorf("verdict = %+v", v)
+	}
+}
+
+func TestJudgeRollingStoppedDeploymentSaysItWasStopped(t *testing.T) {
+	o := healthy()
+	o.Service.Deployments = []ecstypes.Deployment{
+		deployment(ours, "PRIMARY", ecstypes.DeploymentRolloutStateInProgress, ""),
+		deployment(previous, "ACTIVE", ecstypes.DeploymentRolloutStateCompleted, ""),
+	}
+	o.Deployment = &ecstypes.ServiceDeployment{Status: ecstypes.ServiceDeploymentStatusStopped}
+	if v := ecsdeploy.Judge(o, ours, timeout); v.State != "failed" || v.Short != "the ECS deployment was stopped" {
+		t.Errorf("verdict = %+v", v)
+	}
+}

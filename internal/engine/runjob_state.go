@@ -39,7 +39,10 @@ import (
 
 // treeOperationNames are the operations that change what the check compares: the
 // task definition of an ECS service and a config file (here), and the targets of
-// runjob_targets.go.
+// runjob_targets.go. "rollback-service-deployment" (a restore that had ECS roll a
+// deployment back) is left out on purpose: a restore run is never a child of a
+// run-job step (restore.go sets ParentRunID, never StartedByRunID, and the tree
+// follows started_by_run_id), so no child plan is rebased on one.
 var treeOperationNames = append([]string{"update-service", "put-config"}, treeTargetOperations...)
 
 // rebaseOnTree returns plan with the previous state of each target replaced by
