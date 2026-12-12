@@ -29,11 +29,11 @@ The command reads only these variables. It does not read the orchestrator's sett
 
 | Variable | Required | Meaning |
 | --- | --- | --- |
-| `YUMDRAKE_BACKUP_CHECK_DATABASE_URL` | yes | The server to restore into, as a `postgres://` URL. Its database (for example `postgres`) is used only to create and drop the scratch database. The role needs `CREATEDB`. |
+| `YUMDRAKE_BACKUP_CHECK_DATABASE_URL` | yes | The server to restore into, as a `postgres://` URL. Its database (for example `postgres`) is used only to create and drop the scratch database. The role needs `CREATEDB`. For `pg_restore`, only libpq's own URL parameters are kept (such as `sslmode`, `sslrootcert`, `connect_timeout`, `application_name`); other parameters are used only for the check's own connection. |
 | `YUMDRAKE_BACKUP_CHECK_DATABASE_PASSWORD` | no | The password of that role. Keep it out of the URL and out of shell history. |
 | `YUMDRAKE_DATABASE_URL` | no | The live database. Its database name is refused as a scratch name. |
 | `YUMDRAKE_MIGRATE_DATABASE_URL` | no | The live owner database. Its database name is refused as a scratch name. |
-| `YUMDRAKE_BACKUP_CHECK_SLACK_WEBHOOK_URL` | no | A Slack incoming webhook. It must be `https`. When the check fails (any non-zero exit once the flags and variables are valid, a refused scratch name included), it posts `Yumdrake backup check failed (exit N): ...`. A bad flag or variable is only printed. When it is not set, the check logs that it does not post. |
+| `YUMDRAKE_BACKUP_CHECK_SLACK_WEBHOOK_URL` | no | A Slack incoming webhook. It must be `https`. When the check fails (any non-zero exit once the flags and variables are valid, a refused scratch name included), it posts `Yumdrake backup check failed (exit N): ...`. A bad flag or variable is only printed. When it is not set, the check logs that it does not post. The Slack message has only the first line of the failure, so restore output with row data stays in the log. |
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
@@ -50,7 +50,7 @@ The command reads only these variables. It does not read the orchestrator's sett
 | Code | Meaning |
 | --- | --- |
 | `0` | Passed: the dump restored and every check held. |
-| `1` | Could not check: the server is unreachable, `pg_restore` was not found, or the scratch database could not be dropped. |
+| `1` | Could not check: the server is unreachable, `pg_restore` was not found, the scratch database could not be dropped, or the time limit (`--timeout`) ran out. |
 | `2` | Usage error, a bad variable, or a refused scratch name. |
 | `3` | The dump is missing, or `pg_restore` could not load it. |
 | `4` | The migration version differs from the one this release knows. |
@@ -80,6 +80,8 @@ docker run --rm --network yumdrake-compose_default \
 - Pass `YUMDRAKE_BACKUP_CHECK_SLACK_WEBHOOK_URL` only if it is set in your shell. If it is not set, the check logs that it does not post.
 - The command exits with the check's exit code, so a cron job or a script can read it.
 
+The recipe does not pass `YUMDRAKE_DATABASE_URL`, so the live name `yumdrake` is protected by the rule that an existing name is never created over or dropped; add `-e YUMDRAKE_DATABASE_URL` with the live URL if you also want the name refused up front.
+
 ## Run it weekly
 
 On the Docker host, put a small wrapper script in `/usr/local/bin/yumdrake-weekly-backup-check.sh`. It dumps the database first, as in [Back up](../operations.md#back-up-compose), and then runs the check from above:
@@ -96,7 +98,8 @@ set -a
 set +a
 
 (umask 077 && mkdir -p "$BACKUP_DIR")
-docker compose exec -T postgres pg_dump -U yumdrake -Fc yumdrake > "$BACKUP_DIR/yumdrake-db.dump"
+docker compose exec -T postgres pg_dump -U yumdrake -Fc yumdrake > "$BACKUP_DIR/yumdrake-db.dump.tmp"
+mv "$BACKUP_DIR/yumdrake-db.dump.tmp" "$BACKUP_DIR/yumdrake-db.dump"
 
 docker rm -f yd-bin >/dev/null 2>&1 || true
 docker create --name yd-bin "$YUMDRAKE_IMAGE_REPO/yumdrake-orchestrator:$YUMDRAKE_VERSION" >/dev/null
@@ -110,6 +113,8 @@ docker run --rm --network yumdrake-compose_default \
   -e YUMDRAKE_BACKUP_CHECK_SLACK_WEBHOOK_URL \
   postgres:19.0-alpine3.24 /b/yumdrake-orchestrator backup-check --dump /b/yumdrake-db.dump
 ```
+
+The script writes the dump to a `.tmp` file and renames it only when `pg_dump` succeeds, so a failed dump leaves the last good dump in place.
 
 The env file `/etc/yumdrake/backup-check.env` sets `YUMDRAKE_IMAGE_REPO`, `YUMDRAKE_VERSION`, `YUMDRAKE_BACKUP_CHECK_DATABASE_PASSWORD` and `YUMDRAKE_BACKUP_CHECK_SLACK_WEBHOOK_URL`. Make it readable only by the user that runs cron (`chmod 600`). Change `YUMDRAKE_VERSION` in it with each upgrade, so the check uses the release that took the backup.
 
