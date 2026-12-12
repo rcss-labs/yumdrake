@@ -49,7 +49,7 @@ Click the step type in a row to open its panel. It lists the newest 20 runs in w
 - **Passed on re-run #**: the next run with nothing changed passed. The number is that run.
 - **Failed again in #**: the next run with nothing changed failed.
 - **Re-run after a change**: the next run had a changed commit, inputs or version, so it is not a retry.
-- **Not retried**: no later run of the step.
+- **No re-run yet**: the step was not run again in a later run. This includes a step whose `retry:` tries in the same run all failed, so no later run has tried it yet.
 
 To decide what to do with a failing step, see [Handle a failed or unknown run](handle-a-failed-or-unknown-run.md).
 

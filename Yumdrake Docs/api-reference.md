@@ -430,7 +430,7 @@ The definitions of a retry, of flaky and of time lost are in [Find flaky steps](
 
 ### GET /api/v1/analytics/step-health/failures
 
-Query: the same filters as the report (`days`, `label`, `environment`), plus `use` (the step type), `service` (`""` for a step not run per service) and `limit` (1 to 50, default 20). Answers `{"runs": [...]}`, newest first. Each run has `run_id`, `job`, `environment`, `label`, `step`, `try`, `state`, `failure`, `at`, `retry` and `retry_run_id`. `retry` is one of `""`, `passed_in_run`, `passed`, `failed_again` or `changed`; `retry_run_id` is the run of the next attempt for `changed`, `passed` and `failed_again`, and empty otherwise.
+Query: the same filters as the report (`days`, `label`, `environment`), plus `use` (the step type), `service` (`""` for a step not run per service) and `limit` (1 to 50, default 20). Answers `{"runs": [...]}`, newest first. Each run has `run_id`, `job`, `environment`, `label`, `step`, `try`, `state`, `failure`, `at`, `retry` and `retry_run_id`. `retry` is one of `""`, `passed_in_run`, `passed`, `failed_again` or `changed`; `retry_run_id` is the run of the next attempt for `changed`, `passed` and `failed_again`, and `null` otherwise.
 
 The definitions of each `retry` value are in [Find flaky steps](how-to/find-flaky-steps.md#see-the-runs-behind-a-row).
 

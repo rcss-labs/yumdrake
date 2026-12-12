@@ -78,11 +78,14 @@ export function StepHealthPage() {
   }
 
   function sortHeader(key: SortKey, text: string) {
-    const arrow = sort.key === key ? (sort.direction === 'asc' ? ' ▲' : ' ▼') : ''
+    const sorted = sort.key === key
+    const arrow = sorted ? (sort.direction === 'asc' ? ' ▲' : ' ▼') : ''
+    const spoken = sorted ? (sort.direction === 'asc' ? ', sorted ascending' : ', sorted descending') : ''
     return (
-      <button type="button" className="sh-sort" aria-label={`Sort by ${text}`} onClick={() => sortBy(key)}>
+      <button type="button" className="sh-sort" onClick={() => sortBy(key)}>
         {text}
-        {arrow}
+        <span aria-hidden="true">{arrow}</span>
+        {sorted && <span className="sh-sr">{spoken}</span>}
       </button>
     )
   }
@@ -91,13 +94,15 @@ export function StepHealthPage() {
     setSelected((current) => (current?.use === row.use && current.service === row.service ? null : { use: row.use, service: row.service }))
   }
 
+  const isSelected = (row: StepHealthRow) => selected?.use === row.use && selected.service === row.service
+
   const columns: DataColumn<StepHealthRow>[] = [
     {
       key: 'use',
       header: sortHeader('use', 'Step type'),
       render: (row) => (
         <>
-          <button type="button" className="sh-open" onClick={() => toggleRow(row)}>
+          <button type="button" className="sh-open" aria-expanded={isSelected(row)} onClick={() => toggleRow(row)}>
             {row.use}
           </button>
           {row.flaky && (
@@ -172,7 +177,6 @@ export function StepHealthPage() {
 
   const stale = health.isPlaceholderData
   const rows = [...health.data.steps].sort((a, b) => compareRows(a, b, sort))
-  const isSelected = (row: StepHealthRow) => selected?.use === row.use && selected.service === row.service
 
   return (
     <div className="page-fit sh-page">
