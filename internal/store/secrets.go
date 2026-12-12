@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"fmt"
+	"sort"
 	"time"
 )
 
@@ -161,5 +162,34 @@ type SecretReminder struct {
 // both claim the same reminder. Call it in the transaction that queues the
 // messages.
 func ClaimSecretReminders(ctx context.Context, db DBTX, now time.Time) ([]SecretReminder, error) {
-	return nil, nil
+	nowUTC := now.UTC()
+	today := time.Date(nowUTC.Year(), nowUTC.Month(), nowUTC.Day(), 0, 0, 0, 0, time.UTC)
+	// The stage is 3 within 3 days of the date (or past it), else 14. Under
+	// READ COMMITTED a concurrent claimer waits on the row lock and then
+	// re-checks the WHERE against the claimed row, which no longer matches.
+	rows, err := db.Query(ctx,
+		`UPDATE secrets SET reminded_for = rotate_by,
+		        reminded_days = CASE WHEN rotate_by - $1::date <= 3 THEN 3 ELSE 14 END
+		 WHERE owner <> '' AND rotate_by IS NOT NULL AND rotate_by - $1::date <= 14
+		   AND (reminded_for IS DISTINCT FROM rotate_by
+		        OR reminded_days > CASE WHEN rotate_by - $1::date <= 3 THEN 3 ELSE 14 END)
+		 RETURNING id, name, label, owner, rotate_by, reminded_days`, today)
+	if err != nil {
+		return nil, fmt.Errorf("claim secret reminders: %w", err)
+	}
+	defer rows.Close()
+	var out []SecretReminder
+	for rows.Next() {
+		var r SecretReminder
+		if err := rows.Scan(&r.ID, &r.Name, &r.Label, &r.Owner, &r.RotateBy, &r.Days); err != nil {
+			return nil, fmt.Errorf("scan secret reminder: %w", err)
+		}
+		r.RotateBy = time.Date(r.RotateBy.Year(), r.RotateBy.Month(), r.RotateBy.Day(), 0, 0, 0, 0, time.UTC)
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("claim secret reminders: %w", err)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
 }
