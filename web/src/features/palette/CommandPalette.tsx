@@ -145,7 +145,7 @@ function PaletteDialog({ onClose }: { onClose(): void }) {
         type="text"
         role="combobox"
         aria-label={P.inputLabel}
-        aria-expanded="true"
+        aria-expanded={hasResults}
         aria-controls={listId}
         aria-autocomplete="list"
         aria-activedescendant={hasResults ? optionId(activeIndex) : undefined}
@@ -183,11 +183,10 @@ function PaletteDialog({ onClose }: { onClose(): void }) {
           </li>
         ))}
       </ul>
-      {!hasResults && (
-        <p role="status" className="palette-empty">
-          {P.noMatches(query)}
-        </p>
-      )}
+      {/* Always mounted, so a screen reader announces the text when it appears; styled only when it has text. */}
+      <p role="status" className={hasResults ? undefined : 'palette-empty'}>
+        {hasResults ? '' : P.noMatches(query)}
+      </p>
     </dialog>
   )
 }

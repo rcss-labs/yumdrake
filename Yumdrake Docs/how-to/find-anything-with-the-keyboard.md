@@ -14,8 +14,8 @@ The command palette jumps you to a page, job, service, environment or run withou
 
 Some entries are actions. They only open a screen. Nothing runs until you confirm it there.
 
-- **Run <job>** opens the job's **Run** tab, the same as selecting the job and then **Run**. See [Deploy from the web](deploy-from-the-web.md).
-- **Freeze <environment>** opens the freeze form with that environment already chosen. Nothing is created until you save the form. See [Freeze an environment](freeze-an-environment.md).
+- `Run <job>` opens the job's **Run** tab, the same as selecting the job and then **Run**. See [Deploy from the web](deploy-from-the-web.md).
+- `Freeze <environment>` opens the freeze form with that environment already chosen. Nothing is created until you save the form. See [Freeze an environment](freeze-an-environment.md).
 - **Ask Yumdrake** opens the assistant. It used to be on Cmd+K itself, and it still has its button in the sidebar.
 
 The palette shows an action only when you may use it: a run action needs `run` for the job's label, environment and folder, and a freeze action needs `freeze` for the environment. Entries you may not use are hidden. The palette only hides them: the server checks again when you submit the action.

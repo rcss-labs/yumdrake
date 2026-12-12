@@ -181,4 +181,16 @@ describe('the command palette', () => {
     expect(screen.queryByRole('option')).toBeNull()
     expect(input).not.toHaveAttribute('aria-activedescendant')
   })
+
+  it('aria-expanded is false when nothing matches', async () => {
+    const { input } = await openPalette()
+    expect(input).toHaveAttribute('aria-expanded', 'true')
+    await userEvent.type(input, 'zzz')
+    expect(input).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('the status region stays mounted and is empty while results show', async () => {
+    await openPalette()
+    expect(screen.getByRole('status').textContent).toBe('')
+  })
 })

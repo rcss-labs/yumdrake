@@ -26,8 +26,9 @@ export function useCommandK(enabled: boolean, onTrigger: () => void): void {
       if (event.key.toLowerCase() !== 'k') return
       const usesMac = isMacPlatform()
       if (usesMac ? !event.metaKey : !event.ctrlKey) return
-      if (modalOpen()) return
+      // The browser's own Ctrl+K (search bar) is suppressed even when the palette does not open.
       event.preventDefault()
+      if (modalOpen()) return
       onTrigger()
     }
     window.addEventListener('keydown', onKeyDown)
