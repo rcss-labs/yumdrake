@@ -66,7 +66,7 @@ What each role needs. The Terraform example, in `deploy/terraform/example/iam.tf
 
 - **Orchestrator.** It may assume the discovery roles of the accounts it reads, and nothing else. It reads and writes objects in the log archive bucket (`orchestrator.logBucket`) and lists it. It uses KMS keys for its secrets purposes when `secrets.mode` is `kms`. It reads the secrets of job webhooks when those are used, and deletes the workspace files of finished runs when `workspaceBucket` is set.
 - **Runner.** It may assume the deployment roles of the accounts it deploys to, and nothing else. It reads and writes the artifact bucket (`runner.artifacts.bucket`). It reads and writes the workspace bucket when `workspaceBucket` is set. It uses KMS keys through S3 when `secrets.mode` is `kms`. For `run-code`, it starts tasks in the named ECS cluster and reads their logs.
-- **Assistant.** It calls the Bedrock models that you enable, in the deployment's region only. The chart reads its provider keys from its Kubernetes Secret, so the role does not need Secrets Manager.
+- **Assistant.** It calls the Bedrock models that you enable, in the deployment's region only. When the provider keys are in its Kubernetes Secret (`YUMDRAKE_ASSISTANT_*_API_KEY`), the role needs no Secrets Manager access. When you name provider keys in **Admin > Assistant** instead, they are read from Secrets Manager, and the role needs `secretsmanager:GetSecretValue` on the secrets under `YUMDRAKE_ASSISTANT_SECRETS_PREFIX` (default `yumdrake/assistant/`) and nothing else.
 
 Give each role a trust policy for the cluster's OIDC provider and for the one ServiceAccount of the component. Do not share one role between components.
 
@@ -109,7 +109,7 @@ The chart refuses to render when one of these is empty, and the error names the 
 
 Other settings:
 
-- `trustedProxies` is set in step 6.
+- `trustedProxies` is set in step 5 (item 3).
 - `valkey.tls` must be `true` for ElastiCache with encryption in transit.
 - `database.sslmode` is `require` by default. The database URLs carry no password; each component reads its password from `PGPASSWORD`.
 - `orchestrator.logBucket` archives run logs to S3. Empty keeps them in PostgreSQL.
@@ -124,15 +124,18 @@ Other settings:
         value: "<value>"
   ```
 
+  The chart refuses an `extraEnv` entry that gives a secret as an inline `value` (a name with `PASSWORD`, `SECRET`, `TOKEN`, `SHARED_KEY`, `API_KEY` or `PUBLIC_KEY` in it), and an entry whose name the chart already sets from a Secret, such as `PGPASSWORD`. Use `valueFrom.secretKeyRef` for a new secret setting.
+- Secrets for jobs. `YUMDRAKE_SECRETS_ACCOUNT` (the 12-digit id of Yumdrake's own AWS account) and, if you changed it, `YUMDRAKE_SECRETS_PREFIX` are not chart values. Set both through `extraEnv` on the orchestrator and on the runner, with the same values on both, as the ECS example does. Without the account, no secret reference can be created and a step that uses secrets fails its plan. See [Manage secrets](manage-secrets.md) and [Configuration](../configuration.md#orchestrator).
+
 The names of the settings and what they mean are in [Configuration](../configuration.md#orchestrator), [Runner](../configuration.md#runner) and [Settings both services read](../configuration.md#settings-both-services-read).
 
 ## 4. Install
 
 ```sh
-helm install yumdrake deploy/helm/yumdrake -n yumdrake --create-namespace -f values.yaml --wait
+helm install yumdrake deploy/helm/yumdrake -n yumdrake -f values.yaml --wait --timeout 15m
 ```
 
-Run the command from the root of the repository, or change the path to the chart. `--wait` returns when the Deployments are ready. If it fails, check the pods with `kubectl get pods -n yumdrake` and the Job with `kubectl logs job/<migrate-job-name> -n yumdrake`.
+Run the command from the root of the repository, or change the path to the chart. `--wait` returns when the Deployments are ready. `--timeout 15m` is there because Helm also waits for the migrate hook Job, whose `activeDeadlineSeconds` is 600 (10 minutes), and the default Helm timeout of 5 minutes would end a slow migration early. If it fails, check the pods with `kubectl get pods -n yumdrake` and the Job with `kubectl logs job/<migrate-job-name> -n yumdrake`.
 
 Every resource has the labels `app: yumdrake`, `env` and `owner`, and every container has CPU and memory requests and limits from values. Pods do not mount a ServiceAccount token, because IRSA does not need one.
 
@@ -184,19 +187,19 @@ Give the password on standard input, as the Compose page describes. Keep this ac
 
 ## 7. Scrape the metrics
 
-With `metrics.outputs` containing `prometheus` (the default), the orchestrator serves `/metrics` on port 9464. The Service has a port named `metrics` with the same number. Point Prometheus at that port; if you run the Prometheus Operator, a ServiceMonitor on the Service does the same.
+With `metrics.outputs` containing `prometheus` (the default), the orchestrator serves `/metrics` on port 9464. The chart puts that port on its own `ClusterIP` Service, `<release>-yumdrake-orchestrator-metrics` (`yumdrake-orchestrator-metrics` in the install above), with a port named `metrics`. The main orchestrator Service has no metrics port, so an Ingress or a load balancer on it never reaches `/metrics`. Point Prometheus at the metrics Service; if you run the Prometheus Operator, a ServiceMonitor on it does the same.
 
-If you set `YUMDRAKE_METRICS_TOKEN` in the orchestrator's Secret, `/metrics` asks for a bearer token, so the scraper must send it. With `metrics.outputs` set to `[]`, the chart opens no metrics port. What the outputs contain is described in [Monitoring and metrics](../operations.md#monitoring-and-metrics).
+If you set `YUMDRAKE_METRICS_TOKEN` in the orchestrator's Secret, `/metrics` asks for a bearer token, so the scraper must send it. The token is optional: without it, `/metrics` is open to every pod that can reach the metrics Service inside the cluster, so use a NetworkPolicy to limit who can. When a ServiceMonitor scrapes every pod, aggregate with `max without (instance)`: the replicas report the same cluster-wide values, and `sum` would multiply them by the number of replicas (see [Monitoring and metrics](../operations.md#monitoring-and-metrics)). With `metrics.outputs` set to `[]`, the chart opens no metrics port. What the outputs contain is described in [Monitoring and metrics](../operations.md#monitoring-and-metrics).
 
 ## 8. Upgrade
 
 Change `image.tag` in the values file to the new release, then run:
 
 ```sh
-helm upgrade yumdrake deploy/helm/yumdrake -n yumdrake -f values.yaml --wait
+helm upgrade yumdrake deploy/helm/yumdrake -n yumdrake -f values.yaml --wait --timeout 15m
 ```
 
-The migrate Job runs first, as a `pre-upgrade` hook, and the new pods start only after it succeeds. Back up the database before an upgrade; see [Backup and restore](../operations.md#backup-and-restore). Read the upgrade notes in [Upgrades](../operations.md#upgrades) for the release you move to.
+The migrate Job runs first, as a `pre-upgrade` hook, and the new pods start only after it succeeds. The `--timeout 15m` is the same as for the install: Helm waits for the Job. Back up the database before an upgrade; see [Backup and restore](../operations.md#backup-and-restore). Read the upgrade notes in [Upgrades](../operations.md#upgrades) for the release you move to.
 
 ## 9. Turn on the assistant
 
