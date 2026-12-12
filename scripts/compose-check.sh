@@ -25,6 +25,8 @@ internal CA):
   - /readyz and the sign-in page answer over HTTPS (verified against Caddy's
     own root certificate)
   - only caddy publishes ports; the orchestrator publishes none
+  - when 172.29.77.0/24 overlaps a Docker network on this host, TLS mode moves to a
+    free subnet for this run, and says so
 On exit the project is removed with `down -v --remove-orphans`.
 
 Environment (defaults): YUMDRAKE_COMPOSE_CHECK_PORT=18180,
@@ -63,7 +65,7 @@ if ! docker info >/dev/null 2>&1; then
 	echo "compose-check: Docker is not available" >&2
 	exit 3
 fi
-for tool in openssl curl; do
+for tool in openssl curl python3; do
 	if ! command -v "$tool" >/dev/null 2>&1; then
 		echo "compose-check: $tool is required" >&2
 		exit 1
@@ -117,7 +119,13 @@ services:
   caddy: { healthcheck: { start_interval: 1s } }
 YAML
 compose_plain() { compose -f "$compose_dir/compose.yaml" -f "$fast_health" "$@"; }
-compose_tls() { compose -f "$compose_dir/compose.yaml" -f "$compose_dir/compose.tls.yaml" -f "$fast_health" -f "$fast_health_tls" "$@"; }
+# The subnet override exists only when TLS mode had to leave 172.29.77.0/24; it goes last so it wins.
+tls_subnet_file="$work_dir/tls-subnet.yaml"
+compose_tls() {
+	local subnet_override=()
+	if [ -f "$tls_subnet_file" ]; then subnet_override=(-f "$tls_subnet_file"); fi
+	compose -f "$compose_dir/compose.yaml" -f "$compose_dir/compose.tls.yaml" -f "$fast_health" -f "$fast_health_tls" ${subnet_override[@]+"${subnet_override[@]}"} "$@"
+}
 
 # The images this check builds carry its own tags and are removed at the end.
 built_images=(
@@ -302,6 +310,43 @@ echo "compose-check: TLS mode: starting the stack with the Caddy front"
 # The TLS file gives the Compose network a fixed subnet, which replaces the
 # network; stop the plain stack first (volumes kept) so nothing is attached.
 compose_plain down >/dev/null 2>&1 || abort "TLS mode: stopping the plain stack failed"
+
+# Networks in use on the host, one NAME CIDR line per subnet. This project's own network is not one of them.
+taken_file="$work_dir/taken-networks.txt"
+for network_id in $(docker network ls -q); do
+	docker network inspect --format '{{range $c := .IPAM.Config}}{{$.Name}} {{$c.Subnet}}{{"\n"}}{{end}}' "$network_id" 2>/dev/null || true # removed since the listing
+done | awk -v skip="${project}_default" '$1 != skip' >"$taken_file"
+
+pick_status=0
+tls_pick="$("$repo_root/scripts/pick-subnet.sh" --taken "$taken_file" \
+	172.29.77.0/24 10.213.77.0/24 10.213.78.0/24 192.168.213.0/24)" || pick_status=$?
+if [ "$pick_status" -eq 1 ]; then
+	abort "TLS mode: no free subnet for the HTTPS front"
+fi
+if [ "$pick_status" -ne 0 ]; then
+	abort "TLS mode: picking a subnet failed (exit $pick_status)"
+fi
+tls_subnet="$(printf '%s\n' "$tls_pick" | sed -n 's/^subnet=//p')"
+tls_address="$(printf '%s\n' "$tls_pick" | sed -n 's/^address=//p')"
+if [ "$tls_subnet" != "172.29.77.0/24" ]; then
+	echo "compose-check: TLS mode uses $tls_subnet: 172.29.77.0/24 overlaps a Docker network on this host (see above)"
+	cat >"$tls_subnet_file" <<YAML
+networks:
+  default:
+    ipam:
+      config: !override
+        - subnet: $tls_subnet
+services:
+  orchestrator:
+    environment:
+      YUMDRAKE_TRUSTED_PROXIES: $tls_address
+  caddy:
+    networks:
+      default:
+        ipv4_address: $tls_address
+YAML
+fi
+
 tls_url="https://localhost:$tls_port"
 # The last assignment in an env file wins.
 set_public_url "$tls_url"

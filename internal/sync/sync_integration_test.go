@@ -807,8 +807,8 @@ func TestActivationAndConcurrentJobSyncKeepJobNotRunnable(t *testing.T) {
 	// Without serialisation the activation finishes now; with it, it waits for
 	// the job sync. Either way the final state must be the same.
 	select {
-	case <-inventoryDone:
-		inventoryDone <- nil
+	case err := <-inventoryDone:
+		inventoryDone <- err // put back for the check below, so an early failure is not lost
 	case <-time.After(500 * time.Millisecond):
 	}
 	close(release)

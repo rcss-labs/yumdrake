@@ -33,7 +33,10 @@ build: web-build ## Build yumdrake-orchestrator, yumdrake-runner, yumdrake-valid
 cli-dist: ## Cross-compile the yumdrake CLI into cli/dist/ (see cli/Makefile)
 	$(MAKE) -C cli dist VERSION=$(VERSION) COMMIT=$(COMMIT)
 
-lint: ## Check gofmt, go vet and golangci-lint (root module; the CLI has cli-lint)
+# lint compiles the test files behind every build tag (no file excludes a tag, so this is a superset of the untagged build).
+LINT_TAGS := integration,floci,e2e
+
+lint: ## Check gofmt, go vet and golangci-lint (with the integration, floci and e2e tags; root module; the CLI has cli-lint)
 	@command -v golangci-lint >/dev/null 2>&1 || { \
 		echo "golangci-lint is not on PATH. Install it: brew install golangci-lint (https://golangci-lint.run/welcome/install/)" >&2; \
 		exit 2; }
@@ -43,8 +46,8 @@ lint: ## Check gofmt, go vet and golangci-lint (root module; the CLI has cli-lin
 		echo "$$unformatted" >&2; \
 		exit 1; \
 	fi
-	go vet ./...
-	golangci-lint run
+	go vet -tags $(LINT_TAGS) ./...
+	golangci-lint run --build-tags $(LINT_TAGS)
 
 test: ## Run unit tests with the race detector (root module; the CLI has cli-test)
 	go test -race ./...
@@ -149,7 +152,9 @@ demo: ## Start the demo (a local AWS with real steps, sample data) on http://loc
 
 # The demo's Floci starts its ECS tasks and its registry as sibling containers, which Compose does not know:
 # they are removed first, by the demo project's own network and nothing else (the development Floci's are never touched).
+# Floci is stopped before that, or it may start its registry again while the containers are removed.
 demo-down: ## Stop the demo and delete its data and its local AWS's containers (project yumdrake-demo only)
+	$(DEMO_COMPOSE) stop -t 5 floci
 	./scripts/floci-clean.sh --network yumdrake-demo_default
 	$(DEMO_COMPOSE) down -v --remove-orphans
 

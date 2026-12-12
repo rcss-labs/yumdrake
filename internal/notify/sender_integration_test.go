@@ -41,7 +41,6 @@ type runMaker struct {
 	pool                       *pgxpool.Pool
 	userID, folderID, sourceID int64
 	snapshotID                 int64
-	count                      int
 }
 
 func newRunMaker(t *testing.T, pool *pgxpool.Pool) *runMaker {
@@ -294,12 +293,12 @@ func TestTransientErrorRetriesWithBackoffThenFails(t *testing.T) {
 			if sent != 0 || retried != 1 || failed != 0 || row.State != "pending" || row.Attempts != attempt {
 				t.Fatalf("attempt %d: %d/%d/%d row %+v, want one retry and pending", attempt, sent, retried, failed, row)
 			}
-			if want := before.Add(wantDelay[attempt-1] * time.Minute); !row.NextAttemptAt.Equal(want) {
+			if want := before.Add(wantDelay[attempt-1] * time.Minute); !row.NextAttemptAt.Equal(want) { //nolint:gosec // G602 false positive: guarded by attempt >= 1
 				t.Fatalf("attempt %d: next attempt %v, want %v", attempt, row.NextAttemptAt, want)
 			}
 			// Not due before then: nothing is posted.
 			posts := f.slack.count()
-			f.clock.advance(wantDelay[attempt-1]*time.Minute - time.Second)
+			f.clock.advance(wantDelay[attempt-1]*time.Minute - time.Second) //nolint:gosec // G602 false positive: guarded by attempt >= 1
 			f.deliver(t)
 			if f.slack.count() != posts {
 				t.Fatalf("attempt %d: a post was made before the backoff ended", attempt)

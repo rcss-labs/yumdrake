@@ -20,6 +20,7 @@ other projects are never touched. Checks:
     the run ends partly succeeded and names the failed service and its exit code
   - a restore: restoring that run puts the services back on the old version,
     checked in the local AWS through the running versions
+  - the local AWS (Floci) is recreated, which must keep what the demo seeded
   - a deployment: the CLI, built from this checkout and signed in as the
     deployer, plans and runs a job with --yes, and the services run the new
     version in the local AWS
@@ -158,8 +159,11 @@ abort() {
 
 cleanup() {
 	local status=$?
-	# Only this project, and only here. The floci-aws-* containers of this demo's Floci (its ECS tasks and its
-	# registry) are not Compose's: they are removed first, by this project's network and the registry's own name.
+	# Only this project, and only here. Floci is stopped first: while it runs it starts containers of its own
+	# (it brought the registry back after it was removed, while the runner was still polling it), and they are not
+	# Compose's. Then the floci-aws-* containers of this demo's Floci (its ECS tasks and its registry) are removed,
+	# by this project's network and the registry's own name.
+	compose stop -t 5 floci >/dev/null 2>&1 || true
 	"$repo_root/scripts/floci-clean.sh" --network "$network" >/dev/null 2>&1 || true
 	docker rm -f "$registry_name" >/dev/null 2>&1 || true
 	compose down -v --remove-orphans >/dev/null 2>&1 || true
@@ -171,11 +175,20 @@ cleanup() {
 	left="$(docker ps -a --filter "label=com.docker.compose.project=$project" -q 2>/dev/null | wc -l | tr -d ' ')"
 	# What Floci started, counted without the network filter that removed it, so that a task which never joined
 	# the network is still found: by the demo accounts' io.floci.account labels and by the registry's exact name.
-	local floci_left=0 account
-	for account in 111111111111 222222222222 333333333333; do
-		floci_left=$((floci_left + $(docker ps -a --filter "label=io.floci.account=$account" -q 2>/dev/null | wc -l | tr -d ' ')))
-	done
-	floci_left=$((floci_left + $(docker ps -a --filter "name=^${registry_name}\$" -q 2>/dev/null | wc -l | tr -d ' ')))
+	# Counted by id, once each: by the demo accounts' io.floci.account labels, by the registry's exact name, and by
+	# any floci-aws-* container still on the project's network (a task that carries no demo account label).
+	local floci_ids account
+	floci_ids="$(
+		{
+			for account in 111111111111 222222222222 333333333333; do
+				docker ps -a --filter "label=io.floci.account=$account" -q 2>/dev/null
+			done
+			docker ps -a --filter "name=^${registry_name}\$" -q 2>/dev/null
+			docker ps -a --filter "name=floci-aws-" --filter "network=$network" -q 2>/dev/null
+		} | sort -u
+	)"
+	local floci_left
+	floci_left="$(printf '%s' "$floci_ids" | grep -c . || true)"
 	if [ "$left" = "0" ] && [ "$floci_left" = "0" ]; then
 		echo "demo-check: PASS: no container of project $project remains"
 	else
@@ -402,6 +415,16 @@ else
 			fail "$service did not return to 1.4.1 in dev in the local AWS"
 		fi
 	done
+fi
+
+# --- the local AWS, recreated -----------------------------------------------
+# A new Floci container must still hold what the demo seeded (the site's CloudFront distribution, whose id is in
+# the demo's PostgreSQL, the buckets, the default subnet): the CLI deployment and the browser test below, which
+# deploys the site and clears its distribution's cache, run against the recreated emulator.
+if compose up -d --force-recreate --wait floci >/dev/null 2>&1; then
+	pass "the local AWS came back after it was recreated"
+else
+	fail "the local AWS did not come back after it was recreated"
 fi
 
 # --- a deployment, through the CLI ------------------------------------------

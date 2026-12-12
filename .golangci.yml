@@ -12,3 +12,13 @@ linters:
     - misspell
     - staticcheck
     - unused
+
+  exclusions:
+    rules:
+      # Test code holds fixed fake credentials, plain-HTTP cookies, seeded math/rand, fixture paths and requests to
+      # its own httptest servers on purpose: these gosec rules only flag false positives there. Every other rule,
+      # gosec's included, still applies to tests.
+      - path: (_test\.go$|^internal/testutil/)
+        linters:
+          - gosec
+        text: "^(G101|G124|G304|G404|G704):"

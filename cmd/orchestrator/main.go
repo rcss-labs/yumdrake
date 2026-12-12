@@ -33,6 +33,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdin i
 	if len(args) > 1 {
 		subcommand = args[1]
 	}
+	// The arguments after the subcommand.
+	rest := args[min(2, len(args)):]
 	switch subcommand {
 	case "":
 		return serve(ctx, getenv, stdout, stderr)
@@ -40,15 +42,15 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdin i
 		_, _ = fmt.Fprintln(stdout, version.String())
 		return app.ExitOK
 	case "create-admin":
-		return createAdmin(ctx, args[2:], getenv, stdin, stdout, stderr)
+		return createAdmin(ctx, rest, getenv, stdin, stdout, stderr)
 	case "unlock":
-		return unlock(ctx, args[2:], getenv, stdout, stderr)
+		return unlock(ctx, rest, getenv, stdout, stderr)
 	case "reset-password":
-		return resetPassword(ctx, args[2:], getenv, stdout, stderr)
+		return resetPassword(ctx, rest, getenv, stdout, stderr)
 	case "migrate":
-		return migrate(ctx, args[2:], getenv, stdout, stderr)
+		return migrate(ctx, rest, getenv, stdout, stderr)
 	case "verify-audit":
-		return verifyAudit(ctx, args[2:], getenv, stdout, stderr)
+		return verifyAudit(ctx, rest, getenv, stdout, stderr)
 	case "healthcheck":
 		return app.Healthcheck(ctx, getenv, httpAddrVar, defaultHTTPAddr, stderr)
 	default:

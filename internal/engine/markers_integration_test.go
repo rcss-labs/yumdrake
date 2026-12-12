@@ -273,7 +273,7 @@ func TestFinishingTwiceQueuesMarkersOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 	if err := h.eng.enqueueMarkers(ctx, tx, finished, h.job, h.clock.Now()); err != nil {
 		t.Fatalf("enqueueMarkers again: %v", err)
 	}

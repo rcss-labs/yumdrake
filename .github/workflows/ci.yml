@@ -31,6 +31,8 @@ jobs:
           fetch-depth: 0
       - name: Test the path rules
         run: scripts/ci-changed-code.test.sh
+      - name: Test the subnet picker
+        run: scripts/pick-subnet.test.sh
       - id: diff
         env:
           EVENT: ${{ github.event_name }}
@@ -220,8 +222,7 @@ jobs:
             ~/go/pkg/mod
           key: go-integration-${{ matrix.group }}-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
 
-  # The Floci (local AWS) tests do not run in CI; run them locally with
-  # make dev-up test-floci, and make demo-check for the demo.
+  # The Floci (local AWS) tests run in floci.yml (on pull requests that touch the AWS code, and nightly), not here; make demo-check runs locally.
   smoke:
     needs: changes
     if: needs.changes.outputs.code == 'true'

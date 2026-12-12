@@ -147,20 +147,20 @@ func (p *cuttableProxy) serve(ln net.Listener) {
 			}
 			out, err := net.Dial("tcp", p.target)
 			if err != nil {
-				in.Close()
+				_ = in.Close()
 				continue
 			}
 			p.mu.Lock()
 			if p.ln != ln {
 				p.mu.Unlock()
-				in.Close()
-				out.Close()
+				_ = in.Close()
+				_ = out.Close()
 				return
 			}
 			p.conns = append(p.conns, in, out)
 			p.mu.Unlock()
-			go func() { _, _ = io.Copy(out, in); out.Close() }()
-			go func() { _, _ = io.Copy(in, out); in.Close() }()
+			go func() { _, _ = io.Copy(out, in); _ = out.Close() }()
+			go func() { _, _ = io.Copy(in, out); _ = in.Close() }()
 		}
 	}()
 }
@@ -169,11 +169,11 @@ func (p *cuttableProxy) cut() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.ln != nil {
-		p.ln.Close()
+		_ = p.ln.Close()
 		p.ln = nil
 	}
 	for _, c := range p.conns {
-		c.Close()
+		_ = c.Close()
 	}
 	p.conns = nil
 }

@@ -33,7 +33,10 @@ func (h *harness) startDeviceFrom(remote string) *http.Response {
 func TestDeviceLoginStartsAreLimitedPerSource(t *testing.T) {
 	h := newDeviceHarness(t)
 	for i := range maxDeviceStartsPerSource {
-		if got := h.startDeviceFrom("192.0.2.10:4000").StatusCode; got != http.StatusOK {
+		resp := h.startDeviceFrom("192.0.2.10:4000")
+		got := resp.StatusCode
+		_ = resp.Body.Close()
+		if got != http.StatusOK {
 			t.Fatalf("start %d = %d, want 200", i+1, got)
 		}
 	}
@@ -42,7 +45,10 @@ func TestDeviceLoginStartsAreLimitedPerSource(t *testing.T) {
 	if rec.Header().Get("Retry-After") == "" {
 		t.Errorf("the 429 has no Retry-After")
 	}
-	if got := h.startDeviceFrom("192.0.2.11:4000").StatusCode; got != http.StatusOK {
+	resp := h.startDeviceFrom("192.0.2.11:4000")
+	got := resp.StatusCode
+	_ = resp.Body.Close()
+	if got != http.StatusOK {
 		t.Errorf("a different source = %d, want 200", got)
 	}
 	// Its own counter: password sign-in is not locked out by the starts.
@@ -57,7 +63,10 @@ func TestDeviceLoginPendingCapAcrossSources(t *testing.T) {
 	h.rebuild(func(d *Deps) { d.MaxPendingDeviceLogins = 3 })
 	remotes := []string{"192.0.2.20:1", "192.0.2.21:1", "192.0.2.22:1", "192.0.2.23:1"}
 	for _, remote := range remotes[:3] {
-		if got := h.startDeviceFrom(remote).StatusCode; got != http.StatusOK {
+		resp := h.startDeviceFrom(remote)
+		got := resp.StatusCode
+		_ = resp.Body.Close()
+		if got != http.StatusOK {
 			t.Fatalf("start from %s = %d, want 200", remote, got)
 		}
 	}
@@ -99,7 +108,10 @@ func TestCollectingADeviceSignInFreesItsPendingSlot(t *testing.T) {
 	if rec := h.pollDevice(start["device_code"].(string)); !strings.Contains(rec.Body.String(), `"token"`) {
 		t.Fatalf("collect = %d %s, want a token", rec.Code, rec.Body.String())
 	}
-	if got := h.startDeviceFrom("192.0.2.51:1").StatusCode; got != http.StatusOK {
+	resp := h.startDeviceFrom("192.0.2.51:1")
+	got := resp.StatusCode
+	_ = resp.Body.Close()
+	if got != http.StatusOK {
 		t.Errorf("start after the slot was collected = %d, want 200", got)
 	}
 }

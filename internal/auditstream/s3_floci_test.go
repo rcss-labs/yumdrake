@@ -56,7 +56,7 @@ func TestS3TargetWritesLockedObjects(t *testing.T) {
 		}
 		body := new(bytes.Buffer)
 		_, readErr := body.ReadFrom(got.Body)
-		got.Body.Close()
+		_ = got.Body.Close()
 		if readErr != nil {
 			t.Fatalf("read %s: %v", key, readErr)
 		}

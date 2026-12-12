@@ -68,14 +68,6 @@ func (h *harness) failureLeg(runID int64, step, service string) store.Leg {
 	return h.stepLeg(runID, step, service)
 }
 
-func legStates(legs []store.Leg) []string {
-	states := make([]string, len(legs))
-	for i, l := range legs {
-		states[i] = l.State
-	}
-	return states
-}
-
 // runningManifest is a manifest of the services as a restore needs it.
 func (h *harness) runningWithPlan(services ...string) store.Run {
 	h.t.Helper()

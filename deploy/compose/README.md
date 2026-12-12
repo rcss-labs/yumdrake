@@ -182,7 +182,7 @@ orchestrator (add it to its `environment`) to your proxy's address or range, so
 the sign-in limits count the real client and not the proxy. With the HTTPS
 front, `compose.tls.yaml` sets it to Caddy's fixed address
 (`172.29.77.10` in the fixed subnet `172.29.77.0/24`); change all three
-together if that subnet clashes with a network on your host.
+together if that subnet clashes with a network on your host. `make compose-check` picks another subnet for its own run when a Docker network on the host already uses it, and names the network in the way.
 
 ## Who holds which credential
 
@@ -279,6 +279,10 @@ settings, and `demo.env` gives the orchestrator and the runner the access key of
 the demo's platform account (see [Demo variables](../../Yumdrake%20Docs/configuration.md#demo-variables)).
 The demo helper serves the published page at `http://demo:9000/site/<env>/`,
 because the local AWS keeps another account's bucket from anonymous readers.
+
+The local AWS keeps its state in a volume (`floci-data`), so recreating the
+`floci` container keeps the seeded resources, such as the site's distribution
+that "Deploy the site" clears the cache of. `make demo-down` deletes the volume.
 
 Open the job "Deploy the whole platform" (or "Deploy the web frontend"), choose
 an environment, pick a version in the version picker, plan, read the plan and
