@@ -54,7 +54,8 @@ type Sender struct {
 	mu          sync.Mutex
 	pausedUntil time.Time // set by a 429: no round starts before it
 
-	hooks *Webhooks // nil: webhook calls are not delivered
+	hooks   *Webhooks             // nil: webhook calls are not delivered
+	markers map[string]MarkerSink // target -> sink; empty: deploy markers are not delivered
 }
 
 // NewSender builds a sender over pool. A nil now means time.Now; a nil log discards.
@@ -76,9 +77,28 @@ func (s *Sender) WithWebhooks(hooks *Webhooks) *Sender {
 }
 
 // Run delivers due notifications every interval until ctx ends. A failed
-// round is logged and the next one tries again. Slack messages and webhook
-// calls are delivered by two loops, so neither waits for the other.
+// round is logged and the next one tries again. Slack messages, webhook calls
+// and deploy markers are delivered by separate loops, so none waits for another.
 func (s *Sender) Run(ctx context.Context, every time.Duration) {
+	if len(s.markers) > 0 {
+		// Markers have their own loop: a sink that hangs or fails must not
+		// delay a Slack message or a webhook call.
+		markersDone := make(chan struct{})
+		defer func() { <-markersDone }()
+		go func() {
+			defer close(markersDone)
+			ticker := time.NewTicker(every)
+			defer ticker.Stop()
+			for {
+				s.deliverMarkerRound(ctx)
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+				}
+			}
+		}()
+	}
 	if s.hooks != nil {
 		// Webhooks have their own loop: a receiver that hangs or fails must not
 		// delay a Slack message.
