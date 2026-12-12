@@ -2,7 +2,9 @@ package assistantproxy
 
 import (
 	"context"
-	"errors"
+	"encoding/json"
+	"fmt"
+	"net/http"
 
 	"github.com/rcss-labs/yumdrake/internal/store"
 )
@@ -55,5 +57,13 @@ var _ Summariser = (*HTTPClient)(nil)
 
 // Digest asks for one summary. A status other than 200 is an error.
 func (c *HTTPClient) Digest(ctx context.Context, req DigestRequest) (DigestResult, error) {
-	return DigestResult{}, errors.New("assistantproxy: digest not implemented")
+	out, err := c.callWithin(ctx, digestCallTimeout, http.MethodPost, "/v1/digest", nil, req)
+	if err != nil {
+		return DigestResult{}, err
+	}
+	var res DigestResult
+	if err := json.Unmarshal(out, &res); err != nil {
+		return DigestResult{}, fmt.Errorf("%w: unreadable answer", ErrUnavailable)
+	}
+	return res, nil
 }
