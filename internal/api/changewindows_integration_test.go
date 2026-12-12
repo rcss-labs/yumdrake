@@ -3,6 +3,7 @@
 package api
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"slices"
@@ -87,6 +88,21 @@ func TestChangeWindowsAuditEachChange(t *testing.T) {
 	want := []string{"change_window.create", "change_window.update", "change_window.delete"}
 	if !slices.Equal(got, want) {
 		t.Errorf("change window audit actions = %v, want %v", got, want)
+	}
+
+	entries := h.auditEntriesFor("change_window.update")
+	if len(entries) != 1 {
+		t.Fatalf("update audit entries = %d, want 1", len(entries))
+	}
+	var detail struct {
+		End    string         `json:"end"`
+		Before map[string]any `json:"before"`
+	}
+	if err := json.Unmarshal(entries[0].Detail, &detail); err != nil {
+		t.Fatalf("decode the update audit detail: %v", err)
+	}
+	if detail.End != "15:00" || detail.Before["end"] != "16:00" || detail.Before["name"] != "Release hours" {
+		t.Errorf("update audit detail = %s, want end 15:00 and a before with end 16:00", entries[0].Detail)
 	}
 }
 

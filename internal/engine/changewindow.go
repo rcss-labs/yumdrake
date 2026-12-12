@@ -33,39 +33,137 @@ var (
 // MaxEmergencyReasonRunes bounds the reason of an emergency start.
 const MaxEmergencyReasonRunes = 300
 
-// windowStatus is how the change windows stand for a run: whether any enabled
-// window governs it or one of the foreign environments it changes, and the
-// wait reason of the first governing window that is closed ("" when none is).
-// The run's own environment is looked at first.
-func windowStatus(windows []changewindow.Window, run store.Run, changes []spec.ForeignChange, now time.Time) (governed bool, closedReason string) {
-	own := changewindow.Evaluate(windows, run.Environment, run.Label, now)
-	governed = own.Governed
-	if reason := changewindow.Reason(own); reason != "" {
-		closedReason = reason
+// windowEvaluation is how the change windows stand for a run: the evaluations
+// of its own environment, of the foreign environments it changes and of those
+// the jobs it starts change, united.
+type windowEvaluation struct {
+	// Governed is true when any enabled window applies to any of them.
+	Governed bool
+	// Open is false when a governing evaluation is closed.
+	Open bool
+	// NextOpensAt is the soonest opening among the closed evaluations; zero when none.
+	NextOpensAt time.Time
+	// Windows are the windows that apply, without repeats, own environment first.
+	Windows []changewindow.Window
+	// ClosedReason is the wait reason of the first closed evaluation, "" when Open.
+	ClosedReason string
+}
+
+// evaluateWindows judges the windows for a run, looking at its own environment
+// first, then the foreign environments it changes, then those the jobs it
+// starts change, as freezes cover them. The reason of a foreign evaluation
+// names where it applies.
+func evaluateWindows(windows []changewindow.Window, run store.Run, changes []spec.ForeignChange, jobs []TreeJob, now time.Time) windowEvaluation {
+	result := windowEvaluation{Open: true}
+	seen := map[int64]bool{}
+	add := func(st changewindow.Status, where string) {
+		if !st.Governed {
+			return
+		}
+		result.Governed = true
+		for _, w := range st.Windows {
+			if !seen[w.ID] {
+				seen[w.ID] = true
+				result.Windows = append(result.Windows, w)
+			}
+		}
+		if st.Open {
+			return
+		}
+		result.Open = false
+		if result.ClosedReason == "" {
+			result.ClosedReason = changewindow.Reason(st) + where
+		}
+		if !st.NextOpensAt.IsZero() && (result.NextOpensAt.IsZero() || st.NextOpensAt.Before(result.NextOpensAt)) {
+			result.NextOpensAt = st.NextOpensAt
+		}
 	}
-	for _, c := range changes {
-		for _, env := range c.Environments {
-			st := changewindow.Evaluate(windows, env.Name, env.Label, now)
-			governed = governed || st.Governed
-			if reason := changewindow.Reason(st); reason != "" && closedReason == "" {
-				closedReason = fmt.Sprintf("%s (environment %s, account %s)", reason, env.Name, c.Account)
+	add(changewindow.Evaluate(windows, run.Environment, run.Label, now), "")
+	foreign := func(changes []spec.ForeignChange, prefix string) {
+		for _, c := range changes {
+			for _, env := range c.Environments {
+				add(changewindow.Evaluate(windows, env.Name, env.Label, now), fmt.Sprintf(" (%senvironment %s, account %s)", prefix, env.Name, c.Account))
 			}
 		}
 	}
-	return governed, closedReason
+	foreign(changes, "")
+	for _, job := range jobs {
+		foreign(job.Changes, fmt.Sprintf("job %s, started by step %s; ", job.PlannedChild.Job, job.Step))
+	}
+	return result
+}
+
+// ChangeWindowState is how the change windows stand for a run, as the gate
+// that holds queued runs sees it.
+type ChangeWindowState struct {
+	// Governed is true when an enabled window applies to the run, to a foreign
+	// environment it changes or to one a job it starts changes. A restore and a
+	// run a parent started are never governed: neither is ever held.
+	Governed bool
+	// Open is true when no governing window is closed (by a window alone, not
+	// counting an emergency start).
+	Open bool
+	// NextOpensAt is the soonest opening among the closed windows; zero when
+	// Open or when none opens within eight days.
+	NextOpensAt time.Time
+	// Windows are the windows that apply, without repeats, in order.
+	Windows []changewindow.Window
+	// EmergencyStartConfirmed is true when a second person confirmed an
+	// emergency start for the run.
+	EmergencyStartConfirmed bool
+}
+
+// ChangeWindowStatus is the one place that says how the windows stand for run
+// at now: own, foreign and tree environments exactly as the gate looks at them.
+// When what the run pinned cannot be read, only its own environment is judged
+// (the gate itself fails such a run for another reason).
+func (e *Engine) ChangeWindowStatus(ctx context.Context, db store.DBTX, run store.Run, now time.Time) (ChangeWindowState, error) {
+	if run.Kind == "restore" || run.StartedByRunID != nil {
+		return ChangeWindowState{Open: true}, nil
+	}
+	windows, err := store.ListChangeWindows(ctx, db)
+	if err != nil {
+		return ChangeWindowState{}, err
+	}
+	changes, _, err := RunForeignChanges(ctx, db, run)
+	var jobs []TreeJob
+	if err == nil {
+		jobs, err = TreeJobs(ctx, db, run)
+	}
+	if err != nil {
+		var unreadable *pinnedDataError
+		if !errors.As(err, &unreadable) {
+			return ChangeWindowState{}, err
+		}
+		changes, jobs = nil, nil
+	}
+	evaluation := evaluateWindows(windows, run, changes, jobs, now)
+	state := ChangeWindowState{
+		Governed: evaluation.Governed, Open: evaluation.Open,
+		NextOpensAt: evaluation.NextOpensAt, Windows: evaluation.Windows,
+	}
+	if evaluation.Governed && !evaluation.Open {
+		emergency, found, err := store.GetEmergencyStart(ctx, db, run.ID)
+		if err != nil {
+			return ChangeWindowState{}, err
+		}
+		state.EmergencyStartConfirmed = found && emergency.Confirmed()
+	}
+	return state, nil
 }
 
 // windowCheck fills view.OutsideWindow for a queued run that no freeze or
 // requester problem already holds: the run waits when a window governs its
-// environment, or an environment of a foreign change account, and is closed,
-// unless a second person confirmed an emergency start for it.
-func (e *Engine) windowCheck(ctx context.Context, tx pgx.Tx, view *View, changes []spec.ForeignChange) error {
+// environment, an environment of a foreign change account, or one of the jobs
+// it starts, and is closed, unless a second person confirmed an emergency
+// start for it.
+func (e *Engine) windowCheck(ctx context.Context, tx pgx.Tx, view *View, changes []spec.ForeignChange, jobs []TreeJob) error {
 	run := view.Run
 	windows, err := store.ListChangeWindows(ctx, tx)
 	if err != nil {
 		return err
 	}
-	_, closed := windowStatus(windows, run, changes, e.now())
+	closed := evaluateWindows(windows, run, changes, jobs, e.now()).ClosedReason
 	if closed == "" {
 		return nil
 	}
@@ -116,11 +214,28 @@ func (e *Engine) RequestEmergencyStart(ctx context.Context, p auth.Principal, ru
 			}
 			return err
 		}
+		if err := checkForeignRun(p, runAction(run), run.FolderID, changes); err != nil {
+			return fmt.Errorf("request emergency start of run %d: %w", runID, err)
+		}
+		jobs, err := TreeJobs(ctx, tx, run)
+		if err != nil {
+			var unreadable *pinnedDataError
+			if errors.As(err, &unreadable) {
+				return fmt.Errorf("request emergency start of run %d: %w", runID, &ForeignChangeError{Message: "could not work out which AWS accounts the jobs the run starts change: " + err.Error()})
+			}
+			return err
+		}
+		if err := treeForeignRun(jobs, p, runAction(run)); err != nil {
+			return fmt.Errorf("request emergency start of run %d: %w", runID, err)
+		}
+		if err := checkTreeAuthority(p, auth.Run, run); err != nil {
+			return fmt.Errorf("request emergency start of run %d: %w", runID, err)
+		}
 		windows, err := store.ListChangeWindows(ctx, tx)
 		if err != nil {
 			return err
 		}
-		if governed, _ := windowStatus(windows, run, changes, e.now()); !governed {
+		if !evaluateWindows(windows, run, changes, jobs, e.now()).Governed {
 			return fmt.Errorf("request emergency start of run %d: %w", runID, ErrNoChangeWindow)
 		}
 		now := e.now()

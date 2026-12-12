@@ -4,6 +4,7 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"testing"
 	"time"
@@ -118,8 +119,8 @@ func TestRunDetailShowsChangeWindowStatus(t *testing.T) {
 
 	f.setNow(dates.open)
 	_, detail = f.get(f.adminToken, runPath(id, ""))
-	if w = windowOf(t, detail); w["governed"] != true || w["open"] != true || w["next_opens_at"] != nil {
-		t.Errorf("open status = %v, want governed and open with no next opening", w)
+	if w = windowOf(t, detail); w["governed"] != true || w["open"] != true || w["open_by_emergency_start"] != false || w["next_opens_at"] != nil {
+		t.Errorf("open status = %v, want governed and open (not by an emergency start) with no next opening", w)
 	}
 }
 
@@ -162,7 +163,7 @@ func TestConfirmedEmergencyStartOpensTheStatus(t *testing.T) {
 	}
 
 	_, detail := f.get(f.adminToken, runPath(id, ""))
-	if w := windowOf(t, detail); w["open"] != false || w["next_opens_at"] != dates.nextOpens.Format(time.RFC3339) {
+	if w := windowOf(t, detail); w["open"] != false || w["open_by_emergency_start"] != false || w["next_opens_at"] != dates.nextOpens.Format(time.RFC3339) {
 		t.Errorf("requested status = %v, want still closed", w)
 	}
 	emergency, ok := detail["emergency_start"].(map[string]any)
@@ -184,8 +185,8 @@ func TestConfirmedEmergencyStartOpensTheStatus(t *testing.T) {
 		t.Fatalf("ConfirmEmergencyStart: %v", err)
 	}
 	_, detail = f.get(f.adminToken, runPath(id, ""))
-	if w := windowOf(t, detail); w["open"] != true || w["next_opens_at"] != nil {
-		t.Errorf("confirmed status = %v, want open with no next opening", w)
+	if w := windowOf(t, detail); w["open"] != true || w["open_by_emergency_start"] != true || w["next_opens_at"] != nil {
+		t.Errorf("confirmed status = %v, want open by the emergency start with no next opening", w)
 	}
 	emergency = detail["emergency_start"].(map[string]any)
 	if emergency["confirmed_by_name"] != second.Name || emergency["confirmed_at"] == nil {
@@ -210,5 +211,35 @@ func TestRestoreHasNoChangeWindowStatus(t *testing.T) {
 	}
 	if detail["change_window"] != nil {
 		t.Errorf("restore change_window = %v, want null", detail["change_window"])
+	}
+}
+
+// A run whose own environment has no window is governed by the window of the
+// foreign account it changes, as the gate holds it.
+func TestRunHeldOnlyByAForeignAccountWindowShowsGovernedAndClosed(t *testing.T) {
+	f := newRunFixture(t)
+	dates := nextWeekDates()
+	f.setNow(dates.closed)
+	jobID := f.addForeignJob()
+	if _, err := store.CreateChangeWindow(context.Background(), f.pool, changewindow.Window{
+		Name: "Prod release", Environment: prodEnvironment,
+		Weekdays: []time.Weekday{time.Tuesday, time.Wednesday, time.Thursday},
+		Start:    "09:00", End: "16:00", Timezone: "Europe/Berlin", Enabled: true, CreatedBy: f.admin.ID,
+	}); err != nil {
+		t.Fatalf("CreateChangeWindow: %v", err)
+	}
+	code, created := f.post(f.adminToken, fmt.Sprintf("/api/v1/jobs/%d/runs", jobID), selectionBody(devEnvironment, false, "s1"))
+	if code != http.StatusCreated {
+		t.Fatalf("create run = %d %v", code, created)
+	}
+	id := int64(created["id"].(float64))
+
+	_, detail := f.get(f.adminToken, runPath(id, ""))
+	w := windowOf(t, detail)
+	if w["governed"] != true || w["open"] != false || w["next_opens_at"] != dates.nextOpens.Format(time.RFC3339) {
+		t.Errorf("status = %v, want governed, closed, next opening %s", w, dates.nextOpens.Format(time.RFC3339))
+	}
+	if refs, _ := w["windows"].([]any); len(refs) != 1 {
+		t.Errorf("windows = %v, want the foreign account's window", w["windows"])
 	}
 }

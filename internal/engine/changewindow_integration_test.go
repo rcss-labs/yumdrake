@@ -287,3 +287,87 @@ func TestConfirmedEmergencyStartDoesNotBypassFreeze(t *testing.T) {
 	h.advance(run.ID)
 	h.expectFrozen(run.ID, f)
 }
+
+// ---- windows of the foreign accounts a run changes ----------------------------
+
+func TestWindowOnAForeignAccountEnvironmentHoldsTheRunAndAnEmergencyStartOpensIt(t *testing.T) {
+	ctx := context.Background()
+	h := newForeignHarness(t, harnessOptions{})
+	h.atWindowTime()
+	h.window("prod-2", "", "20:00", "22:00", true) // the run's own environment, dev, has no window
+	both, _ := h.scopedPerson("both", grant("run", "dev", ""), grant("run", "prod", ""))
+	run := h.plannedFor(both, selectionOf("g", "s1"))
+	if err := h.eng.Start(ctx, both, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	h.advance(run.ID)
+	got := h.expectState(run.ID, "queued")
+	wantSuffix := "(environment prod-2, account " + foreignAccount + ")"
+	if !strings.HasPrefix(got.WaitReason, closedWindowPrefix) || !strings.HasSuffix(got.WaitReason, wantSuffix) {
+		t.Fatalf("wait reason %q, want it to start with %q and end with %q", got.WaitReason, closedWindowPrefix, wantSuffix)
+	}
+	if locks := h.locks(run.ID); len(locks) != 0 {
+		t.Fatalf("a run outside a foreign window holds locks %v", locks)
+	}
+
+	if err := h.eng.RequestEmergencyStart(ctx, both, run.ID, "outage"); err != nil {
+		t.Fatalf("RequestEmergencyStart: %v", err)
+	}
+	approver, _ := h.scopedPerson("window-confirmer", grant("approve", "dev", ""), grant("approve", "prod", ""))
+	if err := h.eng.ConfirmEmergencyStart(ctx, approver, run.ID); err != nil {
+		t.Fatalf("ConfirmEmergencyStart: %v", err)
+	}
+	h.advance(run.ID)
+	h.expectState(run.ID, "running")
+}
+
+func TestWindowOnTheChildsForeignEnvironmentHoldsTheParent(t *testing.T) {
+	ctx := context.Background()
+	h := newForeignChildHarness(t)
+	h.atWindowTime()
+	h.window("prod-2", "", "20:00", "22:00", true)
+	both, _ := h.scopedPerson("both", grant("run", "dev", ""), grant("run", "prod", ""))
+	run := h.foreignChildPlanned(both)
+	if err := h.eng.Start(ctx, both, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	full, _ := h.scopedPerson("full", grant("approve", "dev", ""), grant("approve", "prod", ""))
+	if h.run(run.ID).State == "waiting_approval" {
+		if err := h.eng.Approve(ctx, full, run.ID, h.run(run.ID).ManifestID, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.advance(run.ID)
+	got := h.expectState(run.ID, "queued")
+	wantSuffix := "(job fchild, started by step go; environment prod-2, account " + foreignAccount + ")"
+	if !strings.HasPrefix(got.WaitReason, closedWindowPrefix) || !strings.HasSuffix(got.WaitReason, wantSuffix) {
+		t.Fatalf("wait reason %q, want it to start with %q and end with %q", got.WaitReason, closedWindowPrefix, wantSuffix)
+	}
+
+	// Only the child's foreign account is governed: an emergency start is accepted for it.
+	if err := h.eng.RequestEmergencyStart(ctx, both, run.ID, "outage"); err != nil {
+		t.Fatalf("RequestEmergencyStart: %v", err)
+	}
+	if err := h.eng.ConfirmEmergencyStart(ctx, full, run.ID); err != nil {
+		t.Fatalf("ConfirmEmergencyStart: %v", err)
+	}
+	h.advance(run.ID)
+	h.expectState(run.ID, "running")
+}
+
+func TestEmergencyStartNeedsRunInTheForeignEnvironments(t *testing.T) {
+	ctx := context.Background()
+	h := newForeignHarness(t, harnessOptions{})
+	h.atWindowTime()
+	h.window("prod-2", "", "20:00", "22:00", true)
+	both, _ := h.scopedPerson("both", grant("run", "dev", ""), grant("run", "prod", ""))
+	run := h.plannedFor(both, selectionOf("g", "s1"))
+	if err := h.eng.Start(ctx, both, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	h.advance(run.ID)
+	devOnly, _ := h.scopedPerson("dev-only", grant("run", "dev", ""))
+	if err := h.eng.RequestEmergencyStart(ctx, devOnly, run.ID, "outage"); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("request without run in the foreign account = %v, want ErrForbidden", err)
+	}
+}

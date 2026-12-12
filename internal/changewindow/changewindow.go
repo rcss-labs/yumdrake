@@ -152,7 +152,9 @@ func (w Window) Intervals(from, to time.Time) []Interval {
 	startH, startM, _ := parseClock(w.Start)
 	endH, endM, _ := parseClock(w.End)
 	var out []Interval
-	// Start a day early: a span of the day before may still be open at from.
+	// Start a day early as a margin only: a span never crosses local midnight
+	// (an end of 24:00 is midnight itself), so the day before never overlaps
+	// from and the loop skips it. The margin keeps the walk correct if spans ever do.
 	day := from.In(loc).AddDate(0, 0, -1)
 	day = time.Date(day.Year(), day.Month(), day.Day(), 12, 0, 0, 0, loc)
 	for ; ; day = day.AddDate(0, 0, 1) {

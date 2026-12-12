@@ -285,10 +285,14 @@ func (s *server) updateChangeWindow(w http.ResponseWriter, r *http.Request) {
 	}
 	var updated changewindow.Window
 	err := s.auditedWrite(r, func(ctx context.Context, tx pgx.Tx) (audit.Event, error) {
-		var err error
+		before, err := store.GetChangeWindow(ctx, tx, id)
+		if err != nil {
+			return audit.Event{}, err
+		}
 		updated, err = store.UpdateChangeWindow(ctx, tx, win)
-		return audit.Event{Action: "change_window.update", TargetType: "change_window", TargetID: idString(id),
-			Detail: changeWindowDetail(updated)}, err
+		detail := changeWindowDetail(updated)
+		detail["before"] = changeWindowDetail(before)
+		return audit.Event{Action: "change_window.update", TargetType: "change_window", TargetID: idString(id), Detail: detail}, err
 	})
 	if err != nil {
 		s.writeAccessError(w, r, err, "change window")
