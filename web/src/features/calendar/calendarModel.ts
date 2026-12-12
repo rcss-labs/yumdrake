@@ -52,6 +52,32 @@ export interface CalendarBand {
   label: string
 }
 
+/** One change window span's part inside one week row. Like a freeze band, but with no active flag and its own page. */
+export interface WindowBand {
+  /** `window-<window_id>-<starts_at>-<week key>`. */
+  key: string
+  windowId: number
+  /** The window's name. */
+  title: string
+  /** The environment, or `label <label>` when the window names a label. */
+  detail: string
+  /** 0 (Monday) .. 6 (Sunday): the column of the first day the span touches in this week. */
+  startCol: number
+  /** Days covered in this week, 1..7. */
+  span: number
+  /** Always `/admin/change-windows`: the page that lists the windows. */
+  href: string
+  /** The span started before this week / goes on after it. */
+  continuesBefore: boolean
+  continuesAfter: boolean
+  /** The window's timing in words, such as "Tue-Thu 09:00-16:00 Europe/Berlin". */
+  description: string
+  /** The span's local start and end, "HH:MM-HH:MM". */
+  time: string
+  /** The link's accessible name: `Change window: <title>, <detail>, <description>`. */
+  label: string
+}
+
 export interface CalendarDay {
   date: Date
   /** "YYYY-MM-DD", local. */
@@ -70,6 +96,8 @@ export interface CalendarWeek {
   days: CalendarDay[]
   /** Sorted by the freeze's starts_at, then freeze id. */
   bands: CalendarBand[]
+  /** Sorted by the span's starts_at, then window id. */
+  windowBands: WindowBand[]
 }
 
 /** "YYYY-MM-DD" of the local date. */
@@ -149,7 +177,7 @@ export function buildWeeks(view: CalendarView, anchor: Date, data: CalendarRespo
       days.push(day)
       dayByKey.set(day.key, day)
     }
-    rows.push({ week: { key: dayKey(weekStart), days, bands: [] }, start: weekStart })
+    rows.push({ week: { key: dayKey(weekStart), days, bands: [], windowBands: [] }, start: weekStart })
   }
 
   for (const entry of [...data.runs.map(runEntry), ...data.occurrences.map(occurrenceEntry)]) {
@@ -166,29 +194,69 @@ export function buildWeeks(view: CalendarView, anchor: Date, data: CalendarRespo
     const starts = Date.parse(freeze.starts_at)
     const ends = Date.parse(freeze.ends_at)
     for (const { week, start } of rows) {
-      const weekStart = start.getTime()
-      const weekEnd = addDays(start, 7).getTime()
-      if (!(starts < weekEnd && ends > weekStart)) continue
-      const startCol = week.days.findIndex((d) => d.key === dayKey(new Date(Math.max(starts, weekStart))))
-      const endCol = week.days.findIndex((d) => d.key === dayKey(new Date(Math.min(ends - 1, weekEnd - 1))))
-      const span = Math.max(endCol - startCol + 1, 1)
+      const cells = cellsInWeek(week, start, starts, ends)
+      if (!cells) continue
       week.bands.push({
         key: `freeze-${freeze.id}-${week.key}`,
         freezeId: freeze.id,
         title: freeze.reason,
         detail: freeze.environment,
-        startCol,
-        span,
+        ...cells,
         active: freeze.active,
         href: '/freezes',
-        continuesBefore: starts < weekStart,
-        continuesAfter: ends > weekEnd,
         label: `Freeze: ${freeze.reason}, ${freeze.environment}${freeze.active ? '' : ', ended'}`,
       })
     }
   }
 
+  const windows = [...(data.change_windows ?? [])].sort(
+    (a, b) => Date.parse(a.starts_at) - Date.parse(b.starts_at) || a.window_id - b.window_id,
+  )
+  for (const window of windows) {
+    const starts = Date.parse(window.starts_at)
+    const ends = Date.parse(window.ends_at)
+    const detail = window.environment || `label ${window.label}`
+    for (const { week, start } of rows) {
+      const cells = cellsInWeek(week, start, starts, ends)
+      if (!cells) continue
+      week.windowBands.push({
+        key: `window-${window.window_id}-${window.starts_at}-${week.key}`,
+        windowId: window.window_id,
+        title: window.name,
+        detail,
+        ...cells,
+        href: '/admin/change-windows',
+        description: window.description,
+        time: `${clock(new Date(starts))}-${clock(new Date(ends))}`,
+        label: `Change window: ${window.name}, ${detail}, ${window.description}`,
+      })
+    }
+  }
+
   return rows.map((row) => row.week)
+}
+
+/**
+ * The part of a span [starts, ends) inside one week row, or null when the span misses the week. The span's last
+ * millisecond decides the last column, so a span ending at local midnight does not spill into the next day.
+ */
+function cellsInWeek(
+  week: CalendarWeek,
+  weekStart: Date,
+  starts: number,
+  ends: number,
+): { startCol: number; span: number; continuesBefore: boolean; continuesAfter: boolean } | null {
+  const weekBegin = weekStart.getTime()
+  const weekEnd = addDays(weekStart, 7).getTime()
+  if (!(starts < weekEnd && ends > weekBegin)) return null
+  const startCol = week.days.findIndex((d) => d.key === dayKey(new Date(Math.max(starts, weekBegin))))
+  const endCol = week.days.findIndex((d) => d.key === dayKey(new Date(Math.min(ends - 1, weekEnd - 1))))
+  return {
+    startCol,
+    span: Math.max(endCol - startCol + 1, 1),
+    continuesBefore: starts < weekBegin,
+    continuesAfter: ends > weekEnd,
+  }
 }
 
 function pad2(n: number): string {

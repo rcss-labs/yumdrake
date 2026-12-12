@@ -1,7 +1,7 @@
 import { render, screen, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { describe, expect, it } from 'vitest'
-import type { CalendarBand, CalendarDay, CalendarEntry, CalendarWeek } from './calendarModel'
+import type { CalendarBand, CalendarDay, CalendarEntry, CalendarWeek, WindowBand } from './calendarModel'
 import { CalendarGrid } from './CalendarGrid'
 
 const weekHref = (dayKey: string) => `/calendar?view=week&date=${dayKey}`
@@ -29,12 +29,17 @@ function day(date: Date, overrides: Partial<CalendarDay> = {}): CalendarDay {
   return { date, key: keyOf(date), inMonth: true, isToday: false, entries: [], ...overrides }
 }
 
-function week(monday: Date, bands: CalendarBand[] = [], dayOverrides: Partial<CalendarDay>[] = []): CalendarWeek {
+function week(
+  monday: Date,
+  bands: CalendarBand[] = [],
+  dayOverrides: Partial<CalendarDay>[] = [],
+  windowBands: WindowBand[] = [],
+): CalendarWeek {
   const days = Array.from({ length: 7 }, (_, index) => {
     const date = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + index)
     return day(date, dayOverrides[index])
   })
-  return { key: keyOf(monday), days, bands }
+  return { key: keyOf(monday), days, bands, windowBands }
 }
 
 function renderGrid(props: Partial<Parameters<typeof CalendarGrid>[0]> & { weeks: CalendarWeek[] }) {
@@ -131,5 +136,28 @@ describe('CalendarGrid', () => {
     expect(screen.getByRole('cell', { name: 'Mon 26 Oct' })).toHaveClass('cal-out')
     expect(screen.getByRole('cell', { name: 'Mon 23 Nov' })).toHaveClass('cal-today')
     expect(screen.getByRole('cell', { name: 'Tue 24 Nov' })).not.toHaveClass('cal-today')
+  })
+
+  it('renders a change window band with its accessible name, link, class and tooltip', () => {
+    const band: WindowBand = {
+      key: 'window-3-2026-11-24T08:00:00.000Z-2026-11-23',
+      windowId: 3,
+      title: 'Patch window',
+      detail: 'prod-01',
+      startCol: 1,
+      span: 1,
+      href: '/admin/change-windows',
+      continuesBefore: false,
+      continuesAfter: false,
+      description: 'Tue-Thu 09:00-16:00 Europe/Berlin',
+      time: '09:00-16:00',
+      label: 'Change window: Patch window, prod-01, Tue-Thu 09:00-16:00 Europe/Berlin',
+    }
+    renderGrid({ weeks: [week(new Date(2026, 10, 23), [], [], [band])] })
+    const link = screen.getByRole('link', { name: 'Change window: Patch window, prod-01, Tue-Thu 09:00-16:00 Europe/Berlin' })
+    expect(link).toHaveAttribute('href', '/admin/change-windows')
+    expect(link).toHaveClass('cal-band', 'cal-band-window')
+    expect(link).toHaveAttribute('title', 'Tue-Thu 09:00-16:00 Europe/Berlin, 09:00-16:00')
+    expect(link).toHaveTextContent('Patch window · prod-01')
   })
 })

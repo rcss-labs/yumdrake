@@ -90,6 +90,17 @@ describe('the Calendar page', () => {
     expect(screen.getByText(/Only part of this range is shown/)).toBeInTheDocument()
   })
 
+  it('explains the change window colour in the legend', async () => {
+    await open()
+    expect(screen.getByText('Change window')).toBeInTheDocument()
+  })
+
+  it('says when the change windows are truncated', async () => {
+    mockState().calendar.change_windows_truncated = true
+    await open()
+    expect(screen.getByText('Only the first 1000 change window spans are shown.')).toBeInTheDocument()
+  })
+
   it("the +N more link opens that day's week and keeps the filters", async () => {
     const occurrences = mockState().calendar.occurrences
     const template = occurrences[0]
