@@ -79,7 +79,7 @@ If you cannot or will not reconcile, a **global admin** can **Release locks**. T
 | `resolving` for a long time | No runner is available. Check **Admin, System health** and the Queue page. |
 | `queued`, wait reason `frozen: ...` | A [freeze](freeze-an-environment.md) applies. |
 | `queued`, another run named as blocking | Another run holds the same ECS service or config destination. |
-| `queued` or `running`, "waiting for capacity in <environment>" | The per-environment or per-account limit is reached. |
+| `queued` or `running`, "waiting for capacity in <environment>" or "waiting for capacity in AWS account <account id>" | The per-environment or per-account limit is reached. |
 | `running` but no log lines | The step is waiting for the rollout, up to 15 minutes by default. |
 | `running`, the step shows "batch 2 of 4 starts in ..." | A batched step waits for the `wait` set on it after the batch before. The run keeps its locks meanwhile. |
 

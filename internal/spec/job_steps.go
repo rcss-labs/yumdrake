@@ -2,7 +2,9 @@ package spec
 
 import (
 	"fmt"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -151,10 +153,10 @@ func validateStepsAgainstInventory(job Job, inv Inventory, add addProblem) {
 					// The address comes from this service's block, so the result is
 					// not shared with other services; the block's address gets the
 					// checks of a url written on the step.
-					result = evaluateStep(step.WithHealth(block.Health), values, foreign, check, environment, accounts)
+					result = evaluateStep(step.WithHealth(block.Health), nil, values, foreign, check, environment, accounts)
 				} else {
 					result = memo.get(environment, values, func() stepEvaluation {
-						return evaluateStep(step, values, foreign, check, environment, accounts)
+						return evaluateStep(step, memo.templates, values, foreign, check, environment, accounts)
 					})
 				}
 				if result.expandErr != "" {
@@ -215,25 +217,20 @@ type stepEvaluation struct {
 	unknownAccounts []unknownAccount
 }
 
-func evaluateStep(step Step, values map[string]string, foreign map[string]*foreignChangeProblem, check *foreignCheck, environment Environment, accounts map[string]bool) stepEvaluation {
+func evaluateStep(step Step, templates *templateCache, values map[string]string, foreign map[string]*foreignChangeProblem, check *foreignCheck, environment Environment, accounts map[string]bool) stepEvaluation {
 	if onStepEvaluation != nil {
 		onStepEvaluation()
 	}
-	expanded, err := step.Expand(values)
+	expanded, err := step.expandWith(templates, values)
 	if err != nil {
 		return stepEvaluation{expandErr: err.Error()}
 	}
 	result := stepEvaluation{problems: expanded.CheckExpanded()}
 	validateForeignChange(foreign, check, step, expanded, environment)
-	fields := expanded.AccountFields()
-	names := make([]string, 0, len(fields))
-	for field := range fields {
-		names = append(names, field)
-	}
-	sort.Strings(names)
-	for _, field := range names {
-		if account := fields[field]; awsAccountPattern.MatchString(account) && !accounts[account] {
-			result.unknownAccounts = append(result.unknownAccounts, unknownAccount{field, account})
+	var buffer [3]accountField
+	for _, field := range expanded.appendAccountFields(buffer[:0]) {
+		if awsAccountPattern.MatchString(field.account) && !accounts[field.account] {
+			result.unknownAccounts = append(result.unknownAccounts, unknownAccount{field.name, field.account})
 		}
 	}
 	return result
@@ -244,13 +241,15 @@ func evaluateStep(step Step, values map[string]string, foreign map[string]*forei
 // placeholders the step's fields write, so legs that agree on both share one
 // evaluation. A step whose placeholders cannot be listed is never remembered.
 type stepMemo struct {
-	names    []string
-	listable bool
-	done     map[string]stepEvaluation
+	names      []string
+	listable   bool
+	perService bool
+	templates  *templateCache
+	done       map[string]stepEvaluation
 }
 
 func newStepMemo(step Step) *stepMemo {
-	memo := &stepMemo{listable: true, done: map[string]stepEvaluation{}}
+	memo := &stepMemo{listable: true, templates: newTemplateCache(), done: map[string]stepEvaluation{}}
 	seen := map[string]bool{}
 	for _, field := range step.templateFields() {
 		names, err := field.names()
@@ -266,18 +265,22 @@ func newStepMemo(step Step) *stepMemo {
 		}
 	}
 	sort.Strings(memo.names)
+	memo.perService = slices.Contains(memo.names, "service")
 	return memo
 }
 
 func (m *stepMemo) get(environment Environment, values map[string]string, compute func() stepEvaluation) stepEvaluation {
-	if !m.listable {
+	if !m.listable || m.perService {
 		return compute()
 	}
 	var key strings.Builder
 	key.WriteString(environment.Name)
 	for _, name := range m.names {
 		value := values[name]
-		fmt.Fprintf(&key, "\x00%d:%s", len(value), value)
+		key.WriteByte(0)
+		key.WriteString(strconv.Itoa(len(value)))
+		key.WriteByte(':')
+		key.WriteString(value)
 	}
 	if found, ok := m.done[key.String()]; ok {
 		return found

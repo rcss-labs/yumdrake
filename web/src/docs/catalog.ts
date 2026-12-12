@@ -57,6 +57,7 @@ export const guides: GuideEntry[] = [
   { file: 'write-the-yaml-files.md', group: 'start', summary: 'Accounts, services and jobs, block by block.', added: '2026-11-30' },
   { file: 'deploy-from-the-web.md', group: 'start', summary: 'Pick a job, choose versions, read the plan, run.', added: '2026-11-28' },
   { file: 'deploy-from-the-cli-or-a-pipeline.md', group: 'start', summary: 'The same run, started by a command or a token.', added: '2026-11-28' },
+  { file: 'find-anything-with-the-keyboard.md', group: 'start', summary: 'Cmd+K or Ctrl+K: jump to a page, job, service, run or environment.', added: '2026-12-12' },
   { file: 'deploy-a-frontend.md', group: 'deploy', summary: 'Build, publish to S3 and clear or switch the CDN.', added: '2026-12-01' },
   { file: 'deploy-a-lambda-function.md', group: 'deploy', summary: 'Publish a version, move the alias, call it.', added: '2026-12-03' },
   { file: 'promote-an-image.md', group: 'deploy', summary: 'Copy an image between repositories, then deploy.', added: '2026-12-03' },

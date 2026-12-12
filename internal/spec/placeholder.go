@@ -123,11 +123,49 @@ func TemplateNames(s string) ([]string, error) {
 // without a value is an error. Values are inserted as they are and never
 // scanned again.
 func Substitute(s string, values map[string]string) (string, error) {
-	parts, err := ParseTemplate(s)
-	if err != nil {
-		return "", err
+	return (*templateCache)(nil).substitute(s, values)
+}
+
+// templateCache remembers the parsed parts of the template texts of one step,
+// so that evaluating the step for many services and environments parses each
+// text once. It is made for one validation of one step and dropped with it,
+// so it holds only the texts that step writes. A nil cache parses every time.
+// It is not safe for concurrent use.
+type templateCache struct {
+	parsed map[string]parsedTemplate
+}
+
+type parsedTemplate struct {
+	parts     []TemplatePart
+	err       error
+	hasOutput bool
+}
+
+func newTemplateCache() *templateCache {
+	return &templateCache{parsed: map[string]parsedTemplate{}}
+}
+
+func (c *templateCache) parse(s string) parsedTemplate {
+	if c != nil {
+		if found, ok := c.parsed[s]; ok {
+			return found
+		}
 	}
-	return substituteParts(parts, values)
+	parts, err := ParseTemplate(s)
+	template := parsedTemplate{parts: parts, err: err, hasOutput: err == nil && hasOutputRef(parts)}
+	if c != nil {
+		c.parsed[s] = template
+	}
+	return template
+}
+
+// substitute is Substitute with the parse served from the cache.
+func (c *templateCache) substitute(s string, values map[string]string) (string, error) {
+	template := c.parse(s)
+	if template.err != nil {
+		return "", template.err
+	}
+	return substituteParts(template.parts, values)
 }
 
 func substituteParts(parts []TemplatePart, values map[string]string) (string, error) {
@@ -288,14 +326,24 @@ func SubstituteJSONText(s string, values map[string]string) (string, error) {
 // that FillOutputs reads back exactly the outputs and nothing else. A text
 // with no output is filled in as Substitute does.
 func SubstituteKeepingOutputs(s string, values map[string]string) (string, error) {
-	parts, err := ParseTemplate(s)
-	if err != nil {
-		return "", err
+	return (*templateCache)(nil).substituteKeepingOutputs(s, values)
+}
+
+// substituteKeepingOutputs is SubstituteKeepingOutputs with the parse served
+// from the cache.
+func (c *templateCache) substituteKeepingOutputs(s string, values map[string]string) (string, error) {
+	template := c.parse(s)
+	if template.err != nil {
+		return "", template.err
 	}
-	if !hasOutputRef(parts) {
+	parts := template.parts
+	if !template.hasOutput {
 		out, err := substituteParts(parts, values)
 		if err != nil {
 			return "", err
+		}
+		if strings.IndexByte(out, '{') < 0 {
+			return out, nil
 		}
 		// A value must not make the text read as an output placeholder, alone or
 		// with the text around it: the field would be marked and filled in.
