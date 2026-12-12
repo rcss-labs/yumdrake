@@ -87,6 +87,8 @@ func EnqueueNotification(ctx context.Context, tx DBTX, n Notification) error {
 //     and MarkNotificationRetry release the claim.
 //
 // Delivery is therefore at least once, never concurrent while a lease holds.
+// Audit deliveries (kind "audit:") are not Slack messages and are never
+// returned here; ClaimDueAudit claims them.
 func ClaimDueNotifications(ctx context.Context, db DBTX, now time.Time, limit int) ([]Notification, error) {
 	return claimDue(ctx, db, now, limit, false)
 }
@@ -94,7 +96,8 @@ func ClaimDueNotifications(ctx context.Context, db DBTX, now time.Time, limit in
 // ClaimDueWebhooks is ClaimDueNotifications for the webhook calls (rows whose
 // kind starts with "webhook:"). Webhook calls and Slack messages are two
 // queues: neither holds back the other, and a call that keeps failing delays
-// nothing but the later calls of its own run.
+// nothing but the later calls of its own run. Audit deliveries are excluded
+// here too; ClaimDueAudit claims them.
 func ClaimDueWebhooks(ctx context.Context, db DBTX, now time.Time, limit int) ([]Notification, error) {
 	return claimDue(ctx, db, now, limit, true)
 }
@@ -110,6 +113,7 @@ func claimDue(ctx context.Context, db DBTX, now time.Time, limit int, webhooks b
 		     SELECT n.id FROM notifications n
 		     WHERE n.state = 'pending' AND n.next_attempt_at <= $1
 		       AND (n.kind LIKE 'webhook:%') = $4
+		       AND n.kind NOT LIKE 'audit:%'
 		       AND (n.claimed_until IS NULL OR n.claimed_until <= $1)
 		       AND NOT EXISTS (SELECT 1 FROM notifications earlier
 		                       WHERE earlier.run_id = n.run_id AND earlier.id < n.id AND earlier.state = 'pending'
@@ -213,7 +217,8 @@ func DeferNotification(ctx context.Context, db DBTX, id int64, next time.Time) e
 // ExpireStaleNotifications gives up on pending messages created before
 // createdBefore (and not being posted right now at now), recording reason as
 // their error, and returns how many it ended. Without it a long Slack outage
-// would leave a backlog that grows without bound.
+// would leave a backlog that grows without bound. Audit deliveries are never
+// given up on, so they are not expired here.
 func ExpireStaleNotifications(ctx context.Context, db DBTX, createdBefore, now time.Time, reason string) (int, error) {
 	return expireStale(ctx, db, createdBefore, now, reason, false)
 }
@@ -230,7 +235,7 @@ func expireStale(ctx context.Context, db DBTX, createdBefore, now time.Time, rea
 		`WITH upd AS (
 			UPDATE notifications SET state = 'failed', last_error = $3, claimed_until = NULL, failed_at = $2
 			WHERE state = 'pending' AND created_at < $1 AND (claimed_until IS NULL OR claimed_until <= $2)
-			  AND (kind LIKE 'webhook:%') = $4
+			  AND (kind LIKE 'webhook:%') = $4 AND kind NOT LIKE 'audit:%'
 			RETURNING id
 		), ins AS (
 			INSERT INTO metric_totals (name, value) SELECT '`+TotalNotificationFailures+`', count(*) FROM upd HAVING count(*) > 0
@@ -262,12 +267,13 @@ func WebhookFailure(ctx context.Context, db DBTX, runID int64) (reason string, f
 }
 
 // NotificationStats is for system health: how many messages are pending and
-// failed, and when the oldest pending one was created (nil when none).
+// failed, and when the oldest pending one was created (nil when none). Audit
+// deliveries are not counted: they are a stream's lag, reported by its metric.
 func NotificationStats(ctx context.Context, db DBTX) (pending, failed int, oldestPending *time.Time, err error) {
 	err = db.QueryRow(ctx,
 		`SELECT count(*) FILTER (WHERE state = 'pending'), count(*) FILTER (WHERE state = 'failed'),
 		        min(created_at) FILTER (WHERE state = 'pending')
-		 FROM notifications`).Scan(&pending, &failed, &oldestPending)
+		 FROM notifications WHERE kind NOT LIKE 'audit:%'`).Scan(&pending, &failed, &oldestPending)
 	if err != nil {
 		return 0, 0, nil, fmt.Errorf("notification stats: %w", mapError(err))
 	}

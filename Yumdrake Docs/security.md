@@ -213,6 +213,8 @@ Two public encryption keys exist in the repository, for the demo and for the dev
 
 Every change is written to an append-only log: sign-ins and failures, token creation and revocation, user, group, grant and mapping changes, connections, freezes, Slack and SSO changes, inventory and job changes, and every run action (create, start, cancel, approve, reject, restore, reconcile, check again, release locks). It never contains passwords, tokens, keys or secret values. Read it under **Admin, Audit log** with `view_audit`, or with `GET /api/v1/admin/audit`. The log is never pruned.
 
+Each event is also chained: it carries the hash of the event before it, so a changed or removed event breaks the chain. `yumdrake-orchestrator verify-audit` checks the chain in the database. The chain only proves something against a copy kept outside Yumdrake, so you can also send each event to an S3 bucket with Object Lock, a CloudWatch Logs group or a signed webhook. See [Stream the audit log](how-to/stream-the-audit-log.md).
+
 ## What data leaves the system
 
 Yumdrake makes calls only to the services you connect, and sends telemetry only where you turn it on.
@@ -226,6 +228,7 @@ Yumdrake makes calls only to the services you connect, and sends telemetry only 
 | Let's Encrypt | Certificate requests from Caddy | The Compose HTTPS front |
 | The model provider you chose (Amazon Bedrock, Anthropic API, OpenAI or Gemini), only if the assistant is on | The question, the page it was asked from and the tool results of a turn, redacted as the label's policy requires; Bedrock calls stay in the one region you set | Answering questions in the assistant panel |
 | The OTLP endpoint you set with `OTEL_EXPORTER_OTLP_*`, only with `YUMDRAKE_TRACES=otlp` | Span names, times and the attributes listed in [Attributes](operations.md#attributes) | Tracing of runs |
+| Your audit stream target: an S3 bucket, a CloudWatch log group or a webhook URL, only if you set `YUMDRAKE_AUDIT_*` | Every audit event, as the same fields the audit log holds, with its chain fields. Never a password, token, key or secret value | A copy you keep outside Yumdrake, so a change to the database can be shown |
 
 Messages to Slack never contain env file values, log text or raw error bodies, and are escaped so a job title cannot ping a channel.
 

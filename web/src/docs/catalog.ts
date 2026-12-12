@@ -83,6 +83,7 @@ export const guides: GuideEntry[] = [
   { file: 'manage-secrets.md', group: 'control', summary: 'A secret is a name that points at AWS Secrets Manager; use it in steps.', added: '2026-12-02' },
   { file: 'rotate-secrets-and-tokens.md', group: 'control', summary: 'What can be rotated, and where this version has no replace operation.', added: '2026-11-28' },
   { file: 'use-yumdrake-from-hermes.md', group: 'control', summary: 'Let a Hermes agent use Yumdrake with a limited token.', added: '2026-12-10' },
+  { file: 'stream-the-audit-log.md', group: 'control', summary: 'A tamper-evident copy of every audit event, and how to check it.', added: '2026-12-12' },
   { file: 'connect-an-aws-account.md', group: 'setup', summary: 'The two separate credentials a connection holds.', added: '2026-11-28' },
   { file: 'connect-github.md', group: 'setup', summary: 'Where your YAML files and repositories are read from.', added: '2026-11-28' },
   { file: 'set-up-sso.md', group: 'setup', summary: 'Sign in with your identity provider.', added: '2026-11-28' },
