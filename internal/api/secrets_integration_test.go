@@ -486,3 +486,64 @@ func TestUpdateSecretAcceptsUnchangedPastRotateBy(t *testing.T) {
 		t.Errorf("a different past date: %d %v, want 400", code, got)
 	}
 }
+
+func TestMarkRotatedClearsAPassedRotateBy(t *testing.T) {
+	h := secretsHarness(t)
+	created := h.createSecret("db_password", "Database", dbSecretARN)
+	path := "/api/v1/admin/secrets/" + jsonID(created["id"])
+	past := time.Now().UTC().AddDate(0, 0, -10).Format(time.DateOnly)
+	h.setSecretColumns("UPDATE secrets SET rotate_by = $1::date WHERE name = $2", past, "db_password")
+
+	updated := h.mustDo("PATCH", path, map[string]any{"rotated": true}, http.StatusOK)
+	if updated["rotate_by"] != nil || updated["overdue"] == true {
+		t.Errorf("patch = %v, want rotate_by null and not overdue", updated)
+	}
+	if got := h.listedSecret("db_password"); got["rotate_by"] != nil || got["overdue"] == true {
+		t.Errorf("listed = %v, want rotate_by null and not overdue", got)
+	}
+	detail := h.latestAuditDetail("secret.update")
+	if detail["rotate_by"] != "" || detail["rotated"] != true {
+		t.Errorf("secret.update detail = %v, want rotate_by empty and rotated true", detail)
+	}
+}
+
+func TestMarkRotatedKeepsAFutureRotateBy(t *testing.T) {
+	h := secretsHarness(t)
+	created := h.createSecret("db_password", "Database", dbSecretARN)
+	path := "/api/v1/admin/secrets/" + jsonID(created["id"])
+	future := time.Now().UTC().AddDate(0, 0, 30).Format(time.DateOnly)
+	h.mustDo("PATCH", path, map[string]any{"rotate_by": future}, http.StatusOK)
+
+	updated := h.mustDo("PATCH", path, map[string]any{"rotated": true}, http.StatusOK)
+	if updated["rotate_by"] != future {
+		t.Errorf("patch = %v, want rotate_by %s kept", updated, future)
+	}
+}
+
+func TestMarkRotatedWithANewRotateBy(t *testing.T) {
+	h := secretsHarness(t)
+	created := h.createSecret("db_password", "Database", dbSecretARN)
+	path := "/api/v1/admin/secrets/" + jsonID(created["id"])
+	past := time.Now().UTC().AddDate(0, 0, -10).Format(time.DateOnly)
+	h.setSecretColumns("UPDATE secrets SET rotate_by = $1::date WHERE name = $2", past, "db_password")
+	next := time.Now().UTC().AddDate(0, 0, 90).Format(time.DateOnly)
+
+	updated := h.mustDo("PATCH", path, map[string]any{"rotated": true, "rotate_by": next}, http.StatusOK)
+	if updated["rotate_by"] != next {
+		t.Errorf("patch = %v, want rotate_by %s", updated, next)
+	}
+}
+
+func TestUpdateSecretRefusesABadOwner(t *testing.T) {
+	h := secretsHarness(t)
+	created := h.createSecret("db_password", "Database", dbSecretARN)
+	path := "/api/v1/admin/secrets/" + jsonID(created["id"])
+
+	code, got := h.do("PATCH", path, map[string]any{"owner": "team-payments"})
+	if code != http.StatusBadRequest || errorCode(t, got) != "invalid" {
+		t.Fatalf("bad owner: %d %v, want 400 invalid", code, got)
+	}
+	if msg := errorMessage(got); strings.Contains(msg, "team-payments") {
+		t.Errorf("message %q repeats the submitted owner", msg)
+	}
+}

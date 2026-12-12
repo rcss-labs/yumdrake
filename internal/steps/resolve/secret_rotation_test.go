@@ -54,8 +54,14 @@ func TestAPlanWarnsAboutAnOverdueSecretAndStillSucceeds(t *testing.T) {
 	if wantPins := []manifest.PlannedSecret{{Env: "NPM_TOKEN", Name: "npm_token", ARN: npmRefARN}}; !reflect.DeepEqual(plan.Secrets, wantPins) {
 		t.Errorf("plan secrets = %+v, want %+v", plan.Secrets, wantPins)
 	}
-	if !strings.Contains(h.env.text(), "secrets rotated build") {
-		t.Errorf("the log does not show the rotation check:\n%s", h.env.text())
+	loggedAsWarning := false
+	for _, line := range strings.Split(h.env.text(), "\n") {
+		if strings.HasPrefix(line, "warn: ") && strings.Contains(line, "secrets rotated build") {
+			loggedAsWarning = true
+		}
+	}
+	if !loggedAsWarning {
+		t.Errorf("the log does not show the rotation check at warn level:\n%s", h.env.text())
 	}
 }
 
