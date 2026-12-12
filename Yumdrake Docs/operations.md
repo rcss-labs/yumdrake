@@ -23,19 +23,6 @@ Both binaries are the entrypoint of their images, so with Compose you run them t
 
 `create-admin`, `unlock`, `reset-password` and `migrate` use the orchestrator's own environment (database and secrets). Exit codes: `0` success, `1` failure (for example the email already exists, or no user has it), `2` usage error.
 
-### Verify the audit chain
-
-`verify-audit` checks the audit log in the database, in one read-only transaction. It needs no Valkey. It checks that:
-
-- the chain has no gaps, and each event's `prev_hash` is the hash of the event before it;
-- each `hash` can be recomputed from its event;
-- no event in the chain is missing from the audit log;
-- no event is left out of the chain. An event still waiting to be chained is reported as waiting, not as a break.
-
-Exit codes: `0` intact, `1` could not check (for example the database cannot be reached), `2` usage error, `3` broken. When the chain is broken, the output names the sequence number of the first break, and the checked count is the number of events before it.
-
-Intact output looks like `audit chain intact: 1204 events, head seq 1204 <hash>`, with a line for events waiting to be chained when there are any. A passing check does not prove that the database was not rewritten. For that, compare the database with a copy kept outside it. See [Stream the audit log](how-to/stream-the-audit-log.md).
-
 ```sh
 printf '%s\n' "$PASSWORD" | docker compose exec -T orchestrator \
   /yumdrake-orchestrator create-admin --email admin@example.com --name Admin
@@ -45,6 +32,19 @@ docker compose exec -T orchestrator /yumdrake-orchestrator reset-password --emai
 
 Sign-in is limited per client address, so one client cannot lock an account for others. Many addresses working together can still reach the limit of 100 attempts per email in 15 minutes and lock it, including the break-glass admin. `unlock` is the remedy; see [Security](security.md). Take the password from your secret store rather than typing it into the shell, so it stays out of shell history.
 
+### Verify the audit chain
+
+`verify-audit` checks the audit log in the database, in one read-only transaction. It needs no Valkey. It reads the orchestrator's own environment, so every other orchestrator variable must be valid. It checks that:
+
+- the chain has no gaps, and each event's `prev_hash` is the hash of the event before it;
+- each `hash` can be recomputed from its event;
+- no event in the chain is missing from the audit log;
+- no event is left out of the chain. An event still waiting to be chained is reported as waiting, not as a break.
+
+Exit codes: `0` intact, `1` could not check (for example the database cannot be reached), `2` usage or configuration error, `3` broken. When the chain is broken, the output names the first break, by sequence number or, for events left out of the chain, by audit event id, and the checked count is the number of events before it.
+
+Intact output looks like `audit chain intact: 1204 events, head seq 1204 <hash>`, with a line for events waiting to be chained when there are any. A passing check does not prove that the database was not rewritten. For that, compare the database with a copy kept outside it. See [Stream the audit log](how-to/stream-the-audit-log.md).
+
 ## Database roles
 
 Yumdrake uses three PostgreSQL roles so that a compromised runner cannot rewrite access control or the audit log.
@@ -52,7 +52,7 @@ Yumdrake uses three PostgreSQL roles so that a compromised runner cannot rewrite
 | Role | Used by | Can |
 | --- | --- | --- |
 | The owner (the role that created the database objects) | Only `yumdrake-orchestrator migrate` and migrations at start-up | Everything. Never give it to a service. |
-| `yumdrake_orchestrator` | The orchestrator | Read and write all tables except the audit log, which it can only read and append to. |
+| `yumdrake_orchestrator` | The orchestrator | Read and write all tables except the audit log and its hash chain, which it can only read and append to. |
 | `yumdrake_runner` | The runners | Read what a run needs, update leg and operation rows, insert operations, log lines and system events, and keep its heartbeat. It can update any leg row, not only its own, and it never writes runs. No access to users, groups, grants, API tokens, approvals, instance settings, freezes or the audit log. The freeze check that decides whether a run may start is made by the orchestrator when the run moves to running; the runner only shows the freezes it was handed when planning. |
 
 Set it up once, and after each upgrade, with the owner connection:
@@ -101,7 +101,7 @@ With `emf` in `YUMDRAKE_METRICS`, the orchestrator writes CloudWatch **embedded 
 | `NotificationsPending` | Count | Notifications waiting to be sent. |
 | `AuditChainLag` | Seconds | How long the oldest audit event not yet in the hash chain has waited; 0 when none waits. |
 | `AuditStreamPending` | Count | Audit events waiting to be delivered, all targets together. |
-| `AuditStreamLag` | Seconds | How long the oldest audit event waiting for a target has waited; the largest of the targets. 0 when none waits. |
+| `AuditStreamLag` | Seconds | How long the oldest audit event waiting for a target has waited since it was sealed; the largest of the targets. 0 when none waits. |
 
 The **System health** page shows the same facts without CloudWatch; see [Read logs and the System health page](how-to/read-logs-and-system-health.md).
 
@@ -132,7 +132,7 @@ The endpoint has 20 metric families. Each one is listed below, with its type, it
 | `yumdrake_notification_failures_total` | counter | none | Notifications given up on. |
 | `yumdrake_audit_chain_lag_seconds` | gauge | none | How long the oldest audit event not yet in the hash chain has waited; 0 when none waits. |
 | `yumdrake_audit_stream_pending` | gauge | `target`: `s3`, `cloudwatch`, `webhook` | Audit events waiting to be delivered, by target. |
-| `yumdrake_audit_stream_lag_seconds` | gauge | `target`: `s3`, `cloudwatch`, `webhook` | How long the oldest audit event waiting for a target has waited, by target; 0 when none waits. |
+| `yumdrake_audit_stream_lag_seconds` | gauge | `target`: `s3`, `cloudwatch`, `webhook` | How long the oldest audit event waiting for a target has waited since it was sealed, by target; 0 when none waits. |
 
 The histogram `yumdrake_run_duration_seconds` has these upper bounds, in seconds: 10, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 14400 and `+Inf`. Each `kind` has its own buckets, with the sum and the count.
 
