@@ -682,7 +682,7 @@ func (s *serviceRun) result() serviceResult {
 
 func (s *serviceRun) add(into *[]manifest.Check, name, status, detail string) {
 	*into = append(*into, manifest.Check{Name: name, Service: s.t.name, Status: status, Detail: detail})
-	level := map[string]string{"passed": "ok", "failed": "error", "not_verified": "warn"}[status]
+	level := map[string]string{"passed": "ok", "failed": "error", "not_verified": "warn", "warning": "warn"}[status]
 	s.logf(level, "Check %q: %s. %s", name, strings.ReplaceAll(status, "_", " "), detail)
 }
 
