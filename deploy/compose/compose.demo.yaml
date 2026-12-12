@@ -22,6 +22,9 @@
 # Compose network, which is how `make demo-down` and demo-check find and remove
 # exactly the ones this demo caused (see scripts/floci-clean.sh). The registry
 # container gets the demo's own name and port range.
+#
+# Floci keeps its state in the named volume floci-data (FLOCI_STORAGE_MODE=persistent), so recreating its container
+# keeps what the demo seeded; `make demo-down` deletes the volume with the rest.
 name: yumdrake-demo
 
 services:
@@ -112,8 +115,13 @@ services:
       - "127.0.0.1:${YUMDRAKE_DEMO_FLOCI_PORT:-18566}:4566"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
+      # The emulator's state, so that recreating this container keeps the seeded resources.
+      - floci-data:/app/data
     environment:
       FLOCI_HOSTNAME: floci
+      # Without it the emulator keeps everything in memory: a recreated container would be empty, and the
+      # distribution id the demo seeded into PostgreSQL would name a distribution that no longer exists.
+      FLOCI_STORAGE_MODE: persistent
       # The registry container gets the demo's own name and port range (demo-check sets its own), so two demos on
       # one Docker daemon never meet. Floci offers no setting for the registry's data volume: it is always
       # floci-aws-ecr-registry-data, shared with any other Floci on the daemon. Everything the demo puts in it is under
@@ -190,5 +198,7 @@ services:
       - ./demo/assistant-scripts.json:/demo/assistant-scripts.json:ro
 
 volumes:
+  # The local AWS's state (buckets, distributions, the default VPC): `make demo-down` (down -v) deletes it.
+  floci-data:
   # The run-code settings the demo helper learns from Floci, for the runner.
   run-code:

@@ -280,6 +280,10 @@ the demo's platform account (see [Demo variables](../../Yumdrake%20Docs/configur
 The demo helper serves the published page at `http://demo:9000/site/<env>/`,
 because the local AWS keeps another account's bucket from anonymous readers.
 
+The local AWS keeps its state in a volume (`floci-data`), so recreating the
+`floci` container keeps the seeded resources, such as the site's distribution
+that "Deploy the site" clears the cache of. `make demo-down` deletes the volume.
+
 Open the job "Deploy the whole platform" (or "Deploy the web frontend"), choose
 an environment, pick a version in the version picker, plan, read the plan and
 start. To see a failure, open "Choose services" and set the `api` to 1.4.3: the
