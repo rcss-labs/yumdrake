@@ -68,7 +68,7 @@ func recordRunWait(ctx context.Context, tx DBTX, runID int64, state, reason stri
 		reason = ApprovalWaitReason
 	}
 	if _, err := tx.Exec(ctx,
-		`UPDATE run_waits SET ended_at = $2
+		`UPDATE run_waits SET ended_at = greatest($2, started_at)
 		WHERE run_id = $1 AND ended_at IS NULL AND (kind, reason) IS DISTINCT FROM ($3::text, $4::text)`,
 		runID, dbTime(at), kind, reason); err != nil {
 		return err

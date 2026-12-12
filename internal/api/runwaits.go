@@ -63,18 +63,85 @@ func waveWaits(steps []store.RunStep, legs []store.Leg, now time.Time) []waitVie
 				continue
 			}
 			reason := fmt.Sprintf("%s: batch %d of %d waits after batch %d", step.Name, k, waves, k-1)
-			if end, found := waveQueuedAt(stepLegs, k, start); found {
-				stepID := step.ID
-				out = append(out, waitView{Kind: store.WaitWave, Reason: reason, StepID: &stepID, Batch: k, StartedAt: start, EndedAt: &end})
+			stepID := step.ID
+			end, closed, ok := waveWaitEnd(step, stepLegs, k, start, now)
+			if !ok {
 				continue
 			}
-			if gate := engine.JudgeBatch(step, stepLegs, k, now); gate.Verdict == engine.BatchWaiting && !gate.OpensAt.IsZero() {
-				stepID := step.ID
-				out = append(out, waitView{Kind: store.WaitWave, Reason: reason, StepID: &stepID, Batch: k, StartedAt: start})
+			wait := waitView{Kind: store.WaitWave, Reason: reason, StepID: &stepID, Batch: k, StartedAt: start}
+			if closed {
+				wait.EndedAt = &end
 			}
+			out = append(out, wait)
 		}
 	}
 	return out
+}
+
+// waveWaitEnd decides how the pause before wave k, which began at start (the
+// latest finish of wave k-1), ends. closed is false for a wait still open, and
+// ok is false when there is no wait to show. The rule, in order:
+//  1. The earliest first-try queue time (Try <= 1) of wave k's legs that is not
+//     before start ends the wait. Retries are ignored: a re-queue is not the
+//     wave opening.
+//  2. Else, if every leg of wave k is settled (the run ended or was cancelled
+//     during the pause), the wait ends at the earlier of start + BatchWait and
+//     the earliest finish of wave k's legs. It is dropped when no leg finished
+//     (the wave never opened) or the end would precede start.
+//  3. Else, if a leg has Try > 1 it was queued once, so the wave opened: the
+//     wait ends at start + BatchWait, even while the retry waits to be queued.
+//  4. Else the wait is open while the engine says the wave waits on the clock.
+//
+// An open wait is never returned once all of wave k's legs are settled.
+func waveWaitEnd(step store.RunStep, stepLegs []store.Leg, wave int, start, now time.Time) (end time.Time, closed, ok bool) {
+	if queued, found := waveFirstTryQueuedAt(stepLegs, wave, start); found {
+		return queued, true, true
+	}
+	allSettled, retried := true, false
+	var earliestFinish *time.Time
+	for _, leg := range stepLegs {
+		if leg.Batch != wave {
+			continue
+		}
+		if !legSettled(leg) {
+			allSettled = false
+		}
+		if leg.Try > 1 {
+			retried = true
+		}
+		if leg.FinishedAt != nil && (earliestFinish == nil || leg.FinishedAt.Before(*earliestFinish)) {
+			earliestFinish = leg.FinishedAt
+		}
+	}
+	opening := start.Add(step.BatchWait)
+	switch {
+	case allSettled:
+		if earliestFinish == nil {
+			return time.Time{}, false, false
+		}
+		end = *earliestFinish
+		if opening.Before(end) {
+			end = opening
+		}
+		return end, true, !end.Before(start)
+	case retried:
+		return opening, true, true
+	}
+	gate := engine.JudgeBatch(step, stepLegs, wave, now)
+	return time.Time{}, false, gate.Verdict == engine.BatchWaiting && !gate.OpensAt.IsZero()
+}
+
+// legSettled mirrors the engine's notion of a settled leg (the engine keeps its
+// helper unexported), and also counts any leg with a finish time.
+func legSettled(leg store.Leg) bool {
+	if leg.FinishedAt != nil {
+		return true
+	}
+	switch leg.State {
+	case "succeeded", "failed", "skipped", "cancelled", "unknown":
+		return true
+	}
+	return false
 }
 
 // waveFinishedAt is the latest finish of wave's legs, and false when the wave has
@@ -97,12 +164,13 @@ func waveFinishedAt(stepLegs []store.Leg, wave int) (time.Time, bool) {
 	return latest, found
 }
 
-// waveQueuedAt is the earliest queue time of wave's legs that is not before start.
-func waveQueuedAt(stepLegs []store.Leg, wave int, start time.Time) (time.Time, bool) {
+// waveFirstTryQueuedAt is the earliest queue time of wave's first-try legs that is
+// not before start.
+func waveFirstTryQueuedAt(stepLegs []store.Leg, wave int, start time.Time) (time.Time, bool) {
 	var earliest time.Time
 	found := false
 	for _, leg := range stepLegs {
-		if leg.Batch != wave || leg.QueuedAt == nil || leg.QueuedAt.Before(start) {
+		if leg.Batch != wave || leg.Try > 1 || leg.QueuedAt == nil || leg.QueuedAt.Before(start) {
 			continue
 		}
 		if !found || leg.QueuedAt.Before(earliest) {

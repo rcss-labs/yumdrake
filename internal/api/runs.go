@@ -410,7 +410,7 @@ func (s *server) buildProgress(ctx context.Context, run store.Run, steps []store
 	if err != nil {
 		return runProgress{}, err
 	}
-	now, err := engine.DatabaseNow(ctx, s.Pool) // legs are stamped with the database clock
+	now, err := engine.DatabaseNow(ctx, s.Pool) // the engine judges batch waits on the database clock
 	if err != nil {
 		return runProgress{}, err
 	}
