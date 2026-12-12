@@ -562,6 +562,15 @@ func (s *server) registerJob(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, &req) {
 		return
 	}
+	recorder := &refusalRecorder{ResponseWriter: w}
+	w = recorder
+	var jobID string
+	registered := false
+	defer func() {
+		if !registered && isRegisterRefusal(recorder.status) {
+			s.auditRegisterRefusal(r, req, jobID, recorder.status, recorder.reason)
+		}
+	}()
 	if problem := req.check(); problem != "" {
 		invalid(w, problem)
 		return
@@ -574,7 +583,8 @@ func (s *server) registerJob(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	jobID, fileFolder, ok := s.readJobFileID(w, r, req)
+	var fileFolder string
+	jobID, fileFolder, ok = s.readJobFileID(w, r, req)
 	if !ok {
 		return
 	}
@@ -655,6 +665,7 @@ func (s *server) registerJob(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
+	registered = true
 	if s.syncFailed(w, r, s.Engine.SyncJob(r.Context(), created.ID)) {
 		return
 	}

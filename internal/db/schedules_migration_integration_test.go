@@ -15,6 +15,9 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/testutil/testdb"
 )
 
+// metricTotalsVersion is the version of 00040_metric_totals.sql.
+const metricTotalsVersion = 40
+
 func TestSchedulesMigrationGoesDownAndUpAgain(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -56,8 +59,9 @@ func TestSchedulesMigrationGoesDownAndUpAgain(t *testing.T) {
 	if _, err := pool.Exec(ctx, "INSERT INTO grants (group_id, action) VALUES ($1, 'view_inventory')", groupID); err != nil {
 		t.Fatalf("a view_inventory grant: %v", err)
 	}
-	if _, err := provider.DownTo(ctx, 40); err != nil { // every migration after metric totals
-		t.Fatalf("down to 40: %v", err)
+	// Down to the metric totals schema first, so a newer migration needs no step here.
+	if _, err := provider.DownTo(ctx, metricTotalsVersion); err != nil {
+		t.Fatalf("down to metric totals: %v", err)
 	}
 	if _, err := provider.Down(ctx); err != nil { // the metric totals migration
 		t.Fatalf("down (metric totals): %v", err)
@@ -176,8 +180,9 @@ func TestTriggersMigrationKeepsOnFailureInTheViaConstraint(t *testing.T) {
 	if err != nil {
 		t.Fatalf("provider: %v", err)
 	}
-	if _, err := provider.DownTo(ctx, 40); err != nil { // every migration after metric totals
-		t.Fatalf("down to 40: %v", err)
+	// Down to the metric totals schema first, so a newer migration needs no step here.
+	if _, err := provider.DownTo(ctx, metricTotalsVersion); err != nil {
+		t.Fatalf("down to metric totals: %v", err)
 	}
 	if _, err := provider.Down(ctx); err != nil { // the metric totals migration
 		t.Fatalf("down (metric totals): %v", err)

@@ -1,55 +1,14 @@
 import { useState } from 'react'
 import { Link, NavLink } from 'react-router-dom'
 import { errorMessage } from '../api/client'
-import type { Action, Me } from '../api/types'
-import { canSomewhere } from '../auth/permissions'
 import { useMe, useSignOut } from '../auth/session'
 import { AskButton } from '../features/assistant/AskButton'
 import { useApprovals } from '../features/runs/queries'
-import { Icon, type IconName } from '../ui'
+import { Icon } from '../ui'
 import { Logo } from '../ui/Logo'
-
-interface NavItem {
-  to: string
-  label: string
-  icon: IconName
-  /** Shown only to a person who holds this action (an administrator holds all). */
-  action?: Action
-}
-
-// Groups are separated by a gap, as in the mockup.
-const navGroups: NavItem[][] = [
-  [
-    { to: '/', label: 'Overview', icon: 'overview' },
-    { to: '/step-health', label: 'Step health', icon: 'runs' },
-    { to: '/jobs', label: 'Jobs', icon: 'jobs' },
-    { to: '/runs', label: 'Runs', icon: 'runs' },
-    { to: '/queue', label: 'Queue', icon: 'queue' },
-    { to: '/approvals', label: 'Approvals', icon: 'approvals' },
-    { to: '/schedules', label: 'Schedules', icon: 'schedule' },
-    { to: '/freezes', label: 'Freezes', icon: 'freeze' },
-  ],
-  [
-    { to: '/inventory', label: 'Inventory', icon: 'inventory', action: 'view_inventory' },
-    { to: '/secrets', label: 'Secrets', icon: 'secrets', action: 'view_secrets' },
-  ],
-  [
-    { to: '/cli', label: 'CLI', icon: 'cli' },
-    { to: '/how-to', label: 'How-to', icon: 'howto' },
-    { to: '/reference', label: 'Steps and blocks', icon: 'reference' },
-  ],
-]
-
-const adminItem: NavItem = { to: '/admin', label: 'Admin', icon: 'admin' }
-
-function seesAdmin(me: Me): boolean {
-  return (
-    me.admin ||
-    canSomewhere(me, 'manage_connections') ||
-    canSomewhere(me, 'manage_access') ||
-    canSomewhere(me, 'view_audit')
-  )
-}
+import { canSomewhere } from '../auth/permissions'
+import { adminItem, navGroups, seesAdmin, type NavItem } from './nav'
+import { PaletteLauncher } from '../features/palette/PaletteLauncher'
 
 const approvalsRefreshMs = 30_000
 
@@ -108,6 +67,7 @@ export function Sidebar() {
         <Logo />
         Yumdrake
       </div>
+      <PaletteLauncher />
       <AskButton />
       <nav aria-label="Main" className="shell-navlist">
         {groups.map((group) => (
