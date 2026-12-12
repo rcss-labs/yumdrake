@@ -104,6 +104,10 @@ func (s CoralogixSink) Send(ctx context.Context, row MarkerRow) error {
 	case 400, 401, 403, 404, 422:
 		return &MarkerError{Code: fmt.Sprintf("HTTP %d", resp.StatusCode), Permanent: true}
 	}
+	// A redirect is permanent too: it is not followed, so asking again cannot help.
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		return &MarkerError{Code: fmt.Sprintf("HTTP %d", resp.StatusCode), Permanent: true}
+	}
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		return nil
 	}

@@ -319,3 +319,30 @@ func TestDashboardSinkClientErrorIsRetryable(t *testing.T) {
 		t.Errorf("got code %q permanent %v, want a retryable could not reach CloudWatch", me.Code, me.Permanent)
 	}
 }
+
+// blockingDashboards never answers a read until its context is done.
+type blockingDashboards struct{ fakeDashboards }
+
+func (blockingDashboards) GetDashboard(ctx context.Context, in *cloudwatch.GetDashboardInput, opts ...func(*cloudwatch.Options)) (*cloudwatch.GetDashboardOutput, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func TestDashboardSinkGivesUpASlowCall(t *testing.T) {
+	sink := DashboardSink{
+		Clients: func(context.Context, string) (DashboardAPI, error) { return &blockingDashboards{}, nil },
+		Timeout: 50 * time.Millisecond,
+	}
+	start := time.Now()
+	err := sink.Send(context.Background(), dashboardRow(dashboardMarker(12, false)))
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("Send took %v, want it to give up at the 50ms timeout", elapsed)
+	}
+	var me *MarkerError
+	if !errors.As(err, &me) {
+		t.Fatalf("Send = %v, want a *MarkerError", err)
+	}
+	if me.Code != "could not reach CloudWatch" || me.Permanent {
+		t.Errorf("got code %q permanent %v, want a retryable could not reach CloudWatch", me.Code, me.Permanent)
+	}
+}

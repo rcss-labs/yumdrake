@@ -26,6 +26,8 @@ const (
 	// DefaultDashboardKeep is how many Yumdrake annotations a widget keeps when
 	// the sink does not say otherwise.
 	DefaultDashboardKeep = 20
+	// defaultDashboardTimeout bounds one Send when the sink does not say otherwise.
+	defaultDashboardTimeout = 25 * time.Second
 )
 
 // AddDashboardAnnotation adds the marker as a vertical annotation to each
@@ -227,6 +229,8 @@ type DashboardSink struct {
 	Clients func(ctx context.Context, account string) (DashboardAPI, error)
 	// Keep is how many Yumdrake annotations a widget keeps; 0 means DefaultDashboardKeep.
 	Keep int
+	// Timeout bounds one Send, the sign-in and all three CloudWatch calls; 0 means 25 seconds.
+	Timeout time.Duration
 }
 
 // Send reads the dashboard, adds the marker, writes the dashboard back when
@@ -236,6 +240,12 @@ func (s DashboardSink) Send(ctx context.Context, row MarkerRow) error {
 	if row.Dashboard == "" || row.Account == "" {
 		return &MarkerError{Code: "bad marker", Detail: "the row has no dashboard or account", Permanent: true}
 	}
+	timeout := s.Timeout
+	if timeout <= 0 {
+		timeout = defaultDashboardTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	api, err := s.Clients(ctx, row.Account)
 	if err != nil {
 		return &MarkerError{Code: "could not reach CloudWatch", Detail: err.Error()}

@@ -140,3 +140,34 @@ func TestMetricSinkWriteErrorIsRetryable(t *testing.T) {
 		t.Errorf("Permanent = true, want a retryable error")
 	}
 }
+
+func TestMetricSinkInvalidMetricIsPermanent(t *testing.T) {
+	var out bytes.Buffer
+	sink := MetricSink{Out: &out, Namespace: metrics.Namespace, Dims: map[string]string{"RunURL": "x"}}
+	err := sink.Send(context.Background(), deployMarker(false))
+	var merr *MarkerError
+	if !errors.As(err, &merr) {
+		t.Fatalf("Send error = %v, want a *MarkerError", err)
+	}
+	if merr.Code != "the metric is not valid" || !merr.Permanent {
+		t.Errorf("got code %q permanent %v, want a permanent %q", merr.Code, merr.Permanent, "the metric is not valid")
+	}
+	if out.Len() != 0 {
+		t.Errorf("wrote %q for an invalid metric, want nothing", out.String())
+	}
+}
+
+func TestMetricSinkServiceAndEnvironmentWinOverDims(t *testing.T) {
+	var out bytes.Buffer
+	sink := MetricSink{Out: &out, Namespace: metrics.Namespace, Dims: map[string]string{"Service": "other", "Environment": "other"}}
+	if err := sink.Send(context.Background(), deployMarker(false)); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	doc, _ := decodeMetricLine(t, out.Bytes())
+	if got := string(doc["Service"]); got != `"api"` {
+		t.Errorf("Service = %s, want the marker's api", got)
+	}
+	if got := string(doc["Environment"]); got != `"prod"` {
+		t.Errorf("Environment = %s, want the marker's prod", got)
+	}
+}

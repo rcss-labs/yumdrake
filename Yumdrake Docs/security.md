@@ -61,7 +61,7 @@ Any person or token with `run` can create runs, and every new run queues a resol
 
 An AWS account is connected with **two** credentials, and they are kept apart on purpose:
 
-- The **discovery** credential is read-only (list ECS, read ECR). The **orchestrator** uses it.
+- The **discovery** credential is read-only, apart from the optional cloudwatch:GetDashboard and cloudwatch:PutDashboard on the dashboards you name for deploy markers (see below). It lists ECS and reads ECR. The **orchestrator** uses it.
 - The **deployment** credential can register task definitions, update services and write config files. Only the **runner** uses it.
 
 The orchestrator can store a deployment credential when an admin enters it, but it never decrypts or uses it. This is enforced in code (a test fails the build if the orchestrator's code opens a deployment secret) and, in `kms` mode, by AWS: the key policy lets only the runner's role decrypt the `aws-deploy` purpose. A compromised orchestrator therefore cannot deploy to AWS by itself.
