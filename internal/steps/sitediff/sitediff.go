@@ -18,17 +18,44 @@ import (
 // Plan is the saved plan of a publish step as the restore needs it; the JSON
 // is the one s3publish saves (plan.json in the artifact store).
 type Plan struct {
-	Version int `json:"version"`
-	Uploads []struct {
-		Key  string `json:"key"` // relative to the destination prefix
-		Size int64  `json:"size"`
-		MD5  string `json:"md5"`
-		// ETag is the live object the upload overwrote, as archived; "" for a new key.
-		ETag string `json:"etag,omitempty"`
-	} `json:"uploads"`
+	Version int      `json:"version"`
+	Uploads []Upload `json:"uploads"`
 	// Deletes are full keys; DeleteETags the ETag each had when archived.
 	Deletes     []string          `json:"deletes,omitempty"`
 	DeleteETags map[string]string `json:"delete_etags,omitempty"`
+}
+
+// HeadersVersion is the first plan version that records the headers each
+// upload wrote; an older plan (version 1) is compared by content only.
+const HeadersVersion = 2
+
+// ReadableVersion says whether a restore can read a saved plan of version v.
+func ReadableVersion(v int) bool { return v >= 1 && v <= HeadersVersion }
+
+// Headers are the headers of an object a restore compares with what the
+// publish wrote.
+type Headers struct {
+	ContentType  string
+	CacheControl string
+}
+
+// HeadersOf reads the headers of a live object. Classify calls it only for a
+// key whose bytes are the ones the source wrote, and only for a plan of
+// HeadersVersion or later.
+type HeadersOf func(live manifest.PinnedObject) (Headers, error)
+
+// Upload is one file a publish (or restore) wrote, as its saved plan records it.
+type Upload struct {
+	Key  string `json:"key"` // relative to the destination prefix
+	Size int64  `json:"size"`
+	MD5  string `json:"md5"`
+	// ETag is the live object the upload overwrote, as archived; "" for a new key.
+	ETag string `json:"etag,omitempty"`
+	// ContentType and CacheControl are the headers the upload wrote. Only a
+	// plan of HeadersVersion or later records them ("" may then be a real
+	// value of Cache-Control).
+	ContentType  string `json:"content_type,omitempty"`
+	CacheControl string `json:"cache_control,omitempty"`
 }
 
 // Action is what a restore does with one key.
@@ -63,8 +90,11 @@ type Item struct {
 type Holds func(live manifest.PinnedObject, md5 string, size int64) (bool, error)
 
 // Classify decides every key the source step touched. live maps full keys to
-// the live objects under prefix; sourceRun is named in the reasons.
-func Classify(p Plan, prefix string, live map[string]manifest.PinnedObject, sourceRun int64, holds Holds) ([]Item, error) {
+// the live objects under prefix; sourceRun is named in the reasons. headers,
+// when not nil, reads the headers of a live object whose bytes the source
+// wrote: a header that differs from what the plan records means the file
+// changed since (see HeadersVersion).
+func Classify(p Plan, prefix string, live map[string]manifest.PinnedObject, sourceRun int64, holds Holds, headers HeadersOf) ([]Item, error) {
 	changed := fmt.Sprintf("changed since run #%d", sourceRun)
 	var items []Item
 	for _, u := range p.Uploads {
@@ -152,6 +182,14 @@ func PlainMD5(etag string) (string, bool) {
 		return "", false
 	}
 	return strings.Trim(etag, `"`), true
+}
+
+// Plural writes n with the noun in the form the count needs: "1 file", "2 files", "0 files".
+func Plural(n int, one, many string) string {
+	if n == 1 {
+		return fmt.Sprintf("%d %s", n, one)
+	}
+	return fmt.Sprintf("%d %s", n, many)
 }
 
 // Nothing words why there is nothing to restore, for counts that have no put-back or removal.

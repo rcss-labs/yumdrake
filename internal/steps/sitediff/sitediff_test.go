@@ -30,7 +30,7 @@ func TestClassifyEveryKindOfKey(t *testing.T) {
 	holds := func(o manifest.PinnedObject, md5 string, size int64) (bool, error) {
 		return o.ETag == `"`+md5+`"` && o.Size == size, nil
 	}
-	items, err := Classify(p, "live/", live, 7, holds)
+	items, err := Classify(p, "live/", live, 7, holds, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,15 +55,18 @@ func TestClassifyEveryKindOfKey(t *testing.T) {
 }
 
 func TestAnAddedFileThatIsStillTheOneThePublishWroteIsRemoved(t *testing.T) {
-	p := Plan{Uploads: []struct {
-		Key  string `json:"key"`
-		Size int64  `json:"size"`
-		MD5  string `json:"md5"`
-		ETag string `json:"etag,omitempty"`
-	}{{Key: "new.html", Size: 3, MD5: "nnn"}}}
+	p := Plan{Uploads: []Upload{{Key: "new.html", Size: 3, MD5: "nnn"}}}
 	live := map[string]manifest.PinnedObject{"p/new.html": {Key: "p/new.html", ETag: `"nnn"`, Size: 3}}
-	items, err := Classify(p, "p/", live, 1, func(o manifest.PinnedObject, md5 string, size int64) (bool, error) { return true, nil })
+	items, err := Classify(p, "p/", live, 1, func(o manifest.PinnedObject, md5 string, size int64) (bool, error) { return true, nil }, nil)
 	if err != nil || len(items) != 1 || items[0].Action != Remove {
 		t.Fatalf("items = %+v, err = %v", items, err)
+	}
+}
+
+func TestPluralUsesTheSingularForOneOnly(t *testing.T) {
+	for n, want := range map[int]string{0: "0 files", 1: "1 file", 2: "2 files"} {
+		if got := Plural(n, "file", "files"); got != want {
+			t.Errorf("Plural(%d) = %q, want %q", n, got, want)
+		}
 	}
 }

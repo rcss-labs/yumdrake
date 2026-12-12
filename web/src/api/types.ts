@@ -1157,6 +1157,14 @@ export interface ForeignChange {
   approval_reason: string;
 }
 
+/** Why the cross-account rule refuses the viewer each action on a run; "" when it does not (or the action is not offered). */
+export interface ForeignRefusals {
+  start: string;
+  rerun: string;
+  run_again: string;
+  restore: string;
+}
+
 /** A step left out for some services of a run. `reason` is the text after "when". */
 /** One answer to a job's input, as the run and approval show it. `value` is the text that was filled in. */
 export interface RunInput {
@@ -1189,6 +1197,8 @@ export interface RunDetail extends RunBase {
   /** The runs the run's run-job steps started. A run the viewer may not look into has visible false and only its step. */
   started_runs?: StartedRun[];
   foreign_changes?: ForeignChange[];
+  /** Why the cross-account rule refuses the viewer each action. Always sent; optional for older fixtures. */
+  foreign_refusals?: ForeignRefusals;
   /** Steps the plan leaves out for some services because their when is false there. Always sent; optional for older fixtures. */
   skipped_steps?: SkippedStep[];
   /** The runs that satisfied the job's requires entries; always sent, optional for older fixtures. */
@@ -2099,6 +2109,8 @@ export interface ServiceEnvironmentRunning {
   restore_from_run_id: number | null;
   /** The folder of that run, for a folder-scoped restore grant; null with restore_from_run_id. */
   restore_from_folder_id: number | null;
+  /** Why the cross-account rule refuses the viewer this restore; "" when it does not. Always sent; optional for older fixtures. */
+  restore_refusal?: string;
 }
 
 export interface ServiceDeployment {

@@ -287,7 +287,7 @@ func (l *leg) deriveRestore(dir string, source sitediff.Plan, objects map[string
 		ok, err := l.holdsBytes(object, md5sum, size)
 		holdsErr = err
 		return ok, err
-	})
+	}, nil)
 	if err != nil {
 		l.env.Log("error", "The live files could not be compared; nothing was changed.")
 		return refuse("could not compare the live files with what run #"+fmt.Sprint(sourceRun)+" left; nothing was changed", resolve.ErrorDetail("s3:GetObject", holdsErr))

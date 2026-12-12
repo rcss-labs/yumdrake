@@ -32,6 +32,9 @@ type serviceEnvironmentView struct {
 	Cell                running.Cell `json:"cell"`
 	RestoreFromRunID    *int64       `json:"restore_from_run_id"`
 	RestoreFromFolderID *int64       `json:"restore_from_folder_id"`
+	// RestoreRefusal is why the cross-account rule refuses the person a restore
+	// of this service from that run; "" when it does not or there is no run.
+	RestoreRefusal string `json:"restore_refusal"`
 }
 
 type serviceDeploymentView struct {

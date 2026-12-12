@@ -151,7 +151,7 @@ func (s *serviceRun) restorePublish(ctx context.Context, site engine.PublishSour
 			return sum == md5 && object.Size == size, nil
 		}
 		return object.Size == size, nil // read when the step runs
-	})
+	}, nil)
 	if err != nil {
 		s.add(&s.dest, reachable, "failed", ErrorDetail("comparing the live files", err))
 		return
