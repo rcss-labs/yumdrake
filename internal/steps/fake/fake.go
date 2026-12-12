@@ -47,6 +47,16 @@ type World struct {
 // NewWorld returns an empty world.
 func NewWorld() *World { return &World{applied: map[string]int{}} }
 
+// NewFileWorld returns a world kept in dir (created if missing), shared by every
+// process that opens the same directory: each Apply appends one line to the
+// file applied.log there, and Count and Keys read the file. The high
+// availability test gives it to every runner process, so the runner that takes a
+// leg over sees what the killed one changed and the test can count each change.
+// It returns an error when dir is empty, not absolute or cannot be created.
+func NewFileWorld(dir string) (*World, error) {
+	return nil, errors.New("fake: NewFileWorld is not implemented yet")
+}
+
 // Apply records one application of the change named key.
 func (w *World) Apply(key string) {
 	w.mu.Lock()
