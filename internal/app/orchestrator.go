@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/cloudwatch"
 	"github.com/aws/aws-sdk-go-v2/service/kms"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/secretsmanager"
@@ -155,6 +156,8 @@ func OrchestratorExtension(cfg config.Orchestrator) func(context.Context, *slog.
 			AWS:        cfg.AWS,
 			PublicURL:  cfg.PublicURL,
 			OnRunFinal: onRunFinal,
+			// The Deployments and Restores metrics go out only through the EMF output.
+			MarkerMetric: cfg.Metrics.EMF,
 		})
 		// Archived legs are read back from the bucket or directory they were written to.
 		var archive logs.Archive
@@ -172,14 +175,15 @@ func OrchestratorExtension(cfg config.Orchestrator) func(context.Context, *slog.
 			archiver = logs.NewArchiver(pool, archive, cfg.LogArchiveAfter, nil, log).WithRetention(cfg.LogArchiveRetention)
 		}
 		slack := notify.NewSlack(cfg.SlackAPIURL, nil)
+		// Yumdrake's own identity reads the secrets that sign a webhook and hold a Coralogix key.
+		jobSecret := notify.NewSecretSource(func(ctx context.Context, name string) (store.Secret, error) {
+			return store.SecretByName(ctx, pool, name)
+		}, secretsmanager.NewFromConfig(awsConfig), cfg.JobSecretsAccount, cfg.JobSecretsPrefix)
 		sender := notify.NewSender(pool, slack, notify.SlackTokenSource(pool, cipher), time.Now, log).WithWebhooks(&notify.Webhooks{
 			// The address rules of verify, and private networks refused unless the operator lets them in.
 			Network: safenet.Network{RefusePrivate: true, PrivateAllow: cfg.WebhookAllow},
-			// Yumdrake's own identity reads the secret that signs a webhook.
-			Secret: notify.NewSecretSource(func(ctx context.Context, name string) (store.Secret, error) {
-				return store.SecretByName(ctx, pool, name)
-			}, secretsmanager.NewFromConfig(awsConfig), cfg.JobSecretsAccount, cfg.JobSecretsPrefix),
-		})
+			Secret:  jobSecret,
+		}).WithMarkers(markerSinks(cfg, discoveryProvider, jobSecret))
 		// The assistant is wired only when its URL is set; otherwise Deps.Assistant stays nil.
 		var assistant assistantproxy.Client
 		if cfg.AssistantURL != "" {
@@ -402,4 +406,29 @@ func workspaceCleanup(awsConfig aws.Config, cfg config.Common, log *slog.Logger)
 			log.Info("deleted the workspace of a finished run", "run", runID, "objects", deleted)
 		}
 	}
+}
+
+// markerSessionName is the session the dashboard markers sign in to an
+// environment's account with.
+const markerSessionName = "yumdrake-orchestrator-markers"
+
+// markerSinks are the targets deploy markers are sent to: the metric only
+// when the EMF output is on; dashboards through the discovery credentials of
+// the environment's account (dashboards are global, so us-east-1 serves
+// them); Coralogix with the key a job's stored secret holds.
+func markerSinks(cfg config.Orchestrator, accounts *discovery.Provider, secret func(context.Context, string) (string, error)) map[string]notify.MarkerSink {
+	sinks := map[string]notify.MarkerSink{
+		notify.MarkerTargetDashboard: notify.DashboardSink{Clients: func(ctx context.Context, account string) (notify.DashboardAPI, error) {
+			awsConfig, err := accounts.For(ctx, account, "us-east-1", markerSessionName)
+			if err != nil {
+				return nil, err
+			}
+			return cloudwatch.NewFromConfig(awsConfig), nil
+		}},
+		notify.MarkerTargetCoralogix: notify.CoralogixSink{Secret: secret},
+	}
+	if cfg.Metrics.EMF {
+		sinks[notify.MarkerTargetMetric] = notify.MetricSink{Out: metricsOutput, Namespace: metrics.Namespace, Dims: cfg.MetricsDimensions}
+	}
+	return sinks
 }
