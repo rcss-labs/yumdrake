@@ -450,14 +450,9 @@ func (s *server) buildProgress(ctx context.Context, run store.Run, steps []store
 			if stepUse[*l.StepID] == "ssm-command" && len(l.Result) > 0 && string(l.Result) != "null" {
 				ssmResult = l.Result
 			}
-			// Only an ecs-deploy leg shows the rollout block of its result; a result that does not decode leaves it absent.
-			if stepUse[*l.StepID] == "ecs-deploy" && len(l.Result) > 0 && string(l.Result) != "null" {
-				var recorded struct {
-					Rollout json.RawMessage `json:"rollout"`
-				}
-				if json.Unmarshal(l.Result, &recorded) == nil && len(recorded.Rollout) > 0 && string(recorded.Rollout) != "null" {
-					ecsRollout = recorded.Rollout
-				}
+			// Only an ecs-deploy leg shows its rollout block: the final result's, or while the leg runs, its checkpoint's.
+			if stepUse[*l.StepID] == "ecs-deploy" {
+				ecsRollout = ecsRolloutOf(l.Result, l.Resume)
 			}
 		}
 		view.Legs = append(view.Legs, legView{
@@ -469,6 +464,24 @@ func (s *server) buildProgress(ctx context.Context, run store.Run, steps []store
 		})
 	}
 	return view, nil
+}
+
+// ecsRolloutOf returns the "rollout" block of an ecs-deploy leg: the one in its
+// final result when it has one, otherwise the one in its live checkpoint (resume)
+// while the leg runs. It is nil when neither holds a usable block.
+func ecsRolloutOf(result, resume []byte) json.RawMessage {
+	for _, doc := range [][]byte{result, resume} {
+		if len(doc) == 0 || string(doc) == "null" {
+			continue
+		}
+		var recorded struct {
+			Rollout json.RawMessage `json:"rollout"`
+		}
+		if json.Unmarshal(doc, &recorded) == nil && len(recorded.Rollout) > 0 && string(recorded.Rollout) != "null" {
+			return recorded.Rollout
+		}
+	}
+	return nil
 }
 
 // summarizeLegs counts a run's legs by state (every state is present, zero included) and lists the failed and unknown ones.
