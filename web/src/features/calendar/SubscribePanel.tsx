@@ -71,11 +71,9 @@ export function SubscribePanel({ environment, label }: SubscribePanelProps) {
   )
 
   let body: ReactNode
-  if (feed.isPending) {
-    body = <Loading />
-  } else if (feed.isError) {
-    body = <ErrorState error={feed.error} onRetry={() => void feed.refetch()} />
-  } else if (create.data) {
+  // The link just made is shown once and cannot be fetched again, so it goes first:
+  // a failed refetch of the status must not hide it.
+  if (create.data) {
     const link = feedLink(create.data.url, environment, label)
     const status = copy === 'copied' ? 'Copied' : copy === 'failed' ? 'Copy failed — select the link and copy it' : ''
     body = (
@@ -94,6 +92,10 @@ export function SubscribePanel({ environment, label }: SubscribePanelProps) {
         {replaceAndTurnOff}
       </>
     )
+  } else if (feed.isPending) {
+    body = <Loading />
+  } else if (feed.isError) {
+    body = <ErrorState error={feed.error} onRetry={() => void feed.refetch()} />
   } else if (feed.data.exists) {
     body = (
       <>

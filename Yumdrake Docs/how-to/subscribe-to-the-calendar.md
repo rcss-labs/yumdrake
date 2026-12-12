@@ -6,8 +6,8 @@ Google Calendar, Outlook and Apple Calendar can subscribe to a private link and 
 
 The feed holds two kinds of event, for the range from 30 days ago to 60 days ahead:
 
-- **Freezes.** A freeze is titled `Freeze: <environment>`, with the jobs in brackets when it names specific jobs. A freeze that starts and ends at midnight UTC is an all-day event; any other freeze is a timed event from the moment it was made to the moment it was lifted or expired.
-- **Scheduled runs.** Each firing of an active schedule is a 15-minute event at the time it will fire, titled `<job title> in <environment>`. When the job has no title, the job id is used.
+- **Freezes.** A freeze is titled `Freeze: <environment>`, with the jobs in brackets when it names specific jobs. A freeze is a timed event over its exact period (an all-day event only when it starts and ends exactly at midnight UTC).
+- **Scheduled runs.** Each firing of an active schedule is a 15-minute event at the time it will fire, titled `<job title> in <environment>`. When the job has no title, the job id is used. The feed shows at most 100 firings per schedule and 1000 in all, soonest first, so a very frequent schedule shows only its next firings.
 
 Runs that already happened are not in the feed. Paused schedules are not in it either, because they will not fire.
 
