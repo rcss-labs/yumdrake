@@ -54,7 +54,7 @@ func TestNotifyAllowsFiltersByOnAndSendsEverythingWithoutIt(t *testing.T) {
 func TestNotifyRefusals(t *testing.T) {
 	long := "https://hooks.example.com/" + strings.Repeat("a", 480)
 	cases := []struct{ name, block, fragment string }{
-		{"no slack, webhook or coralogix", "  on: [failed]\n", "notify needs slack, webhook or coralogix"},
+		{"no slack, webhook, coralogix, grafana or datadog", "  on: [failed]\n", "notify needs slack, webhook, coralogix, grafana or datadog"},
 		{"empty on", "  slack: \"#d\"\n  on: []\n", "on needs at least one event"},
 		{"unknown event lists the valid ones", "  slack: \"#d\"\n  on: [exploded]\n", `on has the unknown event "exploded"; the events are approval_requested, approved, rejected, approval_expired, started, succeeded, partially_succeeded, failed, cancelled, needs_reconciliation, schedule_refused`},
 		{"event twice", "  slack: \"#d\"\n  on: [failed, failed]\n", `on lists "failed" more than once`},
