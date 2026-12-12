@@ -3,6 +3,7 @@ import { useInventory } from '../admin/connectionsQueries'
 import { Button, ErrorState, Field, Loading, Note, PageHeader, Segmented, Select } from '../../ui'
 import { CalendarGrid } from './CalendarGrid'
 import { buildWeeks, dayKey, parseAnchor, rangeTitle, shiftAnchor, visibleRange, type CalendarView } from './calendarModel'
+import { SubscribePanel } from './SubscribePanel'
 import { useCalendar } from './queries'
 import './calendar.css'
 
@@ -98,6 +99,7 @@ export function CalendarPage() {
       {calendar.isPending && <Loading />}
       {calendar.isError && <ErrorState error={calendar.error} onRetry={() => void calendar.refetch()} />}
       {calendar.data && <CalendarGrid view={view} weeks={buildWeeks(view, anchor, calendar.data, now)} weekHref={weekHref} />}
+      <SubscribePanel environment={environment} label={label} />
     </>
   )
 }
