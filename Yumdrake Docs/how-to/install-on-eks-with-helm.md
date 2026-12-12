@@ -148,7 +148,7 @@ The Job runs before the chart's own ServiceAccounts exist. If it needs a Service
 
 The chart does not create an Ingress. The orchestrator Service is `ClusterIP` on port 80, and it has the port named `http`. Expose it with an Ingress of your own. The AWS Load Balancer Controller is one way.
 
-1. Find the Service name: `kubectl get svc -n yumdrake`.
+1. The Service is `<release>-yumdrake-orchestrator`, or `yumdrake-orchestrator` when the release name already contains `yumdrake` (as in the install command above). `kubectl get svc -n yumdrake` lists it.
 2. Create an Ingress for that Service on port 80, with your host name and certificate. For an internet-facing ALB, these annotations are common:
 
    ```yaml
