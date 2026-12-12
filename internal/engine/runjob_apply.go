@@ -198,6 +198,10 @@ func (e *Engine) pinnedChildRun(ctx context.Context, tx pgx.Tx, parent store.Run
 	if err != nil || built.Skipped == nil {
 		skipped = []byte("[]")
 	}
+	foreign, err := ForeignChangesOfWithInputs(job, inventory, parent.Environment, planned.Selection, planned.Inputs)
+	if err != nil {
+		return pinnedChild{}, fmt.Sprintf("the pinned plan of job %s can no longer be carried out: %v", planned.Job, err), nil
+	}
 	// The child's resolve leg is the first of its legs and is added once its plan
 	// is stored; the others point at the steps by index.
 	legs := built.Legs[1:]
@@ -215,7 +219,7 @@ func (e *Engine) pinnedChildRun(ctx context.Context, tx pgx.Tx, parent store.Run
 		State: "queued", RequestedBy: parent.RequestedBy, Via: ViaRunJob, CreatedAt: e.now(),
 		StartedByRunID: &parent.ID, Tree: encodeTree(planned.Children),
 	}
-	return pinnedChild{run: run, steps: built.Steps, legs: legs, plan: plan.Manifest}, "", nil
+	return pinnedChild{run: run, steps: withChangedAccounts(built.Steps, foreign), legs: legs, plan: plan.Manifest}, "", nil
 }
 
 // settleChildLeg ends a run-job leg because its child ended.

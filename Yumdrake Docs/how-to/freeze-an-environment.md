@@ -6,7 +6,7 @@ You need `freeze` to create a freeze and `lift_freeze` to lift one. Both can be 
 
 ## Create a freeze
 
-1. Open **Freezes** in the sidebar.
+1. Open **Freezes** in the sidebar. You can also press Cmd+K or Ctrl+K and choose **Freeze <environment>**, which opens this form with the environment already chosen. See [Find anything with the keyboard](find-anything-with-the-keyboard.md).
 2. Under **Freeze deployments**, choose the **environment**, then **All jobs** or **Specific jobs** and pick the jobs. A freeze on specific jobs leaves every other job in that environment free to deploy.
 3. Enter a **reason**. It is shown to everyone who tries to deploy while the freeze lasts. Up to 300 characters.
 4. Choose when it **ends**. It must be in the future and at most 30 days away.

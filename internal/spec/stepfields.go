@@ -463,11 +463,11 @@ func (f templateField) names() ([]string, error) {
 
 // fill replaces the placeholders of the field, except the outputs of steps
 // (see SubstituteKeepingOutputs).
-func (f templateField) fill(values map[string]string) (string, error) {
+func (f templateField) fill(cache *templateCache, values map[string]string) (string, error) {
 	if f.jsonText {
 		return SubstituteJSONText(*f.value, values)
 	}
-	return SubstituteKeepingOutputs(*f.value, values)
+	return cache.substituteKeepingOutputs(*f.value, values)
 }
 
 // templateFields lists the fields of s that take placeholders. It points into
@@ -596,6 +596,12 @@ func (s Step) UsesPlaceholder(name string) bool {
 
 // Expand returns a copy of the step with every placeholder filled in.
 func (s Step) Expand(values map[string]string) (Step, error) {
+	return s.expandWith(nil, values)
+}
+
+// expandWith is Expand with the templates parsed through cache (nil parses
+// each time). The result is the same.
+func (s Step) expandWith(cache *templateCache, values map[string]string) (Step, error) {
 	out := s
 	out.Env = nil
 	if s.Env != nil {
@@ -643,7 +649,7 @@ func (s Step) Expand(values map[string]string) (Step, error) {
 	switch out.Use {
 	case "run-code", "ssm-command":
 		for name, value := range out.Env {
-			filled, err := SubstituteKeepingOutputs(value, values)
+			filled, err := cache.substituteKeepingOutputs(value, values)
 			if err != nil {
 				problems = append(problems, fmt.Sprintf("env %s: %v", name, err))
 				continue
@@ -651,13 +657,13 @@ func (s Step) Expand(values map[string]string) (Step, error) {
 			out.Env[name] = filled
 		}
 	case "github-workflow":
-		if filled, err := Substitute(out.Ref, values); err != nil {
+		if filled, err := cache.substitute(out.Ref, values); err != nil {
 			problems = append(problems, fmt.Sprintf("ref: %v", err))
 		} else {
 			out.Ref = filled
 		}
 		for name, value := range out.Inputs {
-			filled, err := Substitute(value, values)
+			filled, err := cache.substitute(value, values)
 			if err != nil {
 				problems = append(problems, fmt.Sprintf("inputs %s: %v", name, err))
 				continue
@@ -665,10 +671,10 @@ func (s Step) Expand(values map[string]string) (Step, error) {
 			out.Inputs[name] = filled
 		}
 	case "route53-record":
-		problems = append(problems, out.expandRoute53Record(values)...)
+		problems = append(problems, out.expandRoute53Record(cache, values)...)
 	case "run-job":
 		for name, value := range out.Inputs {
-			filled, err := Substitute(value, values)
+			filled, err := cache.substitute(value, values)
 			if err != nil {
 				problems = append(problems, fmt.Sprintf("inputs %s: %v", name, err))
 				continue
@@ -676,7 +682,7 @@ func (s Step) Expand(values map[string]string) (Step, error) {
 			out.Inputs[name] = filled
 		}
 		for name, value := range out.GroupVersions {
-			filled, err := Substitute(value, values)
+			filled, err := cache.substitute(value, values)
 			if err != nil {
 				problems = append(problems, fmt.Sprintf("versions %s: %v", name, err))
 				continue
@@ -685,7 +691,7 @@ func (s Step) Expand(values map[string]string) (Step, error) {
 		}
 	case ActionHTTPRequest:
 		for _, field := range out.templateFields() {
-			filled, err := field.fill(values)
+			filled, err := field.fill(cache, values)
 			if err != nil {
 				problems = append(problems, fmt.Sprintf("%s: %v", field.name, err))
 				continue
@@ -702,7 +708,7 @@ func (s Step) Expand(values map[string]string) (Step, error) {
 		}
 	default:
 		for _, field := range out.templateFields() {
-			filled, err := field.fill(values)
+			filled, err := field.fill(cache, values)
 			if err != nil {
 				problems = append(problems, fmt.Sprintf("%s: %v", field.name, err))
 				continue
@@ -991,16 +997,27 @@ func DistributionID(arn string) (string, bool) {
 // ARN. A field left out names the environment's own account and is not listed.
 func (s Step) AccountFields() map[string]string {
 	fields := map[string]string{}
+	for _, field := range s.appendAccountFields(nil) {
+		fields[field.name] = field.account
+	}
+	return fields
+}
+
+type accountField struct{ name, account string }
+
+// appendAccountFields is AccountFields as a list, ordered by field name, that
+// a caller can build in a buffer of its own without allocating a map.
+func (s Step) appendAccountFields(list []accountField) []accountField {
 	add := func(name, value string) {
 		if value != "" {
-			fields[name] = value
+			list = append(list, accountField{name, value})
 		}
 	}
 	switch s.Use {
 	case "s3-action":
+		add("account", s.Account)
 		add("from_account", s.FromAccount)
 		add("to_account", s.ToAccount)
-		add("account", s.Account)
 	case "ecr-promote":
 		add("from_account", s.FromAccount)
 	case "s3-publish":
@@ -1012,7 +1029,7 @@ func (s Step) AccountFields() map[string]string {
 	case "route53-record", "restore-route53-record":
 		add("zone_account", s.ZoneAccount)
 	}
-	return fields
+	return list
 }
 
 // WrittenS3Locations lists the filled-in S3 locations the step changes: they
