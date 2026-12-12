@@ -1,6 +1,6 @@
 # Plan a release with the calendar
 
-Before you plan a release, check the **Calendar**. It shows, for a month or a week, whether anything is frozen, what is scheduled to run and what ran recently, so you see a clash before you start a run that will wait or fail. Everyone who can view the application sees the same calendar. It only reads: to change a freeze or a schedule, use **Freezes** or **Schedules**.
+Before you plan a release, check the **Calendar**. It shows, for a month or a week, whether anything is frozen, what is scheduled to run and what ran recently, so you see a clash before you start a run that will wait or fail. Everyone who can view the application sees the same calendar. It only reads: to change a freeze or a schedule, use **Freezes** or **Schedules**. To see the freezes and scheduled runs in Google Calendar, Outlook or Apple Calendar, subscribe to a private link (see [Subscribe to the calendar](subscribe-to-the-calendar.md)).
 
 ## What the calendar shows
 

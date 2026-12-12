@@ -127,6 +127,11 @@ describe('the Calendar page', () => {
     expect(screen.getByText('Only the first 1000 change window spans are shown.')).toBeInTheDocument()
   })
 
+  it('shows the Subscribe panel under the calendar', async () => {
+    await open()
+    expect(screen.getByRole('heading', { name: 'Subscribe', level: 2 })).toBeInTheDocument()
+  })
+
   it("the +N more link opens that day's week and keeps the filters", async () => {
     const occurrences = mockState().calendar.occurrences
     const template = occurrences[0]

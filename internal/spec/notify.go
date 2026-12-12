@@ -97,3 +97,46 @@ type Coralogix struct {
 func CoralogixAPIBase(region string) string {
 	return "https://api." + region + ".coralogix.com"
 }
+
+// MaxGrafanaDashboardUIDLength is the longest notify.grafana.dashboard_uid;
+// Grafana's own limit on a dashboard UID.
+const MaxGrafanaDashboardUIDLength = 40
+
+// Grafana is the notify.grafana block: the base address of the Grafana
+// instance (the rules of a webhook address, with no query or fragment), the
+// name of the stored secret that holds a service account token, and the UID of
+// the dashboard the annotations go on ("" means an organization annotation,
+// which every dashboard can show).
+type Grafana struct {
+	URL          string `json:"url"`
+	Secret       string `json:"secret"`
+	DashboardUID string `json:"dashboard_uid,omitempty"`
+	Line         int    `json:"line,omitempty"`
+}
+
+// GrafanaAnnotationsPath is the Grafana HTTP API path that creates an annotation.
+const GrafanaAnnotationsPath = "/api/annotations"
+
+// DatadogSites are the Datadog sites notify.datadog.site accepts, written as
+// the site's domain: datadoghq.eu for app.datadoghq.eu, and so on.
+var DatadogSites = []string{
+	"datadoghq.com", "us3.datadoghq.com", "us5.datadoghq.com", "datadoghq.eu",
+	"ap1.datadoghq.com", "ap2.datadoghq.com", "uk1.datadoghq.com", "ddog-gov.com", "us2.ddog-gov.com",
+}
+
+// Datadog is the notify.datadog block: the Datadog site of the account and the
+// name of the stored secret that holds its API key.
+type Datadog struct {
+	Site   string `json:"site"`
+	Secret string `json:"secret"`
+	Line   int    `json:"line,omitempty"`
+}
+
+// DatadogEventsPath is the path of the Datadog v2 events intake.
+const DatadogEventsPath = "/api/v2/events"
+
+// DatadogIntakeBase is the base address of the events intake of a site in
+// DatadogSites: https://event-management-intake.<site>.
+func DatadogIntakeBase(site string) string {
+	return "https://event-management-intake." + site
+}

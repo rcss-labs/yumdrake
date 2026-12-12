@@ -111,7 +111,7 @@ var neverRunner = []string{
 	"users", "groups", "group_members", "idp_group_mappings", "grants", "api_tokens", "api_token_grants", "approvals",
 	"audit_log", "instance_settings", "freezes", "notifications", "job_sources", "folders",
 	"password_resets", "schedules", "schedule_firings", "triggers", "trigger_firings", "trigger_webhook_seen",
-	"assistant_requests", "assistant_cards", "metric_totals", "audit_chain", "audit_unsealed",
+	"assistant_requests", "assistant_cards", "metric_totals", "audit_chain", "audit_unsealed", "calendar_feeds",
 	"change_windows", "emergency_starts",
 }
 
@@ -170,6 +170,7 @@ var expectedPrivileges = map[string]struct{ orchestrator, runner string }{
 	"api_token_grants":     {"SELECT INSERT UPDATE DELETE", ""},
 	"approvals":            {"SELECT INSERT UPDATE DELETE", ""},
 	"audit_log":            {"SELECT INSERT", ""},
+	"calendar_feeds":       {"SELECT INSERT UPDATE DELETE", ""},
 	"aws_accounts":         {"SELECT INSERT UPDATE DELETE", ""}, // runner: columns only, checked below
 	"connection_checks":    {"SELECT INSERT UPDATE DELETE", ""},
 	"folders":              {"SELECT INSERT UPDATE DELETE", ""},

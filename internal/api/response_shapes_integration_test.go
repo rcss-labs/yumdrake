@@ -123,6 +123,8 @@ var notAListResponse = map[string]bool{
 	"GET /api/v1/admin/sso": true,
 	// sourceRequest holds only three strings.
 	"GET /api/v1/admin/inventory-source": true,
+	// The calendar feed status holds a bool and two nullable times: no slice fields.
+	"GET /api/v1/calendar/feed": true,
 	// slackResponse holds a bool and two nullable scalars: no slice fields.
 	"GET /api/v1/admin/slack": true,
 	// GeneralSettings holds two strings: no slice fields.

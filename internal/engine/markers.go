@@ -82,6 +82,14 @@ func (e *Engine) enqueueMarkers(ctx context.Context, tx pgx.Tx, run store.Run, j
 			coralogix := *job.Coralogix
 			rows = append(rows, notify.MarkerRow{Target: notify.MarkerTargetCoralogix, Marker: marker, Coralogix: &coralogix})
 		}
+		if job.Grafana != nil {
+			grafana := *job.Grafana
+			rows = append(rows, notify.MarkerRow{Target: notify.MarkerTargetGrafana, Marker: marker, Grafana: &grafana})
+		}
+		if job.Datadog != nil {
+			datadog := *job.Datadog
+			rows = append(rows, notify.MarkerRow{Target: notify.MarkerTargetDatadog, Marker: marker, Datadog: &datadog})
+		}
 		for _, row := range rows {
 			if err := notify.EnqueueMarker(ctx, tx, row, now); err != nil {
 				return err
