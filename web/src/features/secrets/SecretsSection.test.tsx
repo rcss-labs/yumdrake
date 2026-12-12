@@ -175,7 +175,12 @@ describe('the Secrets section', () => {
         [
           'PATCH',
           '/api/v1/admin/secrets/1',
-          { label: 'Primary database', arn: 'arn:aws:secretsmanager:eu-west-1:111122223333:secret:yumdrake-jobs/db/password-AbC123' },
+          {
+            label: 'Primary database',
+            arn: 'arn:aws:secretsmanager:eu-west-1:111122223333:secret:yumdrake-jobs/db/password-AbC123',
+            rotate_by: '2026-12-01',
+            owner: '#team-payments',
+          },
         ],
       ])
     })
@@ -200,6 +205,91 @@ describe('the Secrets section', () => {
       await userEvent.click(within(form).getByRole('button', { name: 'Cancel' }))
       expect(screen.queryByRole('form', { name: 'Edit db_password' })).not.toBeInTheDocument()
       expect(writes()).toEqual([])
+    })
+  })
+
+  describe('rotation, owners and overdue', () => {
+    it('shows the age of the value and unknown for an older reference', async () => {
+      await openSection()
+      expect(within(rowOf('db_password')).getAllByText(/^(today|1 day ago|\d+ days ago)$/).length).toBeGreaterThan(0)
+      expect(within(screen.getByRole('row', { name: /slack_webhook/ })).getByText('unknown')).toBeInTheDocument()
+    })
+
+    it('marks an overdue secret and shows its owner', async () => {
+      await openSection()
+      const row = rowOf('db_password')
+      expect(within(row).getByText('Overdue')).toHaveClass('secrets-overdue')
+      expect(within(row).getByText('2026-12-01')).toBeInTheDocument()
+      expect(within(row).getByText('Owner #team-payments')).toBeInTheDocument()
+    })
+
+    it('sets a rotate-by date and an owner when adding a secret', async () => {
+      await openSection()
+      const form = await fillAddForm({ name: 'api_key', label: 'Partner API key', arn: goodArn })
+      await userEvent.type(within(form).getByLabelText('Rotate by'), '2027-03-01')
+      await userEvent.type(within(form).getByLabelText('Owner'), '#team-payments')
+      await userEvent.click(within(form).getByRole('button', { name: 'Add secret' }))
+      const row = await screen.findByRole('row', { name: /api_key/ })
+      expect(within(row).getByText('2027-03-01')).toBeInTheDocument()
+      expect(within(row).getByText('Owner #team-payments')).toBeInTheDocument()
+      expect(writes().map((request) => [request.method, request.body])).toEqual([
+        ['POST', { name: 'api_key', label: 'Partner API key', arn: goodArn, rotate_by: '2027-03-01', owner: '#team-payments' }],
+      ])
+    })
+
+    it('refuses an owner that is not a Slack channel or member ID', async () => {
+      await openSection()
+      const form = await fillAddForm({ name: 'api_key', label: 'Partner API key', arn: goodArn })
+      await userEvent.type(within(form).getByLabelText('Owner'), 'team payments')
+      await userEvent.click(within(form).getByRole('button', { name: 'Add secret' }))
+      expect(
+        await within(form).findByText('Owner must be a Slack channel like #team-payments or a Slack member ID'),
+      ).toBeInTheDocument()
+      expect(writes()).toEqual([])
+    })
+
+    it('clears the owner when editing', async () => {
+      await openSection()
+      await userEvent.click(screen.getByRole('button', { name: 'Edit db_password' }))
+      const form = screen.getByRole('form', { name: 'Edit db_password' })
+      await userEvent.clear(within(form).getByLabelText('Owner'))
+      await userEvent.click(within(form).getByRole('button', { name: 'Save changes' }))
+      await waitFor(() => expect(screen.queryByRole('form', { name: 'Edit db_password' })).not.toBeInTheDocument())
+      expect(within(rowOf('db_password')).queryByText(/^Owner /)).not.toBeInTheDocument()
+      expect(writes().map((request) => request.body)).toEqual([
+        {
+          label: 'Production database password',
+          arn: 'arn:aws:secretsmanager:eu-west-1:111122223333:secret:yumdrake-jobs/db/password-AbC123',
+          rotate_by: '2026-12-01',
+          owner: '',
+        },
+      ])
+    })
+
+    it('marks a secret rotated after confirming', async () => {
+      await openSection()
+      await userEvent.click(screen.getByRole('button', { name: 'Mark db_password rotated' }))
+      const dialog = await screen.findByRole('dialog')
+      expect(within(dialog).getByText('Mark db_password rotated?')).toBeInTheDocument()
+      expect(
+        within(dialog).getByText(
+          'Records now as when the value last changed. Do this after you change the value in AWS Secrets Manager. Set a new rotate-by date if there is one.',
+        ),
+      ).toBeInTheDocument()
+      expect(writes()).toEqual([])
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Mark rotated' }))
+      await waitFor(() => expect(within(rowOf('db_password')).getByText('today')).toBeInTheDocument())
+      expect(writes().map((request) => [request.method, request.path, request.body])).toEqual([
+        ['PATCH', '/api/v1/admin/secrets/1', { rotated: true }],
+      ])
+    })
+
+    it('a viewer sees age and rotate-by but no Mark rotated button', async () => {
+      await openSection(secretsViewerMe)
+      const row = rowOf('db_password')
+      expect(within(row).getByText('2026-12-01')).toBeInTheDocument()
+      expect(within(row).getByText('Overdue')).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /^Mark / })).not.toBeInTheDocument()
     })
   })
 
