@@ -218,21 +218,31 @@ func ActiveLegsOfOtherRuns(ctx context.Context, db DBTX, runID int64, environmen
 	if err != nil {
 		return 0, nil, fmt.Errorf("active legs of other runs: %w", mapError(err))
 	}
-	for _, account := range accounts {
-		if account == "" {
-			continue
-		}
+	// A leg counts against its run's own account and against every account its
+	// step changes (run_steps.changed_accounts).
+	rows, err := db.Query(ctx,
+		`SELECT a.account,
+		        (SELECT count(*)
+		         FROM legs l JOIN runs r ON r.id = l.run_id LEFT JOIN run_steps st ON st.id = l.step_id
+		         WHERE l.run_id <> $1 AND l.state IN ('queued', 'claimed', 'running')
+		           AND st.use IS DISTINCT FROM 'run-job'
+		           AND (r.aws_account = a.account OR a.account = ANY(st.changed_accounts)))
+		 FROM unnest($2::text[]) AS a(account) WHERE a.account <> ''`,
+		runID, accounts)
+	if err != nil {
+		return 0, nil, fmt.Errorf("active legs of other runs: %w", mapError(err))
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var account string
 		var n int
-		err = db.QueryRow(ctx,
-			`SELECT count(*)
-			 FROM legs l JOIN runs r ON r.id = l.run_id
-			 WHERE l.run_id <> $1 AND l.state IN ('queued', 'claimed', 'running') AND r.aws_account = $2
-			   AND NOT EXISTS (SELECT 1 FROM run_steps st WHERE st.id = l.step_id AND st.use = 'run-job')`,
-			runID, account).Scan(&n)
-		if err != nil {
+		if err := rows.Scan(&account, &n); err != nil {
 			return 0, nil, fmt.Errorf("active legs of other runs: %w", mapError(err))
 		}
 		byAccount[account] = n
+	}
+	if err := rows.Err(); err != nil {
+		return 0, nil, fmt.Errorf("active legs of other runs: %w", mapError(err))
 	}
 	return inEnvironment, byAccount, nil
 }

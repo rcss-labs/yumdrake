@@ -5,6 +5,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -356,5 +357,26 @@ func TestARunWithoutAForeignAccountKeepsItsOldBehaviour(t *testing.T) {
 	changes, _, err := RunForeignChanges(context.Background(), h.pool, run)
 	if err != nil || len(changes) != 0 {
 		t.Errorf("RunForeignChanges = %+v, %v; want none", changes, err)
+	}
+}
+
+// The steps of a run that change another account say so when the run is
+// created, so the scheduler counts their legs against that account's limit.
+func TestCreatedRunStepsRecordTheAccountsTheyChange(t *testing.T) {
+	h := newForeignHarness(t, harnessOptions{})
+	both, _ := h.scopedPerson("both", grant("run", "dev", ""), grant("run", "prod", ""))
+	run := h.plannedFor(both, selectionOf("g", "s1"))
+	steps, err := store.StepsOfRun(context.Background(), h.pool, run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range steps {
+		want := []string(nil)
+		if step.Name == "wipe" {
+			want = []string{foreignAccount}
+		}
+		if !reflect.DeepEqual(append([]string(nil), step.ChangedAccounts...), want) {
+			t.Errorf("step %q changes %v, want %v", step.Name, step.ChangedAccounts, want)
+		}
 	}
 }
