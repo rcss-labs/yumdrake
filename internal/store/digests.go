@@ -2,13 +2,9 @@ package store
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 )
-
-// errDigestNotImplemented marks the contract stubs; the tasks replace them.
-var errDigestNotImplemented = errors.New("digest store: not implemented")
 
 // TeamDigest is when one team gets its weekly digest. A team is a Slack
 // channel that jobs name in notify.slack.
