@@ -56,7 +56,9 @@ export function RunActions({ run, reload }: RunActionsProps) {
   const hasStartPermission = run.kind === 'restore' ? mayRestore : mayRun
   // Only the person who planned a run starts it, admins included; the server refuses anyone else.
   const isRequester = run.requested_by === me.id
-  const mayStart = hasStartPermission && isRequester
+  // The cross-account rule may refuse the viewer an action; the server says why, and the button is then not offered.
+  const refusals = run.foreign_refusals
+  const mayStart = hasStartPermission && isRequester && !refusals?.start
   // Whether this viewer may decide the run, and why not, is the /approvals row of this run; no row, no buttons.
   const mayAsk = run.state === 'waiting_approval' && can('approve', target)
   const approvals = useApprovals({ enabled: mayAsk })
@@ -139,13 +141,16 @@ export function RunActions({ run, reload }: RunActionsProps) {
   const changed = changedServices(run)
   // The server refuses both on a restore run: it is restored again, not re-run or re-planned.
   const isRestore = run.kind === 'restore'
-  if (!isRestore && mayRerun.includes(state) && mayRun && progress.some((service) => !service.updated)) {
+  const rerunOffered = !isRestore && mayRerun.includes(state) && mayRun && progress.some((service) => !service.updated)
+  const restoreOffered = restorable.includes(state) && mayRestore && changed.length > 0
+  const runAgainOffered = !isRestore && mayPlanAgain.includes(state) && mayRun
+  if (rerunOffered && !refusals?.rerun) {
     buttons.push({ name: 'Re-run failed', onClick: () => void perform(() => rerun.mutateAsync({ start: true }), true) })
   }
-  if (restorable.includes(state) && mayRestore && changed.length > 0) {
+  if (restoreOffered && !refusals?.restore) {
     buttons.push({ name: 'Restore', onClick: () => setConfirming('restore') })
   }
-  if (!isRestore && mayPlanAgain.includes(state) && mayRun) {
+  if (runAgainOffered && !refusals?.run_again) {
     buttons.push({
       name: 'Run again',
       onClick: () =>
@@ -169,6 +174,10 @@ export function RunActions({ run, reload }: RunActionsProps) {
           ))}
         </div>
       )}
+      {state === 'planned' && hasStartPermission && isRequester && refusals?.start && <Note>{refusals.start}</Note>}
+      {rerunOffered && refusals?.rerun && <Note>{refusals.rerun}</Note>}
+      {restoreOffered && refusals?.restore && <Note>{refusals.restore}</Note>}
+      {runAgainOffered && refusals?.run_again && <Note>{refusals.run_again}</Note>}
       {approvalReason && <Note>{approvalReason}</Note>}
       {!isRestore && run.automatic_restore_run != null && mayRerun.includes(state) && progress.some((service) => !service.updated) && (
         <Note>

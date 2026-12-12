@@ -492,6 +492,38 @@ describe('Restore', () => {
   })
 })
 
+describe('the cross-account rule refusing an action', () => {
+  const refusal = 'this job changes AWS account 222222222222 (step "publish"), and you may not run jobs in prod-b there'
+
+  it('hides Start and says why when the cross-account rule refuses it', async () => {
+    moveStoredRun(runIds.planned, 'planned', { requested_by: adminMe.id, foreign_refusals: { start: refusal, rerun: '', run_again: '', restore: '' } })
+    renderRun(runIds.planned, adminMe)
+    expect(await screen.findByText(refusal)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Start' })).not.toBeInTheDocument()
+  })
+
+  it('hides Re-run failed and says why when the cross-account rule refuses it', async () => {
+    moveStoredRun(runIds.partiallySucceeded, 'failed', { foreign_refusals: { start: '', rerun: refusal, run_again: '', restore: '' } })
+    renderRun(runIds.partiallySucceeded, adminMe)
+    expect(await screen.findByText(refusal)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Re-run failed' })).not.toBeInTheDocument()
+  })
+
+  it('hides Restore and says why when the cross-account rule refuses it', async () => {
+    moveStoredRun(runIds.succeeded, 'succeeded', { foreign_refusals: { start: '', rerun: '', run_again: '', restore: refusal } })
+    renderRun(runIds.succeeded, adminMe)
+    expect(await screen.findByText(refusal)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Restore' })).not.toBeInTheDocument()
+  })
+
+  it('hides Run again and says why when the cross-account rule refuses it', async () => {
+    moveStoredRun(runIds.waitingApproval, 'expired', { foreign_refusals: { start: '', rerun: '', run_again: refusal, restore: '' } })
+    renderRun(runIds.waitingApproval, adminMe)
+    expect(await screen.findByText(refusal)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Run again' })).not.toBeInTheDocument()
+  })
+})
+
 describe('Re-run failed after an automatic restore', () => {
   const hint = /updates only the services that failed/
 

@@ -76,7 +76,8 @@ function Restore({ serviceName, runId }: { serviceName: string; runId: number })
 function EnvironmentCard({ serviceName, item }: { serviceName: string; item: ServiceEnvironmentRunning }) {
   const can = useCan()
   const { cell } = item
-  const mayRestore = item.restore_from_run_id !== null && can('restore', { label: item.label, environment: item.environment, folderId: item.restore_from_folder_id ?? undefined })
+  const restoreAllowed = item.restore_from_run_id !== null && can('restore', { label: item.label, environment: item.environment, folderId: item.restore_from_folder_id ?? undefined })
+  const mayRestore = restoreAllowed && !item.restore_refusal
 
   return (
     <Card>
@@ -110,6 +111,11 @@ function EnvironmentCard({ serviceName, item }: { serviceName: string; item: Ser
         {mayRestore && item.restore_from_run_id !== null && (
           <div className="svc-actions">
             <Restore serviceName={serviceName} runId={item.restore_from_run_id} />
+          </div>
+        )}
+        {restoreAllowed && item.restore_refusal && (
+          <div className="svc-actions">
+            <Note>{item.restore_refusal}</Note>
           </div>
         )}
       </section>
