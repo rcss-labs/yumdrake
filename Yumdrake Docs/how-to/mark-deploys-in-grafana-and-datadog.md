@@ -84,10 +84,10 @@ Each failed marker is written to the orchestrator log as `marker failed` with on
 
 | Code | What it means |
 | --- | --- |
-| `bad marker` | The marker is missing the settings its sender needs, or its URL is refused by the address rules. The marker is given up at once. |
+| `bad marker` | The stored marker is missing the settings its sender needs. The marker is given up at once. |
 | `could not read the token` | Yumdrake could not read the secret named in `notify.grafana.secret`. Check that it is defined in **Admin, Secrets**. |
 | `could not read the API key` | Yumdrake could not read the secret named in `notify.datadog.secret`. Check that it is defined in **Admin, Secrets**. |
-| `could not reach Grafana` | The connection to Grafana failed or timed out (retried), or the address is a private network that the operator has not allowed in `YUMDRAKE_WEBHOOK_ALLOW` (given up at once). |
+| `could not reach Grafana` | The connection to Grafana failed or timed out (retried), or the address is refused by the webhook address rules, for example a private network that the operator has not allowed in `YUMDRAKE_WEBHOOK_ALLOW` (given up at once). |
 | `could not reach Datadog` | The connection to the Datadog intake failed or timed out. Yumdrake tries again. |
 | `HTTP 401` or `HTTP 403` | The token or key is wrong, or the account lacks the permission. For Grafana, check the service account's role. For Datadog, check that the API key is still active. |
 | `HTTP <n>` | The service answered with status `n` and refused the marker. `400`, `401`, `403`, `404`, `413`, `422` and redirects are given up at once, because asking again cannot help. Every other status, including `429` and `5xx`, is tried again. |
