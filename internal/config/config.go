@@ -683,6 +683,7 @@ const maxMetricDimensions = 30
 var MetricNames = []string{
 	"QueueDepth", "OldestQueuedLegAge", "ActiveRunners", "RunnerUtilization", "ExpiredLeases", "RunsFinished", "RunsFailed",
 	"RunDuration", "SyncAge", "LogPersistenceFailures", "AWSThrottles", "NotificationFailures", "NotificationsPending",
+	"AuditChainLag", "AuditStreamPending", "AuditStreamLag",
 }
 
 var metricDimensionName = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,255}$`)

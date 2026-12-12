@@ -221,6 +221,45 @@ func TestCollect(t *testing.T) {
 	}
 }
 
+func TestCollectAuditStream(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := newPool(t)
+	f := newFixture(t, pool)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	ago := func(d time.Duration) time.Time { return now.Add(-d) }
+
+	if err := store.InsertAudit(ctx, pool, store.AuditEntry{At: ago(20 * time.Second), Action: "test.audit"}); err != nil {
+		t.Fatalf("InsertAudit: %v", err)
+	}
+	payload := []byte(`{"seq":1}`)
+	for _, age := range []time.Duration{30 * time.Second, 10 * time.Second} {
+		if err := store.EnqueueAuditDelivery(ctx, pool, "s3", payload, ago(age)); err != nil {
+			t.Fatalf("EnqueueAuditDelivery: %v", err)
+		}
+	}
+	// One pending Slack notification: the audit rows above must not count in NotificationsPending.
+	run := f.run(t, "succeeded", nil, ptr(now.Add(-time.Hour)))
+	if err := store.EnqueueNotification(ctx, pool, store.Notification{RunID: run.ID, Kind: "started", Channel: "#deploys", Payload: []byte(`{}`)}); err != nil {
+		t.Fatal(err)
+	}
+
+	samples, err := Collect(ctx, pool, now)
+	if err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	for name, want := range map[string]float64{
+		"AuditChainLag":        20,
+		"AuditStreamPending":   2,
+		"AuditStreamLag":       30,
+		"NotificationsPending": 1,
+	} {
+		if got := one(t, samples, name); got != want {
+			t.Errorf("%s = %v, want %v", name, got, want)
+		}
+	}
+}
+
 func TestCollectOnAnEmptyDatabase(t *testing.T) {
 	t.Parallel()
 	pool := newPool(t)
@@ -229,7 +268,8 @@ func TestCollectOnAnEmptyDatabase(t *testing.T) {
 		t.Fatalf("Collect: %v", err)
 	}
 	for _, name := range []string{"QueueDepth", "OldestQueuedLegAge", "ActiveRunners", "RunnerUtilization", "ExpiredLeases", "RunsFinished", "RunsFailed",
-		"LogPersistenceFailures", "AWSThrottles", "NotificationFailures", "NotificationsPending"} {
+		"LogPersistenceFailures", "AWSThrottles", "NotificationFailures", "NotificationsPending",
+		"AuditChainLag", "AuditStreamPending", "AuditStreamLag"} {
 		if got := one(t, samples, name); got != 0 {
 			t.Errorf("%s = %v, want 0 on an empty database", name, got)
 		}
