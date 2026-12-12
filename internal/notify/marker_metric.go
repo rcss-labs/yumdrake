@@ -1,6 +1,7 @@
 package notify
 
 import (
+	"bytes"
 	"context"
 	"io"
 
@@ -42,7 +43,13 @@ func (s MetricSink) Send(ctx context.Context, row MarkerRow) error {
 	}
 
 	samples := []metrics.Sample{{Name: name, Value: 1, Unit: "Count"}}
-	if err := metrics.WriteWithProperties(s.Out, s.Namespace, dims, props, row.Marker.At, samples); err != nil {
+	// The line is rendered first: a refusal by the metric rules is permanent,
+	// and nothing is written for it.
+	var line bytes.Buffer
+	if err := metrics.WriteWithProperties(&line, s.Namespace, dims, props, row.Marker.At, samples); err != nil {
+		return &MarkerError{Code: "the metric is not valid", Detail: err.Error(), Permanent: true}
+	}
+	if _, err := s.Out.Write(line.Bytes()); err != nil {
 		return &MarkerError{Code: "could not write the metric", Detail: err.Error()}
 	}
 	return nil

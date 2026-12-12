@@ -6,7 +6,7 @@ You need a way to change the job file and the service file (a pull request), and
 
 ## What a marker is
 
-A marker is made when a run finishes in state `succeeded`, `partially_succeeded` or `failed`. It is made for each service the run updated. A service that failed in the run gets no marker, because it changed nothing for sure. A run that needs reconciliation gets its markers when it reaches its final state.
+A marker is made when a run finishes in state `succeeded`, `partially_succeeded` or `failed`. It is made for each service the run deployed with a step that changes a version (`copy-config`, `ecs-deploy`, `lambda-deploy`, `s3-publish` or `ecr-promote`), and for every service a restore updated. A job that only scales, restarts or checks makes no marker. A service that failed in the run gets no marker, because it changed nothing for sure. A run that needs reconciliation gets its markers when it reaches its final state.
 
 A restore gets its own marker. It uses the metric `Restores` instead of `Deployments`, an orange annotation (`#ff7f0e`) instead of a green one (`#2ca02c`), and a title that starts with `Restore`.
 
@@ -63,6 +63,7 @@ What changes in a dashboard:
 - Only annotations whose label starts with `[yumdrake] ` are Yumdrake's. Everything else in the dashboard is kept.
 - A widget keeps at most 20 of Yumdrake's annotations. The oldest are removed first.
 - If someone saves the dashboard at the same moment, the change is lost, Yumdrake sees that and tries the marker again.
+- The check after Yumdrake's save protects only Yumdrake's own write. If a person saves the dashboard from the console at the same moment, one of the two edits can overwrite the other.
 
 ## Coralogix version tags
 
@@ -94,7 +95,7 @@ Each tag has these fields:
 - `name`: the marker's title.
 - `application`: the `application` of the job, or the run's environment.
 - `subsystem`: the service's name.
-- `time`: when the run finished.
+- `timestamp`: when the run finished, in epoch milliseconds.
 
 ## Troubleshooting
 
@@ -105,3 +106,11 @@ Each failed marker is written to the orchestrator log as `marker failed` with on
 - `HTTP 401` or `HTTP 403`: Coralogix refused the key. Check that the key is still valid and has the `CICDIntegration` preset.
 - `could not read the API key`: Yumdrake could not read the secret named in `notify.coralogix.secret`. Check that it is defined in **Admin, Secrets**.
 - `changed by someone else`: someone saved the dashboard while Yumdrake was writing it. Yumdrake tries again on its own, so no action is needed unless the marker is given up.
+- `dashboard refused the change`: CloudWatch refused the dashboard body Yumdrake wrote. The marker is given up at once; it is not tried again.
+- `could not reach CloudWatch`: the sign-in or one of the three CloudWatch calls failed or timed out (25 seconds for one marker). Yumdrake tries again.
+- `could not reach Coralogix`: the connection to the region's API failed or timed out (10 seconds). Yumdrake tries again.
+- `could not write the metric`: the metric line could not be written to standard output. Yumdrake tries again.
+- `the metric is not valid`: the metric rules refused the line, for example a dimension in `YUMDRAKE_METRICS_DIMENSIONS` named `RunURL`, or an empty environment. The marker is given up at once.
+- `no sink for the target`: this orchestrator has no sender for the marker's kind. Check that every orchestrator runs the same release.
+- `not delivered in time`: the marker was not sent within 24 hours, so it is given up.
+- `HTTP <n>`: Coralogix answered with status `n` and refused the tag. `400`, `401`, `403`, `404` and `422` are given up at once. Every other status, including `429` and `5xx`, is tried again. A `3xx` redirect is also given up at once, because redirects are never followed, so asking again cannot help.

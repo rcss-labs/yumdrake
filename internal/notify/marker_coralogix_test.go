@@ -142,11 +142,12 @@ func TestCoralogixSinkMapsStatuses(t *testing.T) {
 		{http.StatusTooManyRequests, true, false},
 		{http.StatusInternalServerError, true, false},
 		{http.StatusServiceUnavailable, true, false},
-		{http.StatusFound, true, false},
+		{http.StatusMovedPermanently, true, true},
+		{http.StatusFound, true, true},
 	}
 	for _, tc := range cases {
 		srv, rec := newCoralogixTestServer(t, tc.status)
-		if tc.status == http.StatusFound {
+		if tc.status >= 300 && tc.status < 400 {
 			rec.location = "/elsewhere"
 		}
 		err := coralogixTestSink(srv).Send(context.Background(), coralogixTestRow())
