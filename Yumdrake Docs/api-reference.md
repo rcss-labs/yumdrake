@@ -331,7 +331,7 @@ A step with `allow_failure` has `"allow_failure": true` in `steps`. A leg of it 
 
 `foreign_refusals` says what the cross-account rule answers you for each action the run page offers, as `{"start", "rerun", "run_again", "restore"}`: each is the text of the 403 that action would meet (the same text), or `""` when the rule lets you take it or the run's state does not offer the action (`start` for a planned run, `rerun` for a finished deploy that did not succeed, `run_again` for an invalidated, rejected or expired deploy, `restore` for a finished run). It is worked out for the person asking and writes nothing. `foreign_changes` lists the AWS accounts other than the run's own that the selected steps change, each as `{"account", "steps", "environments", "approval_environments", "approval_reason"}`: `steps` are the step names, `environments` (`{name, label}`) are the environments of that account the job's labels allow (the person who starts the run needs `run` in each), `approval_environments` are those whose labels need an approval, and `approval_reason` says why the run needs one (empty when it does not). It is `[]` for most runs. `skipped_steps` lists the steps the plan leaves out for some services because their `when` is false there, each as `{"step", "services", "reason"}`; `reason` is the text after "when" in the line the run page shows. It is `[]` for a run that skipped nothing and for runs made before `when` existed. `locks` also lists the S3 locations the run writes.
 
-`kind` is `deploy` or `restore`. `via` is `web` for a session, `cli` for a token and `schedule` for a run a [schedule](#schedules) started and `trigger` for a run a [trigger](#triggers) started, and `assistant` for a run that a person started by confirming a card of the [assistant](#the-assistant); schedule and trigger runs also have `schedule_id` and `schedule_name`, or `trigger_id` and `trigger_name` (null or empty when it has none, or it was deleted); the person it ran as is `requested_by_name`, who may differ from the schedule's current owner. `state` and `wait_reason` are described in [Concepts](concepts.md#runs-and-their-states). A final run has `end_reason`, a waiting run has `wait_reason`, never both. `approval` is the open or latest approval, or null.
+`kind` is `deploy` or `restore`. `via` is `web` for a session, `cli` for a token and `schedule` for a run a [schedule](#schedules) started and `trigger` for a run a [trigger](#triggers) started, and `assistant` for a run that a person started by confirming a card of the [assistant](#the-assistant); schedule and trigger runs also have `schedule_id` and `schedule_name`, or `trigger_id` and `trigger_name` (null or empty when it has none, or it was deleted); the person it ran as is `requested_by_name`, who may differ from the schedule's current owner. `state` and `wait_reason` are described in [Concepts](concepts.md#runs-and-their-states). A final run has `end_reason`, a waiting run has `wait_reason`, never both. `approval` is the open or latest approval, or null. `change_window` says how the run's [change windows](#change-windows) stand now: `{"governed", "open", "next_opens_at", "windows": [{"id", "name", "description"}]}`. `governed` is true when an enabled window applies to the run's environment or label, `open` is true when the run may start as far as windows go (not governed, a window is open, or a confirmed emergency start), `next_opens_at` is the soonest opening of an applying window (`null` when open or when none opens within eight days), and `windows` are the windows that apply. `change_window` is `null` for a restore. `emergency_start` is the run's [emergency start](#emergency-start) request, `{"reason", "requested_by_name", "requested_at", "confirmed_by_name", "confirmed_at"}` (`confirmed_by_name` is `""` and `confirmed_at` is `null` until a second person confirms), or `null` when there is none.
 
 A run a `run-job` step started has `via` `run-job` and `started_by_run` (the run whose step started it; null for any other run). The run detail lists the runs its own `run-job` steps started in `started_runs`: `{"step", "visible", "run", "job_id", "job_name", "state"}`. Someone who may not look into the started job (they lack `view_logs` on its folder and the environment's label) gets only `{"step", "visible": false}`. In `GET /runs/{id}/plan`, `children` lists the plans of the started jobs the same way: `{"step", "visible", "job", "plan"}`, with no `job` and `plan` when `visible` is false. A child has `run_note` when its plan has `{run}`: the plan shows it as written, because the number of the run the step starts does not exist until that run is created. The `failure_detail` and `outputs` of the run-job leg, which hold that number, are left out for someone who may not look into the started job.
 
@@ -370,6 +370,8 @@ A service of the plan also has `steps`: for each step of its group that uses `s3
 
 A restore's plan also has `restore_of`, each service's `target_task_definition`, and `not_restored` on a config item it leaves alone. Env file values never appear.
 
+Every other plan has `change_window`, in the same shape as the run detail's, saying when the run may start under its [change windows](#change-windows). It is `null` for a restore.
+
 A service of a group that takes no version has `version: ""`. A service covered by an `ecs-shutdown` or `ecs-resume` step also has `desired_count` and `running_count` (what the plan read from ECS), `scaling` (`{"exists", "min", "max", "suspended"}`, the service's auto scaling) and, when an earlier shutdown left a record, `saved_state` (`{"count", "run_id", "scaling"}`: the task count recorded by that run and the auto scaling settings to put back). These fields are left out for every other service. Such a plan also has the checks `scaling readable` (auto scaling could be read), `saved state readable` and, for `ecs-resume`, `resume count known` (a count is recorded, the step has a `count`, the service already runs, or the same job shuts the service down first).
 
 ### GET /api/v1/runs/{id}/log
@@ -396,6 +398,19 @@ One user may hold 8 streams and one orchestrator process 200 (`YUMDRAKE_MAX_EVEN
 `GET /api/v1/approvals` answers `{"approvals": [{"run_id", "job_id", "job_name", "job_source_id", "environment", "label", "versions", "manifest_id", "requested_by", "requested_by_name", "requested_at", "expires_at", "can_approve", "reason"}]}`, oldest request first. `reason` says why you cannot decide ("You started this run.").
 
 `POST .../approve` takes `{"manifest_id": "...", "comment": "..."}`. `manifest_id` is required: it names the plan the approver saw. `POST .../reject` takes `{"comment": "..."}`. Errors: `409` "The plan changed. Reload and review it again."; `409` "This run was already decided."; `409` "The approval expired before the decision. The run has been expired."; `403` if you lack `approve` or you started the run and are not an admin. An item of the list also has `foreign_reasons`: one sentence for each other AWS account the run changes whose approval rule applies, and `reason` says when the changed accounts cannot be worked out.
+
+### Emergency start
+
+Two people start a queued run outside its [change windows](#change-windows). See [Limit changes to change windows](how-to/limit-changes-to-change-windows.md#start-a-run-outside-its-windows).
+
+| Method and path | Permission | Does |
+| --- | --- | --- |
+| `POST /api/v1/runs/{id}/emergency-start` | the `run` permission for the run | Asks for the emergency start. Takes `{"reason": "..."}`, 1 to 300 characters. Answers the run detail. |
+| `POST /api/v1/runs/{id}/emergency-start/confirm` | `approve` on the run's environment | Confirms the request. No body. Answers the run detail. |
+
+The second person must be someone other than the one who asked, administrators included. Both steps are audited as `run.emergency_start_request` and `run.emergency_start_confirm`. A confirmed emergency start does not lift a freeze.
+
+Errors, in the usual form: `400` for a reason that is empty or longer than 300 characters; `403` for a person without the permission, and for a confirmation by the same person who asked (the message says a second person is needed); `409` when the run already has a request ("an emergency start was already asked for this run"), when no enabled window applies to the run ("no change window applies to this run", which includes restores), when there is no request to confirm ("no emergency start waits for a second person on this run"), and when the run is in a state that cannot take one (only `planned`, `waiting_approval` and `queued` runs can); `404` for an unknown run.
 
 ### Restore, re-run and legs
 
@@ -530,17 +545,39 @@ Create takes `{"environment": "prod-01", "jobs": ["deploy-backend"], "reason": "
 
 | Method and path | Permission | Does |
 | --- | --- | --- |
-| `GET /api/v1/calendar` | `view` | The freezes, scheduled firings and runs of one time range. `200`. |
+| `GET /api/v1/calendar` | `view` | The freezes, change windows, scheduled firings and runs of one time range. `200`. |
 
 Query parameters: `from` and `to` are required RFC 3339 times, with `to` after `from` and at most 62 days later. `environment` (optional, at most 200 characters) keeps one environment; `label` (optional) keeps one label and must be a valid label name (an unknown one returns empty lists). Everyone with `view` gets the same items. The calendar has no run failure detail and no fields that depend on the viewer. A missing or invalid parameter is a `400` with one of these messages: `from and to must be RFC 3339 times`, `to must be after from`, `the range may span at most 62 days`, `environment must be at most 200 characters`, `unknown label "<label>"`.
 
-The response is `{"from", "to", "freezes", "occurrences", "runs", "runs_truncated", "occurrences_truncated"}`. `from` and `to` are the range in UTC.
+The response is `{"from", "to", "freezes", "change_windows", "change_windows_truncated", "occurrences", "runs", "runs_truncated", "occurrences_truncated"}`. `from` and `to` are the range in UTC.
 
 - `freezes` are the freezes that overlap the range, oldest start first, at most 500. A freeze is `{"id", "environment", "label", "jobs", "reason", "created_by_name", "starts_at", "ends_at", "active"}`. `starts_at` is when it was made; `ends_at` is when it stopped applying: its lift time if it was lifted before it expired, otherwise its expiry. `jobs` is empty when the freeze covers every job, and `label` is `""` when the environment has left the inventory's label. `active` is true when it is not lifted and has not expired.
 - `occurrences` are the next firings of active schedules in the range, from now on, soonest first. Paused and done schedules have none. An occurrence is `{"schedule_id", "name", "job_id", "job_title", "environment", "label", "at", "when"}`, with `when` the timing in words, as `GET /api/v1/schedules` gives it. At most 1000 in all; past that limit `occurrences_truncated` is `true`.
 - `runs` are the runs created in the range, oldest first. The newest 500 are kept; past that `runs_truncated` is `true`. A run is `{"id", "kind", "job_id", "job_title", "environment", "label", "state", "via", "schedule_id", "created_at", "started_at", "finished_at"}`, where `started_at` and `finished_at` are `null` until they happen.
+- `change_windows` are the bands of the enabled [change windows](#change-windows): one for each open span of a window that falls in the range, clipped to it, oldest start first. They are filtered like the freezes, by `environment` and by `label`. A band is `{"window_id", "name", "environment", "label", "description", "starts_at", "ends_at"}`, with `description` the window's timing in words. At most 1000 bands; past that limit `change_windows_truncated` is `true`.
 
 See [Plan a release with the calendar](how-to/plan-a-release-with-the-calendar.md).
+
+## Change windows
+
+A change window is a recurring span of the week in which runs of one environment, or of every environment with one label, may start. See [Limit changes to change windows](how-to/limit-changes-to-change-windows.md).
+
+| Method and path | Permission | Does |
+| --- | --- | --- |
+| `GET /api/v1/change-windows` | `view` | `{"windows": [...]}`, every window, `200`. |
+| `POST /api/v1/admin/change-windows` | `manage_connections`, and administrator | Creates a window. `201`, answers the window. |
+| `PUT /api/v1/admin/change-windows/{id}` | `manage_connections`, and administrator | Changes a window. Takes the same body as create. `200`, answers the window. |
+| `DELETE /api/v1/admin/change-windows/{id}` | `manage_connections`, and administrator | Deletes it. `204`. |
+
+A person who is not a global administrator gets `403` on the three admin routes, whatever their grants. An unknown id is `404`.
+
+Create and update take `{"name": "Prod hours", "environment": "prod-01", "label": "", "weekdays": [2, 3, 4], "start": "09:00", "end": "16:00", "timezone": "Europe/Berlin", "enabled": true}`. Exactly one of `environment` and `label` is set. `weekdays` are `0` (Sunday) to `6` (Saturday), one to seven of them, each once. `start` is `HH:MM` from `00:00` to `23:59`; `end` is `HH:MM` from `00:01` to `24:00`, and after `start`, so a window never crosses midnight (make two). `timezone` is an IANA name such as `Europe/Berlin`. `enabled` is `true` when left out. `name` is 1 to 100 characters.
+
+A value that breaks these rules is `400`, with one of these messages: `name must be 1 to 100 characters`, `a change window names either an environment or a label`, `pick at least one weekday`, `<n> is not a weekday (0 is Sunday, 6 is Saturday)`, `<day> is listed twice`, `start "<value>" must be HH:MM, 00:00 to 23:59`, `end "<value>" must be HH:MM, 00:01 to 24:00`, `end must be after start; for a window past midnight make two windows`, or `"<zone>" is not a known time zone; use a name such as Europe/Berlin`. An environment that is not in the active inventory, or a label that is not a valid label name, is also `400`.
+
+A window is `{"id", "name", "environment", "label", "weekdays", "start", "end", "timezone", "enabled", "description", "open_now", "next_opens_at", "created_by_name", "created_at", "updated_at"}`. `environment` is `""` for a label window and `label` is `""` for an environment window. `description` is the timing in words, for example `Tue-Thu 09:00-16:00 Europe/Berlin`. `open_now` is whether the window is open at the time of the answer (`false` when disabled). `next_opens_at` is the start of its next open span, or `null` when it is open now or disabled.
+
+Each create, change and delete is written to the audit log as `change_window.create`, `change_window.update` and `change_window.delete`.
 
 ## Schedules
 
