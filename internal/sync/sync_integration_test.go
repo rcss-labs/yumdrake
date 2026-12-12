@@ -807,7 +807,7 @@ func TestActivationAndConcurrentJobSyncKeepJobNotRunnable(t *testing.T) {
 	// Without serialisation the activation finishes now; with it, it waits for
 	// the job sync. Either way the final state must be the same.
 	select {
-	case <-inventoryDone:
+	case _ = <-inventoryDone: //nolint:staticcheck // S1005 conflicts with errcheck's bare-receive rule; the blank assignment discards the error explicitly
 		inventoryDone <- nil
 	case <-time.After(500 * time.Millisecond):
 	}

@@ -49,7 +49,7 @@ func create(t *testing.T, template string) string {
 	if err != nil {
 		t.Fatalf("connect to admin database: %v", err)
 	}
-	defer admin.Close(ctx)
+	defer func() { _ = admin.Close(ctx) }()
 	statement := "CREATE DATABASE " + pgx.Identifier{name}.Sanitize()
 	if template != "" {
 		statement += " TEMPLATE " + pgx.Identifier{template}.Sanitize()
@@ -65,7 +65,7 @@ func create(t *testing.T, template string) string {
 			t.Errorf("connect to drop test database: %v", err)
 			return
 		}
-		defer conn.Close(ctx)
+		defer func() { _ = conn.Close(ctx) }()
 		if _, err := conn.Exec(ctx, "DROP DATABASE IF EXISTS "+pgx.Identifier{name}.Sanitize()+" WITH (FORCE)"); err != nil {
 			t.Errorf("drop test database: %v", err)
 		}

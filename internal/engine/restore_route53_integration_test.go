@@ -63,7 +63,7 @@ func (h *harness) finishedRecordRun(account string, steps ...recordStep) store.R
 		h.setUse(run.ID, s.name, "route53-record")
 		needs := []spec.Need{}
 		if i > 0 {
-			needs = append(needs, spec.Need{Step: steps[i-1].name, Scope: "service"})
+			needs = append(needs, spec.Need{Step: steps[i-1].name, Scope: "service"}) //nolint:gosec // G602 false positive: guarded by i > 0
 		}
 		raw, _ := json.Marshal(needs)
 		if _, err := h.pool.Exec(context.Background(), `UPDATE run_steps SET needs = $3::jsonb WHERE run_id = $1 AND name = $2`, run.ID, s.name, string(raw)); err != nil {
