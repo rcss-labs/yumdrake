@@ -997,6 +997,62 @@ func TestHelmPodsRunAsNonRootReadOnly(t *testing.T) {
 	}
 }
 
+func TestHelmEveryContainerHasWritableTmp(t *testing.T) {
+	t.Parallel()
+	for _, file := range valuesFiles() {
+		objects := renderChart(t, []string{file})
+		requireBaseObjects(t, objects)
+		for _, o := range objects {
+			if !isPodWorkload(o) {
+				continue
+			}
+			emptyDirs := map[string]bool{}
+			for _, v := range asList(dig(podSpec(o), "volumes")) {
+				if dig(v, "emptyDir") != nil {
+					emptyDirs[asString(dig(v, "name"))] = true
+				}
+			}
+			for _, c := range containersOf(o) {
+				writable := false
+				for _, m := range asList(c["volumeMounts"]) {
+					if asString(dig(m, "mountPath")) == "/tmp" && emptyDirs[asString(dig(m, "name"))] {
+						writable = true
+					}
+				}
+				if !writable {
+					t.Errorf("%s: %s container %s does not mount /tmp from an emptyDir volume of its pod",
+						file, objectDescription(o), asString(c["name"]))
+				}
+			}
+		}
+	}
+}
+
+func TestHelmPodsUseImagePullSecrets(t *testing.T) {
+	t.Parallel()
+	objects := renderChart(t, []string{helmFullFile})
+	requireBaseObjects(t, objects)
+	checked := 0
+	for _, o := range objects {
+		if !isPodWorkload(o) {
+			continue
+		}
+		checked++
+		found := false
+		for _, s := range asList(dig(podSpec(o), "imagePullSecrets")) {
+			if asString(dig(s, "name")) == "registry-pull" {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("%s pod spec has no imagePullSecrets entry registry-pull", objectDescription(o))
+		}
+	}
+	if checked == 0 {
+		t.Fatal("no pod workloads rendered")
+	}
+}
+
 func TestHelmRunnerArtifactStore(t *testing.T) {
 	t.Parallel()
 	const artifactDir = "/var/lib/yumdrake/artifacts"
