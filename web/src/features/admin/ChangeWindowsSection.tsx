@@ -40,38 +40,32 @@ function stateText(window: ChangeWindow): string {
 interface FormValues {
   name: string
   appliesTo: 'environment' | 'label'
-  environment: string
   label: string
   weekdays: number[]
   start: string
   end: string
-  timezone: string
   enabled: boolean
 }
 
-function valuesOf(window: ChangeWindow | undefined, defaults: { environment: string; timezone: string }): FormValues {
+function valuesOf(window: ChangeWindow | undefined): FormValues {
   if (window) {
     return {
       name: window.name,
       appliesTo: window.environment !== '' ? 'environment' : 'label',
-      environment: window.environment,
       label: window.label,
       weekdays: window.weekdays,
       start: window.start,
       end: window.end,
-      timezone: window.timezone,
       enabled: window.enabled,
     }
   }
   return {
     name: '',
     appliesTo: 'environment',
-    environment: defaults.environment,
     label: '',
     weekdays: [1, 2, 3, 4, 5],
     start: '09:00',
     end: '17:00',
-    timezone: defaults.timezone,
     enabled: true,
   }
 }
@@ -83,15 +77,18 @@ function ChangeWindowForm({ window, onClose }: { window?: ChangeWindow; onClose:
   const update = useUpdateChangeWindow()
   const environments = inventory.data?.environments ?? []
   const labels = [...new Set(environments.map((environment) => environment.label))]
-  const [values, setValues] = useState<FormValues>(() =>
-    valuesOf(window, { environment: environments[0]?.name ?? '', timezone: settings.data?.default_timezone ?? 'UTC' }),
-  )
+  const [values, setValues] = useState<FormValues>(() => valuesOf(window))
+  // The defaults are derived, not copied at open: the settings and inventory may still be loading when the form opens.
+  const [pickedEnvironment, setPickedEnvironment] = useState<string>()
+  const [pickedZone, setPickedZone] = useState<string>()
+  const environment = pickedEnvironment ?? (window?.environment || environments[0]?.name || '')
+  const timezone = pickedZone ?? window?.timezone ?? settings.data?.default_timezone ?? 'UTC'
   const [error, setError] = useState('')
   const set = (patch: Partial<FormValues>) => setValues((current) => ({ ...current, ...patch }))
   const pending = create.isPending || update.isPending
 
   // A window may name an environment or label the inventory no longer lists: keep it offered so it is not lost on save.
-  const environmentOptions = [...new Set([...environments.map((environment) => environment.name), values.environment])].filter(Boolean)
+  const environmentOptions = [...new Set([...environments.map((candidate) => candidate.name), environment])].filter(Boolean)
   const labelOptions = [...new Set([...labels, values.label])].filter(Boolean)
 
   function toggleWeekday(day: number, on: boolean) {
@@ -103,12 +100,12 @@ function ChangeWindowForm({ window, onClose }: { window?: ChangeWindow; onClose:
     setError('')
     const request: ChangeWindowRequest = {
       name: values.name.trim(),
-      environment: values.appliesTo === 'environment' ? values.environment : '',
+      environment: values.appliesTo === 'environment' ? environment : '',
       label: values.appliesTo === 'label' ? values.label : '',
       weekdays: values.weekdays,
       start: values.start,
       end: values.end.trim(),
-      timezone: values.timezone.trim(),
+      timezone: timezone.trim(),
       enabled: values.enabled,
     }
     try {
@@ -132,7 +129,7 @@ function ChangeWindowForm({ window, onClose }: { window?: ChangeWindow; onClose:
             <TextInput value={values.name} onChange={(event) => set({ name: event.target.value })} />
           </Field>
           <Field label="Time zone">
-            <TextInput value={values.timezone} onChange={(event) => set({ timezone: event.target.value })} />
+            <TextInput value={timezone} onChange={(event) => setPickedZone(event.target.value)} />
           </Field>
         </div>
         <fieldset className="conn-group">
@@ -160,7 +157,7 @@ function ChangeWindowForm({ window, onClose }: { window?: ChangeWindow; onClose:
             </div>
             {values.appliesTo === 'environment' ? (
               <Field label="Environment name">
-                <Select value={values.environment} onChange={(event) => set({ environment: event.target.value })}>
+                <Select value={environment} onChange={(event) => setPickedEnvironment(event.target.value)}>
                   {environmentOptions.map((name) => (
                     <option key={name} value={name}>
                       {name}
@@ -196,7 +193,7 @@ function ChangeWindowForm({ window, onClose }: { window?: ChangeWindow; onClose:
         </fieldset>
         <div className="conn-grid">
           <Field label="Start">
-            <TextInput type="time" value={values.start} onChange={(event) => set({ start: event.target.value })} />
+            <TextInput placeholder="HH:MM" value={values.start} onChange={(event) => set({ start: event.target.value })} />
           </Field>
           <Field label="End" hint="24:00 for the end of the day.">
             <TextInput placeholder="HH:MM" value={values.end} onChange={(event) => set({ end: event.target.value })} />

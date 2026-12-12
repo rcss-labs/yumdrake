@@ -7,12 +7,16 @@ import { changeWindowsKey } from './changeWindowsQueries'
 import type { ChangeWindow, ChangeWindowRequest } from '../../api/types'
 import { renderApp } from '../../test/render'
 import { chooseOption, selectedValue } from '../../test/select'
-import { adminMe, mockState, server } from '../../test/server'
+import { adminMe, delayNext, mockState, server } from '../../test/server'
 
 const route = '/admin/change-windows'
 const listPath = '/api/v1/change-windows'
 const adminPath = '/api/v1/admin/change-windows'
+const settingsPath = '/api/v1/settings/general'
+const inventoryPath = '/api/v1/inventory'
 const invalidMessage = 'start must be before end'
+const instanceZone = 'Europe/Berlin'
+const firstEnvironment = 'hetzner-01'
 
 interface Sent {
   method: string
@@ -65,6 +69,7 @@ describe('the Change windows section', () => {
     sent.length = 0
     nextFailure = null
     windows = []
+    mockState().general.default_timezone = instanceZone
     server.use(
       http.get(listPath, () => HttpResponse.json({ windows })),
       http.post(adminPath, async ({ request }) => {
@@ -166,7 +171,7 @@ describe('the Change windows section', () => {
           weekdays: [2, 3, 4],
           start: '09:00',
           end: '16:00',
-          timezone: 'UTC',
+          timezone: instanceZone,
           enabled: true,
         },
       },
@@ -237,6 +242,81 @@ describe('the Change windows section', () => {
     windows = []
     await openSection()
     await openNewForm()
-    expect(screen.getByLabelText('Time zone')).toHaveValue(mockState().general.default_timezone)
+    expect(screen.getByLabelText('Time zone')).toHaveValue(instanceZone)
+  })
+
+  it('fills the instance zone and first environment when the defaults arrive after the form opened', async () => {
+    windows = []
+    delayNext('GET', settingsPath, 200)
+    delayNext('GET', inventoryPath, 200)
+    await openSection()
+    await openNewForm()
+    await waitFor(() => expect(screen.getByLabelText('Time zone')).toHaveValue(instanceZone))
+    expect(selectedValue(screen.getByLabelText('Environment name'))).toBe(firstEnvironment)
+    await userEvent.type(screen.getByLabelText('Name'), 'Late defaults')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(sent).toHaveLength(1))
+    expect(sent[0]!.body).toMatchObject({ environment: firstEnvironment, timezone: instanceZone })
+  })
+
+  it('posts an empty environment and the label when the window applies to a label', async () => {
+    windows = []
+    await openSection()
+    await openNewForm()
+    await userEvent.type(screen.getByLabelText('Name'), 'Dev label window')
+    await userEvent.click(screen.getByRole('radio', { name: 'Label' }))
+    await chooseOption(userEvent, screen.getByLabelText('Label name'), 'dev')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(sent).toHaveLength(1))
+    expect(sent[0]!.body).toMatchObject({ environment: '', label: 'dev' })
+  })
+
+  it('posts an empty label when the window applies to an environment picked after a label', async () => {
+    windows = []
+    await openSection()
+    await openNewForm()
+    await userEvent.type(screen.getByLabelText('Name'), 'Hetzner window')
+    await userEvent.click(screen.getByRole('radio', { name: 'Label' }))
+    await chooseOption(userEvent, screen.getByLabelText('Label name'), 'dev')
+    await userEvent.click(screen.getByRole('radio', { name: 'Environment' }))
+    await chooseOption(userEvent, screen.getByLabelText('Environment name'), 'hetzner-02')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(sent).toHaveLength(1))
+    expect(sent[0]!.body).toMatchObject({ environment: 'hetzner-02', label: '' })
+  })
+
+  it('shows the server reason when a delete is refused', async () => {
+    windows = [windowFixture({ id: 1, name: 'Weekday prod window' })]
+    server.use(
+      http.delete(`${adminPath}/:id`, () =>
+        HttpResponse.json({ error: { code: 'conflict', message: 'A queued run still uses this window' } }, { status: 409 }),
+      ),
+    )
+    await openSection()
+    await userEvent.click(within(rowOf('Weekday prod window')).getByRole('button', { name: 'Delete Weekday prod window' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Delete change window' }))
+
+    expect(await screen.findByText('A queued run still uses this window')).toBeInTheDocument()
+    expect(rowOf('Weekday prod window')).toBeInTheDocument()
+  })
+
+  it('takes start and end as HH:MM text, with 24:00 allowed for the end', async () => {
+    windows = []
+    await openSection()
+    await openNewForm()
+    expect(screen.getByLabelText('Start')).toHaveAttribute('placeholder', 'HH:MM')
+    expect(screen.getByLabelText('End')).toHaveAttribute('placeholder', 'HH:MM')
+    await userEvent.type(screen.getByLabelText('Name'), 'Evening window')
+    await userEvent.clear(screen.getByLabelText('Start'))
+    await userEvent.type(screen.getByLabelText('Start'), '08:30')
+    await userEvent.clear(screen.getByLabelText('End'))
+    await userEvent.type(screen.getByLabelText('End'), '24:00')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(sent).toHaveLength(1))
+    expect(sent[0]!.body).toMatchObject({ start: '08:30', end: '24:00' })
   })
 })
