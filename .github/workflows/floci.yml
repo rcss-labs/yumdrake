@@ -11,6 +11,7 @@ on:
       - "internal/workspace/**"
       - "internal/awsx/**"
       - "internal/artifacts/**"
+      - "internal/auditstream/**"
       - "internal/running/**"
       - "internal/secrets/**"
       - "internal/versions/**"
