@@ -33,7 +33,7 @@ The command reads only these variables. It does not read the orchestrator's sett
 | `YUMDRAKE_BACKUP_CHECK_DATABASE_PASSWORD` | no | The password of that role. Keep it out of the URL and out of shell history. |
 | `YUMDRAKE_DATABASE_URL` | no | The live database. Its database name is refused as a scratch name. |
 | `YUMDRAKE_MIGRATE_DATABASE_URL` | no | The live owner database. Its database name is refused as a scratch name. |
-| `YUMDRAKE_BACKUP_CHECK_SLACK_WEBHOOK_URL` | no | A Slack incoming webhook. It must be `https`. On any failure the check posts `Yumdrake backup check failed (exit N): ...`. When it is not set, the check logs that it does not post. |
+| `YUMDRAKE_BACKUP_CHECK_SLACK_WEBHOOK_URL` | no | A Slack incoming webhook. It must be `https`. When the check fails (any non-zero exit once the flags and variables are valid, a refused scratch name included), it posts `Yumdrake backup check failed (exit N): ...`. A bad flag or variable is only printed. When it is not set, the check logs that it does not post. |
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
