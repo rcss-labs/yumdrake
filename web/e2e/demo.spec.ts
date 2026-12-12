@@ -139,7 +139,7 @@ test('the deployer deploys the site at a version listed from S3 and the page is 
   await expect(page.getByRole('heading', { name: /^Run #\d+/ }).getByText('Succeeded', { exact: true })).toBeVisible({ timeout: 280_000 })
   // Every step of the job ran: two reads, the build, the publish, the invalidation and the check.
   for (const step of ['artifact', 'config', 'build', 'publish', 'clear-cache', 'check']) {
-    await expect(page.getByRole('button', { name: new RegExp(`^${step} 1/1 Succeeded`) })).toBeVisible()
+    await expect(page.getByRole('button', { name: new RegExp(`^${step} .* · 1/1 .*Succeeded$`) })).toBeVisible()
   }
   expect(problems, 'the browser reported errors').toEqual([])
 })
