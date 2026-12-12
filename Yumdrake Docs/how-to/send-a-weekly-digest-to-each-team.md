@@ -37,7 +37,7 @@ The digest has these sections:
 
 Every run the digest names links to its run page. A week with no runs sends the header and the line "Nothing ran for this team this week."
 
-A long digest keeps its footer and ends with a line saying how many lines were left out.
+A long digest keeps its footer and ends with a line such as "and 4 more lines".
 
 ## What the digest says
 
