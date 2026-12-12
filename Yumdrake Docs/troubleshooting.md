@@ -102,7 +102,7 @@ Nothing overrides the rule, not even for administrators. See [FAQ](faq.md#can-i-
 
 The run is `queued` with a reason such as `outside change window: Prod hours; next opens 2026-12-15 08:00 UTC`. An enabled [change window](how-to/limit-changes-to-change-windows.md) applies to its environment or label, and none of the windows is open. The run starts by itself when one opens, so it is not stuck. A run that is already running is not affected when a window closes.
 
-Wait for the next opening shown in the reason (UTC), or plan the run for a time a window is open. If it must go now, a person with permission to start the run can ask for an emergency start with a reason, and a second person with `approve` on the environment confirms it. Both steps are in the audit log. An emergency start does not lift a freeze, so check the run for a `frozen` reason too.
+Wait for the next opening shown in the reason (UTC), or plan the run for a time a window is open. If it must go now, a person with permission to start the run can ask for an emergency start with a reason, and a second person who may approve the run (`approve` on its environment, and wherever another AWS account it changes needs approval) confirms it. Both steps are in the audit log. An emergency start does not lift a freeze, so check the run for a `frozen` reason too.
 
 If the wait does not make sense, open **Admin, Change windows** (administrators only) and check the windows for the environment or label: a window that names the wrong label or environment, a wrong time zone, or a window you meant to turn off still enabled. The reason lists the windows that apply.
 
