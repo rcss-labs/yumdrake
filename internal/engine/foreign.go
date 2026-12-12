@@ -234,42 +234,42 @@ func MayApproveForeign(p auth.Principal, folderID int64, job spec.Job, changes [
 // foreignChecks fills the View fields for the foreign change accounts of a
 // queued run: whether its requester may still run in all of E(A), and whether
 // a freeze applies to any environment of it. The run's own checks come first.
-func (e *Engine) foreignChecks(ctx context.Context, tx store.DBTX, view *View, requester auth.Principal, active []store.Freeze) error {
+func (e *Engine) foreignChecks(ctx context.Context, tx store.DBTX, view *View, requester auth.Principal, active []store.Freeze) ([]spec.ForeignChange, error) {
 	run := view.Run
 	changes, _, err := RunForeignChanges(ctx, tx, run)
 	if err != nil {
 		var unreadable *pinnedDataError
 		if errors.As(err, &unreadable) {
 			view.RequesterProblem = "could not work out which AWS accounts the run changes: " + err.Error()
-			return nil
+			return nil, nil
 		}
-		return err
+		return nil, err
 	}
 	if c, missing, refused := MissingForeignRun(requester, runAction(run), run.FolderID, changes); refused {
 		reason := foreignRunRefusal(runAction(run), c, missing).Message
 		view.RequesterProblem = reasonRequesterLostPermission + ": " + reason
-		return nil
+		return nil, nil
 	}
 	jobs, err := TreeJobs(ctx, tx, run)
 	if err != nil {
 		var unreadable *pinnedDataError
 		if errors.As(err, &unreadable) {
 			view.RequesterProblem = "could not work out which AWS accounts the jobs the run starts change: " + err.Error()
-			return nil
+			return nil, nil
 		}
-		return err
+		return nil, err
 	}
 	if err := treeForeignRun(jobs, requester, runAction(run)); err != nil {
 		view.RequesterProblem = reasonRequesterLostPermission + ": " + err.Error()
-		return nil
+		return nil, nil
 	}
 	if view.Frozen != "" {
-		return nil
+		return changes, nil
 	}
 	if view.Frozen, _ = foreignFreeze(run, changes, active); view.Frozen == "" {
 		view.Frozen, _ = treeForeignFreeze(run, jobs, active)
 	}
-	return nil
+	return changes, nil
 }
 
 // foreignFreeze returns the reason, and the account, of the first freeze that

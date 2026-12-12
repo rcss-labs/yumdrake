@@ -321,6 +321,13 @@ func decide(v View) Decision {
 			}
 			return d
 		}
+		if v.OutsideWindow != "" {
+			var d Decision
+			if v.OutsideWindow != v.Run.WaitReason {
+				d.WaitReason = v.OutsideWindow
+			}
+			return d
+		}
 		return Decision{TryAcquireLocks: true, NewState: "running", CreateRevalidateLeg: true}
 
 	case state == "running":
