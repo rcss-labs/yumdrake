@@ -244,6 +244,9 @@ func (e *Engine) planChild(ctx context.Context, db store.DBTX, p auth.Principal,
 	if err := checkWebhookSecret(ctx, db, childJob); err != nil {
 		return PlannedChild{}, treePlan{}, fmt.Errorf("job %q, started by step %q: %w", step.Job, step.Name, err)
 	}
+	if err := checkCoralogixSecret(ctx, db, childJob); err != nil {
+		return PlannedChild{}, treePlan{}, fmt.Errorf("job %q, started by step %q: %w", step.Job, step.Name, err)
+	}
 	if err := e.checkAccountsConnected(ctx, db, env, built.Legs, inv, built.Accounts); err != nil {
 		return PlannedChild{}, treePlan{}, fmt.Errorf("job %q, started by step %q: %w", step.Job, step.Name, err)
 	}

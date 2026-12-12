@@ -74,3 +74,26 @@ func WebhookURLProblem(raw string) string {
 	}
 	return ""
 }
+
+// CoralogixRegions are the Coralogix regions notify.coralogix.region accepts.
+// The tags API of each is https://api.<region>.coralogix.com.
+var CoralogixRegions = []string{"us1", "us2", "us3", "eu1", "eu2", "ap1", "ap2", "ap3"}
+
+// MaxCoralogixApplicationLength is the longest notify.coralogix.application.
+const MaxCoralogixApplicationLength = 100
+
+// Coralogix is the notify.coralogix block: the region of the Coralogix
+// account, the name of the stored secret that holds its API key, and the
+// application name the tags are put on ("" means the run's environment).
+type Coralogix struct {
+	Region      string `json:"region"`
+	Secret      string `json:"secret"`
+	Application string `json:"application,omitempty"`
+	Line        int    `json:"line,omitempty"`
+}
+
+// CoralogixAPIBase is the base address of the Coralogix management API of a
+// region in CoralogixRegions.
+func CoralogixAPIBase(region string) string {
+	return "https://api." + region + ".coralogix.com"
+}

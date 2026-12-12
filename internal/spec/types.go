@@ -156,10 +156,14 @@ type ServiceEnv struct {
 	Events *TagSelector `json:"events,omitempty"`
 	// Health is the address a verify step with health: true checks; nil when
 	// the environment has none.
-	Health   *HealthBlock `json:"health,omitempty"`
-	EnvFiles []EnvFile    `json:"env_files"`
-	Tomls    []Toml       `json:"tomls"`
-	Line     int          `json:"line"`
+	Health *HealthBlock `json:"health,omitempty"`
+	// CloudWatchDashboards name the CloudWatch dashboards, in the environment's
+	// own account, that get a vertical annotation for each deploy and restore
+	// of the service; nil when there are none.
+	CloudWatchDashboards []string  `json:"cloudwatch_dashboards,omitempty"`
+	EnvFiles             []EnvFile `json:"env_files"`
+	Tomls                []Toml    `json:"tomls"`
+	Line                 int       `json:"line"`
 }
 
 // HealthBlock is the health address of a service in one environment: what a
@@ -527,6 +531,9 @@ type Job struct {
 	NotifyOn []string `json:"notify_on,omitempty"`
 	// Webhook is where the events are also sent as JSON; nil when there is none.
 	Webhook *Webhook `json:"webhook,omitempty"`
+	// Coralogix is where a version tag is created for each service a run
+	// deploys or restores; nil when there is none. notify.on does not filter it.
+	Coralogix *Coralogix `json:"coralogix,omitempty"`
 	// Inputs are the questions the person starting a run answers, in file order.
 	Inputs []Input `json:"inputs"`
 	// InputsTitle is the heading of the questions on the Run form; "" for the form's own heading.

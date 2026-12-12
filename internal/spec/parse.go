@@ -43,7 +43,7 @@ var (
 	environmentFields = []string{"name", "label", "config_fallback"}
 	serviceFile       = []string{"name", "versions", "environments"}
 	versionsFields    = []string{"pattern", "sort", "limit", "from", "account"}
-	serviceEnvFields  = []string{"ecs_service", "ecr_repository", "vars", "ec2", "asg", "rds", "events", "lambda", "health", "logs", "env_files", "tomls"}
+	serviceEnvFields  = []string{"ecs_service", "ecr_repository", "vars", "ec2", "asg", "rds", "events", "lambda", "health", "logs", "cloudwatch_dashboards", "env_files", "tomls"}
 	tagSelectorFields = []string{"region", "tags"}
 	lambdaFields      = []string{"function", "region"}
 	healthFields      = []string{"url", "expect_status", "expect_text"}
@@ -61,8 +61,9 @@ var (
 	approvalWhen         = []string{"labels"}
 	requiresFields       = []string{"job", "label", "environment", "when", "same_version", "within"}
 	requiresWhen         = []string{"labels"}
-	notifyFields         = []string{"slack", "on", "webhook"}
+	notifyFields         = []string{"slack", "on", "webhook", "coralogix"}
 	webhookFields        = []string{"url", "secret"}
+	coralogixFields      = []string{"region", "secret", "application"}
 	stepFields           = []string{
 		"name", "use", "group", "max_parallel", "timeout", "stable_for", "count", "needs", "when",
 		"do", "from", "from_account", "to", "to_account", "target", "account", "max_objects",
@@ -277,8 +278,8 @@ func (p *parser) notify(node *yaml.Node, job *Job) {
 	if notify == nil {
 		return
 	}
-	if notify["slack"] == nil && notify["webhook"] == nil {
-		p.add(node.Line, "notify needs slack or webhook")
+	if notify["slack"] == nil && notify["webhook"] == nil && notify["coralogix"] == nil {
+		p.add(node.Line, "notify needs slack, webhook or coralogix")
 	}
 	if slack := notify["slack"]; slack != nil {
 		channel := p.singleLine(slack, "notify.slack")
@@ -308,6 +309,38 @@ func (p *parser) notify(node *yaml.Node, job *Job) {
 	if hook := notify["webhook"]; hook != nil {
 		job.Webhook = p.webhook(hook)
 	}
+	if coralogix := notify["coralogix"]; coralogix != nil {
+		job.Coralogix = p.coralogix(coralogix)
+	}
+}
+
+// coralogix reads notify.coralogix: the region of the Coralogix account, the
+// stored secret that holds its API key, and the application the tags are put on.
+func (p *parser) coralogix(node *yaml.Node) *Coralogix {
+	block := &Coralogix{Line: node.Line}
+	fields := p.fields(node, "notify.coralogix", coralogixFields...)
+	if fields == nil {
+		return block
+	}
+	if regionNode := p.require(fields, node, "region"); regionNode != nil {
+		block.Region = p.singleLine(regionNode, "notify.coralogix.region")
+		if block.Region != "" && !contains(CoralogixRegions, block.Region) {
+			p.add(regionNode.Line, "notify.coralogix.region %q is not a Coralogix region; the regions are %s", block.Region, strings.Join(CoralogixRegions, ", "))
+		}
+	}
+	if secret := p.require(fields, node, "secret"); secret != nil {
+		block.Secret = p.plainString(secret, "notify.coralogix.secret")
+		if !secretNamePattern.MatchString(block.Secret) {
+			p.add(secret.Line, "notify.coralogix.secret %s is invalid: use lower-case letters, digits and underscores, starting with a letter", excerpt(block.Secret))
+		}
+	}
+	if application := fields["application"]; application != nil {
+		block.Application = p.singleLine(application, "notify.coralogix.application")
+		if length := utf8.RuneCountInString(block.Application); length > MaxCoralogixApplicationLength {
+			p.add(application.Line, "notify.coralogix.application is %d characters, at most %d are allowed", length, MaxCoralogixApplicationLength)
+		}
+	}
+	return block
 }
 
 // webhook reads notify.webhook.
@@ -1095,6 +1128,7 @@ func (p *parser) serviceEnv(n *yaml.Node) ServiceEnv {
 	env.Lambda = p.lambdaBlock(fields["lambda"])
 	env.Health = p.healthBlock(fields["health"])
 	env.Logs = p.logsBlock(fields["logs"])
+	env.CloudWatchDashboards = p.cloudWatchDashboards(fields["cloudwatch_dashboards"])
 	envFiles := p.optionalSequence(fields["env_files"], "env_files")
 	p.limitEntries(fields["env_files"], len(envFiles), "env_files", maxListEntries)
 	for _, item := range envFiles {
@@ -1200,6 +1234,40 @@ func (p *parser) logsBlock(n *yaml.Node) *LogsBlock {
 		"a log group name (letters, digits and . - _ / #, at most 512 characters)")
 	block.Region = p.matching(p.require(fields, n, "region"), "logs.region", awsRegionPattern, "a region such as eu-central-1")
 	return block
+}
+
+// maxCloudWatchDashboards is the most dashboards an environment may annotate.
+const maxCloudWatchDashboards = 10
+
+// dashboardNamePattern is a CloudWatch dashboard name.
+var dashboardNamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,255}$`)
+
+// cloudWatchDashboards reads cloudwatch_dashboards: the names of the dashboards
+// that get a deploy annotation, in file order. It returns nil when the field is absent.
+func (p *parser) cloudWatchDashboards(n *yaml.Node) []string {
+	if n == nil {
+		return nil
+	}
+	if n.Kind == yaml.SequenceNode && len(n.Content) == 0 {
+		p.add(n.Line, "cloudwatch_dashboards needs at least one dashboard")
+		return nil
+	}
+	items := p.sequence(n, "cloudwatch_dashboards")
+	p.limitEntries(n, len(items), "cloudwatch_dashboards", maxCloudWatchDashboards)
+	var names []string
+	for _, item := range items {
+		name := p.text(item, "cloudwatch_dashboards entry")
+		switch {
+		case name == "":
+		case !dashboardNamePattern.MatchString(name):
+			p.add(item.Line, "cloudwatch_dashboards entry %s is not a dashboard name (letters, digits, - and _, at most 255 characters)", excerpt(name))
+		case contains(names, name):
+			p.add(item.Line, "cloudwatch_dashboards lists %q more than once", name)
+		default:
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 // tagSelector reads an ec2, asg or events block: a region and the tags every matching
