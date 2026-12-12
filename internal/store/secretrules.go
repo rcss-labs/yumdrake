@@ -144,25 +144,47 @@ func secretARNProblem(arn, exampleAccount, prefix string, accountProblem func(ar
 }
 
 // SecretOwnerRule is the text of the owner rule, for messages.
-const SecretOwnerRule = "owner is a Slack channel like #team-payments or a Slack member ID like U0123ABCD"
+const SecretOwnerRule = "owner is a Slack channel like #release-ops or a Slack member ID like U02XYZ9876"
 
 // SecretOwnerProblem returns what is wrong with owner (already trimmed), or ""
 // when it is empty (no owner) or matches the database rule: "#" and 1 to 80
 // of a-z, 0-9, ".", "_", "-" starting with a letter or digit, or a Slack
 // member ID ("U" or "W" and 8 to 20 of A-Z, 0-9). It never repeats the text.
 func SecretOwnerProblem(owner string) string {
-	return ""
+	if owner == "" || secretOwnerPattern.MatchString(owner) {
+		return ""
+	}
+	return SecretOwnerRule
 }
+
+// secretOwnerPattern is the owner CHECK of migration 00056.
+var secretOwnerPattern = regexp.MustCompile(`^(#[a-z0-9][a-z0-9._-]{0,79}|[UW][A-Z0-9]{8,20})$`)
 
 // ParseRotateBy reads a rotate-by date "YYYY-MM-DD" as midnight UTC. "" means
 // none (nil, ""). Otherwise it returns a problem for a malformed date, or a
 // date before today's UTC date at now.
 func ParseRotateBy(value string, now time.Time) (*time.Time, string) {
-	return nil, ""
+	if value == "" {
+		return nil, ""
+	}
+	day, err := time.ParseInLocation(time.DateOnly, value, time.UTC)
+	if err != nil {
+		return nil, "rotate_by must be a date like 2027-01-31"
+	}
+	if day.Before(utcDay(now)) {
+		return nil, "rotate_by cannot be in the past"
+	}
+	return &day, ""
+}
+
+// utcDay is midnight UTC of now's UTC date.
+func utcDay(now time.Time) time.Time {
+	y, m, d := now.UTC().Date()
+	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
 }
 
 // SecretOverdue reports whether sec has a rotate-by date and now's UTC date is
 // after it. On the day itself the secret is due, not overdue.
 func SecretOverdue(sec Secret, now time.Time) bool {
-	return false
+	return sec.RotateBy != nil && utcDay(now).After(*sec.RotateBy)
 }
