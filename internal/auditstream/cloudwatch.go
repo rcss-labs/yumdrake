@@ -42,23 +42,87 @@ func NewCloudWatchTarget(client CloudWatchAPI, group, stream string, now func() 
 func (t *CloudWatchTarget) Name() string   { return TargetCloudWatch }
 func (t *CloudWatchTarget) BatchSize() int { return 100 }
 
-// Deliver sends the events in Seq order. The log event timestamp is the
-// delivery time, because CloudWatch refuses events much older than now; the
-// event's own time is in its message.
+// CloudWatch limits per PutLogEvents call: 1,048,576 bytes in all, where each
+// event counts its message's UTF-8 bytes plus cloudWatchEventOverhead, and
+// 262,144 bytes per event including that overhead.
+const (
+	cloudWatchMaxBatchBytes   = 1_048_576
+	cloudWatchEventOverhead   = 26
+	cloudWatchMaxMessageBytes = 262_144 - cloudWatchEventOverhead
+	cloudWatchMaxBatchEvents  = 100
+)
+
+// cloudWatchOmittedEvent is an audit event whose detail did not fit in one
+// CloudWatch event. Seq, PrevHash and Hash stay, so the chain still links; the
+// detail is replaced by its size.
+type cloudWatchOmittedEvent struct {
+	Seq           int64  `json:"seq"`
+	PrevHash      string `json:"prev_hash"`
+	ID            int64  `json:"id"`
+	At            string `json:"at"`
+	ActorID       *int64 `json:"actor_id"`
+	Actor         string `json:"actor"`
+	Action        string `json:"action"`
+	TargetType    string `json:"target_type"`
+	TargetID      string `json:"target_id"`
+	DetailOmitted bool   `json:"detail_omitted"`
+	DetailBytes   int    `json:"detail_bytes"`
+	Hash          string `json:"hash"`
+}
+
+// Deliver sends the events in Seq order, in as many PutLogEvents calls as the
+// CloudWatch limits need: at most 100 events and 1,048,576 bytes per call. An
+// event whose message is over 262,118 bytes is sent without its detail (see
+// cloudWatchOmittedEvent). It stops at the first failed call and returns its
+// error. The log event timestamp is the delivery time, because CloudWatch
+// refuses events much older than now; the event's own time is in its message.
 func (t *CloudWatchTarget) Deliver(ctx context.Context, events []audit.ChainedEvent) error {
 	sorted := slices.Clone(events)
 	slices.SortFunc(sorted, func(a, b audit.ChainedEvent) int { return cmp.Compare(a.Seq, b.Seq) })
 
 	stamp := t.now().UnixMilli()
-	logEvents := make([]types.InputLogEvent, 0, len(sorted))
+	var batch []types.InputLogEvent
+	var batchBytes int
 	for _, e := range sorted {
-		message, err := json.Marshal(e)
+		message, err := encodeCloudWatchMessage(e)
 		if err != nil {
 			return &DeliveryError{Code: "CloudWatch encode", Err: err}
 		}
-		logEvents = append(logEvents, types.InputLogEvent{Message: aws.String(string(message)), Timestamp: aws.Int64(stamp)})
+		size := len(message) + cloudWatchEventOverhead
+		if len(batch) > 0 && (batchBytes+size > cloudWatchMaxBatchBytes || len(batch) == cloudWatchMaxBatchEvents) {
+			if err := t.put(ctx, batch); err != nil {
+				return err
+			}
+			batch, batchBytes = nil, 0
+		}
+		batch = append(batch, types.InputLogEvent{Message: aws.String(string(message)), Timestamp: aws.Int64(stamp)})
+		batchBytes += size
 	}
+	if len(batch) > 0 {
+		return t.put(ctx, batch)
+	}
+	return nil
+}
 
+// encodeCloudWatchMessage is the event as JSON, or without its detail when that
+// would not fit in one CloudWatch event.
+func encodeCloudWatchMessage(e audit.ChainedEvent) ([]byte, error) {
+	message, err := json.Marshal(e)
+	if err != nil {
+		return nil, err
+	}
+	if len(message) <= cloudWatchMaxMessageBytes {
+		return message, nil
+	}
+	return json.Marshal(cloudWatchOmittedEvent{
+		Seq: e.Seq, PrevHash: e.PrevHash, ID: e.ID, At: e.At, ActorID: e.ActorID, Actor: e.Actor,
+		Action: e.Action, TargetType: e.TargetType, TargetID: e.TargetID,
+		DetailOmitted: true, DetailBytes: len(e.Detail), Hash: e.Hash,
+	})
+}
+
+// put sends one PutLogEvents call, creating the stream first if it is missing.
+func (t *CloudWatchTarget) put(ctx context.Context, logEvents []types.InputLogEvent) error {
 	input := &cloudwatchlogs.PutLogEventsInput{
 		LogGroupName: aws.String(t.group), LogStreamName: aws.String(t.stream), LogEvents: logEvents,
 	}

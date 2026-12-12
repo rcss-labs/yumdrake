@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -142,6 +144,111 @@ func TestCloudWatchRejectedEventsFail(t *testing.T) {
 	err := target.Deliver(context.Background(), cloudWatchEvents(t, 1))
 	if got := ErrorCode(err); got != "CloudWatch rejected events" {
 		t.Errorf("ErrorCode = %q, want %q (err %v)", got, "CloudWatch rejected events", err)
+	}
+}
+
+// cloudWatchEventsWithDetail is cloudWatchEvents where each event's detail is a
+// JSON string of detailBytes characters, so the message size is known.
+func cloudWatchEventsWithDetail(t *testing.T, detailBytes int, seqs ...int64) []audit.ChainedEvent {
+	t.Helper()
+	var events []audit.ChainedEvent
+	for _, seq := range seqs {
+		detail := json.RawMessage(`{"blob":"` + strings.Repeat("a", detailBytes) + `"}`)
+		e, err := audit.NewChainedEvent(seq, audit.GenesisHash, store.AuditEntry{
+			ID: seq + 100, At: time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC),
+			Actor: "admin", Action: "user.update", TargetType: "user", TargetID: "7",
+			Detail: detail,
+		})
+		if err != nil {
+			t.Fatalf("NewChainedEvent(%d): %v", seq, err)
+		}
+		events = append(events, e)
+	}
+	return events
+}
+
+func TestCloudWatchSplitsABatchByBytes(t *testing.T) {
+	const maxBatchBytes, eventOverhead = 1_048_576, 26
+	fake := &fakeCloudWatch{}
+	target := NewCloudWatchTarget(fake, "/yd-audit/test", "stream-a", nil)
+
+	if err := target.Deliver(context.Background(), cloudWatchEventsWithDetail(t, 200*1024, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10)); err != nil {
+		t.Fatalf("Deliver: %v", err)
+	}
+	if len(fake.puts) < 2 {
+		t.Fatalf("PutLogEvents calls = %d, want several", len(fake.puts))
+	}
+	var seqs []int64
+	for call, in := range fake.puts {
+		var batchBytes int
+		for _, le := range in.LogEvents {
+			message := aws.ToString(le.Message)
+			batchBytes += len(message) + eventOverhead
+			var got audit.ChainedEvent
+			if err := json.Unmarshal([]byte(message), &got); err != nil {
+				t.Fatalf("call %d: message is not an audit event: %v", call, err)
+			}
+			seqs = append(seqs, got.Seq)
+		}
+		if batchBytes > maxBatchBytes {
+			t.Errorf("call %d batch = %d bytes, want <= %d", call, batchBytes, maxBatchBytes)
+		}
+	}
+	for i, seq := range seqs {
+		if seq != int64(i+1) {
+			t.Fatalf("sent seqs = %v, want 1..10 in order", seqs)
+		}
+	}
+}
+
+func TestCloudWatchOmitsTheDetailOfAnOversizedEvent(t *testing.T) {
+	const maxMessageBytes = 262_144 - 26
+	events := cloudWatchEventsWithDetail(t, 300*1024, 1)
+	fake := &fakeCloudWatch{}
+	target := NewCloudWatchTarget(fake, "/yd-audit/test", "stream-a", nil)
+
+	if err := target.Deliver(context.Background(), events); err != nil {
+		t.Fatalf("Deliver: %v", err)
+	}
+	if len(fake.puts) != 1 || len(fake.puts[0].LogEvents) != 1 {
+		t.Fatalf("PutLogEvents calls = %d, want one call with one event", len(fake.puts))
+	}
+	message := aws.ToString(fake.puts[0].LogEvents[0].Message)
+	if len(message) > maxMessageBytes {
+		t.Errorf("message = %d bytes, want <= %d", len(message), maxMessageBytes)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(message), &fields); err != nil {
+		t.Fatalf("message is not a JSON object: %v", err)
+	}
+	if _, ok := fields["detail"]; ok {
+		t.Error("omitted message still has a detail key")
+	}
+	if string(fields["detail_omitted"]) != "true" {
+		t.Errorf("detail_omitted = %s, want true", fields["detail_omitted"])
+	}
+	if want := fmt.Sprint(len(events[0].Detail)); string(fields["detail_bytes"]) != want {
+		t.Errorf("detail_bytes = %s, want %s", fields["detail_bytes"], want)
+	}
+	var gotHash, gotPrev string
+	if err := json.Unmarshal(fields["hash"], &gotHash); err != nil || gotHash != events[0].Hash {
+		t.Errorf("hash = %s, want %s", fields["hash"], events[0].Hash)
+	}
+	if err := json.Unmarshal(fields["prev_hash"], &gotPrev); err != nil || gotPrev != events[0].PrevHash {
+		t.Errorf("prev_hash = %s, want %s", fields["prev_hash"], events[0].PrevHash)
+	}
+}
+
+func TestCloudWatchStopsAtTheFirstFailedChunk(t *testing.T) {
+	fake := &fakeCloudWatch{putErrs: []error{nil, &smithy.GenericAPIError{Code: "ServiceUnavailableException", Message: "busy"}}}
+	target := NewCloudWatchTarget(fake, "/yd-audit/test", "stream-a", nil)
+
+	err := target.Deliver(context.Background(), cloudWatchEventsWithDetail(t, 200*1024, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10))
+	if got := ErrorCode(err); got != "CloudWatch ServiceUnavailableException" {
+		t.Errorf("ErrorCode = %q, want %q (err %v)", got, "CloudWatch ServiceUnavailableException", err)
+	}
+	if len(fake.puts) != 2 {
+		t.Errorf("PutLogEvents calls = %d, want 2 (no chunk after the failed one)", len(fake.puts))
 	}
 }
 
