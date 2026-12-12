@@ -53,11 +53,11 @@ func newDemoGitHub(features bool) (*fakegithub.Server, error) {
 	gh.AddCommit(demoConfigRepo, "c0nf1g-dev", files(configDevWebEnv, configNewAPIEnv))
 	gh.SetHead(demoConfigRepo, "dev", "c0nf1g-dev")
 	gh.AddCommit(demoConfigRepo, "c0nf1g-v1", files(awstest.DestinationWebEnv, awstest.DestinationAPIEnv))
-	gh.SetHead(demoConfigRepo, "v"+awstest.RunningVersion, "c0nf1g-v1")
+	gh.SetHead(demoConfigRepo, awstest.RunningVersion, "c0nf1g-v1")
 	for i, version := range []string{awstest.NewVersion, awstest.CrashVersion} {
 		sha := fmt.Sprintf("c0nf1g-v%d", i+2)
 		gh.AddCommit(demoConfigRepo, sha, files(configNewWebEnv, configNewAPIEnv))
-		gh.SetHead(demoConfigRepo, "v"+version, sha)
+		gh.SetHead(demoConfigRepo, version, sha)
 	}
 	if !features {
 		return gh, nil
