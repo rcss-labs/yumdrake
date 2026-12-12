@@ -2,7 +2,8 @@ package notify
 
 import (
 	"context"
-	"errors"
+	"encoding/json"
+	"fmt"
 	"time"
 
 	"github.com/rcss-labs/yumdrake/internal/store"
@@ -29,13 +30,43 @@ type DigestWebhook struct {
 }
 
 // EnqueueDigest adds the digest message for channel to the outbox; text is
-// posted as it stands (already escaped and linked).
+// posted as it stands (already escaped and linked). An empty channel (a team
+// without one) does nothing.
 func EnqueueDigest(ctx context.Context, db store.DBTX, channel, text string, at time.Time) error {
-	return errors.New("notify: EnqueueDigest not implemented")
+	if channel == "" {
+		return nil
+	}
+	payload, err := json.Marshal(Message{Text: text})
+	if err != nil {
+		return fmt.Errorf("render notification: %w", err)
+	}
+	return store.EnqueueNotification(ctx, db, store.Notification{
+		Kind: KindWeeklyDigest, Channel: channel, Payload: payload, NextAttemptAt: at, CreatedAt: at,
+	})
 }
 
 // EnqueueDigestWebhook adds the webhook call of a digest to the outbox: the
-// row's channel is the address and the secret is stored by name only.
+// row's channel is the address and the secret is stored by name only. An empty
+// address does nothing. The body's version and event are set here, and a nil
+// RunIDs is sent as an empty array.
 func EnqueueDigestWebhook(ctx context.Context, db store.DBTX, address, secretName string, body DigestWebhook, at time.Time) error {
-	return errors.New("notify: EnqueueDigestWebhook not implemented")
+	if address == "" {
+		return nil
+	}
+	body.Version = WebhookBodyVersion
+	body.Event = DigestEvent
+	if body.RunIDs == nil {
+		body.RunIDs = []int64{}
+	}
+	rawBody, err := json.Marshal(body)
+	if err != nil {
+		return fmt.Errorf("render webhook: %w", err)
+	}
+	payload, err := json.Marshal(webhookRow{SecretName: secretName, Body: rawBody})
+	if err != nil {
+		return fmt.Errorf("render webhook: %w", err)
+	}
+	return store.EnqueueNotification(ctx, db, store.Notification{
+		Kind: KindWebhookPrefix + KindWeeklyDigest, Channel: address, Payload: payload, NextAttemptAt: at, CreatedAt: at,
+	})
 }
