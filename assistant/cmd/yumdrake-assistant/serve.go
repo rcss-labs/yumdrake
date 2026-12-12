@@ -19,6 +19,7 @@ import (
 	"github.com/rcss-labs/yumdrake/assistant/internal/convo"
 	"github.com/rcss-labs/yumdrake/assistant/internal/digest"
 	"github.com/rcss-labs/yumdrake/assistant/internal/docs"
+	"github.com/rcss-labs/yumdrake/assistant/internal/palette"
 	"github.com/rcss-labs/yumdrake/assistant/internal/provider"
 	"github.com/rcss-labs/yumdrake/assistant/internal/provider/fake"
 	"github.com/rcss-labs/yumdrake/assistant/internal/provider/keys"
@@ -93,6 +94,7 @@ func runService(ctx context.Context, cfg config.Config, logger *slog.Logger) err
 		Conversations: store,
 		Tester:        providers,
 		Digester:      &digest.Runner{Providers: providers, Log: logger},
+		Palette:       &palette.Runner{Providers: providers, Log: logger},
 		Info: wire.Info{
 			Version:       version.String(),
 			SecretsPrefix: cfg.SecretsPrefix,

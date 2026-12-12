@@ -27,6 +27,7 @@ type Deps struct {
 	Conversations convo.Store
 	Tester        Tester
 	Digester      Digester
+	Palette       PaletteFiller
 	Info          wire.Info
 	Ready         func(context.Context) error
 	Log           *slog.Logger
@@ -65,6 +66,7 @@ func (s *Server) Handler() http.Handler {
 	keyed("DELETE /v1/users/{id}/conversations", s.deleteUserConversations)
 	keyed("POST /v1/test", s.test)
 	keyed("POST /v1/digest", s.digest)
+	keyed("POST /v1/palette", s.palette)
 	keyed("GET /v1/info", s.info)
 	return mux
 }
