@@ -880,6 +880,26 @@ describe("the job page", () => {
       },
     ],
     [
+      "says what a job with no folder needs before it moves",
+      async () => {
+        const pending = {
+          ...mockState().jobs[0]!,
+          folder: "",
+          folder_id: 0,
+          pending_folder: "Sandbox",
+        };
+        server.use(
+          http.get("/api/v1/jobs/deploy-backend", () => HttpResponse.json(pending)),
+        );
+        renderJob("/jobs/deploy-backend?tab=definition");
+        const panel = await definitionPanel();
+        expect(panel).toHaveTextContent(
+          "The file names folder Sandbox; the job has no folder until someone who may manage jobs in every folder and in Sandbox accepts the move.",
+        );
+        expect(panel).not.toHaveTextContent("both folders");
+      },
+    ],
+    [
       "shows no folder notice when the file names the folder the job is in",
       async () => {
         renderJob("/jobs/deploy-backend?tab=definition");
