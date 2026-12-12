@@ -2464,6 +2464,9 @@ export interface TriggerDetail extends Trigger {
 
 export type AssistantTask = "explain_failure" | "plan_summary" | "ask" | "explain_job" | "explain_sync";
 
+/** A task as the usage ledger records it: a chat task, or one that is asked outside the chat (the weekly digest, the command palette). */
+export type AssistantLedgerTask = AssistantTask | "weekly_digest" | "palette_ask";
+
 export interface AssistantPageContext {
   page: "run" | "approval" | "job" | "inventory" | "overview" | "queue" | "other";
   run_id?: number;
@@ -2481,6 +2484,43 @@ export interface AssistantStatus {
   day_used: number;
   day_cap: number;
   month_exhausted: boolean;
+}
+
+/** POST /api/v1/assistant/palette: the person's words from the command palette. */
+export interface PaletteAskRequest {
+  text: string;
+}
+
+/** A part of the reading the server did not accept; it is shown, never filled in. field: "input <name>", "group <id>" or "service <group>/<name>". */
+export interface PaletteUnresolved {
+  field: string;
+  value: string;
+  reason: string;
+}
+
+/** A version for one group and, when not empty, the only services of it to deploy. */
+export interface PaletteGroupChoice {
+  group: string;
+  version: string;
+  services: string[];
+}
+
+/** A validated reading: a job and environment the person may start, input values the job's rules accept. */
+export interface PaletteMatch {
+  job_id: string;
+  job_title: string;
+  environment: string;
+  inputs: Record<string, string>;
+  selection: PaletteGroupChoice[];
+  unresolved: PaletteUnresolved[];
+  confidence: number;
+}
+
+/** fill: one match, open its run form filled in. choose: one or two matches to pick from. none: message says why. */
+export interface PaletteAskResponse {
+  outcome: "fill" | "choose" | "none";
+  message: string;
+  matches: PaletteMatch[];
 }
 
 export interface AssistantChatRequest {
@@ -2607,7 +2647,7 @@ export interface AssistantUsageDay {
 }
 
 export interface AssistantTaskRow {
-  task: AssistantTask;
+  task: AssistantLedgerTask;
   answers: number;
   cost_usd: number;
 }
@@ -2638,7 +2678,7 @@ export interface AssistantGroupRow {
   answers: number;
   cost_usd: number;
   limit_hits: number;
-  top_task: AssistantTask | "";
+  top_task: AssistantLedgerTask | "";
 }
 
 export interface AssistantAlert {
@@ -2697,7 +2737,7 @@ export interface AssistantActivityItem {
   name: string;
   started_at: string;
   ended_at: string | null;
-  task: AssistantTask;
+  task: AssistantLedgerTask;
   provider: string;
   model: string;
   run_id?: number;

@@ -79,6 +79,9 @@ func buildParams(req provider.Request) (sdk.ChatCompletionNewParams, error) {
 		}
 		params.Tools = append(params.Tools, sdk.ChatCompletionFunctionTool(fn))
 	}
+	if req.ToolChoice != "" {
+		params.ToolChoice = sdk.ToolChoiceOptionFunctionToolChoice(sdk.ChatCompletionNamedToolChoiceFunctionParam{Name: req.ToolChoice})
+	}
 	return params, nil
 }
 

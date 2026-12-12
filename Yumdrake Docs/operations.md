@@ -16,6 +16,7 @@ Both binaries are the entrypoint of their images, so with Compose you run them t
 | `yumdrake-orchestrator unlock --email E` | Clears every failed sign-in counter of one email (each client address's and the all-addresses one). Prints `unlocked` and writes an `auth.unlock` audit entry. The email is matched ignoring case and spaces. |
 | `yumdrake-orchestrator reset-password --email E` | Makes a one-time reset link for a local, enabled user, valid for 24 hours. Prints `reset link:` and `expires:`. Needs `YUMDRAKE_PUBLIC_URL`. See [Change or reset a password](how-to/change-or-reset-a-password.md#break-glass-from-the-command-line). |
 | `yumdrake-orchestrator verify-audit` | Walks the audit hash chain in the database, read-only, and reports the first break. Prints `audit chain intact:` or `audit chain BROKEN:`. See [Verify the audit chain](#verify-the-audit-chain). |
+| `yumdrake-orchestrator backup-check --dump FILE` | Restores a `pg_dump -Fc` file into a scratch database, checks its schema, data and audit chain, and drops the scratch database; it reads only its own `YUMDRAKE_BACKUP_CHECK_*` variables. See [Check that a backup restores](how-to/check-that-a-backup-restores.md). |
 | `yumdrake-runner` | With no subcommand, starts the service. |
 | `yumdrake-runner version` | Prints the build version. |
 | `yumdrake-runner healthcheck` | Health check against `YUMDRAKE_HEALTH_ADDR`. |
@@ -408,7 +409,7 @@ done
 docker compose up -d
 ```
 
-Test a restore on a spare host before you need it.
+Test a restore on a spare host before you need it. To check every dump automatically, restore it into a scratch database with [Check that a backup restores](how-to/check-that-a-backup-restores.md).
 
 ## Upgrades
 
@@ -423,6 +424,10 @@ Test a restore on a spare host before you need it.
    `--build` is needed: Caddy is built locally from `deploy/compose/caddy` and tagged `yumdrake-caddy:local`; it is not published, so a plain `docker compose pull` would try to fetch that name from a registry. `--ignore-buildable` leaves it out. If the images are in a private ghcr.io package, run `docker login ghcr.io` first.
 
 On ECS, change `image_version` and apply your Terraform in your deployment system, then run the one-off `yumdrake-migrate` task (see below) before the new services take traffic.
+
+### Upgrading to the assistant read indexes (a large audit log takes a while)
+
+This release adds two indexes on the audit log, so the assistant's [Usage and activity](#usage-and-activity) screens count the assistant's reads without reading the whole log. `migrate` builds them with `CREATE INDEX CONCURRENTLY`: the audit log stays writable while they are built, and on a log with millions of entries the step can take several minutes. The build also waits for every transaction that is open when it starts, so a long-running or idle-in-transaction session makes it longer. For a very large audit log, raise `YUMDRAKE_MIGRATE_TIMEOUT` (default `10m`) for this upgrade. If the build is cut short, run `migrate` again: it drops the half-built index and builds it again. If an index still shows as `INVALID` in `\d audit_log`, rebuild it as the owner with `REINDEX INDEX CONCURRENTLY audit_log_assistant_read_request_idx;` (or `audit_log_assistant_read_at_idx`).
 
 ### Upgrading to webhooks (`notify.webhook`): upgrade every orchestrator first
 
@@ -498,7 +503,7 @@ All services restart with the host (`restart: unless-stopped`). Data lives on na
 A runner executes up to `YUMDRAKE_RUNNER_CONCURRENCY` legs at once (8 by default). More throughput comes from more runners or higher concurrency.
 
 - **Compose:** set `YUMDRAKE_RUNNER_REPLICAS` in `.env` and run `docker compose up -d`. The default is 2.
-- **ECS:** the runner service scales on `RunnerUtilization` between `runner_min_count` and `runner_max_count`, aiming at `runner_utilization_target` percent of the slots in use. The first `runner_on_demand_count` runners run on Fargate and the rest on Fargate Spot. While a runner has legs in flight it turns on ECS scale-in protection for its own task, so scaling in never stops a deploy part-way; a Spot reclaim still can, and then the leg is released by its lease and another runner resumes it.
+- **ECS:** the runner service scales on `RunnerUtilization` between `runner_min_count` and `runner_max_count`, aiming at `runner_utilization_target` percent of the slots in use. The first `runner_on_demand_count` runners run on Fargate and the rest on Fargate Spot. While a runner has legs in flight it turns on ECS scale-in protection for its own task, so scaling in never stops a deploy part-way; a Spot reclaim still can. On SIGTERM a runner gets `runner_stop_timeout_seconds` minus 30 seconds to finish its legs, then releases the rest (their lease does it if the runner is killed first) and another runner resumes them. See [Scale runners on queue depth](how-to/scale-runners-on-queue-depth.md).
 
 Keep **two or more** runners so that one can take over the work of another that stops. All runners must share one `YUMDRAKE_VALKEY_KEY_PREFIX` with the orchestrator, and the same `artifacts` volume (or the same S3 bucket), because the runner that executes a leg reads the config copies made by the one that planned it.
 
