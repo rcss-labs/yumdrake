@@ -47,22 +47,22 @@ func (m Manifest) Child(step string) (ChildPlan, bool) {
 
 // Service is one service to deploy with the config it carries.
 type Service struct {
-	Name                   string       `json:"name"`
-	Group                  string       `json:"group"`
-	Version                string       `json:"version"`
-	ImageDigest            string       `json:"image_digest"`
-	ECSService             string       `json:"ecs_service"`
-	ECRRepository          string       `json:"ecr_repository"`
-	PreviousTaskDefinition string       `json:"previous_task_definition"`         // full ARN with revision
-	PreviousVersion        string       `json:"previous_version"`                 // "" if unknown
-	TargetTaskDefinition   string       `json:"target_task_definition,omitempty"` // restore only: exact task definition ARN to put the service on; "" for a deploy
+	Name                   string `json:"name"`
+	Group                  string `json:"group"`
+	Version                string `json:"version"`
+	ImageDigest            string `json:"image_digest"`
+	ECSService             string `json:"ecs_service"`
+	ECRRepository          string `json:"ecr_repository"`
+	PreviousTaskDefinition string `json:"previous_task_definition"`         // full ARN with revision
+	PreviousVersion        string `json:"previous_version"`                 // "" if unknown
+	TargetTaskDefinition   string `json:"target_task_definition,omitempty"` // restore only: exact task definition ARN to put the service on; "" for a deploy
 	// DeployStrategy is the strategy the group's ecs-deploy steps ask for
 	// (spec.StrategyRolling or spec.StrategyBlueGreen); "" when they ask for
 	// none and the leg follows whatever the service is configured with. The
 	// plan has checked that the service is configured with it, and the leg
 	// checks again before it updates the service.
-	DeployStrategy string `json:"deploy_strategy,omitempty"`
-	Config                 []ConfigItem `json:"config"`                           // env files then TOMLs, in inventory order
+	DeployStrategy string       `json:"deploy_strategy,omitempty"`
+	Config         []ConfigItem `json:"config"` // env files then TOMLs, in inventory order
 
 	// What the plan saw of a service that an ecs-shutdown or ecs-resume step
 	// covers. Informational only: none of it is part of Identity, so a count that
