@@ -53,6 +53,8 @@ import type {
   ScheduleDetail,
   ScheduleFiring,
   Selection,
+  TeamDigest,
+  TeamDigests,
   TokenPermissions,
 } from '../api/types'
 import { buildJobDefinition, createMockState, knownPassword, mePresets } from './fixtures'
@@ -63,7 +65,50 @@ import { stepFailingRuns, stepHealthFixture } from './stepHealthFixtures'
 
 // ---- State, request log, injected failures and delays ------------------------------
 
-let state: MockState = createMockState()
+/** The mock state plus the weekly digests, which the mock keeps beside the rest of the fixtures. */
+type MockStateWithDigests = MockState & { digests: TeamDigests }
+
+function digestsFixture(): TeamDigests {
+  return {
+    assistant_available: true,
+    teams: [
+      {
+        channel: '#payments',
+        configured: true,
+        enabled: true,
+        weekday: 1,
+        local_time: '09:00',
+        timezone: 'Europe/Berlin',
+        use_assistant: true,
+        webhook_url: '',
+        webhook_secret: '',
+        updated_by_name: 'Dana Levi',
+        updated_at: '2026-11-20T10:00:00Z',
+        next_at: '2026-12-14T08:00:00Z',
+        last_send: { due_at: '2026-12-07T08:00:00Z', state: 'queued', summary_by: 'assistant', fallback_reason: '', finished_at: null },
+      },
+      {
+        channel: '#web',
+        configured: false,
+        enabled: false,
+        weekday: 1,
+        local_time: '09:00',
+        timezone: 'UTC',
+        use_assistant: false,
+        webhook_url: '',
+        webhook_secret: '',
+        updated_by_name: '',
+        updated_at: null,
+        next_at: null,
+        last_send: null,
+      },
+    ],
+  }
+}
+
+const withDigests = (base: MockState): MockStateWithDigests => ({ ...base, digests: digestsFixture() })
+
+let state: MockStateWithDigests = withDigests(createMockState())
 
 export interface SeenRequest {
   method: string
@@ -93,13 +138,13 @@ const delays = new Map<string, number[]>()
 const keyOf = (method: string, path: string) => `${method.toUpperCase()} ${path}`
 
 /** The state behind the mock API; change it to arrange a scenario, read it to check a result. */
-export function mockState(): MockState {
+export function mockState(): MockStateWithDigests {
   return state
 }
 
 /** Puts everything back to the fixtures, signed in as the admin. Called after every test by setup.ts. */
 export function resetMockApi(): void {
-  state = createMockState()
+  state = withDigests(createMockState())
   requests.length = 0
   failures.clear()
   delays.clear()
@@ -2482,6 +2527,73 @@ export const handlers: HttpHandler[] = [
       return json({ ok: false, code: 'not_configured' })
     }
     return json(channel.includes('missing') ? { ok: false, code: 'channel_not_found' } : { ok: true, code: '' })
+  }),
+
+  // ---- Weekly digests ----
+
+  route('GET', '/api/v1/admin/digests', manageConnections, () => json(state.digests)),
+
+  route('PUT', '/api/v1/admin/digests/:name', manageConnections, ({ me, params, body }) => {
+    const input = fields(body)
+    if (typeof input.weekday !== 'number' || !Number.isInteger(input.weekday) || input.weekday < 0 || input.weekday > 6) {
+      return invalid('weekday must be a day from 0 (Sunday) to 6 (Saturday)')
+    }
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(text(input.local_time))) {
+      return invalid('the time must be written HH:MM, for example 20:00')
+    }
+    if (text(input.timezone).trim() === '') {
+      return invalid('timezone is required')
+    }
+    if (text(input.webhook_secret) !== '' && text(input.webhook_url) === '') {
+      return invalid('a webhook secret needs a webhook URL')
+    }
+    const channel = `#${params.name}`
+    const team: TeamDigest = {
+      channel,
+      configured: true,
+      enabled: input.enabled === true,
+      weekday: input.weekday,
+      local_time: text(input.local_time),
+      timezone: text(input.timezone).trim(),
+      use_assistant: input.use_assistant === true,
+      webhook_url: text(input.webhook_url),
+      webhook_secret: text(input.webhook_secret),
+      updated_by_name: me?.name ?? '',
+      updated_at: now(),
+      next_at: input.enabled === true ? '2026-12-14T08:00:00Z' : null,
+      last_send: state.digests.teams.find((candidate) => candidate.channel === channel)?.last_send ?? null,
+    }
+    const index = state.digests.teams.findIndex((candidate) => candidate.channel === channel)
+    if (index < 0) {
+      state.digests.teams.push(team)
+    } else {
+      state.digests.teams[index] = team
+    }
+    recordAudit('digest.set', 'digest', params.name)
+    return json(team)
+  }),
+
+  route('DELETE', '/api/v1/admin/digests/:name', manageConnections, ({ params }) => {
+    const team = state.digests.teams.find((candidate) => candidate.channel === `#${params.name}`)
+    if (!team?.configured) {
+      return notFound('digest')
+    }
+    Object.assign(team, {
+      configured: false,
+      enabled: false,
+      weekday: 1,
+      local_time: '09:00',
+      timezone: 'UTC',
+      use_assistant: false,
+      webhook_url: '',
+      webhook_secret: '',
+      updated_by_name: '',
+      updated_at: null,
+      next_at: null,
+      last_send: null,
+    })
+    recordAudit('digest.delete', 'digest', params.name)
+    return noContent()
   }),
 
   // ---- Assistant ----

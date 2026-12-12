@@ -3,6 +3,7 @@ import type { Action, AssistantStatus, Me } from '../../api/types'
 import { AssistantSection } from './AssistantSection'
 import { AuditSection } from './AuditSection'
 import { AWSAccountsSection } from './AWSAccountsSection'
+import { DigestsSection } from './DigestsSection'
 import { GeneralSection } from './GeneralSection'
 import { GitHubSection } from './GitHubSection'
 import { GroupsSection } from './GroupsSection'
@@ -35,6 +36,7 @@ export const adminSections: readonly AdminSection[] = [
   { slug: 'github', label: 'GitHub', action: 'manage_connections', component: GitHubSection },
   { slug: 'sources', label: 'Git sources', action: 'manage_connections', component: SourcesSection },
   { slug: 'slack', label: 'Slack', action: 'manage_connections', component: SlackSection },
+  { slug: 'digests', label: 'Weekly digests', action: 'manage_connections', component: DigestsSection },
   { slug: 'health', label: 'System health', action: 'manage_connections', component: HealthPage },
   { slug: 'audit', label: 'Audit log', action: 'view_audit', component: AuditSection },
   {

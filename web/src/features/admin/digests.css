@@ -1,0 +1,20 @@
+.digests-table td:last-child,
+.digests-table th:last-child {
+  width: 1%;
+  white-space: nowrap;
+}
+.digests-reason {
+  display: block;
+  margin-top: 4px;
+  font-size: 13px;
+  color: var(--ink3);
+}
+.digests-edit-row > td {
+  padding: 16px;
+  background: var(--raised);
+}
+.digests-assistant {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
