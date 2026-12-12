@@ -407,16 +407,16 @@ func startProxy(t *testing.T, target string) *tcpProxy {
 			}
 			out, err := net.Dial("tcp", target)
 			if err != nil {
-				in.Close()
+				_ = in.Close()
 				continue
 			}
 			if !p.register(in, out) {
-				in.Close()
-				out.Close()
+				_ = in.Close()
+				_ = out.Close()
 				return
 			}
-			go func() { _, _ = io.Copy(out, in); out.Close() }()
-			go func() { _, _ = io.Copy(in, out); in.Close() }()
+			go func() { _, _ = io.Copy(out, in); _ = out.Close() }()
+			go func() { _, _ = io.Copy(in, out); _ = in.Close() }()
 		}
 	}()
 	t.Cleanup(p.stop)
@@ -438,9 +438,9 @@ func (p *tcpProxy) stop() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.stopped = true
-	p.ln.Close()
+	_ = p.ln.Close()
 	for _, c := range p.conns {
-		c.Close()
+		_ = c.Close()
 	}
 	p.conns = nil
 }
