@@ -36,7 +36,7 @@ cli-dist: ## Cross-compile the yumdrake CLI into cli/dist/ (see cli/Makefile)
 # lint compiles the test files behind every build tag (integration, floci, e2e and ha) (no file excludes a tag, so this is a superset of the untagged build).
 LINT_TAGS := integration,floci,e2e,ha
 
-lint: ## Check gofmt, go vet and golangci-lint (with the integration, floci and e2e tags; root module; the CLI has cli-lint)
+lint: ## Check gofmt, go vet and golangci-lint (with the integration, floci, e2e and ha tags; root module; the CLI has cli-lint)
 	@command -v golangci-lint >/dev/null 2>&1 || { \
 		echo "golangci-lint is not on PATH. Install it: brew install golangci-lint (https://golangci-lint.run/welcome/install/)" >&2; \
 		exit 2; }
@@ -115,7 +115,7 @@ else
 endif
 
 test-ha: ## Run the high-availability chaos test (real orchestrator and runner processes, SIGKILL mid-run) against the local services (see dev-up)
-	go test -tags "e2e ha" -run '^TestHA' -count=1 -timeout 15m ./test/e2e/
+	go test -tags "e2e ha" -run '^TestHA' -count=1 -timeout 12m ./test/e2e/
 
 images: ## Build the yumdrake-orchestrator, yumdrake-runner and yumdrake-assistant images (tag :dev)
 	@for svc in orchestrator runner assistant; do \

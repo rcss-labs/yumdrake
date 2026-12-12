@@ -6,9 +6,10 @@
 // The version string selects the outcome of the ecs-deploy fake: containing
 // "fail" it fails with "health checks failed", containing "unknown" it ends
 // unknown, containing "slow" it takes Options.SlowFor, containing "wait" it makes
-// the change at once and then waits Options.SlowFor, as ecs-deploy waits for the
-// service to be stable, so a runner can be stopped in the wait. Otherwise it
-// succeeds after Options.StepTime.
+// the change (taking Options.StepTime) and then waits Options.SlowFor, as
+// ecs-deploy waits for the service to be stable, so a runner can be stopped in
+// the wait. The words apply to every step of a leg with that version, not only
+// ecs-deploy. Otherwise it succeeds after Options.StepTime.
 package fake
 
 import (
@@ -108,10 +109,8 @@ func (w *World) logLines() []string {
 		panic(fmt.Sprintf("fake: read world log: %v", err))
 	}
 	lines := strings.Split(string(b), "\n")
-	if n := len(lines); n > 0 && lines[n-1] == "" {
-		lines = lines[:n-1]
-	}
-	return lines
+	// The last element is empty when the file ends in a newline, or a partial line being written: drop it either way.
+	return lines[:len(lines)-1]
 }
 
 // Count is how many times the change named key was applied.
