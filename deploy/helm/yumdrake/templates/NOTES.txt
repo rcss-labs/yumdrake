@@ -11,8 +11,8 @@ Open the orchestrator on http://localhost:8080:
   kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "yumdrake.componentName" (dict "root" $ "component" "orchestrator") }} 8080:{{ .Values.orchestrator.service.port }}
 {{- if include "yumdrake.prometheusEnabled" . }}
 
-Metrics are on port 9464 of the orchestrator Service (path /metrics):
-  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "yumdrake.componentName" (dict "root" $ "component" "orchestrator") }} 9464:9464
+Metrics are on port 9464 of the ClusterIP Service {{ include "yumdrake.componentName" (dict "root" $ "component" "orchestrator") }}-metrics (path /metrics), not on the main Service:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "yumdrake.componentName" (dict "root" $ "component" "orchestrator") }}-metrics 9464:9464
   curl http://localhost:9464/metrics
 {{- end }}
 

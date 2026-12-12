@@ -19,6 +19,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"testing"
@@ -733,21 +734,18 @@ func TestHelmMetricsPort(t *testing.T) {
 		t.Helper()
 		container := mainContainer(t, mustFindObject(t, objects, "Deployment", "orchestrator"))
 		service := mustFindObject(t, objects, "Service", "orchestrator")
+		metricsService := findObject(objects, "Service", helmNamePrefix+"orchestrator-metrics")
 		containerPort, hasContainerPort := portsByName(container["ports"], "containerPort")["metrics"]
-		servicePorts := asList(dig(service, "spec", "ports"))
-		var metricsServicePort map[string]any
-		for _, p := range servicePorts {
-			if asString(dig(p, "name")) == "metrics" {
-				metricsServicePort = asMap(p)
-			}
+		if _, ok := portsByName(dig(service, "spec", "ports"), "port")["metrics"]; ok {
+			t.Errorf("%s: the main orchestrator Service exposes the metrics port", name)
 		}
 		env, hasEnv := envOf(container)["YUMDRAKE_METRICS"]
 		if wantOutputs == "" {
 			if hasContainerPort {
 				t.Errorf("%s: container has a metrics port", name)
 			}
-			if metricsServicePort != nil {
-				t.Errorf("%s: Service has a metrics port", name)
+			if metricsService != nil {
+				t.Errorf("%s: a metrics Service exists", name)
 			}
 			if hasEnv {
 				t.Errorf("%s: YUMDRAKE_METRICS is set to %q", name, env.Value)
@@ -757,10 +755,20 @@ func TestHelmMetricsPort(t *testing.T) {
 		if containerPort != "9464" {
 			t.Errorf("%s: container metrics port = %q, want 9464", name, containerPort)
 		}
-		if metricsServicePort == nil {
-			t.Errorf("%s: Service has no metrics port", name)
-		} else if asString(metricsServicePort["targetPort"]) != "metrics" {
-			t.Errorf("%s: Service metrics targetPort = %q, want metrics", name, asString(metricsServicePort["targetPort"]))
+		if metricsService == nil {
+			t.Errorf("%s: no yd-yumdrake-orchestrator-metrics Service", name)
+		} else {
+			if got := asString(dig(metricsService, "spec", "type")); got != "ClusterIP" && got != "" {
+				t.Errorf("%s: metrics Service type = %q, want ClusterIP", name, got)
+			}
+			ports := asList(dig(metricsService, "spec", "ports"))
+			if len(ports) != 1 || asString(dig(ports[0], "name")) != "metrics" ||
+				asString(dig(ports[0], "port")) != "9464" || asString(dig(ports[0], "targetPort")) != "metrics" {
+				t.Errorf("%s: metrics Service ports = %v, want only metrics 9464 -> metrics", name, ports)
+			}
+			if !reflect.DeepEqual(stringMap(dig(metricsService, "spec", "selector")), stringMap(dig(service, "spec", "selector"))) {
+				t.Errorf("%s: metrics Service selector differs from the orchestrator Service's", name)
+			}
 		}
 		if env.Value != wantOutputs {
 			t.Errorf("%s: YUMDRAKE_METRICS = %q, want %q", name, env.Value, wantOutputs)

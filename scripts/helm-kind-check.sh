@@ -190,12 +190,18 @@ helm install "$release" "$chart_dir" -n "$namespace" -f "$ci_dir/kind-values.yam
 echo "helm-kind-check: helm upgrade (the migrate hook Job runs again)"
 helm upgrade "$release" "$chart_dir" -n "$namespace" -f "$ci_dir/kind-values.yaml" --wait --timeout 10m
 
-orchestrator_service="$(kubectl -n "$namespace" get svc -l app.kubernetes.io/component=orchestrator -o jsonpath='{.items[0].metadata.name}')"
+# The main Service and the metrics Service both carry the orchestrator labels; the metrics one ends in -metrics.
+orchestrator_services="$(kubectl -n "$namespace" get svc -l app.kubernetes.io/component=orchestrator -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}')"
+orchestrator_service="$(printf '%s\n' "$orchestrator_services" | grep -v -e '-metrics$' | head -n 1)"
+metrics_service="$(printf '%s\n' "$orchestrator_services" | grep -e '-metrics$' | head -n 1)"
 [ -n "$orchestrator_service" ] || fail "no orchestrator Service found"
+[ -n "$metrics_service" ] || fail "no orchestrator metrics Service found"
 
 http_port=18080
 metrics_port=19464
-kubectl -n "$namespace" port-forward "svc/$orchestrator_service" "$http_port:80" "$metrics_port:9464" >/dev/null &
+kubectl -n "$namespace" port-forward "svc/$orchestrator_service" "$http_port:80" >/dev/null &
+port_forward_pids+=("$!")
+kubectl -n "$namespace" port-forward "svc/$metrics_service" "$metrics_port:9464" >/dev/null &
 port_forward_pids+=("$!")
 
 # fetch <url>: prints the body when the status is 200, retrying while the forward starts.
