@@ -196,7 +196,7 @@ def test_run_can_include_a_compact_plan(server, ctx):
     })
     plan = ctx.call("yumdrake_run", run_id=14, include_plan=True)["plan"]
     assert plan["services"] == [{"name": "api", "group": "backends", "version": "1.4.2", "previous_version": "1.4.1"}]
-    assert plan["checks"] == {"passed": 1, "failed": 1, "not_verified": 0}
+    assert plan["checks"] == {"passed": 1, "failed": 1, "not_verified": 0, "warning": 0}
     assert plan["problems"] == [{"name": "Frozen", "status": "failed", "detail": "release freeze"}]
 
 
