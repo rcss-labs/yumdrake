@@ -1,0 +1,109 @@
+import { screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { App } from '../../App'
+import { renderApp } from '../../test/render'
+import { failNext, mockState, requests } from '../../test/server'
+import { chooseOption } from '../../test/select'
+
+// The fixtures sit around Fri 27 Nov 2026 08:00Z; only the clock's date is faked, so timers and the network behave.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date('2026-11-27T08:00:00Z'))
+})
+afterEach(() => vi.useRealTimers())
+
+async function open(route = '/calendar') {
+  const view = renderApp(<App />, { route })
+  await screen.findByRole('table', { name: 'Calendar' })
+  return view
+}
+
+describe('the Calendar page', () => {
+  it('shows the month with its freeze band, a run and a scheduled occurrence, each linked to its page', async () => {
+    await open()
+    expect(screen.getByRole('heading', { name: 'Calendar', level: 1 })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'November 2026', level: 2 })).toBeInTheDocument()
+    expect(screen.getAllByRole('link', { name: 'Freeze: Quarter-end change freeze, prod-01' })[0]).toHaveAttribute('href', '/freezes')
+    expect(screen.getByRole('link', { name: /^Run #104 / })).toHaveAttribute('href', '/runs/104')
+    expect(screen.getAllByRole('link', { name: /^Weekday evening backend scheduled in hetzner-01/ })[0]).toHaveAttribute(
+      'href',
+      '/schedules/1',
+    )
+  })
+
+  it('asks the server for the six weeks the month shows, in local time', async () => {
+    await open()
+    const request = requests.find((seen) => seen.path === '/api/v1/calendar')
+    const params = new URLSearchParams(request?.search.slice(1))
+    expect(params.get('from')).toBe(new Date(2026, 9, 26).toISOString())
+    expect(params.get('to')).toBe(new Date(2026, 11, 7).toISOString())
+  })
+
+  it('moves a month forward with Next, keeps the month in the URL, and returns with Today', async () => {
+    const view = await open()
+    await userEvent.click(screen.getByRole('button', { name: 'Next month' }))
+    expect(await screen.findByRole('heading', { name: 'December 2026', level: 2 })).toBeInTheDocument()
+    expect(view.location().search).toContain('date=2026-12-01')
+    await userEvent.click(screen.getByRole('button', { name: 'Today' }))
+    expect(await screen.findByRole('heading', { name: 'November 2026', level: 2 })).toBeInTheDocument()
+    expect(view.location().search).not.toContain('date=')
+  })
+
+  it('shows one week, titled with its dates, when Week is chosen', async () => {
+    const view = await open()
+    await userEvent.click(within(screen.getByRole('group', { name: 'View' })).getByRole('button', { name: 'Week' }))
+    expect(await screen.findByRole('heading', { name: '23 Nov – 29 Nov 2026', level: 2 })).toBeInTheDocument()
+    expect(view.location().search).toContain('view=week')
+  })
+
+  it('keeps only the items of the chosen environment', async () => {
+    const view = await open()
+    await chooseOption(userEvent, screen.getByLabelText('Environment'), 'prod-01')
+    expect(view.location().search).toContain('environment=prod-01')
+    await waitFor(() => expect(screen.queryByRole('link', { name: /^Run #104 / })).not.toBeInTheDocument())
+    expect(screen.getAllByRole('link', { name: 'Freeze: Quarter-end change freeze, prod-01' })[0]).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /^Run #105 / })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /^Freeze: Database migration/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /Weekday evening backend/ })).not.toBeInTheDocument()
+  })
+
+  it('keeps only the items of the chosen label', async () => {
+    await open()
+    await chooseOption(userEvent, screen.getByLabelText('Label'), 'dev')
+    await waitFor(() => expect(screen.queryByRole('link', { name: /^Run #105 / })).not.toBeInTheDocument())
+    expect(screen.getByRole('link', { name: /^Run #104 / })).toBeInTheDocument()
+    expect(screen.getAllByRole('link', { name: /^Weekday evening backend scheduled/ })[0]).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /^Freeze: Quarter-end/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /Thursday release/ })).not.toBeInTheDocument()
+  })
+
+  it('shows the error state when the calendar cannot load', async () => {
+    failNext('GET', '/api/v1/calendar', 500, 'internal', 'The database is busy')
+    renderApp(<App />, { route: '/calendar' })
+    expect(await screen.findByRole('alert')).toHaveTextContent('The database is busy')
+  })
+
+  it('says when only part of the range is shown', async () => {
+    mockState().calendar.runs_truncated = true
+    await open()
+    expect(screen.getByText(/Only part of this range is shown/)).toBeInTheDocument()
+  })
+
+  it("the +N more link opens that day's week and keeps the filters", async () => {
+    const occurrences = mockState().calendar.occurrences
+    const template = occurrences[0]
+    if (!template) throw new Error('the fixture has no occurrence to copy')
+    // Four entries on Mon 23 Nov: the month cell shows three and links to the one more.
+    for (const [index, hour] of [8, 9, 10, 11].entries()) {
+      occurrences.push({ ...template, schedule_id: 100 + index, at: new Date(2026, 10, 23, hour).toISOString() })
+    }
+    const view = await open('/calendar?environment=hetzner-01')
+    const dayCell = screen.getByRole('cell', { name: 'Mon 23 Nov' })
+    await userEvent.click(within(dayCell).getByRole('link', { name: '1 more on Mon 23 Nov' }))
+    const params = new URLSearchParams(view.location().search)
+    expect(params.get('view')).toBe('week')
+    expect(params.get('date')).toBe('2026-11-23')
+    expect(params.get('environment')).toBe('hetzner-01')
+  })
+})

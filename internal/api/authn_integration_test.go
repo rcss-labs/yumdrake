@@ -373,6 +373,7 @@ func TestEveryRouteEnforcesItsAction(t *testing.T) {
 		"POST /api/v1/runs/{id}/legs/{leg}/reconcile":    auth.View,
 		"POST /api/v1/runs/{id}/legs/{leg}/check-again":  auth.View,
 		"POST /api/v1/admin/runs/{id}/release-locks":     auth.ManageAccess,
+		"GET /api/v1/calendar":                           auth.View,
 		"GET /api/v1/freezes":                            auth.View,
 		"POST /api/v1/admin/freezes":                     auth.Freeze,
 		"DELETE /api/v1/admin/freezes/{id}":              auth.LiftFreeze,

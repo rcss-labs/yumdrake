@@ -143,3 +143,63 @@ func TestLimits(t *testing.T) {
 		t.Errorf("limits = %v, %v, %d", MissedAfter, MaxAhead, MaxPerOwner)
 	}
 }
+
+func checkBetween(t *testing.T, got []time.Time, want ...string) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Fatalf("Between returned %d times, want %d: %v", len(got), len(want), got)
+	}
+	for i, w := range want {
+		if !got[i].Equal(mustUTC(t, w)) {
+			t.Errorf("Between[%d] = %s, want %s", i, got[i].Format(time.RFC3339), w)
+		}
+	}
+}
+
+func TestBetweenWeekly(t *testing.T) {
+	t.Parallel()
+	timing := weekly("Europe/Berlin", "20:00", time.Monday, time.Friday)
+	got := timing.Between(mustUTC(t, "2026-12-07T00:00:00Z"), mustUTC(t, "2026-12-21T00:00:00Z"), 100)
+	checkBetween(t, got, "2026-12-07T19:00:00Z", "2026-12-11T19:00:00Z", "2026-12-14T19:00:00Z", "2026-12-18T19:00:00Z")
+}
+
+func TestBetweenIncludesFromAndExcludesTo(t *testing.T) {
+	t.Parallel()
+	timing := weekly("Europe/Berlin", "20:00", time.Monday, time.Friday)
+	got := timing.Between(mustUTC(t, "2026-12-07T19:00:00Z"), mustUTC(t, "2026-12-11T19:00:00Z"), 100)
+	checkBetween(t, got, "2026-12-07T19:00:00Z")
+}
+
+func TestBetweenStopsAtTheLimit(t *testing.T) {
+	t.Parallel()
+	timing := weekly("UTC", "09:00", time.Sunday, time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday, time.Saturday)
+	got := timing.Between(mustUTC(t, "2026-12-07T00:00:00Z"), mustUTC(t, "2027-01-06T00:00:00Z"), 5)
+	if len(got) != 5 {
+		t.Fatalf("Between returned %d times, want 5", len(got))
+	}
+}
+
+func TestBetweenOnce(t *testing.T) {
+	t.Parallel()
+	at := mustUTC(t, "2026-12-10T12:00:00Z")
+	timing := Timing{Kind: "once", OnceAt: at, Timezone: "UTC"}
+	checkBetween(t, timing.Between(mustUTC(t, "2026-12-10T00:00:00Z"), mustUTC(t, "2026-12-11T00:00:00Z"), 10), "2026-12-10T12:00:00Z")
+	checkBetween(t, timing.Between(mustUTC(t, "2026-12-11T00:00:00Z"), mustUTC(t, "2026-12-12T00:00:00Z"), 10))
+}
+
+func TestBetweenEmpty(t *testing.T) {
+	t.Parallel()
+	from := mustUTC(t, "2026-12-07T00:00:00Z")
+	to := mustUTC(t, "2026-12-21T00:00:00Z")
+	daily := weekly("UTC", "09:00", time.Monday)
+	if got := daily.Between(from, from, 10); len(got) != 0 {
+		t.Errorf("from == to returned %v, want none", got)
+	}
+	if got := daily.Between(from, to, 0); len(got) != 0 {
+		t.Errorf("limit 0 returned %v, want none", got)
+	}
+	bad := weekly("Nowhere/Bad", "09:00", time.Monday)
+	if got := bad.Between(from, to, 10); len(got) != 0 {
+		t.Errorf("bad zone returned %v, want none", got)
+	}
+}

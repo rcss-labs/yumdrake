@@ -9,6 +9,7 @@ export type IconName =
   | 'approvals'
   | 'freeze'
   | 'schedule'
+  | 'calendar'
   | 'queue'
   | 'inventory'
   | 'secrets'
@@ -46,6 +47,12 @@ const drawings: Record<IconName, ReactNode> = {
     <>
       <rect x="3" y="5" width="18" height="16" rx="2" />
       <path d="M3 10h18M8 3v4M16 3v4M12 14v3l2 1" />
+    </>
+  ),
+  calendar: (
+    <>
+      <rect x="3" y="5" width="18" height="16" rx="2" />
+      <path d="M3 10h18M8 3v4M16 3v4M7 14h2M11 14h2M15 14h2M7 18h2M11 18h2" />
     </>
   ),
   queue: <path d="M4 6h16M4 12h10M4 18h6" />,
