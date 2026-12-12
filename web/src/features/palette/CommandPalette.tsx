@@ -1,8 +1,12 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { api, errorMessage } from '../../api/client'
+import type { PaletteAskResponse, PaletteMatch } from '../../api/types'
 import { useMe } from '../../auth/session'
+import { RUN_PREFILL_STATE } from '../jobs/runPrefill'
 import { useAssistant } from '../assistant/context'
+import { fillOffReason, looksLikeWords, matchSummary, prefillOf, runFormPath } from './fill'
 import { loadRecent, rememberRecent } from './recent'
 import { searchItems } from './search'
 import { usePaletteItems } from './usePaletteItems'
@@ -24,6 +28,13 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
   return <PaletteDialog onClose={onClose} />
 }
 
+/** Where the plain-words ask stands; any typing returns it to idle. */
+type Ask =
+  | { phase: 'idle' }
+  | { phase: 'asking' }
+  | { phase: 'choose'; matches: PaletteMatch[]; text: string }
+  | { phase: 'message'; text: string }
+
 function PaletteDialog({ onClose }: { onClose(): void }) {
   const me = useMe()
   const navigate = useNavigate()
@@ -39,7 +50,35 @@ function PaletteDialog({ onClose }: { onClose(): void }) {
   // Escape arrives as a key press and then as the native cancel event; only the first one counts.
   const escapeSeen = useRef(false)
 
-  const results = useMemo(() => searchItems(allItems, query, recentIds), [allItems, query, recentIds])
+  const [ask, setAsk] = useState<Ask>({ phase: 'idle' })
+  // Each ask gets a number; an answer that arrives after typing, another ask or closing is ignored.
+  const askToken = useRef(0)
+  useEffect(
+    () => () => {
+      askToken.current += 1
+    },
+    [],
+  )
+
+  const words = looksLikeWords(query)
+  const offReason = words ? fillOffReason(assistant.status, assistant.visible) : null
+  const fillOn = words && offReason === null
+  const choosing = ask.phase === 'choose'
+  const results = useMemo(() => {
+    if (ask.phase === 'choose') {
+      return ask.matches.map((match): PaletteItem => ({
+        id: `match:${match.job_id}:${match.environment}`,
+        kind: 'action',
+        title: `${match.job_title} in ${match.environment}`,
+        subtitle: matchSummary(match),
+        target: { kind: 'match', match, text: ask.text },
+      }))
+    }
+    const found = searchItems(allItems, query, recentIds)
+    if (!fillOn) return found
+    const text = query.trim()
+    return [...found, { id: 'fill:', kind: 'action', title: P.fillTitle(text), target: { kind: 'fill', text } } satisfies PaletteItem]
+  }, [allItems, query, recentIds, fillOn, ask])
   const activeIndex = Math.min(active, Math.max(results.length - 1, 0))
 
   useEffect(() => {
@@ -61,7 +100,42 @@ function PaletteDialog({ onClose }: { onClose(): void }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeIndex, results])
 
+  function openRunForm(match: PaletteMatch, text: string) {
+    onClose()
+    void navigate(runFormPath(match), { state: { [RUN_PREFILL_STATE]: prefillOf(match, text) } })
+  }
+
+  // Only reads the words and navigates afterwards: no request here ever starts a run.
+  async function askWords(text: string) {
+    const token = ++askToken.current
+    setAsk({ phase: 'asking' })
+    setActive(0)
+    try {
+      const answer = await api<PaletteAskResponse>('POST', '/api/v1/assistant/palette', { text })
+      if (token !== askToken.current) return
+      const first = answer.matches[0]
+      if (answer.outcome === 'fill' && first) {
+        openRunForm(first, text)
+      } else if (answer.outcome === 'choose' && answer.matches.length > 0) {
+        setAsk({ phase: 'choose', matches: answer.matches, text })
+      } else {
+        setAsk({ phase: 'message', text: answer.message })
+      }
+    } catch (error) {
+      if (token !== askToken.current) return
+      setAsk({ phase: 'message', text: errorMessage(error) })
+    }
+  }
+
   function choose(item: PaletteItem) {
+    if (item.target.kind === 'fill') {
+      if (ask.phase !== 'asking') void askWords(item.target.text)
+      return
+    }
+    if (item.target.kind === 'match') {
+      openRunForm(item.target.match, item.target.text)
+      return
+    }
     rememberRecent(me.id, item.id)
     onClose()
     if (item.target.kind === 'navigate') {
@@ -118,6 +192,11 @@ function PaletteDialog({ onClose }: { onClose(): void }) {
   }
 
   const hasResults = results.length > 0
+  let statusText = ''
+  if (ask.phase === 'asking') statusText = P.asking
+  else if (ask.phase === 'choose') statusText = P.chooseHeading
+  else if (ask.phase === 'message') statusText = ask.text
+  else if (!hasResults) statusText = P.noMatches(query)
 
   return (
     // The dialog element handles the keys itself; the click closes only when it lands on the backdrop.
@@ -153,6 +232,8 @@ function PaletteDialog({ onClose }: { onClose(): void }) {
         spellCheck={false}
         value={query}
         onChange={(event) => {
+          askToken.current += 1
+          setAsk({ phase: 'idle' })
           setQuery(event.target.value)
           setActive(0)
         }}
@@ -179,14 +260,15 @@ function PaletteDialog({ onClose }: { onClose(): void }) {
           >
             <span className="palette-title">{item.title}</span>
             {item.subtitle && <span className="palette-subtitle">{item.subtitle}</span>}
-            <span className="palette-tag">{recentIds.includes(item.id) ? P.recentTag : P.kindTag[item.kind]}</span>
+            <span className="palette-tag">{!choosing && recentIds.includes(item.id) ? P.recentTag : P.kindTag[item.kind]}</span>
           </li>
         ))}
       </ul>
       {/* Always mounted, so a screen reader announces the text when it appears; styled only when it has text. */}
-      <p role="status" className={hasResults ? undefined : 'palette-empty'}>
-        {hasResults ? '' : P.noMatches(query)}
+      <p role="status" className={statusText ? 'palette-empty' : undefined}>
+        {statusText}
       </p>
+      {offReason && <p className="palette-note">{P.fillOff(offReason)}</p>}
     </dialog>
   )
 }

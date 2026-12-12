@@ -5,6 +5,8 @@ import type {
   CalendarFeedStatus,
   CalendarResponse,
   AssistantStatus,
+  PaletteAskResponse,
+  PaletteMatch,
   GeneralSettings,
   AdminGroup,
   AdminUser,
@@ -847,6 +849,48 @@ export const assistantStatusFixture: AssistantStatus = {
   day_used: 0,
   day_cap: 0,
   month_exhausted: false,
+}
+
+/** The palette's default answer: one reading, deploy-web in qa, ready to fill the run form. */
+export const paletteFillFixture: PaletteAskResponse = {
+  outcome: 'fill',
+  message: '',
+  matches: [
+    {
+      job_id: 'deploy-web',
+      job_title: 'Deploy web',
+      environment: 'qa',
+      inputs: { ticket: 'OPS-12' },
+      selection: [{ group: 'apps', version: '1.4.2', services: [] }],
+      unresolved: [],
+      confidence: 0.92,
+    },
+  ],
+}
+
+/** Two readings to pick from. */
+export const paletteChooseFixture: PaletteAskResponse = {
+  outcome: 'choose',
+  message: '',
+  matches: [
+    { ...(paletteFillFixture.matches[0] as PaletteMatch), confidence: 0.55 },
+    {
+      job_id: 'deploy-web',
+      job_title: 'Deploy web',
+      environment: 'staging',
+      inputs: { ticket: 'OPS-12' },
+      selection: [{ group: 'apps', version: '1.4.2', services: [] }],
+      unresolved: [],
+      confidence: 0.45,
+    },
+  ],
+}
+
+/** No reading: the message says why. */
+export const paletteNoneFixture: PaletteAskResponse = {
+  outcome: 'none',
+  message: 'I could not tell which job you mean.',
+  matches: [],
 }
 
 /** The AWS account the mock orchestrator runs in, and where secret values must live. */
