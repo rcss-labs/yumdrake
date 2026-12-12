@@ -60,8 +60,15 @@ func (q *planCapturingQuerier) Query(ctx context.Context, sql string, args ...an
 }
 
 // record walks one plan node. A Bitmap Index Scan has no relation of its own;
-// it belongs to the Bitmap Heap Scan above it, so the relation is inherited.
+// it belongs to the Bitmap Heap Scan above it, so the relation is inherited by
+// bitmap nodes only; any other child (a subplan, say) starts with none.
 func (q *planCapturingQuerier) record(node map[string]any, relation string) {
+	kind, _ := node["Node Type"].(string)
+	switch kind {
+	case "Bitmap Index Scan", "BitmapAnd", "BitmapOr":
+	default:
+		relation = ""
+	}
 	if rel, _ := node["Relation Name"].(string); rel != "" {
 		relation = rel
 	}
@@ -69,7 +76,7 @@ func (q *planCapturingQuerier) record(node map[string]any, relation string) {
 		if name, _ := node["Index Name"].(string); name != "" {
 			q.indexes[name] = true
 		}
-		if kind, _ := node["Node Type"].(string); kind == "Seq Scan" {
+		if kind == "Seq Scan" {
 			q.seqScan = true
 		}
 	}
