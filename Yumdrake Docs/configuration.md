@@ -174,7 +174,7 @@ Orchestrator only. These variables send each audit event to a copy outside Yumdr
 | `YUMDRAKE_FAKE_RESOLVE` | `false` | No | `true` also keeps the fake resolve and revalidate steps. Only with `YUMDRAKE_FAKE_STEPS=true`. For development. |
 | `YUMDRAKE_FAKE_WORLD_DIR` | empty | No | Directory where the fake steps record each pretend change. Every runner that names the same directory shares the record, so the high-availability test can count the changes. Needs `YUMDRAKE_FAKE_STEPS=true` and an absolute path. For development and tests only. |
 | `YUMDRAKE_FAKE_STEP_TIME` | `2s` | No | How long a fake step takes. Needs `YUMDRAKE_FAKE_STEPS=true`. For development and tests only. |
-| `YUMDRAKE_FAKE_SLOW_FOR` | `30s` | No | How long a fake step whose version contains `slow` or `wait` takes. Needs `YUMDRAKE_FAKE_STEPS=true`. For development and tests only. |
+| `YUMDRAKE_FAKE_SLOW_FOR` | `30s` | No | How long a fake step whose version contains `slow` takes to make its change, and how long one whose version contains `wait` waits after it. Needs `YUMDRAKE_FAKE_STEPS=true`. For development and tests only. |
 
 ### Running code (`run-code`)
 
