@@ -158,7 +158,7 @@ func SecretOwnerProblem(owner string) string {
 	return RotationOwnerRule
 }
 
-// secretOwnerPattern is the owner CHECK of migration 00044.
+// secretOwnerPattern is the owner CHECK of migration 00045.
 var secretOwnerPattern = regexp.MustCompile(`^(#[a-z0-9][a-z0-9._-]{0,79}|[UW][A-Z0-9]{8,20})$`)
 
 // ParseRotateBy reads a rotate-by date "YYYY-MM-DD" as midnight UTC. "" means
