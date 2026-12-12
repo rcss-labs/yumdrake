@@ -51,7 +51,17 @@ type awsMetadata struct {
 // the input is not valid: no samples, a sample name that is empty, "_aws" or a
 // dimension name, a dimension with an empty name or value, more than 30
 // dimensions, more than 100 values for one name, or a NaN or infinite value.
+// WriteWithProperties also writes string properties; Write is it with none.
 func Write(w io.Writer, namespace string, dims map[string]string, at time.Time, samples []Sample) error {
+	return WriteWithProperties(w, namespace, dims, nil, at, samples)
+}
+
+// WriteWithProperties is Write with extra string members after the dimensions:
+// each property is written as "name":"value", in name order. Properties are
+// not listed in the directive, so CloudWatch does not make them metrics or
+// dimensions. Nothing is written when a property name is empty, "_aws", a
+// dimension name or a sample name. An empty property value is allowed.
+func WriteWithProperties(w io.Writer, namespace string, dims map[string]string, props map[string]string, at time.Time, samples []Sample) error {
 	if len(samples) == 0 {
 		return errors.New("metrics: no samples")
 	}
@@ -89,6 +99,20 @@ func Write(w io.Writer, namespace string, dims map[string]string, at time.Time, 
 		}
 	}
 
+	propNames := make([]string, 0, len(props))
+	for name := range props {
+		switch {
+		case name == "" || name == "_aws":
+			return fmt.Errorf("metrics: property %q is not a valid name", name)
+		case hasKey(dims, name):
+			return fmt.Errorf("metrics: property %q has the name of a dimension", name)
+		case hasKey(units, name):
+			return fmt.Errorf("metrics: property %q has the name of a metric", name)
+		}
+		propNames = append(propNames, name)
+	}
+	sort.Strings(propNames)
+
 	definitions := make([]metricDefinition, 0, len(order))
 	for _, name := range order {
 		definitions = append(definitions, metricDefinition{Name: name, Unit: units[name]})
@@ -107,6 +131,11 @@ func Write(w io.Writer, namespace string, dims map[string]string, at time.Time, 
 	}
 	for _, name := range dimNames {
 		if err := appendMember(&line, name, dims[name]); err != nil {
+			return err
+		}
+	}
+	for _, name := range propNames {
+		if err := appendMember(&line, name, props[name]); err != nil {
 			return err
 		}
 	}
