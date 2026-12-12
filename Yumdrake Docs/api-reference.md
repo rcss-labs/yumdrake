@@ -272,6 +272,8 @@ Errors: `400` for a missing or unknown environment, `409` when the job or the in
 | `POST /api/v1/admin/runs/{id}/release-locks` | `manage_access`, and global admin | Frees the locks of a run in `needs_reconciliation`; the run fails. |
 | `GET /api/v1/queue` | `view` | The queue and the runners. |
 | `GET /api/v1/analytics/overview` | `view` | The overview page's numbers. |
+| `GET /api/v1/analytics/step-health` | `view` | The step health report. |
+| `GET /api/v1/analytics/step-health/failures` | `view` | The recent failing runs of one step type and service. |
 
 ### POST /api/v1/jobs/{id}/runs
 
@@ -413,6 +415,24 @@ One user may hold 8 streams and one orchestrator process 200 (`YUMDRAKE_MAX_EVEN
 ### GET /api/v1/analytics/overview
 
 Query: `days` (7, 14 or 30; default 14) and `label` (a label that exists in the inventory). Answers `from`, `to`, `runs`, `success_rate`, `median_duration_seconds` and their `prev_` values, `waiting_approval`, `oldest_waiting`, `days` (per-day counts), `top_failing`, `attention` and `environments`.
+
+### GET /api/v1/analytics/step-health
+
+Query: `days` (7, 14 or 30; default 14), `label` and `environment`. Each must exist in the inventory; an environment outside the given label is a `400`. Answers `from`, `to` and `steps`: one row per step type and service, sorted by `time_lost_seconds`, most first, at most 200 rows. Each row has `use`, `service`, `attempts`, `failed_attempts`, `failure_rate`, `retried`, `passed_on_retry`, `pass_on_retry_rate` (`null` when nothing was retried), `median_seconds`, `p90_seconds` (`null` without timings), `time_lost_seconds` and `flaky`.
+
+```json
+{"use": "verify", "service": "billing", "attempts": 12, "failed_attempts": 3,
+ "failure_rate": 0.25, "retried": 3, "passed_on_retry": 2, "pass_on_retry_rate": 0.67,
+ "median_seconds": 48, "p90_seconds": 130, "time_lost_seconds": 610, "flaky": true}
+```
+
+The definitions of a retry, of flaky and of time lost are in [Find flaky steps](how-to/find-flaky-steps.md).
+
+### GET /api/v1/analytics/step-health/failures
+
+Query: the same filters as the report (`days`, `label`, `environment`), plus `use` (the step type), `service` (`""` for a step not run per service) and `limit` (1 to 50, default 20). Answers `{"runs": [...]}`, newest first. Each run has `run_id`, `job`, `environment`, `label`, `step`, `try`, `state`, `failure`, `at`, `retry` and `retry_run_id`. `retry` is one of `""`, `passed_in_run`, `passed`, `failed_again` or `changed`; `retry_run_id` is the run of the next attempt for `changed`, `passed` and `failed_again`, and empty otherwise.
+
+The definitions of each `retry` value are in [Find flaky steps](how-to/find-flaky-steps.md#see-the-runs-behind-a-row).
 
 ## Administration
 
