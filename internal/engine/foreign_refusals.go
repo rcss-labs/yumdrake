@@ -43,13 +43,14 @@ func (e *Engine) ForeignRefusalsFor(ctx context.Context, p auth.Principal, run s
 	}
 	switch run.State {
 	case "partially_succeeded", "failed", "cancelled":
-		if _, _, sel, err := e.RerunSelection(ctx, p, run.ID); err == nil {
-			refusals.Rerun = e.currentJobForeignRefusal(ctx, p, run, sel)
+		given, inputsErr := DecodeInputs(run.Inputs)
+		if _, _, sel, err := e.RerunSelection(ctx, p, run.ID); err == nil && inputsErr == nil {
+			refusals.Rerun = e.currentJobForeignRefusal(ctx, p, run, sel, given)
 		}
 	case "invalidated", "rejected", "expired":
 		var sel Selection
 		if err := json.Unmarshal(run.Selection, &sel); err == nil {
-			refusals.RunAgain = e.currentJobForeignRefusal(ctx, p, run, sel)
+			refusals.RunAgain = e.currentJobForeignRefusal(ctx, p, run, sel, nil)
 		}
 	}
 	return refusals
@@ -92,9 +93,11 @@ func (e *Engine) startForeignRefusal(ctx context.Context, p auth.Principal, run 
 }
 
 // currentJobForeignRefusal is the refusal a new run of the run's job (its last
-// good version, against the active inventory) with sel would meet, as
-// prepareRun checks it; "" when none, or when the job cannot be run at all.
-func (e *Engine) currentJobForeignRefusal(ctx context.Context, p auth.Principal, run store.Run, sel Selection) string {
+// good version, against the active inventory) with sel and the given inputs
+// would meet, as prepareRun checks it; "" when none, when the action answers
+// with a plain 403 (unknown environment, no run on its target), or when the
+// job cannot be run at all. given is nil when the person sends no answers.
+func (e *Engine) currentJobForeignRefusal(ctx context.Context, p auth.Principal, run store.Run, sel Selection, given map[string]string) string {
 	source, err := store.GetJobSource(ctx, e.db, run.JobSourceID)
 	if err != nil || !source.Runnable || len(source.LastGood) == 0 {
 		return ""
@@ -108,8 +111,12 @@ func (e *Engine) currentJobForeignRefusal(ctx context.Context, p auth.Principal,
 	if json.Unmarshal(source.LastGood, &job) != nil || json.Unmarshal(snapshot.Inventory, &inventory) != nil {
 		return ""
 	}
-	inputs, err := DecodeInputs(run.Inputs)
-	if err != nil {
+	environment, known := inventory.Environment(run.Environment)
+	if !known || !p.Can(auth.Run, auth.Target{Label: environment.Label, Environment: run.Environment, FolderID: source.FolderID}) {
+		return ""
+	}
+	inputs, problems := job.CheckInputs(given)
+	if len(problems) > 0 {
 		return ""
 	}
 	foreign, err := ForeignChangesOfWithInputs(job, inventory, run.Environment, sel, inputs)
