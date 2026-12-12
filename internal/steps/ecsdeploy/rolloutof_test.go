@@ -2,11 +2,14 @@ package ecsdeploy
 
 import (
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	ecstypes "github.com/aws/aws-sdk-go-v2/service/ecs/types"
+
+	"github.com/rcss-labs/yumdrake/internal/engine"
 )
 
 func TestRolloutOf(t *testing.T) {
@@ -78,5 +81,16 @@ func TestRolloutOf(t *testing.T) {
 				t.Errorf("rolloutOf =\n%+v\nwant\n%+v", got, tt.want)
 			}
 		})
+	}
+}
+
+// TestRestoreScopeCountsTheOperationsOfTheLeg keeps engine.ECSOperations (what a
+// restore of this run puts back) together with the operations the leg records
+// when it changes the service.
+func TestRestoreScopeCountsTheOperationsOfTheLeg(t *testing.T) {
+	for _, op := range []string{updateOp, rollbackOp} {
+		if !slices.Contains(engine.ECSOperations, op) {
+			t.Errorf("engine.ECSOperations lacks %q", op)
+		}
 	}
 }

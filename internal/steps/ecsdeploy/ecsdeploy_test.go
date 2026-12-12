@@ -102,13 +102,19 @@ type fakeECS struct {
 	// like a stalled connection (polls: only after the update).
 	blockUpdate bool
 	blockPolls  bool
+	// describeErr fails DescribeServices until the service is updated.
+	describeErr error
 
 	registers []*ecs.RegisterTaskDefinitionInput
 	updates   []*ecs.UpdateServiceInput
+
+	// sd scripts the service deployment APIs; nil answers UnknownOperationException.
+	sd      *fakeSD
+	sdCalls map[string]int // calls per API ("list", "describe", "revisions", "stop"), scripted or not
 }
 
 func newFakeECS() *fakeECS {
-	f := &fakeECS{completeAfter: 2}
+	f := &fakeECS{completeAfter: 2, sdCalls: map[string]int{}}
 	f.addTD(7, nil)
 	f.svc = ecstypes.Service{
 		ServiceArn: aws.String(serviceARN), TaskDefinition: aws.String(tdARN(7)), DesiredCount: 2, RunningCount: 2,
@@ -216,22 +222,118 @@ func (f *fakeECS) UpdateService(ctx context.Context, in *ecs.UpdateServiceInput,
 	return &ecs.UpdateServiceOutput{Service: &f.svc}, nil
 }
 
-// The service deployment APIs are not scripted by default: they answer as an
-// endpoint that does not know them, which is what Floci does today.
-func (f *fakeECS) ListServiceDeployments(context.Context, *ecs.ListServiceDeploymentsInput, ...func(*ecs.Options)) (*ecs.ListServiceDeploymentsOutput, error) {
-	return nil, refusal(400, "UnknownOperationException")
+// fakeSD scripts the service deployment APIs. A fakeECS without one answers as
+// an endpoint that does not know them, which is what Floci does today.
+type fakeSD struct {
+	// briefs are what ListServiceDeployments knows, newest first.
+	briefs []ecstypes.ServiceDeploymentBrief
+	// revisions maps a service revision ARN to its task definition ARN.
+	revisions map[string]string
+	// state is the service deployment DescribeServiceDeployments gives for an
+	// ARN; n counts the earlier describes of that ARN. It runs under the fake's
+	// lock and may change f.svc. nil: no such deployment.
+	state func(f *fakeECS, arn string, n int) *ecstypes.ServiceDeployment
+	// err, when set, fails the call named "list", "describe", "revisions" or "stop".
+	err func(op string) error
+	// onStop runs when StopServiceDeployment is accepted.
+	onStop func(f *fakeECS)
+
+	lists         []*ecs.ListServiceDeploymentsInput
+	describes     map[string]int
+	revisionCalls [][]string
+	stops         []*ecs.StopServiceDeploymentInput
 }
 
-func (f *fakeECS) DescribeServiceDeployments(context.Context, *ecs.DescribeServiceDeploymentsInput, ...func(*ecs.Options)) (*ecs.DescribeServiceDeploymentsOutput, error) {
-	return nil, refusal(400, "UnknownOperationException")
+const (
+	sdARN  = "arn:aws:ecs:" + region + ":" + account + ":service-deployment/c/web/d1"
+	sdOld  = "arn:aws:ecs:" + region + ":" + account + ":service-deployment/c/web/d0"
+	revNew = "arn:aws:ecs:" + region + ":" + account + ":service-revision/c/web/2"
+	revOld = "arn:aws:ecs:" + region + ":" + account + ":service-revision/c/web/1"
+)
+
+// sdFail counts a call to a service deployment API and returns what it fails with, if anything.
+func (f *fakeECS) sdFail(op string) error {
+	f.sdCalls[op]++
+	if f.sd == nil {
+		return refusal(400, "UnknownOperationException")
+	}
+	if f.sd.err != nil {
+		return f.sd.err(op)
+	}
+	return nil
 }
 
-func (f *fakeECS) DescribeServiceRevisions(context.Context, *ecs.DescribeServiceRevisionsInput, ...func(*ecs.Options)) (*ecs.DescribeServiceRevisionsOutput, error) {
-	return nil, refusal(400, "UnknownOperationException")
+func (f *fakeECS) ListServiceDeployments(_ context.Context, in *ecs.ListServiceDeploymentsInput, _ ...func(*ecs.Options)) (*ecs.ListServiceDeploymentsOutput, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.sdFail("list"); err != nil {
+		return nil, err
+	}
+	f.sd.lists = append(f.sd.lists, in)
+	out := &ecs.ListServiceDeploymentsOutput{}
+	for _, b := range f.sd.briefs {
+		if in.CreatedAt != nil && in.CreatedAt.After != nil && b.CreatedAt != nil && !b.CreatedAt.After(*in.CreatedAt.After) {
+			continue
+		}
+		if len(in.Status) > 0 {
+			d := f.sd.state(f, aws.ToString(b.ServiceDeploymentArn), f.sd.describes[aws.ToString(b.ServiceDeploymentArn)])
+			if d == nil || !slices.Contains(in.Status, d.Status) {
+				continue
+			}
+		}
+		out.ServiceDeployments = append(out.ServiceDeployments, b)
+	}
+	return out, nil
 }
 
-func (f *fakeECS) StopServiceDeployment(context.Context, *ecs.StopServiceDeploymentInput, ...func(*ecs.Options)) (*ecs.StopServiceDeploymentOutput, error) {
-	return nil, refusal(400, "UnknownOperationException")
+func (f *fakeECS) DescribeServiceDeployments(_ context.Context, in *ecs.DescribeServiceDeploymentsInput, _ ...func(*ecs.Options)) (*ecs.DescribeServiceDeploymentsOutput, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.sdFail("describe"); err != nil {
+		return nil, err
+	}
+	if f.sd.describes == nil {
+		f.sd.describes = map[string]int{}
+	}
+	out := &ecs.DescribeServiceDeploymentsOutput{}
+	for _, arn := range in.ServiceDeploymentArns {
+		n := f.sd.describes[arn]
+		f.sd.describes[arn]++
+		if d := f.sd.state(f, arn, n); d != nil {
+			d.ServiceDeploymentArn = aws.String(arn)
+			out.ServiceDeployments = append(out.ServiceDeployments, *d)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeECS) DescribeServiceRevisions(_ context.Context, in *ecs.DescribeServiceRevisionsInput, _ ...func(*ecs.Options)) (*ecs.DescribeServiceRevisionsOutput, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.sdFail("revisions"); err != nil {
+		return nil, err
+	}
+	f.sd.revisionCalls = append(f.sd.revisionCalls, in.ServiceRevisionArns)
+	out := &ecs.DescribeServiceRevisionsOutput{}
+	for _, arn := range in.ServiceRevisionArns {
+		if td, ok := f.sd.revisions[arn]; ok {
+			out.ServiceRevisions = append(out.ServiceRevisions, ecstypes.ServiceRevision{ServiceRevisionArn: aws.String(arn), TaskDefinition: aws.String(td)})
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeECS) StopServiceDeployment(_ context.Context, in *ecs.StopServiceDeploymentInput, _ ...func(*ecs.Options)) (*ecs.StopServiceDeploymentOutput, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.sdFail("stop"); err != nil {
+		return nil, err
+	}
+	f.sd.stops = append(f.sd.stops, in)
+	if f.sd.onStop != nil {
+		f.sd.onStop(f)
+	}
+	return &ecs.StopServiceDeploymentOutput{ServiceDeploymentArn: in.ServiceDeploymentArn}, nil
 }
 
 // applyUpdate is what ECS does: ours becomes PRIMARY, the old one ACTIVE.
@@ -256,6 +358,10 @@ func (f *fakeECS) complete() {
 
 func (f *fakeECS) DescribeServices(ctx context.Context, _ *ecs.DescribeServicesInput, _ ...func(*ecs.Options)) (*ecs.DescribeServicesOutput, error) {
 	f.mu.Lock()
+	if f.describeErr != nil && !f.updated {
+		f.mu.Unlock()
+		return nil, f.describeErr
+	}
 	if f.updated && f.blockPolls {
 		f.mu.Unlock()
 		<-ctx.Done()
@@ -331,6 +437,19 @@ type fixture struct {
 	awsErr error // what the credentials call returns
 	// timeout is the step's timeout; 0 leaves it to the executor's default.
 	timeout time.Duration
+	// checkpoints counts the calls to Env.Checkpoint.
+	checkpoints int
+}
+
+// countingEnv counts the checkpoints of a leg.
+type countingEnv struct {
+	*runnertest.Env
+	n *int
+}
+
+func (e countingEnv) Checkpoint(ctx context.Context, v any) error {
+	*e.n++
+	return e.Env.Checkpoint(ctx, v)
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -368,7 +487,7 @@ func (f *fixture) run() queue.Outcome {
 		ECS:       func(aws.Config) ecsdeploy.ECSAPI { return f.ecs },
 		Options:   awsx.Options{},
 		PollEvery: 5 * time.Second, DefaultTimeout: 15 * time.Minute, Clock: f.clock,
-	}).Execute(context.Background(), f.env, f.task)
+	}).Execute(context.Background(), countingEnv{f.env, &f.checkpoints}, f.task)
 	for _, s := range sessions {
 		if s != "yumdrake-runner-run-5" {
 			f.t.Errorf("session = %q", s)
