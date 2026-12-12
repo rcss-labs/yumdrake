@@ -312,6 +312,12 @@ const (
 	MaxWorkflowInputChars = 1000
 )
 
+// SecretNameValid reports whether name is a valid secret name: lower-case
+// letters, digits and underscores, starting with a letter, at most 63 long.
+func SecretNameValid(name string) bool {
+	return secretNamePattern.MatchString(name)
+}
+
 var (
 	envVarNamePattern = regexp.MustCompile(`^[A-Z_][A-Z0-9_]{0,63}$`)
 	secretNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,62}$`)

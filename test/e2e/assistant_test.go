@@ -793,3 +793,19 @@ func TestEnvelopeGoldenIsSharedByBothModules(t *testing.T) {
 		t.Fatal("the two golden envelope files differ; change both together")
 	}
 }
+
+// TestDigestGoldenIsSharedByBothModules: each module's own test checks its side of the golden digest request (in
+// internal/assistantproxy and assistant/internal/wire); this checks they are one file.
+func TestDigestGoldenIsSharedByBothModules(t *testing.T) {
+	orchestratorSide, err := os.ReadFile("testdata/assistant/digest.golden.json")
+	if err != nil {
+		t.Fatalf("read the orchestrator side's golden digest request: %v", err)
+	}
+	assistantSide, err := os.ReadFile("../../assistant/internal/wire/testdata/digest.golden.json")
+	if err != nil {
+		t.Fatalf("read the assistant side's golden digest request: %v", err)
+	}
+	if !bytes.Equal(orchestratorSide, assistantSide) {
+		t.Fatal("the two golden digest request files differ; change both together")
+	}
+}

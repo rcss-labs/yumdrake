@@ -15,6 +15,7 @@ import (
 
 const (
 	jsonCallTimeout      = 10 * time.Second
+	digestCallTimeout    = 3 * time.Minute
 	chatHeaderTimeout    = 15 * time.Second
 	maxJSONResponseBytes = 8 << 20
 )
@@ -95,6 +96,11 @@ func statusError(code int) error {
 
 // call runs a JSON call with the 10 s timeout and returns the 2xx body.
 func (c *HTTPClient) call(ctx context.Context, method, path string, query url.Values, in any) ([]byte, error) {
+	return c.callWithin(ctx, jsonCallTimeout, method, path, query, in)
+}
+
+// callWithin is call with the given timeout.
+func (c *HTTPClient) callWithin(ctx context.Context, timeout time.Duration, method, path string, query url.Values, in any) ([]byte, error) {
 	var body []byte
 	if in != nil {
 		var err error
@@ -102,7 +108,7 @@ func (c *HTTPClient) call(ctx context.Context, method, path string, query url.Va
 			return nil, errors.New("assistantproxy: cannot encode the request")
 		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, jsonCallTimeout)
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	resp, err := c.do(ctx, method, path, query, body)
 	if err != nil {

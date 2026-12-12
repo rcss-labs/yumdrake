@@ -130,6 +130,29 @@ func TestAssistantUsageTotals(t *testing.T) {
 	}
 }
 
+// A weekly digest is booked under user 0, which is no person: its cost counts
+// in the totals, but it is not an active person.
+func TestAssistantUsageCountsNoPersonForDigests(t *testing.T) {
+	t.Parallel()
+	pool := newPool(t)
+	insertUsageRows(t, pool,
+		usageRow{id: 101, userID: 9201, started: usageUTC(time.March, 5, 10, 0), took: time.Second, outcome: OutcomeDone, in: 100, out: 50, cost: 1000},
+		usageRow{id: 102, userID: 0, task: "weekly_digest", started: usageUTC(time.March, 5, 11, 0), took: time.Second, outcome: OutcomeDone, in: 10, out: 5, cost: 200},
+	)
+
+	got, err := AssistantUsageTotalsFor(context.Background(), pool, usageMonth(time.March))
+	if err != nil {
+		t.Fatalf("AssistantUsageTotalsFor: %v", err)
+	}
+	if got.Answers != 2 || got.UnitsIn != 110 || got.UnitsOut != 55 || got.CostMicros != 1200 {
+		t.Errorf("totals = answers %d, in %d, out %d, cost %d; want 2, 110, 55, 1200 (digest included)",
+			got.Answers, got.UnitsIn, got.UnitsOut, got.CostMicros)
+	}
+	if got.ActivePeople != 1 {
+		t.Errorf("ActivePeople = %d; want 1 (user 0 is not a person)", got.ActivePeople)
+	}
+}
+
 func TestAssistantDailyUsageZone(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
