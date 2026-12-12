@@ -155,8 +155,32 @@ describe('buildItems', () => {
       kind: 'action',
       title: 'Run Deploy API',
       subtitle: 'Opens the Run tab',
-      target: { kind: 'navigate', to: '/jobs/in-folder?tab=run' },
+      target: { kind: 'navigate', to: '/jobs/in-folder?tab=run&env=prod-eu' },
     })
+  })
+
+  it('Run opens the Run tab on the first environment the person may run in', () => {
+    const items = sources({
+      me: withGrant('run', { environment: 'prod-us' }),
+      jobs: [job()],
+      environments: [environment({ name: 'prod-eu' }), environment({ name: 'prod-us' })],
+    })
+
+    const run = buildItems(items).find((item) => item.id === 'action:run:deploy-api')
+
+    expect(run?.target).toEqual({ kind: 'navigate', to: '/jobs/deploy-api?tab=run&env=prod-us' })
+  })
+
+  it('Run is not offered when the job labels match no environment the person may run in', () => {
+    const ids = idsOf(
+      sources({
+        me: withGrant('run', { label: 'prod' }),
+        jobs: [job({ labels: ['dev'] })],
+        environments: [environment({ name: 'dev-1', label: 'dev' }), environment({ name: 'prod-eu', label: 'prod' })],
+      }),
+    )
+
+    expect(ids.some((id) => id.startsWith('action:run:'))).toBe(false)
   })
 
   it('Run is not offered for a job that is not runnable', () => {

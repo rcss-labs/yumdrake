@@ -74,18 +74,22 @@ export function buildItems(sources: PaletteSources): PaletteItem[] {
   for (const job of jobs) {
     if (job.job_id === '' || !job.runnable) continue
     // Same check as the Run tab: the job runs in an environment whose label it allows, and a grant covers that environment.
-    const runnable = environments.some(
+    // The Run tab falls back to the first environment, so the entry names that same environment.
+    const allowed = environments.find(
       (environment) =>
         job.labels.includes(environment.label) &&
         can(me, 'run', { label: environment.label, environment: environment.name, folderId: job.folder_id }),
     )
-    if (runnable) {
+    if (allowed) {
       items.push({
         id: `action:run:${job.job_id}`,
         kind: 'action',
         title: `Run ${jobTitle(job)}`,
         subtitle: 'Opens the Run tab',
-        target: { kind: 'navigate', to: `${jobAddress(job.job_id)}?tab=run` },
+        target: {
+          kind: 'navigate',
+          to: `${jobAddress(job.job_id)}?tab=run&env=${encodeURIComponent(allowed.name)}`,
+        },
       })
     }
   }

@@ -61,6 +61,18 @@ describe('useCommandK', () => {
     expect(onTrigger).not.toHaveBeenCalled()
   })
 
+  it("the shortcut's browser default is prevented even under a modal", () => {
+    setPlatform('Win32')
+    const onTrigger = vi.fn()
+    render(<Harness enabled onTrigger={onTrigger} />)
+    const dialog = document.createElement('div')
+    dialog.setAttribute('aria-modal', 'true')
+    document.body.appendChild(dialog)
+    const notCancelled = fireEvent.keyDown(window, { key: 'k', ctrlKey: true, cancelable: true })
+    expect(notCancelled).toBe(false)
+    expect(onTrigger).not.toHaveBeenCalled()
+  })
+
   it('is ignored while a real ConfirmDialog is open, and works again once it closes', () => {
     setPlatform('Win32')
     const onTrigger = vi.fn()
