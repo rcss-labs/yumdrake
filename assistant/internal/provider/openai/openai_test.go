@@ -290,3 +290,30 @@ func TestErrorHasNoBody(t *testing.T) {
 		}
 	}
 }
+
+func TestRequestForcesTheNamedTool(t *testing.T) {
+	p, rec := serve(t, "text.sse")
+	req := userText("fill the form")
+	req.Tools = []provider.ToolDef{{Name: "fill_run_form", Description: "Fill the run form.", Schema: json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`)}}
+	req.ToolChoice = "fill_run_form"
+	if _, err := drain(t, p, req); err != nil {
+		t.Fatal(err)
+	}
+	choice, _ := rec.request(0)["tool_choice"].(map[string]any)
+	fn, _ := choice["function"].(map[string]any)
+	if choice["type"] != "function" || fn["name"] != "fill_run_form" {
+		t.Errorf("tool_choice = %v, want the named function fill_run_form", rec.request(0)["tool_choice"])
+	}
+}
+
+func TestRequestLeavesToolChoiceUnsetByDefault(t *testing.T) {
+	p, rec := serve(t, "text.sse")
+	req := userText("hi")
+	req.Tools = []provider.ToolDef{{Name: "get_run", Description: "Read a run.", Schema: json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`)}}
+	if _, err := drain(t, p, req); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := rec.request(0)["tool_choice"]; ok {
+		t.Errorf("request carries tool_choice without a named tool: %v", rec.request(0)["tool_choice"])
+	}
+}
