@@ -1,0 +1,122 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "yumdrake.componentName" (dict "root" $ "component" "runner") }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "yumdrake.labels" (dict "root" $ "component" "runner") | nindent 4 }}
+spec:
+  replicas: {{ .Values.runner.replicas }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      {{- include "yumdrake.selectorLabels" (dict "root" $ "component" "runner") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "yumdrake.labels" (dict "root" $ "component" "runner") | nindent 8 }}
+      {{- with .Values.runner.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      serviceAccountName: {{ include "yumdrake.serviceAccountName" (dict "root" $ "component" "runner") }}
+      automountServiceAccountToken: false
+      securityContext:
+        {{- include "yumdrake.podSecurityContext" $ | nindent 8 }}
+      {{- include "yumdrake.imagePullSecrets" $ | nindent 6 }}
+      terminationGracePeriodSeconds: {{ .Values.runner.terminationGracePeriodSeconds }}
+      containers:
+        - name: runner
+          image: {{ include "yumdrake.image" (dict "root" $ "component" "runner") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            {{- include "yumdrake.commonEnv" $ | nindent 12 }}
+            - name: YUMDRAKE_DATABASE_URL
+              value: {{ include "yumdrake.databaseURL" (dict "root" $ "user" "yumdrake_runner") | quote }}
+            - name: YUMDRAKE_VALKEY_USERNAME
+              value: {{ .Values.valkey.runnerUser | quote }}
+            - name: YUMDRAKE_HEALTH_ADDR
+              value: ":8081"
+            - name: YUMDRAKE_RUNNER_CONCURRENCY
+              value: {{ .Values.runner.concurrency | toString | quote }}
+            - name: YUMDRAKE_TEMP_DIR
+              value: "/tmp"
+            {{- if eq .Values.runner.artifacts.store "bucket" }}
+            - name: YUMDRAKE_ARTIFACT_BUCKET
+              value: {{ .Values.runner.artifacts.bucket | quote }}
+            {{- if .Values.runner.artifacts.kmsKeyId }}
+            - name: YUMDRAKE_ARTIFACT_KMS_KEY_ID
+              value: {{ .Values.runner.artifacts.kmsKeyId | quote }}
+            {{- end }}
+            {{- else }}
+            - name: YUMDRAKE_ARTIFACT_DIR
+              value: "/var/lib/yumdrake/artifacts"
+            {{- end }}
+            {{- include "yumdrake.secretEnv" (dict "name" "PGPASSWORD" "secret" .Values.runner.existingSecret) | nindent 12 }}
+            {{- include "yumdrake.secretEnv" (dict "name" "YUMDRAKE_VALKEY_PASSWORD" "secret" .Values.runner.existingSecret) | nindent 12 }}
+            {{- if eq .Values.secrets.mode "local" }}
+            {{- include "yumdrake.secretEnv" (dict "name" "YUMDRAKE_LOCAL_SHARED_SECRET_KEY" "secret" .Values.runner.existingSecret) | nindent 12 }}
+            {{- include "yumdrake.secretEnv" (dict "name" "YUMDRAKE_LOCAL_RUNNER_SECRET_KEY" "secret" .Values.runner.existingSecret) | nindent 12 }}
+            {{- end }}
+            {{- with .Values.runner.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          ports:
+            - name: health
+              containerPort: 8081
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            periodSeconds: 5
+            failureThreshold: 24
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: health
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            {{- toYaml .Values.runner.resources | nindent 12 }}
+          securityContext:
+            {{- include "yumdrake.containerSecurityContext" $ | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            {{- if eq .Values.runner.artifacts.store "emptyDir" }}
+            - name: artifacts
+              mountPath: /var/lib/yumdrake/artifacts
+            {{- end }}
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: {{ .Values.runner.tmpSizeLimit | quote }}
+        {{- if eq .Values.runner.artifacts.store "emptyDir" }}
+        - name: artifacts
+          emptyDir: {}
+        {{- end }}
+      {{- with .Values.runner.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.runner.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.runner.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
