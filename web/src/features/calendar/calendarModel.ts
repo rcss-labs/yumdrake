@@ -96,8 +96,16 @@ export interface CalendarWeek {
   days: CalendarDay[]
   /** Sorted by the freeze's starts_at, then freeze id. */
   bands: CalendarBand[]
-  /** Sorted by the span's starts_at, then window id. */
-  windowBands: WindowBand[]
+  /**
+   * Change window spans laid out in rows, first-fit: each span takes the first row where none of its columns is
+   * taken. Rows are filled in the order of the spans' starts_at, then window id.
+   */
+  windowRows: WindowBand[][]
+}
+
+/** The local day as the calendar shows it, such as "Tue 15 Dec". */
+export function dayLabel(date: Date): string {
+  return date.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })
 }
 
 /** "YYYY-MM-DD" of the local date. */
@@ -177,7 +185,7 @@ export function buildWeeks(view: CalendarView, anchor: Date, data: CalendarRespo
       days.push(day)
       dayByKey.set(day.key, day)
     }
-    rows.push({ week: { key: dayKey(weekStart), days, bands: [], windowBands: [] }, start: weekStart })
+    rows.push({ week: { key: dayKey(weekStart), days, bands: [], windowRows: [] }, start: weekStart })
   }
 
   for (const entry of [...data.runs.map(runEntry), ...data.occurrences.map(occurrenceEntry)]) {
@@ -216,10 +224,12 @@ export function buildWeeks(view: CalendarView, anchor: Date, data: CalendarRespo
     const starts = Date.parse(window.starts_at)
     const ends = Date.parse(window.ends_at)
     const detail = window.environment || `label ${window.label}`
+    const startDate = new Date(starts)
+    const time = `${clock(startDate)}-${windowEndClock(startDate, new Date(ends))}`
     for (const { week, start } of rows) {
       const cells = cellsInWeek(week, start, starts, ends)
       if (!cells) continue
-      week.windowBands.push({
+      placeInFirstRow(week.windowRows, {
         key: `window-${window.window_id}-${window.starts_at}-${week.key}`,
         windowId: window.window_id,
         title: window.name,
@@ -227,13 +237,29 @@ export function buildWeeks(view: CalendarView, anchor: Date, data: CalendarRespo
         ...cells,
         href: '/admin/change-windows',
         description: window.description,
-        time: `${clock(new Date(starts))}-${clock(new Date(ends))}`,
-        label: `Change window: ${window.name}, ${detail}, ${window.description}`,
+        time,
+        label: `Change window: ${window.name}, ${detail}, ${dayLabel(startDate)} ${time}`,
       })
     }
   }
 
   return rows.map((row) => row.week)
+}
+
+/** Puts the band in the first row whose bands leave its columns free, or in a new row after the last one. */
+function placeInFirstRow(rows: WindowBand[][], band: WindowBand): void {
+  const bandEnd = band.startCol + band.span
+  const row = rows.find((bands) =>
+    bands.every((other) => other.startCol + other.span <= band.startCol || other.startCol >= bandEnd),
+  )
+  if (row) row.push(band)
+  else rows.push([band])
+}
+
+/** A span's end as "HH:MM"; "24:00" when it ends at local midnight of the day after its start's day. */
+function windowEndClock(start: Date, end: Date): string {
+  const nextMidnight = addDays(localMidnight(start), 1).getTime()
+  return end.getTime() === nextMidnight ? '24:00' : clock(end)
 }
 
 /**

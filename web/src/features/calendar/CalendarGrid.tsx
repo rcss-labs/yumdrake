@@ -1,7 +1,16 @@
+import { Fragment } from 'react'
 import { Link } from 'react-router-dom'
 import { Icon, runStatusLabels, statusTone, type RunStatus, type StatusTone } from '../../ui'
 import { cx } from '../../ui/classnames'
-import type { CalendarBand, CalendarDay, CalendarEntry, CalendarView, CalendarWeek, WindowBand } from './calendarModel'
+import {
+  dayLabel,
+  type CalendarBand,
+  type CalendarDay,
+  type CalendarEntry,
+  type CalendarView,
+  type CalendarWeek,
+  type WindowBand,
+} from './calendarModel'
 import './calendar.css'
 
 export interface CalendarGridProps {
@@ -9,6 +18,8 @@ export interface CalendarGridProps {
   weeks: CalendarWeek[]
   /** Where a month cell's "+N more" link goes: the week view of that day. */
   weekHref: (dayKey: string) => string
+  /** Whether the viewer may open the change windows page; other viewers get the bands without a link. */
+  canOpenWindows: boolean
 }
 
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
@@ -16,7 +27,7 @@ const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 const MONTH_ENTRY_LIMIT = 3
 
 /** The month or week table: the freeze and change window band rows above each week's day row. */
-export function CalendarGrid({ view, weeks, weekHref }: CalendarGridProps) {
+export function CalendarGrid({ view, weeks, weekHref, canOpenWindows }: CalendarGridProps) {
   return (
     <div className="cal-scroll">
       <table aria-label="Calendar" className={cx('cal-grid', 'cal-' + view)}>
@@ -34,8 +45,8 @@ export function CalendarGrid({ view, weeks, weekHref }: CalendarGridProps) {
             {week.bands.map((band) => (
               <BandRow key={band.key} band={band} />
             ))}
-            {week.windowBands.map((band) => (
-              <BandRow key={band.key} band={band} />
+            {week.windowRows.map((row) => (
+              <WindowRow key={row[0]?.key} bands={row} canOpenWindows={canOpenWindows} />
             ))}
             <tr className="cal-days">
               {week.days.map((day) => (
@@ -49,9 +60,8 @@ export function CalendarGrid({ view, weeks, weekHref }: CalendarGridProps) {
   )
 }
 
-function BandRow({ band }: { band: CalendarBand | WindowBand }) {
+function BandRow({ band }: { band: CalendarBand }) {
   const afterSpan = 7 - band.startCol - band.span
-  const isWindow = 'windowId' in band
   return (
     <tr className="cal-band-row">
       {band.startCol > 0 && <td colSpan={band.startCol} />}
@@ -59,15 +69,14 @@ function BandRow({ band }: { band: CalendarBand | WindowBand }) {
         <Link
           className={cx(
             'cal-band',
-            isWindow ? 'cal-band-window' : !band.active && 'cal-band-ended',
+            !band.active && 'cal-band-ended',
             band.continuesBefore && 'cal-band-before',
             band.continuesAfter && 'cal-band-after',
           )}
           to={band.href}
           aria-label={band.label}
-          title={isWindow ? `${band.description}, ${band.time}` : undefined}
         >
-          <Icon name={isWindow ? 'calendar' : 'freeze'} /> {band.title} · {band.detail}
+          <Icon name="freeze" /> {band.title} · {band.detail}
         </Link>
       </td>
       {afterSpan > 0 && <td colSpan={afterSpan} />}
@@ -75,13 +84,72 @@ function BandRow({ band }: { band: CalendarBand | WindowBand }) {
   )
 }
 
-function DayCell({ day, view, weekHref }: { day: CalendarDay; view: CalendarView; weekHref: (dayKey: string) => string }) {
+/** One row of change window spans: the spans do not overlap, so they share the row's columns. */
+function WindowRow({ bands, canOpenWindows }: { bands: WindowBand[]; canOpenWindows: boolean }) {
+  // Bands come in start order and do not overlap: each gap is the columns between the previous end and this start.
+  const ends = bands.map((band) => band.startCol + band.span)
+  const lastEnd = ends.at(-1) ?? 0
+  return (
+    <tr className="cal-band-row">
+      {bands.map((band, index) => {
+        const previousEnd = index === 0 ? 0 : (ends[index - 1] ?? 0)
+        const gap = band.startCol - previousEnd
+        return (
+          <Fragment key={band.key}>
+            {gap > 0 && <td colSpan={gap} />}
+            <td colSpan={band.span}>
+              <WindowBandLink band={band} canOpen={canOpenWindows} />
+            </td>
+          </Fragment>
+        )
+      })}
+      {lastEnd < 7 && <td colSpan={7 - lastEnd} />}
+    </tr>
+  )
+}
+
+function WindowBandLink({ band, canOpen }: { band: WindowBand; canOpen: boolean }) {
+  const className = cx(
+    'cal-band',
+    'cal-band-window',
+    band.continuesBefore && 'cal-band-before',
+    band.continuesAfter && 'cal-band-after',
+  )
+  const content = (
+    <>
+      <Icon name="calendar" /> {band.title} · {band.detail}
+    </>
+  )
+  const title = `${band.description}, ${band.time}`
+  if (!canOpen) {
+    return (
+      <span className={className} role="note" aria-label={band.label} title={title}>
+        {content}
+      </span>
+    )
+  }
+  return (
+    <Link className={className} to={band.href} aria-label={band.label} title={title}>
+      {content}
+    </Link>
+  )
+}
+
+function DayCell({
+  day,
+  view,
+  weekHref,
+}: {
+  day: CalendarDay
+  view: CalendarView
+  weekHref: (dayKey: string) => string
+}) {
   const monthView = view === 'month'
   const shown = monthView ? day.entries.slice(0, MONTH_ENTRY_LIMIT) : day.entries
   const hidden = day.entries.length - shown.length
-  const dayLabel = day.date.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })
+  const label = dayLabel(day.date)
   return (
-    <td className={cx('cal-day', !day.inMonth && 'cal-out', day.isToday && 'cal-today')} aria-label={dayLabel}>
+    <td className={cx('cal-day', !day.inMonth && 'cal-out', day.isToday && 'cal-today')} aria-label={label}>
       <div className="cal-daynum">{day.date.getDate()}</div>
       <ul className="cal-entries">
         {shown.map((entry) => (
@@ -91,7 +159,7 @@ function DayCell({ day, view, weekHref }: { day: CalendarDay; view: CalendarView
         ))}
       </ul>
       {hidden > 0 && (
-        <Link className="cal-more" to={weekHref(day.key)} aria-label={`${hidden} more on ${dayLabel}`}>
+        <Link className="cal-more" to={weekHref(day.key)} aria-label={`${hidden} more on ${label}`}>
           +{hidden} more
         </Link>
       )}

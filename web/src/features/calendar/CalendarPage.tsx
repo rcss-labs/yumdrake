@@ -1,4 +1,5 @@
 import { useSearchParams } from 'react-router-dom'
+import { useMe } from '../../auth/session'
 import { useInventory } from '../admin/connectionsQueries'
 import { Button, ErrorState, Field, Loading, Note, PageHeader, Segmented, Select } from '../../ui'
 import { CalendarGrid } from './CalendarGrid'
@@ -14,6 +15,7 @@ const viewOptions = [
 /** The Calendar page: freezes as bands, schedule occurrences and runs as entries, filtered by environment and label. */
 export function CalendarPage() {
   const [params, setParams] = useSearchParams()
+  const me = useMe()
   const view: CalendarView = params.get('view') === 'week' ? 'week' : 'month'
   const environment = params.get('environment') ?? ''
   const label = params.get('label') ?? ''
@@ -102,7 +104,12 @@ export function CalendarPage() {
       {windowsTruncated && <Note>Only the first 1000 change window spans are shown.</Note>}
       {calendar.isPending && <Loading />}
       {calendar.isError && <ErrorState error={calendar.error} onRetry={() => void calendar.refetch()} />}
-      {calendar.data && <CalendarGrid view={view} weeks={buildWeeks(view, anchor, calendar.data, now)} weekHref={weekHref} />}
+      {calendar.data && <CalendarGrid
+          view={view}
+          weeks={buildWeeks(view, anchor, calendar.data, now)}
+          weekHref={weekHref}
+          canOpenWindows={me.admin}
+        />}
     </>
   )
 }
