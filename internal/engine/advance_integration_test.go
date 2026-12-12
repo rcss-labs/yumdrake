@@ -319,6 +319,31 @@ func TestPlannedRunExpiresAfterAnHour(t *testing.T) {
 	}
 }
 
+func TestStartRefusesAPlanOlderThanThePlannedRunLifetime(t *testing.T) {
+	h := newHarness(t, harnessOptions{})
+	ctx := context.Background()
+	run := h.planned(h.starter, "s1")
+
+	h.clock.Advance(61 * time.Minute)
+	err := h.eng.Start(ctx, h.starter, run.ID)
+	if !errors.Is(err, ErrWrongState) {
+		t.Fatalf("Start of a plan older than the lifetime = %v, want ErrWrongState", err)
+	}
+	if !strings.Contains(err.Error(), "planned more than 1h0m0s ago") {
+		t.Fatalf("Start error %q does not say the plan is too old", err)
+	}
+	h.expectState(run.ID, "planned")
+	if n := len(h.audits("run.start")); n != 0 {
+		t.Fatalf("%d run.start audit entries for a refused Start, want 0", n)
+	}
+
+	fresh := h.planned(h.starter, "s2")
+	h.clock.Advance(59 * time.Minute)
+	if err := h.eng.Start(ctx, h.starter, fresh.ID); err != nil {
+		t.Fatalf("Start of a plan 59 minutes old: %v", err)
+	}
+}
+
 func TestApprovalRequiredWaitsAndHoldsNoLocks(t *testing.T) {
 	h := newHarness(t, harnessOptions{approvalFor: []string{"dev"}})
 	ctx := context.Background()

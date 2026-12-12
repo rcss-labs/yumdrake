@@ -32,6 +32,9 @@ type serviceEnvironmentView struct {
 	Cell                running.Cell `json:"cell"`
 	RestoreFromRunID    *int64       `json:"restore_from_run_id"`
 	RestoreFromFolderID *int64       `json:"restore_from_folder_id"`
+	// RestoreRefusal is why the cross-account rule refuses the person a restore
+	// of this service from that run; "" when it does not or there is no run.
+	RestoreRefusal string `json:"restore_refusal"`
 }
 
 type serviceDeploymentView struct {
@@ -125,6 +128,11 @@ func (s *server) getServicePage(w http.ResponseWriter, r *http.Request) {
 		if source, ok := restore[env.Name]; ok {
 			runID, folderID := source.RunID, source.FolderID
 			view.RestoreFromRunID, view.RestoreFromFolderID = &runID, &folderID
+			if principal, ok := PrincipalFrom(ctx); ok {
+				if sourceRun, err := store.GetRun(ctx, s.Pool, runID); err == nil {
+					view.RestoreRefusal = s.Runs.RestoreForeignRefusal(ctx, principal, sourceRun, []string{name})
+				}
+			}
 		}
 		out.Environments = append(out.Environments, view)
 	}

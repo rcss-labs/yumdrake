@@ -1,0 +1,246 @@
+// Pure date arithmetic and layout for the Calendar page. Every day boundary is in the browser's own time
+// zone (local Date methods), and weeks start on Monday. Task W1 implements the functions; the types are fixed.
+import type { CalendarResponse } from '../../api/types'
+import { runStatusLabels, type RunStatus } from '../../ui'
+
+export type CalendarView = 'month' | 'week'
+
+/** A run or a schedule occurrence, placed on the day of its `at` time. */
+export interface CalendarEntry {
+  /** `run-<id>` or `occurrence-<schedule_id>-<at>`. */
+  key: string
+  kind: 'run' | 'occurrence'
+  /** ISO time: a run's created_at, an occurrence's at. */
+  at: string
+  /** "HH:MM", local, 24-hour. */
+  time: string
+  /** A run's job_title (job_id when empty); an occurrence's schedule name. */
+  title: string
+  /** The environment. */
+  detail: string
+  /** `/runs/<id>` or `/schedules/<schedule_id>`. */
+  href: string
+  /** A run's state; "scheduled" for an occurrence. */
+  state: string
+  /**
+   * The link's accessible name. Run: `Run #<id> <title> in <detail>, <runStatusLabels[state]> at <time>`.
+   * Occurrence: `<title> scheduled in <detail> at <time>`.
+   */
+  label: string
+}
+
+/** One freeze's part inside one week row. */
+export interface CalendarBand {
+  /** `freeze-<id>-<week key>`. */
+  key: string
+  freezeId: number
+  /** The freeze's reason. */
+  title: string
+  /** The environment. */
+  detail: string
+  /** 0 (Monday) .. 6 (Sunday): the column of the first day the freeze touches in this week. */
+  startCol: number
+  /** Days covered in this week, 1..7. */
+  span: number
+  active: boolean
+  /** Always `/freezes`: a freeze has no page of its own. */
+  href: string
+  /** The freeze started before this week / goes on after it. */
+  continuesBefore: boolean
+  continuesAfter: boolean
+  /** The link's accessible name: `Freeze: <title>, <detail>` plus `, ended` when not active. */
+  label: string
+}
+
+export interface CalendarDay {
+  date: Date
+  /** "YYYY-MM-DD", local. */
+  key: string
+  /** Month view: the day is in the anchor's month. Week view: always true. */
+  inMonth: boolean
+  isToday: boolean
+  /** Sorted by `at`, then `key`. */
+  entries: CalendarEntry[]
+}
+
+export interface CalendarWeek {
+  /** The key of its Monday. */
+  key: string
+  /** Seven days, Monday first. */
+  days: CalendarDay[]
+  /** Sorted by the freeze's starts_at, then freeze id. */
+  bands: CalendarBand[]
+}
+
+/** "YYYY-MM-DD" of the local date. */
+export function dayKey(date: Date): string {
+  return `${String(date.getFullYear()).padStart(4, '0')}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`
+}
+
+/** Local midnight of the Monday on or before `date`. */
+export function startOfWeek(date: Date): Date {
+  const mondayOffset = (date.getDay() + 6) % 7
+  return addDays(localMidnight(date), -mondayOffset)
+}
+
+/** A "YYYY-MM-DD" value as local midnight; local midnight of `now` when the value is missing or not a real date. */
+export function parseAnchor(value: string | null, now: Date): Date {
+  const today = localMidnight(now)
+  const match = value ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(value) : null
+  if (!match) return today
+  const year = Number(match[1])
+  const month = Number(match[2])
+  const day = Number(match[3])
+  const date = new Date(year, month - 1, day)
+  const isRealDate = date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day
+  return isRealDate ? date : today
+}
+
+/**
+ * The range the view shows, [from, to). Month: from the Monday on or before the 1st of the anchor's month,
+ * 42 days (six weeks). Week: from the Monday on or before the anchor, 7 days.
+ */
+export function visibleRange(view: CalendarView, anchor: Date): { from: Date; to: Date } {
+  if (view === 'month') {
+    const from = startOfWeek(new Date(anchor.getFullYear(), anchor.getMonth(), 1))
+    return { from, to: addDays(from, 42) }
+  }
+  const from = startOfWeek(anchor)
+  return { from, to: addDays(from, 7) }
+}
+
+/** The anchor one step back (-1) or forward (1): month → the 1st of the previous/next month; week → 7 days. */
+export function shiftAnchor(view: CalendarView, anchor: Date, step: -1 | 1): Date {
+  if (view === 'month') return new Date(anchor.getFullYear(), anchor.getMonth() + step, 1)
+  return addDays(localMidnight(anchor), 7 * step)
+}
+
+/** Month: "December 2026". Week: "7 Dec – 13 Dec 2026" (the year of the Sunday; en-GB short months, en dash). */
+export function rangeTitle(view: CalendarView, anchor: Date): string {
+  if (view === 'month') {
+    return new Intl.DateTimeFormat('en-GB', { month: 'long', year: 'numeric' }).format(anchor)
+  }
+  const monday = startOfWeek(anchor)
+  const sunday = addDays(monday, 6)
+  const short = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' })
+  return `${short.format(monday)} – ${short.format(sunday)} ${sunday.getFullYear()}`
+}
+
+/** The weeks of the visible range with their days, entries and freeze bands. */
+export function buildWeeks(view: CalendarView, anchor: Date, data: CalendarResponse, now: Date): CalendarWeek[] {
+  const { from } = visibleRange(view, anchor)
+  const todayKey = dayKey(now)
+  const rows: { week: CalendarWeek; start: Date }[] = []
+  const dayByKey = new Map<string, CalendarDay>()
+  const weekCount = view === 'month' ? 6 : 1
+
+  for (let w = 0; w < weekCount; w++) {
+    const weekStart = addDays(from, 7 * w)
+    const days: CalendarDay[] = []
+    for (let i = 0; i < 7; i++) {
+      const date = addDays(weekStart, i)
+      const day: CalendarDay = {
+        date,
+        key: dayKey(date),
+        inMonth: view === 'week' || (date.getFullYear() === anchor.getFullYear() && date.getMonth() === anchor.getMonth()),
+        isToday: dayKey(date) === todayKey,
+        entries: [],
+      }
+      days.push(day)
+      dayByKey.set(day.key, day)
+    }
+    rows.push({ week: { key: dayKey(weekStart), days, bands: [] }, start: weekStart })
+  }
+
+  for (const entry of [...data.runs.map(runEntry), ...data.occurrences.map(occurrenceEntry)]) {
+    dayByKey.get(dayKey(new Date(entry.at)))?.entries.push(entry)
+  }
+  for (const day of dayByKey.values()) {
+    day.entries.sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || compareText(a.key, b.key))
+  }
+
+  const freezes = [...data.freezes].sort(
+    (a, b) => Date.parse(a.starts_at) - Date.parse(b.starts_at) || a.id - b.id,
+  )
+  for (const freeze of freezes) {
+    const starts = Date.parse(freeze.starts_at)
+    const ends = Date.parse(freeze.ends_at)
+    for (const { week, start } of rows) {
+      const weekStart = start.getTime()
+      const weekEnd = addDays(start, 7).getTime()
+      if (!(starts < weekEnd && ends > weekStart)) continue
+      const startCol = week.days.findIndex((d) => d.key === dayKey(new Date(Math.max(starts, weekStart))))
+      const endCol = week.days.findIndex((d) => d.key === dayKey(new Date(Math.min(ends - 1, weekEnd - 1))))
+      const span = Math.max(endCol - startCol + 1, 1)
+      week.bands.push({
+        key: `freeze-${freeze.id}-${week.key}`,
+        freezeId: freeze.id,
+        title: freeze.reason,
+        detail: freeze.environment,
+        startCol,
+        span,
+        active: freeze.active,
+        href: '/freezes',
+        continuesBefore: starts < weekStart,
+        continuesAfter: ends > weekEnd,
+        label: `Freeze: ${freeze.reason}, ${freeze.environment}${freeze.active ? '' : ', ended'}`,
+      })
+    }
+  }
+
+  return rows.map((row) => row.week)
+}
+
+function pad2(n: number): string {
+  return String(n).padStart(2, '0')
+}
+
+/** The same calendar day at local midnight. */
+function localMidnight(date: Date): Date {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate())
+}
+
+/** `days` calendar days after `date`, at local midnight; never adds milliseconds, so DST keeps the day. */
+function addDays(date: Date, days: number): Date {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate() + days)
+}
+
+function clock(date: Date): string {
+  return `${pad2(date.getHours())}:${pad2(date.getMinutes())}`
+}
+
+function compareText(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0
+}
+
+function runEntry(run: CalendarResponse['runs'][number]): CalendarEntry {
+  const time = clock(new Date(run.created_at))
+  const title = run.job_title || run.job_id
+  const status = runStatusLabels[run.state as RunStatus] ?? run.state
+  return {
+    key: `run-${run.id}`,
+    kind: 'run',
+    at: run.created_at,
+    time,
+    title,
+    detail: run.environment,
+    href: `/runs/${run.id}`,
+    state: run.state,
+    label: `Run #${run.id} ${title} in ${run.environment}, ${status} at ${time}`,
+  }
+}
+
+function occurrenceEntry(occurrence: CalendarResponse['occurrences'][number]): CalendarEntry {
+  const time = clock(new Date(occurrence.at))
+  return {
+    key: `occurrence-${occurrence.schedule_id}-${occurrence.at}`,
+    kind: 'occurrence',
+    at: occurrence.at,
+    time,
+    title: occurrence.name,
+    detail: occurrence.environment,
+    href: `/schedules/${occurrence.schedule_id}`,
+    state: 'scheduled',
+    label: `${occurrence.name} scheduled in ${occurrence.environment} at ${time}`,
+  }
+}

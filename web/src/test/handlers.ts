@@ -2354,6 +2354,35 @@ export const handlers: HttpHandler[] = [
     return noContent()
   }),
 
+  // ---- Calendar ----
+
+  route('GET', '/api/v1/calendar', view, ({ url }) => {
+    const from = Date.parse(url.searchParams.get('from') ?? '')
+    const to = Date.parse(url.searchParams.get('to') ?? '')
+    if (Number.isNaN(from) || Number.isNaN(to)) {
+      return invalid('from and to must be RFC 3339 times')
+    }
+    if (to <= from) {
+      return invalid('to must be after from')
+    }
+    const environment = url.searchParams.get('environment') ?? ''
+    const label = url.searchParams.get('label') ?? ''
+    const matches = (item: { environment: string; label: string }) =>
+      (environment === '' || item.environment === environment) && (label === '' || item.label === label)
+    const within = (iso: string) => Date.parse(iso) >= from && Date.parse(iso) < to
+    const calendar = state.calendar
+    return json({
+      ...calendar,
+      from: new Date(from).toISOString(),
+      to: new Date(to).toISOString(),
+      freezes: calendar.freezes.filter(
+        (freeze) => matches(freeze) && Date.parse(freeze.starts_at) < to && Date.parse(freeze.ends_at) > from,
+      ),
+      occurrences: calendar.occurrences.filter((item) => matches(item) && within(item.at)),
+      runs: calendar.runs.filter((run) => matches(run) && within(run.created_at)),
+    })
+  }),
+
   // ---- Schedules ----
 
   route('GET', '/api/v1/schedules', view, ({ me, url }) => {

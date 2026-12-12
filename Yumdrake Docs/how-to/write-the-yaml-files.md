@@ -1484,7 +1484,7 @@ When the container stops with a status of 96, 97, 98 or 99, the problem is in th
 | --- | --- |
 | 96 | The container could not fetch its script. |
 | 97 | An input could not be downloaded, or the image has no `curl` or no `tar`. |
-| 98 | A kept path is missing, holds a link, or could not be packed or uploaded. |
+| 98 | A kept path is missing, is a link, holds a link that cannot be kept, or could not be packed or uploaded. |
 | 99 | Your code itself exited with 96, 97, 98 or 99, which Yumdrake reports as 99 so that the meanings stay clear. |
 
 Use it for work no ready-made action does: unpack an archive, build a site, generate a file.
@@ -1493,7 +1493,7 @@ Things a beginner gets wrong:
 
 - The code runs in a new container each time. Nothing stays except the paths in `keep`. A path that is not in `keep` is gone when the code ends.
 - A `keep` path is counted from the root of the workspace, even when `path` is set. With `path: build`, the folder `public` inside it is `build/public`.
-- Links cannot be kept. A kept folder that holds a link is refused with status 98.
+- A kept path that is itself a link is refused with status 98. A kept folder may hold a symbolic link to a regular file inside the same folder: it is kept as a copy of that file (the build output of a tool that writes `latest.html` as a link to `index.html` works). A link that points outside the folder, at nothing, or at a folder, and any hard link, is refused with status 98 and the message names the link. The image needs `find` and, when the folder holds a link, `readlink` (any BusyBox or GNU image has them).
 - Spot can take the container away, and Yumdrake then starts it again, up to `retries_on_interruption` times. The code must be safe to run twice.
 
 ### Run code in an environment's account

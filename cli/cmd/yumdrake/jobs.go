@@ -311,7 +311,10 @@ func jobsShow(args []string, stdout, stderr io.Writer, e env) int {
 	}
 	s.printf("%s  %s\n", detail.JobID, detail.Title)
 	s.printf("Folder: %s\n", orDash(detail.Folder))
-	if detail.PendingFolder != "" {
+	if detail.PendingFolder != "" && detail.Folder == "" {
+		s.printf("The file names folder %s; the job has no folder until someone who may manage jobs in every folder and in %s accepts the move (they press Re-read from GitHub on the job page).\n",
+			detail.PendingFolder, detail.PendingFolder)
+	} else if detail.PendingFolder != "" {
 		s.printf("The file names folder %s; the job stays in %s until someone who may manage jobs in both folders accepts the move (they press Re-read from GitHub on the job page).\n",
 			detail.PendingFolder, orDash(detail.Folder))
 	}

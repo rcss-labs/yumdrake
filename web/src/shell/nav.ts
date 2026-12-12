@@ -22,6 +22,7 @@ export const navGroups: NavItem[][] = [
     { to: '/approvals', label: 'Approvals', icon: 'approvals' },
     { to: '/schedules', label: 'Schedules', icon: 'schedule' },
     { to: '/freezes', label: 'Freezes', icon: 'freeze' },
+    { to: '/calendar', label: 'Calendar', icon: 'calendar' },
   ],
   [
     { to: '/inventory', label: 'Inventory', icon: 'inventory', action: 'view_inventory' },

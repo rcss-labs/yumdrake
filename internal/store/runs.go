@@ -169,6 +169,8 @@ type RunFilter struct {
 	Service string
 	// Since keeps the runs created at or after it; zero for any.
 	Since time.Time
+	// Until keeps the runs created before it; zero for any.
+	Until time.Time
 }
 
 const (
@@ -369,6 +371,9 @@ func runListQuery(f RunFilter) (string, []any) {
 	}
 	if !f.Since.IsZero() {
 		add("created_at >= $%d", f.Since)
+	}
+	if !f.Until.IsZero() {
+		add("created_at < $%d", f.Until)
 	}
 	limit := f.Limit
 	if limit <= 0 {

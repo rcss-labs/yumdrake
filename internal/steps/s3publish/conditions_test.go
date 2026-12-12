@@ -59,7 +59,7 @@ func TestAChangedCacheControlRuleReuploadsAnIdenticalFile(t *testing.T) {
 				if o, _ := f.world.get(dstAccount, siteBucket+"/live/app.js"); o.cacheControl != "public, max-age=31536000, immutable" {
 					t.Errorf("app.js cache control = %q", o.cacheControl)
 				}
-				if !strings.Contains(f.logText(), "1 files only need new headers") {
+				if !strings.Contains(f.logText(), "1 file only needs new headers") {
 					t.Errorf("the log does not count them:\n%s", f.logText())
 				}
 				metas, _ := f.archived(res)

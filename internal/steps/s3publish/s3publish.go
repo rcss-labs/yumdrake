@@ -50,6 +50,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/spec"
 	"github.com/rcss-labs/yumdrake/internal/steps/pin"
 	"github.com/rcss-labs/yumdrake/internal/steps/resolve"
+	"github.com/rcss-labs/yumdrake/internal/steps/sitediff"
 	"github.com/rcss-labs/yumdrake/internal/workspace"
 )
 
@@ -410,7 +411,7 @@ func (l *leg) publish(dir string) queue.Outcome {
 	if err != nil {
 		return l.workspaceFailed("reading "+l.plan.From, err)
 	}
-	l.env.Log("info", fmt.Sprintf("Read %d files (%d bytes) from the workspace folder %s.", len(files), total, l.plan.From))
+	l.env.Log("info", fmt.Sprintf("Read %s (%d bytes) from the workspace folder %s.", sitediff.Plural(len(files), "file", "files"), total, l.plan.From))
 
 	var cp checkpoint
 	resumed, err := l.env.Resume(&cp)
