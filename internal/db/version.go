@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -20,5 +21,16 @@ type RowQuerier interface {
 // database's goose_db_version table (0 when the table has no applied rows),
 // or ErrNoVersionTable.
 func CurrentVersion(ctx context.Context, q RowQuerier) (int64, error) {
-	panic("not implemented: task T1")
+	var exists bool
+	if err := q.QueryRow(ctx, `SELECT to_regclass('goose_db_version') IS NOT NULL`).Scan(&exists); err != nil {
+		return 0, fmt.Errorf("look for goose_db_version: %w", err)
+	}
+	if !exists {
+		return 0, ErrNoVersionTable
+	}
+	var version int64
+	if err := q.QueryRow(ctx, `SELECT COALESCE(max(version_id), 0) FROM goose_db_version WHERE is_applied`).Scan(&version); err != nil {
+		return 0, fmt.Errorf("read goose_db_version: %w", err)
+	}
+	return version, nil
 }
