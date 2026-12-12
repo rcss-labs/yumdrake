@@ -52,6 +52,7 @@ Yumdrake is a YAML-driven deployment tool for Amazon ECS. This folder is the ful
 | [Handle a failed or unknown run](how-to/handle-a-failed-or-unknown-run.md) | Check again, reconcile, re-run, release locks. |
 | [Restore a previous version](how-to/restore-a-previous-version.md) | Put a run's services back as they were. |
 | [Read logs and the System health page](how-to/read-logs-and-system-health.md) | Where to look when something is wrong. |
+| [Find flaky steps](how-to/find-flaky-steps.md) | See which steps fail and then pass when run again, and how much time they cost. |
 | [Rotate secrets and tokens](how-to/rotate-secrets-and-tokens.md) | Tokens, passwords, AWS credentials and the encryption key. |
 
 ## Reference
