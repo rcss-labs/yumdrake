@@ -44,7 +44,7 @@ To check one event, rebuild its canonical form and hash it:
 1. Take the fields `seq`, `prev_hash`, `id`, `at`, `actor_id`, `actor`, `action`, `target_type`, `target_id` and `detail`, in that order, as one JSON object. Leave out `hash`.
 2. Write no whitespace.
 3. Write `<`, `>`, `&`, `/` and non-ASCII characters as they are, not escaped.
-4. In strings, put a backslash before `"` and `\`. Write `\b`, `\f`, `\n`, `\r` and `\t` as those two-character escapes. Write any other character below U+0020 as `\u00XX`, with lowercase hex. Write U+2028 and U+2029 as ` ` and ` `.
+4. In strings, put a backslash before `"` and `\`. Write `\b`, `\f`, `\n`, `\r` and `\t` as those two-character escapes. Write any other character below U+0020 as `\u00XX`, with lowercase hex. Write U+2028 and U+2029 as the six-character escapes `\u2028` and `\u2029`.
 5. `detail` has the keys of every object sorted by their bytes, at every level. Write each number exactly as it appears in the received JSON. Parse numbers as text, never as floats. If `detail` is `null`, write `null`.
 6. `hash` is the SHA-256 of those bytes, in lowercase hex.
 
@@ -82,7 +82,7 @@ def esc(text):
     for ch in text:
         if ch in ESCAPES:
             out.append(ESCAPES[ch])
-        elif ord(ch) < 0x20 or ch in "  ":
+        elif ord(ch) < 0x20 or ch in "\u2028\u2029":
             out.append("\\u%04x" % ord(ch))
         else:
             out.append(ch)
