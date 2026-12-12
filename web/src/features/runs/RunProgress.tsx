@@ -14,6 +14,7 @@ import { servicePath } from '../service/servicePath'
 import { needsAttention, planningStep } from './consoleModel'
 import { phaseMark, phaseOf, type AfterPhase } from './phases'
 import { wholeRun, type ConsoleScope } from './scope'
+import { ECSRolloutResult } from './ECSRolloutResult'
 import { SSMCommandResult } from './SSMCommandResult'
 import { clockOf, duration } from './time'
 import './run-progress.css'
@@ -395,6 +396,7 @@ function StepLegs({
                     {tryNote(leg, row.retryAttempts, now) !== '' && <span className="rp-sub">{tryNote(leg, row.retryAttempts, now)}</span>}
                     {batched && leg.state === 'skipped' && leg.failure_short !== '' && <span className="rp-sub">{leg.failure_short}</span>}
                     {leg.ssm_command && <SSMCommandResult result={leg.ssm_command} />}
+                    {leg.ecs_rollout && <ECSRolloutResult rollout={leg.ecs_rollout} />}
                     <Link className="rp-page" to={servicePath(leg.service)} aria-label={`${leg.service} service page`}>
                       Page
                     </Link>
