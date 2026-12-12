@@ -15,6 +15,7 @@ import { needsAttention, planningStep } from './consoleModel'
 import { phaseMark, phaseOf, type AfterPhase } from './phases'
 import { wholeRun, type ConsoleScope } from './scope'
 import { SSMCommandResult } from './SSMCommandResult'
+import { clockOf, duration } from './time'
 import './run-progress.css'
 
 type View = 'step' | 'service' | 'log'
@@ -57,17 +58,9 @@ function secondsOf(leg: RunLeg, now: number): number | null {
   return Math.max(0, Math.round((end - start) / 1000))
 }
 
-export function duration(seconds: number): string {
-  if (seconds < 60) return `${seconds}s`
-  const minutes = Math.floor(seconds / 60)
-  if (minutes < 60) return `${minutes}m ${String(seconds % 60).padStart(2, '0')}s`
-  return `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, '0')}m`
-}
-
-const pad = (value: number) => String(value).padStart(2, '0')
 function clock(iso: string | null): string {
-  const at = new Date(iso ?? '')
-  return Number.isNaN(at.getTime()) ? '' : `${pad(at.getHours())}:${pad(at.getMinutes())}:${pad(at.getSeconds())}`
+  const at = new Date(iso ?? '').getTime()
+  return Number.isNaN(at) ? '' : clockOf(at)
 }
 
 const live = (state: LegState) => state === 'running' || state === 'claimed'

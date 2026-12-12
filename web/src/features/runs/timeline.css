@@ -22,7 +22,7 @@
   font-size: 15px;
   font-weight: 500;
 }
-.tl [id]:not([hidden]) {
+.tl-panel:not([hidden]) {
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -86,8 +86,28 @@
 .tl [data-wait='wave'] {
   --tl-color: var(--tl-wave);
 }
+/* Each kind of wait has its own pattern as well as its own colour: diagonals each way, vertical stripes, a grid, dots. */
 .tl [data-wait] {
-  background: repeating-linear-gradient(135deg, var(--tl-color) 0 3px, transparent 3px 6px), color-mix(in srgb, var(--tl-color) 28%, Canvas);
+  background-color: color-mix(in srgb, var(--tl-color) 28%, Canvas);
+}
+.tl [data-wait='approval'] {
+  background-image: repeating-linear-gradient(135deg, var(--tl-color) 0 3px, transparent 3px 6px);
+}
+.tl [data-wait='lock'] {
+  background-image: repeating-linear-gradient(45deg, var(--tl-color) 0 3px, transparent 3px 6px);
+}
+.tl [data-wait='freeze'] {
+  background-image: repeating-linear-gradient(90deg, var(--tl-color) 0 2px, transparent 2px 5px);
+}
+.tl [data-wait='capacity'] {
+  background-image: repeating-linear-gradient(0deg, var(--tl-color) 0 2px, transparent 2px 6px), repeating-linear-gradient(90deg, var(--tl-color) 0 2px, transparent 2px 6px);
+}
+.tl [data-wait='wave'] {
+  background-image: radial-gradient(circle, var(--tl-color) 1.5px, transparent 2px);
+  background-size: 6px 6px;
+}
+.tl-swatch[data-kind='queued'] {
+  opacity: 0.35;
 }
 
 /* chart */
@@ -99,7 +119,8 @@
 }
 .tl-axis {
   display: grid;
-  grid-template-columns: 180px 1fr auto;
+  grid-template-columns: 180px minmax(0, 1fr) auto;
+  gap: 0 12px;
   font-size: 12px;
   color: var(--ink3);
   font-variant-numeric: tabular-nums;
@@ -214,7 +235,13 @@
 }
 @media (max-width: 720px) {
   .tl-axis {
-    grid-template-columns: 1fr 1fr auto;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+  .tl-axis > :first-child {
+    grid-column: 1;
+  }
+  .tl-axis-total {
+    grid-column: 2;
   }
   .tl-row {
     grid-template-columns: minmax(0, 1fr);

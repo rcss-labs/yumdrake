@@ -1,7 +1,7 @@
 // The run timeline: every leg of a run, and what the run waited for, on one time axis. Pure; RunTimeline renders it.
 import { isFinalRunState, type LegKind, type LegState, type RunDetail, type RunLeg, type RunWait, type WaitKind } from '../../api/types'
 import { statusLabel } from '../../ui/status'
-import { duration } from './RunProgress'
+import { clockOf, duration } from './time'
 
 /** The names the timeline gives each kind of wait (legend, tooltips, table). */
 export const waitKindLabels: Record<WaitKind, string> = {
@@ -56,25 +56,24 @@ export interface Timeline {
 
 const LEG_KIND_ORDER: Record<LegKind, number> = { resolve: 0, revalidate: 1, step: 2 }
 const UNKNOWN_RANK = Number.MAX_SAFE_INTEGER
-const pad = (value: number) => String(value).padStart(2, '0')
 
 /** Epoch milliseconds of an ISO time, NaN when it is null or not a time. */
 const time = (iso: string | null | undefined): number => (iso ? Date.parse(iso) : NaN)
 
-/** HH:MM:SS in local time. */
-function clock(at: number): string {
-  const date = new Date(at)
-  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+/** Where open bars end: `at` is now for a live run, or finished_at when the run is over (`settled`, nothing is still going). */
+interface Edge {
+  at: number
+  settled: boolean
 }
 
-function waitBar(wait: RunWait, index: number, owner: string, now: number): TimelineBar {
-  const open = wait.ended_at === null
+function waitBar(wait: RunWait, index: number, owner: string, edge: Edge): TimelineBar {
+  const open = wait.ended_at === null && !edge.settled
   return {
     id: `wait-${index}-${owner}`,
     kind: 'wait',
     waitKind: wait.kind,
     start: time(wait.started_at),
-    end: open ? now : time(wait.ended_at),
+    end: wait.ended_at === null ? edge.at : time(wait.ended_at),
     open,
     label: `Waiting: ${waitKindLabels[wait.kind]}`,
     reason: wait.reason,
@@ -87,11 +86,11 @@ function legLabel(leg: RunLeg): string {
   return `${leg.step} · ${leg.service}`
 }
 
-function legBars(leg: RunLeg, waits: RunWait[], now: number): TimelineBar[] {
+function legBars(leg: RunLeg, waits: RunWait[], edge: Edge): TimelineBar[] {
   const bars: TimelineBar[] = []
   waits.forEach((wait, index) => {
     if (leg.step_id !== null && wait.step_id === leg.step_id && wait.batch === leg.batch) {
-      bars.push(waitBar(wait, index, String(leg.id), now))
+      bars.push(waitBar(wait, index, String(leg.id), edge))
     }
   })
 
@@ -99,14 +98,14 @@ function legBars(leg: RunLeg, waits: RunWait[], now: number): TimelineBar[] {
   if (!Number.isNaN(queuedAt)) {
     const startedAt = time(leg.started_at)
     const finishedAt = time(leg.finished_at)
-    const queuedEnd = !Number.isNaN(startedAt) ? startedAt : !Number.isNaN(finishedAt) ? finishedAt : now
+    const queuedEnd = !Number.isNaN(startedAt) ? startedAt : !Number.isNaN(finishedAt) ? finishedAt : edge.at
     bars.push({
       id: `queued-${leg.id}`,
       kind: 'queued',
       state: leg.state,
       start: queuedAt,
       end: queuedEnd,
-      open: leg.started_at === null && leg.finished_at === null,
+      open: leg.started_at === null && leg.finished_at === null && !edge.settled,
       label: 'Queued',
       reason: '',
     })
@@ -120,8 +119,8 @@ function legBars(leg: RunLeg, waits: RunWait[], now: number): TimelineBar[] {
       kind: 'leg',
       state: leg.state,
       start: startedAt,
-      end: Number.isNaN(finishedAt) ? now : finishedAt,
-      open: Number.isNaN(finishedAt),
+      end: Number.isNaN(finishedAt) ? edge.at : finishedAt,
+      open: Number.isNaN(finishedAt) && !edge.settled,
       label: statusLabel(leg.state),
       reason: leg.failure_short,
     })
@@ -132,9 +131,12 @@ function legBars(leg: RunLeg, waits: RunWait[], now: number): TimelineBar[] {
 /** The timeline of a run at `now` (epoch milliseconds). */
 export function buildTimeline(run: RunDetail, now: number): Timeline {
   const waits = run.waits ?? []
+  const runFinishedAt = time(run.finished_at)
+  const settled = isFinalRunState(run.state) && !Number.isNaN(runFinishedAt)
+  const edge: Edge = { at: settled ? runFinishedAt : now, settled }
   const rows: TimelineRow[] = []
 
-  const runWaits = waits.flatMap((wait, index) => (wait.step_id === null ? [waitBar(wait, index, 'run', now)] : []))
+  const runWaits = waits.flatMap((wait, index) => (wait.step_id === null ? [waitBar(wait, index, 'run', edge)] : []))
   if (runWaits.length > 0) {
     rows.push({ key: 'run', label: 'Run', detail: '', legId: null, bars: runWaits })
   }
@@ -159,7 +161,7 @@ export function buildTimeline(run: RunDetail, now: number): Timeline {
       label: legLabel(leg),
       detail: statusLabel(leg.state),
       legId: leg.id,
-      bars: legBars(leg, waits, now),
+      bars: legBars(leg, waits, edge),
     })
   }
 
@@ -181,9 +183,12 @@ export function percentOf(at: number, timeline: Timeline): number {
   return Math.min(100, Math.max(0, percent))
 }
 
+/** Seconds a bar spans, rounded. */
+export const barSeconds = (bar: TimelineBar): number => Math.round((bar.end - bar.start) / 1000)
+
 /** One sentence for a bar's tooltip, aria-label and table: "<label>, <start> to <end or 'now'> (<duration>). <reason>." */
 export function barText(bar: TimelineBar): string {
-  const span = `${bar.label}, ${clock(bar.start)} to ${bar.open ? 'now' : clock(bar.end)} (${duration(Math.round((bar.end - bar.start) / 1000))}).`
+  const span = `${bar.label}, ${clockOf(bar.start)} to ${bar.open ? 'now' : clockOf(bar.end)} (${duration(barSeconds(bar))}).`
   if (bar.reason === '') return span
   const reason = bar.reason.charAt(0).toUpperCase() + bar.reason.slice(1)
   return `${span} ${reason}${reason.endsWith('.') ? '' : '.'}`
