@@ -123,17 +123,17 @@ function FreezeForm({
   }
 
   // A link such as ?environment=dev-01 opens the form with that environment chosen, once the inventory is known.
-  // Only an environment the form offers under the chosen account is taken; the first load decides it once.
-  const [preselected, setPreselected] = useState(false);
-  if (!preselected && inventory.data) {
-    setPreselected(true);
+  // Only an environment the form offers under the chosen account is taken; each new address value is applied once.
+  const [appliedFor, setAppliedFor] = useState<string | null>(null);
+  if (inventory.data && appliedFor !== initialEnvironment) {
+    setAppliedFor(initialEnvironment);
     const offered =
       initialEnvironment !== "" &&
       knownEnvironments.has(initialEnvironment) &&
       accounts.some((candidate) =>
         candidate.environments.includes(initialEnvironment),
       );
-    if (offered && environment === "") chooseEnvironment(initialEnvironment);
+    if (offered) chooseEnvironment(initialEnvironment);
   }
 
   async function submit(event: FormEvent) {
