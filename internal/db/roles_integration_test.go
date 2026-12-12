@@ -111,7 +111,7 @@ var neverRunner = []string{
 	"users", "groups", "group_members", "idp_group_mappings", "grants", "api_tokens", "api_token_grants", "approvals",
 	"audit_log", "instance_settings", "freezes", "notifications", "job_sources", "folders",
 	"password_resets", "schedules", "schedule_firings", "triggers", "trigger_firings", "trigger_webhook_seen",
-	"assistant_requests", "assistant_cards", "metric_totals",
+	"assistant_requests", "assistant_cards", "metric_totals", "audit_chain", "audit_unsealed",
 }
 
 var tablePrivileges = []string{"SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"}
@@ -157,10 +157,13 @@ func TestRunnerRoleNeverListIsClosed(t *testing.T) {
 // each service role may do. A table that is not listed here fails the test, so a
 // new table needs a deliberate decision about both roles.
 var expectedPrivileges = map[string]struct{ orchestrator, runner string }{
-	"api_tokens":           {"SELECT INSERT UPDATE DELETE", ""},
-	"assistant_cards":      {"SELECT INSERT UPDATE DELETE", ""},
-	"assistant_requests":   {"SELECT INSERT UPDATE DELETE", ""},
-	"metric_totals":        {"SELECT INSERT UPDATE", ""},
+	"api_tokens":         {"SELECT INSERT UPDATE DELETE", ""},
+	"assistant_cards":    {"SELECT INSERT UPDATE DELETE", ""},
+	"assistant_requests": {"SELECT INSERT UPDATE DELETE", ""},
+	"metric_totals":      {"SELECT INSERT UPDATE", ""},
+	// The chain is append-only for the orchestrator too; the queue is emptied as events are sealed.
+	"audit_chain":          {"SELECT INSERT", ""},
+	"audit_unsealed":       {"SELECT INSERT DELETE", ""},
 	"api_token_grants":     {"SELECT INSERT UPDATE DELETE", ""},
 	"approvals":            {"SELECT INSERT UPDATE DELETE", ""},
 	"audit_log":            {"SELECT INSERT", ""},

@@ -46,8 +46,18 @@ func TestCollectPromOnAnEmptyDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CollectProm: %v", err)
 	}
-	if len(families) != 17 {
-		t.Fatalf("got %d families, want 17", len(families))
+	if len(families) != 20 {
+		t.Fatalf("got %d families, want 20", len(families))
+	}
+	for _, target := range []string{"s3", "cloudwatch", "webhook"} {
+		for _, name := range []string{"yumdrake_audit_stream_pending", "yumdrake_audit_stream_lag_seconds"} {
+			if got := seriesValue(t, promFamily(t, families, name), Label{"target", target}); got != 0 {
+				t.Errorf("%s{target=%q} = %v, want 0 on an empty database", name, target, got)
+			}
+		}
+	}
+	if got := seriesValue(t, promFamily(t, families, "yumdrake_audit_chain_lag_seconds")); got != 0 {
+		t.Errorf("yumdrake_audit_chain_lag_seconds = %v, want 0 on an empty database", got)
 	}
 	for _, name := range []string{"yumdrake_sync_age_seconds", "yumdrake_runs_finished_total"} {
 		if got := promFamily(t, families, name); len(got.Series) != 0 {
@@ -228,6 +238,54 @@ func TestCollectProm(t *testing.T) {
 	}
 	if got := histogramFor(t, promFamily(t, families, "yumdrake_run_duration_seconds"), Label{"kind", "restore"}); got.Sum != 0 {
 		t.Errorf("restore duration sum = %v, want 0", got.Sum)
+	}
+}
+
+func TestCollectPromAuditStream(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := newPool(t)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	ago := func(d time.Duration) time.Time { return now.Add(-d) }
+
+	// An event committed 20 s ago that the sealer has not chained yet.
+	if err := store.InsertAudit(ctx, pool, store.AuditEntry{At: ago(20 * time.Second), Action: "test.audit"}); err != nil {
+		t.Fatalf("InsertAudit: %v", err)
+	}
+	// Two events waiting for s3, 30 s and 10 s old; one event already delivered to webhook.
+	payload := []byte(`{"seq":1}`)
+	for _, age := range []time.Duration{30 * time.Second, 10 * time.Second} {
+		if err := store.EnqueueAuditDelivery(ctx, pool, "s3", payload, ago(age)); err != nil {
+			t.Fatalf("EnqueueAuditDelivery s3: %v", err)
+		}
+	}
+	if err := store.EnqueueAuditDelivery(ctx, pool, "webhook", payload, ago(5*time.Second)); err != nil {
+		t.Fatalf("EnqueueAuditDelivery webhook: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE notifications SET state = 'sent', sent_at = $1 WHERE kind = 'audit:webhook'`, now); err != nil {
+		t.Fatal(err)
+	}
+
+	families, err := CollectProm(ctx, pool, now, "v1")
+	if err != nil {
+		t.Fatalf("CollectProm: %v", err)
+	}
+	if got := seriesValue(t, promFamily(t, families, "yumdrake_audit_chain_lag_seconds")); got != 20 {
+		t.Errorf("audit_chain_lag_seconds = %v, want 20", got)
+	}
+	pending := promFamily(t, families, "yumdrake_audit_stream_pending")
+	lag := promFamily(t, families, "yumdrake_audit_stream_lag_seconds")
+	for target, want := range map[string]struct{ pending, lag float64 }{
+		"s3":         {2, 30},
+		"cloudwatch": {0, 0},
+		"webhook":    {0, 0},
+	} {
+		if got := seriesValue(t, pending, Label{"target", target}); got != want.pending {
+			t.Errorf("audit_stream_pending{target=%q} = %v, want %v", target, got, want.pending)
+		}
+		if got := seriesValue(t, lag, Label{"target", target}); got != want.lag {
+			t.Errorf("audit_stream_lag_seconds{target=%q} = %v, want %v", target, got, want.lag)
+		}
 	}
 }
 

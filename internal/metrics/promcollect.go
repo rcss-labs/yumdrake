@@ -146,6 +146,24 @@ func readFamilies(ctx context.Context, tx pgx.Tx, now time.Time, version string)
 	set("yumdrake_sync_failures_total", singleSeries(events["sync_failed"]))
 	set("yumdrake_notification_failures_total", singleSeries(notificationFailures))
 
+	chainLag, err := auditChainLag(ctx, tx, now)
+	if err != nil {
+		return nil, err
+	}
+	set("yumdrake_audit_chain_lag_seconds", singleSeries(chainLag))
+	var auditPending, auditLag []Series
+	for _, target := range auditTargets {
+		n, wait, err := auditStreamWait(ctx, tx, now, target)
+		if err != nil {
+			return nil, err
+		}
+		labels := []Label{{"target", target}}
+		auditPending = append(auditPending, Series{Labels: labels, Value: float64(n)})
+		auditLag = append(auditLag, Series{Labels: labels, Value: wait})
+	}
+	set("yumdrake_audit_stream_pending", auditPending)
+	set("yumdrake_audit_stream_lag_seconds", auditLag)
+
 	if len(values) != len(PromCatalog) {
 		return nil, fmt.Errorf("%d families have values, want %d", len(values), len(PromCatalog))
 	}
