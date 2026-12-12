@@ -24,7 +24,7 @@ func coralogixTestRow() MarkerRow {
 			Service: "api", Environment: "prod", Version: "1.4.2", JobID: "deploy-api", RunID: 45,
 			RunURL: "https://yd.example/runs/45", At: time.Date(2026, 12, 12, 9, 30, 0, 123000000, time.UTC),
 		},
-		Coralogix: &spec.Coralogix{Region: "eu2", Secret: "coralogix_key"},
+		Coralogix: &spec.Coralogix{Region: "eu2", Secret: "coralogix_key"}, //nolint:gosec // a secret name, not a credential
 	}
 }
 

@@ -20,7 +20,7 @@ func TestNotifyCoralogixIsParsed(t *testing.T) {
 			regionLine = i + 1
 		}
 	}
-	want := Coralogix{Region: "eu2", Secret: "coralogix_key", Application: "shop", Line: regionLine}
+	want := Coralogix{Region: "eu2", Secret: "coralogix_key", Application: "shop", Line: regionLine} //nolint:gosec // a secret name, not a credential
 	if job.Coralogix == nil || *job.Coralogix != want {
 		t.Fatalf("coralogix = %+v, want %+v", job.Coralogix, want)
 	}
