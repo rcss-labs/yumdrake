@@ -424,6 +424,10 @@ Test a restore on a spare host before you need it.
 
 On ECS, change `image_version` and apply your Terraform in your deployment system, then run the one-off `yumdrake-migrate` task (see below) before the new services take traffic.
 
+### Upgrading to the assistant read indexes (a large audit log takes a while)
+
+This release adds two indexes on the audit log, so the assistant's [Usage and activity](#usage-and-activity) screens count the assistant's reads without reading the whole log. `migrate` builds them with `CREATE INDEX CONCURRENTLY`: the audit log stays writable while they are built, and on a log with millions of entries the step can take several minutes. If the build is interrupted, PostgreSQL can leave an index marked `INVALID` (`\d audit_log` shows it), and running `migrate` again does not rebuild it. Drop it as the owner with `DROP INDEX CONCURRENTLY audit_log_assistant_read_request_idx;` (or `audit_log_assistant_read_at_idx`, whichever is invalid), then run `migrate` again.
+
 ### Upgrading to webhooks (`notify.webhook`): upgrade every orchestrator first
 
 A webhook call is a row in the notification queue, with a kind that starts with `webhook:`. An orchestrator from before this release does not know that kind: if it claims such a row it tries to post it to Slack and fails it. The old claim query cannot be kept away from these rows without a migration (the `state` column accepts only `pending`, `sent` and `failed`, and the old query takes every due `pending` row). **Upgrade every orchestrator before any job file uses `notify.webhook`**; with one orchestrator task, or a rolling deploy that finishes before the job file is merged, nothing else is needed. For the ECS permissions to sign a webhook, see `enable_webhook_secrets` in the Terraform example.
