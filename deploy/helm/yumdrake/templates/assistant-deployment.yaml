@@ -1,0 +1,108 @@
+{{- if .Values.assistant.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "yumdrake.componentName" (dict "root" $ "component" "assistant") }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "yumdrake.labels" (dict "root" $ "component" "assistant") | nindent 4 }}
+spec:
+  replicas: {{ .Values.assistant.replicas }}
+  selector:
+    matchLabels:
+      {{- include "yumdrake.selectorLabels" (dict "root" $ "component" "assistant") | nindent 6 }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  template:
+    metadata:
+      labels:
+        {{- include "yumdrake.labels" (dict "root" $ "component" "assistant") | nindent 8 }}
+      {{- with .Values.assistant.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      serviceAccountName: {{ include "yumdrake.serviceAccountName" (dict "root" $ "component" "assistant") }}
+      automountServiceAccountToken: false
+      securityContext:
+        {{- include "yumdrake.podSecurityContext" . | nindent 8 }}
+      {{- include "yumdrake.imagePullSecrets" . | nindent 6 }}
+      terminationGracePeriodSeconds: {{ .Values.assistant.terminationGracePeriodSeconds }}
+      containers:
+        - name: assistant
+          image: {{ include "yumdrake.image" (dict "root" $ "component" "assistant") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            {{- include "yumdrake.containerSecurityContext" . | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: 8090
+          env:
+            - name: YUMDRAKE_ASSISTANT_DATABASE_URL
+              value: {{ include "yumdrake.databaseURL" (dict "root" $ "user" "yumdrake_assistant") | quote }}
+            - name: YUMDRAKE_ORCHESTRATOR_URL
+              value: {{ include "yumdrake.orchestratorURL" $ | quote }}
+            - name: YUMDRAKE_ASSISTANT_MIGRATE_ON_START
+              value: "true"
+            - name: YUMDRAKE_LOG_LEVEL
+              value: {{ .Values.logLevel | quote }}
+            {{- if .Values.aws.region }}
+            - name: AWS_REGION
+              value: {{ .Values.aws.region | quote }}
+            {{- end }}
+            {{- if .Values.aws.endpointURL }}
+            - name: YUMDRAKE_AWS_ENDPOINT_URL
+              value: {{ .Values.aws.endpointURL | quote }}
+            {{- end }}
+            {{- include "yumdrake.secretEnv" (dict "name" "PGPASSWORD" "secret" .Values.assistant.existingSecret) | nindent 12 }}
+            {{- include "yumdrake.secretEnv" (dict "name" "YUMDRAKE_ASSISTANT_SHARED_KEY" "secret" .Values.assistant.existingSecret) | nindent 12 }}
+            {{- include "yumdrake.secretEnv" (dict "name" "YUMDRAKE_ASSISTANT_ANTHROPIC_API_KEY" "secret" .Values.assistant.existingSecret "optional" true) | nindent 12 }}
+            {{- include "yumdrake.secretEnv" (dict "name" "YUMDRAKE_ASSISTANT_OPENAI_API_KEY" "secret" .Values.assistant.existingSecret "optional" true) | nindent 12 }}
+            {{- include "yumdrake.secretEnv" (dict "name" "YUMDRAKE_ASSISTANT_GEMINI_API_KEY" "secret" .Values.assistant.existingSecret "optional" true) | nindent 12 }}
+            {{- with .Values.assistant.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+            failureThreshold: 24
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            {{- toYaml .Values.assistant.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+      {{- with .Values.assistant.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.assistant.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.assistant.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}
