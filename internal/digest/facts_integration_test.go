@@ -75,9 +75,9 @@ type seedLeg struct {
 // seedRun is a run in a final state. finished is also its start minus ten
 // minutes; the zero channel is the team's.
 type seedRun struct {
-	kind, state, channel, job, title, endReason string
-	finished                                    time.Time
-	legs                                        []seedLeg
+	kind, state, channel, job, title, endReason, label string
+	finished                                           time.Time
+	legs                                               []seedLeg
 }
 
 func (f *factsFixture) add(s seedRun) int64 {
@@ -90,6 +90,9 @@ func (f *factsFixture) add(s seedRun) int64 {
 	}
 	if s.job == "" {
 		s.job = "deploy-api"
+	}
+	if s.label == "" {
+		s.label = "prod"
 	}
 	snapshot, err := json.Marshal(spec.Job{
 		ID: s.job, Title: s.title, SlackChannel: s.channel,
@@ -126,7 +129,7 @@ func (f *factsFixture) add(s seedRun) int64 {
 	}
 	run, err := store.InsertRun(context.Background(), f.pool, store.Run{
 		Kind: s.kind, JobSourceID: f.sourceID, JobID: s.job, JobSnapshot: snapshot, InventorySnapshotID: f.snaID,
-		Inputs: []byte(`{}`), Environment: "prod-eu", Label: "prod", FolderID: f.folderID, Selection: selection,
+		Inputs: []byte(`{}`), Environment: "prod-eu", Label: s.label, FolderID: f.folderID, Selection: selection,
 		State: "planned", RequestedBy: f.userID, Via: "web", CreatedAt: started,
 	}, steps, legs)
 	if err != nil {
@@ -278,6 +281,49 @@ func TestLoadFactsListsSlowAndFlakySteps(t *testing.T) {
 	flaky := got.FlakySteps[0]
 	if flaky.Use != "deploy" || flaky.Service != "api" || flaky.Attempts != 2 || flaky.FailedAttempts != 1 || flaky.PassedOnRetry != 1 {
 		t.Errorf("flaky = %+v", flaky)
+	}
+}
+
+func TestLoadFactsListsOnlyRestoresThatRan(t *testing.T) {
+	f := newFactsFixture(t)
+	ran := f.add(seedRun{kind: "restore", state: "succeeded", finished: hours(10)})
+	for i, state := range []string{"rejected", "expired", "invalidated"} {
+		f.add(seedRun{kind: "restore", state: state, finished: hours(20 + i)})
+	}
+	if got := runIDs(f.facts().Restores); !reflect.DeepEqual(got, []int64{ran}) {
+		t.Errorf("Restores = %v, want only the restore that ran, %d", got, ran)
+	}
+}
+
+func TestLoadFactsListsANeedsReconciliationRunUnderFailed(t *testing.T) {
+	f := newFactsFixture(t)
+	id := f.add(seedRun{state: "needs_reconciliation", finished: hours(10), endReason: "the outcome is unknown"})
+	got := f.facts()
+	if len(got.Failed) != 1 || got.Failed[0].RunID != id || got.Failed[0].State != "needs_reconciliation" ||
+		got.Failed[0].Reason != "the outcome is unknown" {
+		t.Errorf("Failed = %+v, want run %d with its end reason", got.Failed, id)
+	}
+	if len(got.Shipped) != 0 {
+		t.Errorf("Shipped = %+v, want none", got.Shipped)
+	}
+}
+
+func TestLoadFactsKeepsTheLabelsOfRunsOnlyStepHealthCounts(t *testing.T) {
+	f := newFactsFixture(t)
+	// A cancelled run is in no list, but step health counts its legs.
+	f.add(seedRun{state: "cancelled", label: "staging", finished: hours(50), legs: []seedLeg{
+		{use: "deploy", service: "api", state: "succeeded", dur: 5 * time.Second},
+	}})
+	// A run of another team does not leak its label.
+	f.add(seedRun{state: "cancelled", channel: "#other", label: "secret", finished: hours(51), legs: []seedLeg{
+		{use: "deploy", service: "api", state: "succeeded", dur: 5 * time.Second},
+	}})
+	got := f.facts()
+	if !reflect.DeepEqual(got.StepLabels, []string{"staging"}) {
+		t.Errorf("StepLabels = %v, want [staging]", got.StepLabels)
+	}
+	if !reflect.DeepEqual(got.Labels(), []string{"staging"}) {
+		t.Errorf("Labels() = %v, want [staging]", got.Labels())
 	}
 }
 

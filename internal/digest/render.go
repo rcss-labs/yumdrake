@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/rcss-labs/yumdrake/internal/notify"
 )
@@ -30,7 +31,7 @@ func Header(f Facts, loc *time.Location) string {
 func Template(f Facts, publicURL string, loc *time.Location) string {
 	header := Header(f, loc)
 	if f.Empty() {
-		return cutText(header + "\n\nNothing ran for this team this week.")
+		return cutText(header+"\n\nNothing ran for this team this week.", MaxTextRunes)
 	}
 	base := strings.TrimSuffix(publicURL, "/")
 	var sections []string
@@ -97,7 +98,7 @@ func Template(f Facts, publicURL string, loc *time.Location) string {
 		sections = append(sections, templateSection("*Drift*", lines))
 	}
 
-	return cutText(header + "\n\n" + strings.Join(sections, "\n\n"))
+	return cutText(header+"\n\n"+strings.Join(sections, "\n\n"), MaxTextRunes)
 }
 
 // FactsText is the week as plain text for the model: one line per fact, each
@@ -169,7 +170,10 @@ func Finish(answer string, f Facts, publicURL string, loc *time.Location) string
 		}
 		return fmt.Sprintf("<%s/runs/%d|%s>", base, id, mention)
 	})
-	return cutText(Header(f, loc) + "\n\n" + text + "\n\n" + footer)
+	header := Header(f, loc)
+	// The answer gets what the header, the footer and their blank lines leave.
+	budget := MaxTextRunes - utf8.RuneCountInString(header) - utf8.RuneCountInString(footer) - len("\n\n\n\n")
+	return header + "\n\n" + cutText(text, budget) + "\n\n" + footer
 }
 
 // runLink is the Slack link to a run's page, labelled "run <id>".
@@ -246,13 +250,58 @@ func oneLine(s string) string {
 	return strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ").Replace(s)
 }
 
-// cutText keeps the first MaxTextRunes runes of s, ending with an ellipsis when it cuts.
-func cutText(s string) string {
-	runes := []rune(s)
-	if len(runes) <= MaxTextRunes {
+// cutText keeps s within limit runes. It drops whole trailing lines and ends
+// with "and N more lines", so no entity or link is split. A first line that is
+// longer than limit by itself is cut on a rune, before any entity or link it
+// would split, and ends with an ellipsis.
+func cutText(s string, limit int) string {
+	if utf8.RuneCountInString(s) <= limit {
 		return s
 	}
-	return string(runes[:MaxTextRunes-1]) + "…"
+	lines := strings.Split(s, "\n")
+	kept, used := 0, 0
+	for i, line := range lines {
+		need := utf8.RuneCountInString(line)
+		if i > 0 {
+			need++
+		}
+		// Leave room for the "and N more lines" line, which is at most 24 runes.
+		if used+need+25 > limit {
+			break
+		}
+		used += need
+		kept++
+	}
+	if kept == 0 {
+		return cutLine(lines[0], limit)
+	}
+	rest := 0
+	for _, line := range lines[kept:] {
+		if strings.TrimSpace(line) != "" {
+			rest++
+		}
+	}
+	head := strings.TrimRight(strings.Join(lines[:kept], "\n"), "\n")
+	if rest == 0 {
+		return head
+	}
+	return fmt.Sprintf("%s\nand %d more lines", head, rest)
+}
+
+// cutLine keeps the start of one line within limit runes, ending with an
+// ellipsis and without a half link or a half entity at its end.
+func cutLine(line string, limit int) string {
+	runes := []rune(line)
+	if len(runes) <= limit {
+		return line
+	}
+	head := string(runes[:limit-1])
+	if open := strings.LastIndex(head, "<"); open > strings.LastIndex(head, ">") {
+		head = head[:open]
+	} else if amp := strings.LastIndex(head, "&"); amp >= 0 && !strings.Contains(head[amp:], ";") {
+		head = head[:amp]
+	}
+	return head + "…"
 }
 
 // shortDuration is d rounded to the second, in the short form the digest uses.

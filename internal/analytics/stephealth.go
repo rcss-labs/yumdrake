@@ -120,6 +120,40 @@ func LoadStepHealth(ctx context.Context, db store.DBTX, _ auth.Principal, f Step
 	return out, nil
 }
 
+// LoadStepHealthLabels lists the distinct labels, sorted, of the runs
+// LoadStepHealth counts for f and now: the same kinds, window, label,
+// environment and channel, whatever the state of the run.
+func LoadStepHealthLabels(ctx context.Context, db store.DBTX, f StepHealthFilter, now time.Time) ([]string, error) {
+	if f.Days < 1 {
+		return nil, errors.New("step health labels: days must be at least 1")
+	}
+	now = now.UTC()
+	from := periodStart(now, f.Days)
+	rows, err := db.Query(ctx, `SELECT DISTINCT label FROM runs
+		WHERE kind IN ('deploy', 'restore')
+			AND coalesce(started_at, created_at) >= $2 AND coalesce(started_at, created_at) <= $3
+			AND ($1::text = '' OR label = $1)
+			AND ($4::text = '' OR environment = $4)
+			AND ($5::text = '' OR job_snapshot->>'slack_channel' = $5)
+		ORDER BY label`, f.Label, from, now, f.Environment, f.Channel)
+	if err != nil {
+		return nil, fmt.Errorf("step health labels: %w", err)
+	}
+	defer rows.Close()
+	var labels []string
+	for rows.Next() {
+		var label string
+		if err := rows.Scan(&label); err != nil {
+			return nil, fmt.Errorf("step health labels: %w", err)
+		}
+		labels = append(labels, label)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("step health labels: %w", err)
+	}
+	return labels, nil
+}
+
 // LoadFailingRuns lists the newest runs, at most f.Limit, in which the step
 // type f.Use failed for f.Service in the period, newest leg end first.
 func LoadFailingRuns(ctx context.Context, db store.DBTX, _ auth.Principal, f FailingRunsFilter, now time.Time) ([]FailingRun, error) {

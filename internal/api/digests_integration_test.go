@@ -19,7 +19,7 @@ const digestWebhookURL = "https://hooks.example.com/digest"
 func digestBody(overrides map[string]any) map[string]any {
 	body := map[string]any{
 		"enabled": true, "weekday": 5, "local_time": "16:30", "timezone": "America/New_York",
-		"use_assistant": true, "webhook_url": digestWebhookURL, "webhook_secret": "DIGEST_KEY",
+		"use_assistant": true, "webhook_url": digestWebhookURL, "webhook_secret": "digest_key",
 	}
 	for k, v := range overrides {
 		body[k] = v
@@ -93,7 +93,7 @@ func TestPutDigestThenGetShowsIt(t *testing.T) {
 	put := h.mustDo("PUT", "/api/v1/admin/digests/payments", digestBody(nil), http.StatusOK)
 	if put["channel"] != "#payments" || put["configured"] != true || put["enabled"] != true ||
 		put["weekday"] != float64(5) || put["local_time"] != "16:30" || put["timezone"] != "America/New_York" ||
-		put["use_assistant"] != true || put["webhook_url"] != digestWebhookURL || put["webhook_secret"] != "DIGEST_KEY" {
+		put["use_assistant"] != true || put["webhook_url"] != digestWebhookURL || put["webhook_secret"] != "digest_key" {
 		t.Fatalf("PUT = %v, want the digest as sent, configured", put)
 	}
 	if put["updated_by_name"] != h.admin.Name {
@@ -121,7 +121,7 @@ func TestPutDigestRejectsBadInput(t *testing.T) {
 		{"local time without a leading zero", "/api/v1/admin/digests/payments", digestBody(map[string]any{"local_time": "9:00"})},
 		{"unknown timezone", "/api/v1/admin/digests/payments", digestBody(map[string]any{"timezone": "Mars/Base"})},
 		{"webhook that is not https", "/api/v1/admin/digests/payments", digestBody(map[string]any{"webhook_url": "ftp://x"})},
-		{"secret without a webhook", "/api/v1/admin/digests/payments", digestBody(map[string]any{"webhook_url": "", "webhook_secret": "DIGEST_KEY"})},
+		{"secret without a webhook", "/api/v1/admin/digests/payments", digestBody(map[string]any{"webhook_url": "", "webhook_secret": "digest_key"})},
 		{"channel no job sends to", "/api/v1/admin/digests/nobody", digestBody(nil)},
 		{"name that is not a channel name", "/api/v1/admin/digests/" + url.PathEscape("Pay Ments"), digestBody(nil)},
 		{"unknown body field", "/api/v1/admin/digests/payments", digestBody(map[string]any{"owner": "someone"})},
@@ -136,6 +136,19 @@ func TestPutDigestRejectsBadInput(t *testing.T) {
 	}
 	if team := digestTeams(t, h)["#payments"]; team["configured"] != false {
 		t.Errorf("a refused PUT stored a digest: %v", team)
+	}
+}
+
+func TestPutDigestChecksTheSecretNameLikeAJobSecret(t *testing.T) {
+	h := newHarness(t)
+	insertJobChannel(t, h, "jobs/payments.yaml", "#payments")
+
+	for _, name := range []string{"DIGEST_KEY", "digest-key", "1key", "key name"} {
+		code, body := h.do("PUT", "/api/v1/admin/digests/payments", digestBody(map[string]any{"webhook_secret": name}))
+		want := "webhook_secret must use lower-case letters, digits and underscores, starting with a letter"
+		if code != http.StatusBadRequest || errorMessage(body) != want {
+			t.Errorf("secret %q: PUT = %d %q, want 400 %q", name, code, errorMessage(body), want)
+		}
 	}
 }
 
@@ -168,7 +181,7 @@ func TestDigestChangesAreAudited(t *testing.T) {
 		if e.Action != "digest.set" {
 			continue
 		}
-		if strings.Contains(string(e.Detail), digestWebhookURL) || strings.Contains(string(e.Detail), "DIGEST_KEY") {
+		if strings.Contains(string(e.Detail), digestWebhookURL) || strings.Contains(string(e.Detail), "digest_key") {
 			t.Errorf("digest.set detail %s holds the webhook URL or the secret name", e.Detail)
 		}
 		var detail map[string]any

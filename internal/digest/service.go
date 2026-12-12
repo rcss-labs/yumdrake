@@ -62,14 +62,18 @@ func (s *Service) Run(ctx context.Context, every time.Duration) {
 }
 
 // Tick builds and queues every digest that is due now. One team's failure is
-// logged and does not stop the others.
+// logged and does not stop the others. When ctx ends, it stops and gives up
+// the claim of the digest it was building, so the next orchestrator builds it.
 func (s *Service) Tick(ctx context.Context) error {
 	digests, err := store.ListTeamDigests(ctx, s.Pool)
 	if err != nil {
 		return err
 	}
-	now := s.Now()
 	for _, d := range digests {
+		if ctx.Err() != nil {
+			return nil
+		}
+		now := s.Now()
 		due, ok := DueAt(d, now)
 		if !ok {
 			continue
@@ -83,20 +87,37 @@ func (s *Service) Tick(ctx context.Context) error {
 			continue
 		}
 		if err := s.buildAndQueue(ctx, d, send, now); err != nil {
+			if ctx.Err() != nil {
+				s.release(ctx, send.ID)
+				return nil
+			}
 			s.Log.Error("weekly digest failed", "channel", d.Channel, "error", err.Error())
-			s.finishFailed(ctx, send.ID, err)
+			s.finishFailed(ctx, send.ID)
 		}
 	}
 	return nil
 }
 
-// finishFailed ends a send as failed. It uses a context that outlives ctx, so
-// a shutdown does not leave the send building until its claim runs out.
-func (s *Service) finishFailed(ctx context.Context, sendID int64, cause error) {
+// failedReason is what admins see for a send that could not be built; the
+// cause is in the orchestrator log, where it cannot leak a database error.
+const failedReason = "the digest could not be built; see the orchestrator log"
+
+// finishFailed ends a send as failed. It uses a context that outlives ctx.
+func (s *Service) finishFailed(ctx context.Context, sendID int64) {
 	fresh, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
 	defer cancel()
-	if err := store.FinishDigestSend(fresh, s.Pool, sendID, store.DigestFailed, "", "", cause.Error(), s.Now()); err != nil {
+	if err := store.FinishDigestSend(fresh, s.Pool, sendID, store.DigestFailed, "", "", failedReason, s.Now()); err != nil {
 		s.Log.Error("finish failed weekly digest failed", "send", sendID, "error", err.Error())
+	}
+}
+
+// release gives the claim of a send back after a shutdown, so the next
+// orchestrator takes it over instead of the send ending failed for good.
+func (s *Service) release(ctx context.Context, sendID int64) {
+	fresh, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
+	defer cancel()
+	if err := store.ReleaseDigestSend(fresh, s.Pool, sendID, s.Now()); err != nil {
+		s.Log.Error("release weekly digest failed", "send", sendID, "error", err.Error())
 	}
 }
 
@@ -119,6 +140,9 @@ func (s *Service) buildAndQueue(ctx context.Context, d store.TeamDigest, send st
 	if !facts.Empty() && d.UseAssistant {
 		answer, requestID, reason := s.askAssistant(ctx, d, send, facts, now)
 		b.requestID = requestID
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if reason == "" {
 			b.text = Finish(answer, facts, s.PublicURL, loc)
 			b.summaryBy = store.SummaryByAssistant
@@ -237,10 +261,14 @@ func (s *Service) askAssistant(ctx context.Context, d store.TeamDigest, send sto
 
 	outcome := store.OutcomeError
 	switch {
+	case callErr != nil && ctx.Err() != nil:
+		outcome = store.OutcomeCancelled
+		reason = "the assistant is not available"
 	case callErr != nil:
 		s.Log.Error("assistant digest call failed", "channel", d.Channel, "request", requestID, "error", callErr.Error())
 		reason = "the assistant is not available"
 	case result.Outcome == assistantproxy.DigestRefusal:
+		outcome = store.OutcomeDone // the call finished and its units were spent
 		reason = "the assistant declined to write it"
 	case result.Outcome == assistantproxy.DigestLimitUnits:
 		outcome = store.OutcomeBudget

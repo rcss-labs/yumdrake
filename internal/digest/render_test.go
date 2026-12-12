@@ -90,8 +90,41 @@ func TestTemplateCutsAtMaxTextRunes(t *testing.T) {
 	if n := utf8.RuneCountInString(got); n > MaxTextRunes {
 		t.Errorf("Template() has %d runes, want at most %d", n, MaxTextRunes)
 	}
-	if !strings.HasSuffix(got, "…") {
-		t.Errorf("a cut Template() does not end with an ellipsis")
+	if !strings.Contains(got, "\nand ") || !strings.HasSuffix(got, " more lines") {
+		t.Errorf("a cut Template() does not end by counting the lines it dropped:\n%s", got[len(got)-80:])
+	}
+}
+
+func TestTemplateCutsAtLineBoundaries(t *testing.T) {
+	f := testFacts()
+	// Each line holds an entity and a link, so a blind cut would split one.
+	job := strings.Repeat("a&b ", 60)
+	for i := 0; i < MaxItems; i++ {
+		f.Shipped = append(f.Shipped, RunFact{RunID: int64(1000 + i), Job: job, Environment: "prod"})
+		f.Failed = append(f.Failed, RunFact{RunID: int64(2000 + i), Job: job, Environment: "prod", Reason: job})
+	}
+	got := Template(f, testPublicURL, time.UTC)
+	assertWholeMarkup(t, got)
+	if n := utf8.RuneCountInString(got); n > MaxTextRunes {
+		t.Errorf("Template() has %d runes, want at most %d", n, MaxTextRunes)
+	}
+	lines := strings.Split(got, "\n")
+	last := lines[len(lines)-1]
+	if !strings.HasPrefix(last, "and ") || !strings.HasSuffix(last, " more lines") {
+		t.Errorf("last line = %q, want a count of the lines left out", last)
+	}
+}
+
+// assertWholeMarkup fails when text ends inside an entity or a Slack link.
+func assertWholeMarkup(t *testing.T, text string) {
+	t.Helper()
+	if strings.Count(text, "<") != strings.Count(text, ">") {
+		t.Errorf("text splits a link: %d '<' and %d '>'", strings.Count(text, "<"), strings.Count(text, ">"))
+	}
+	for _, line := range strings.Split(text, "\n") {
+		if i := strings.LastIndex(line, "&"); i >= 0 && !strings.Contains(line[i:], ";") {
+			t.Errorf("line splits an entity: %q", line)
+		}
 	}
 }
 
@@ -162,6 +195,39 @@ func TestFinishAddsHeaderAndFooter(t *testing.T) {
 	}
 }
 
+func TestFinishKeepsTheFooterForALongAnswer(t *testing.T) {
+	f := testFacts()
+	f.Shipped = []RunFact{{RunID: 42}}
+	var answer []string
+	for i := 0; i < 400; i++ {
+		answer = append(answer, "run 42 & the rest of line "+strings.Repeat("x", 30))
+	}
+	got := Finish(strings.Join(answer, "\n"), f, testPublicURL, time.UTC)
+	if !strings.HasPrefix(got, Header(f, time.UTC)) {
+		t.Errorf("Finish() lost the header: %q", got[:80])
+	}
+	if !strings.HasSuffix(got, footer) {
+		t.Errorf("Finish() lost the footer: %q", got[len(got)-80:])
+	}
+	if n := utf8.RuneCountInString(got); n > MaxTextRunes {
+		t.Errorf("Finish() has %d runes, want at most %d", n, MaxTextRunes)
+	}
+	assertWholeMarkup(t, got)
+	if !strings.Contains(got, " more lines") {
+		t.Errorf("Finish() does not say lines were left out")
+	}
+}
+
+func TestFinishCutsOneHugeLineWithoutSplittingMarkup(t *testing.T) {
+	f := testFacts()
+	f.Shipped = []RunFact{{RunID: 42}}
+	got := Finish(strings.Repeat("run 42 & ", 1000), f, testPublicURL, time.UTC)
+	if !strings.HasSuffix(got, footer) || utf8.RuneCountInString(got) > MaxTextRunes {
+		t.Errorf("Finish() = %d runes, footer kept: %v", utf8.RuneCountInString(got), strings.HasSuffix(got, footer))
+	}
+	assertWholeMarkup(t, got)
+}
+
 func TestLabelsAreDistinctAndSorted(t *testing.T) {
 	if got := testFacts().Labels(); got != nil {
 		t.Errorf("Labels() of an empty week = %#v, want nil", got)
@@ -170,7 +236,8 @@ func TestLabelsAreDistinctAndSorted(t *testing.T) {
 	f.Shipped = []RunFact{{RunID: 1, Label: "prod"}, {RunID: 2, Label: "api"}}
 	f.Failed = []RunFact{{RunID: 3, Label: "prod"}, {RunID: 4}}
 	f.Drift = []DriftFact{{RunID: 5, Label: "web"}}
-	want := []string{"", "api", "prod", "web"}
+	f.StepLabels = []string{"staging", "api"}
+	want := []string{"", "api", "prod", "staging", "web"}
 	if got := f.Labels(); !reflect.DeepEqual(got, want) {
 		t.Errorf("Labels() = %#v, want %#v", got, want)
 	}

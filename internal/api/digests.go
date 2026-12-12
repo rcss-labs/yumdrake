@@ -7,7 +7,6 @@ import (
 	"regexp"
 	"slices"
 	"time"
-	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
@@ -21,9 +20,6 @@ import (
 
 // digestChannelPattern is the shape of a Slack channel name without its "#".
 var digestChannelPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,79}$`)
-
-// maxDigestSecretRunes bounds the name of the secret that signs a digest's webhook call.
-const maxDigestSecretRunes = 200
 
 // digestsResponse is GET /api/v1/admin/digests: every team and whether the
 // assistant can write digests.
@@ -228,8 +224,8 @@ func (s *server) putDigest(w http.ResponseWriter, r *http.Request) {
 	case req.WebhookSecret != "" && req.WebhookURL == "":
 		invalid(w, "webhook_secret needs a webhook_url")
 		return
-	case utf8.RuneCountInString(req.WebhookSecret) > maxDigestSecretRunes:
-		invalid(w, "webhook_secret is too long")
+	case req.WebhookSecret != "" && !spec.SecretNameValid(req.WebhookSecret):
+		invalid(w, "webhook_secret must use lower-case letters, digits and underscores, starting with a letter")
 		return
 	}
 

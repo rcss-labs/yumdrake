@@ -39,7 +39,8 @@ type Facts struct {
 	// Failed are deploy runs that ended failed, partially_succeeded or
 	// needs_reconciliation.
 	Failed []RunFact
-	// Restores are restore runs in any final state.
+	// Restores are restore runs that ran: any final state but rejected,
+	// expired and invalidated.
 	Restores []RunFact
 	// SlowSteps are the step health rows (Channel, 7 days to To) with the
 	// highest P90Duration, at most MaxSteps; FlakySteps those with Flaky,
@@ -48,6 +49,10 @@ type Facts struct {
 	// Drift are the revalidate legs of the team's runs that failed because the
 	// targets changed since planning.
 	Drift []DriftFact
+	// StepLabels are the distinct labels of the runs the step health report
+	// counted. Those runs may be in no list above (cancelled, still running,
+	// finished after To), but their step names are in SlowSteps and FlakySteps.
+	StepLabels []string
 }
 
 // RunFact is one run as the digest tells it.
@@ -87,7 +92,8 @@ type DriftFact struct {
 	At          time.Time
 }
 
-// Labels returns the distinct labels of every run and drift in f, sorted.
+// Labels returns the distinct labels of every run, drift and counted step run
+// in f, sorted.
 func (f Facts) Labels() []string {
 	seen := map[string]bool{}
 	for _, runs := range [][]RunFact{f.Shipped, f.Failed, f.Restores} {
@@ -97,6 +103,9 @@ func (f Facts) Labels() []string {
 	}
 	for _, d := range f.Drift {
 		seen[d.Label] = true
+	}
+	for _, label := range f.StepLabels {
+		seen[label] = true
 	}
 	if len(seen) == 0 {
 		return nil
