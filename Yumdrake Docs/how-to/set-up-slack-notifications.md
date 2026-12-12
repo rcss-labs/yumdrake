@@ -52,6 +52,8 @@ Every sign-in with a local account (the break-glass admin, for example) also sen
 
 Messages never contain env file values, log text or raw error bodies.
 
+To send each team a weekly summary of its runs in the same channel, see [Send a weekly digest to each team](send-a-weekly-digest-to-each-team.md).
+
 ## Post a message during a run
 
 A job can also say something at a chosen point of a run with a `slack-message` step:

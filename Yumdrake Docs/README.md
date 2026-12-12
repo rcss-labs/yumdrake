@@ -31,6 +31,7 @@ Yumdrake is a YAML-driven deployment tool for Amazon ECS. This folder is the ful
 | [Manage secrets](how-to/manage-secrets.md) | Reference secrets in AWS Secrets Manager by name; Yumdrake never stores a value. |
 | [Set up Slack notifications](how-to/set-up-slack-notifications.md) | A bot token and a channel per job. |
 | [Send run events to your own system](how-to/send-run-events-to-your-own-system.md) | A signed JSON webhook per job, and which events are sent. |
+| [Send a weekly digest to each team](how-to/send-a-weekly-digest-to-each-team.md) | A Slack summary of each team's last 7 days of runs, on a day and time you set, written by the assistant or a template. |
 | [Stream the audit log](how-to/stream-the-audit-log.md) | The hash chain on every audit event, sent to S3 with Object Lock, CloudWatch Logs or a signed webhook, and how to check it. |
 | [Require approvals](how-to/require-approvals.md) | Make a label need a second person. |
 | [Freeze an environment](how-to/freeze-an-environment.md) | Stop deployments of all jobs, or of chosen jobs, to an environment for a while. |
