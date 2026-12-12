@@ -140,6 +140,11 @@ func addVertical(props map[string]any, note map[string]any, keep int) bool {
 	}
 
 	vertical = pruneOwned(append(append([]any{}, vertical...), note), keep)
+	// The note was appended last and pruning keeps the order, so it survived only
+	// if it is still last. A note older than every kept one leaves the widget as it is.
+	if last, ok := vertical[len(vertical)-1].(map[string]any); !ok || last["label"] != note["label"] || last["value"] != note["value"] {
+		return false
+	}
 	annotations["vertical"] = vertical
 	props["annotations"] = annotations
 	return true

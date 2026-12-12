@@ -185,6 +185,19 @@ func TestAddDashboardAnnotationKeepsTheNewestOwned(t *testing.T) {
 	}
 }
 
+// A marker delivered late, older than every annotation the widget keeps, would
+// prune itself; the dashboard is then left as it is, so the check after a put
+// does not retry it until it is given up.
+func TestAddDashboardAnnotationSkipsAMarkerOlderThanTheKeptOnes(t *testing.T) {
+	owned := `{"label":"[yumdrake] Deploy api · run 8","value":"2026-12-08T10:00:00Z"},{"label":"[yumdrake] Deploy api · run 9","value":"2026-12-09T10:00:00Z"}`
+	body := `{"widgets":[{"type":"metric","properties":{"view":"timeSeries","annotations":{"vertical":[` + owned + `]}}}]}`
+
+	out, changed, err := AddDashboardAnnotation([]byte(body), dashboardMarker(6, false), 2)
+	if err != nil || changed || out != nil {
+		t.Fatalf("AddDashboardAnnotation = %s, changed %v, err %v; want no change", out, changed, err)
+	}
+}
+
 func TestAddDashboardAnnotationColoursRestores(t *testing.T) {
 	body := []byte(`{"widgets":[{"type":"metric","properties":{"view":"timeSeries"}}]}`)
 	cases := map[bool]string{false: deployColor, true: restoreColor}
