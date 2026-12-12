@@ -217,7 +217,7 @@ It names no account, region, host name, certificate, VPC or identity provider. E
 | `runner_utilization_target` | `70` | Target of the `RunnerUtilization` metric (percent of the runners' slots in use) for runner scaling. |
 | `runner_scale_out_cooldown_seconds` | `60` | Seconds after a scale-out before runner scaling may scale out again. Short, so a burst gets runners fast. |
 | `runner_scale_in_cooldown_seconds` | `300` | Seconds after a scale-in before runner scaling may scale in again. Longer, so a pause between jobs keeps runners. |
-| `runner_stop_timeout_seconds` | `120` | How long ECS waits after SIGTERM before it stops a runner (30 to 120). The runner gets 20 seconds less to finish its legs. See [Scale runners on queue depth](how-to/scale-runners-on-queue-depth.md). |
+| `runner_stop_timeout_seconds` | `120` | How long ECS waits after SIGTERM before it stops a runner (40 to 120). The runner gets 30 seconds less to finish its legs. See [Scale runners on queue depth](how-to/scale-runners-on-queue-depth.md). |
 | `metrics_mode` | `emf` | Becomes `YUMDRAKE_METRICS`, a list of `emf` and `prometheus`. The alarms and scaling need `emf` in it. See [Monitoring and metrics](operations.md#monitoring-and-metrics). |
 | `metrics_scrape_security_group_id` | empty | Optional. The security group that may reach `/metrics` on port 9464. Empty opens no port. |
 | `otlp_endpoint` | empty | Optional. Sets `YUMDRAKE_TRACES=otlp` and the OTLP endpoint on both services. Empty leaves tracing off. This variable sets no headers; see [Tracing](operations.md#tracing). |

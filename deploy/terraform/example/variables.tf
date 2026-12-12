@@ -151,6 +151,11 @@ variable "runner_min_count" {
   description = "Fewest runner tasks. Keep at 2 or more so one runner can resume the work of another."
   type        = number
   default     = 2
+
+  validation {
+    condition     = var.runner_min_count >= 1 && floor(var.runner_min_count) == var.runner_min_count
+    error_message = "runner_min_count must be a whole number of at least 1."
+  }
 }
 
 variable "runner_on_demand_count" {
@@ -228,13 +233,13 @@ variable "runner_scale_in_cooldown_seconds" {
 }
 
 variable "runner_stop_timeout_seconds" {
-  description = "stopTimeout of the runner container: seconds ECS waits after SIGTERM before it kills the task (30 to 120, the Fargate maximum). The runner gets this minus 20 seconds (YUMDRAKE_SHUTDOWN_TIMEOUT) to finish its legs, then releases the rest to the queue. 120 covers a Fargate Spot reclaim's two-minute warning."
+  description = "stopTimeout of the runner container: seconds ECS waits after SIGTERM before it kills the task (40 to 120, the Fargate maximum). The runner gets this minus 30 seconds (YUMDRAKE_SHUTDOWN_TIMEOUT) to finish its legs, then releases the rest to the queue. 120 covers a Fargate Spot reclaim's two-minute warning."
   type        = number
   default     = 120
 
   validation {
-    condition     = var.runner_stop_timeout_seconds >= 30 && var.runner_stop_timeout_seconds <= 120 && floor(var.runner_stop_timeout_seconds) == var.runner_stop_timeout_seconds
-    error_message = "runner_stop_timeout_seconds must be a whole number from 30 to 120."
+    condition     = var.runner_stop_timeout_seconds >= 40 && var.runner_stop_timeout_seconds <= 120 && floor(var.runner_stop_timeout_seconds) == var.runner_stop_timeout_seconds
+    error_message = "runner_stop_timeout_seconds must be a whole number from 40 to 120."
   }
 }
 

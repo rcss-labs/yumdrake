@@ -46,16 +46,16 @@ Scale-in never stops a runner that is running a leg.
 
 - While a runner has at least one leg in flight, it turns on ECS scale-in protection for its own task. It sets the protection through the ECS agent endpoint (`$ECS_AGENT_URI/task-protection/v1/state`) for 60 minutes, and renews it every 20 minutes. When the runner is idle, it turns the protection off. Scale-in stops only unprotected tasks, so it stops idle runners.
 - The runner task role allows `ecs:GetTaskProtection` and `ecs:UpdateTaskProtection`.
-- A protected task also holds up an ECS deployment of a new runner image until it is idle, or until the 60 minutes run out.
+- A protected task also holds up an ECS deployment of a new runner image until it is idle. The runner renews the protection while it is busy and keeps claiming legs until it gets SIGTERM, so under constant load a deploy waits until the load stops. The 60-minute expiry only frees a task whose runner stopped renewing it.
 
 A runner can still be stopped. A Fargate Spot reclaim gives two minutes of warning. A leg can also be claimed in the moment after ECS chooses the task and before the protection is set. In both cases ECS sends SIGTERM to the runner, and then:
 
 1. The runner stops claiming new legs.
-2. It gives the running legs `YUMDRAKE_SHUTDOWN_TIMEOUT` to finish. Terraform sets this to `runner_stop_timeout_seconds` minus 20 seconds, so 100 seconds by default. The 20 seconds cover the stop grace, the release and the runner's last status write.
+2. It gives the running legs `YUMDRAKE_SHUTDOWN_TIMEOUT` to finish. Terraform sets this to `runner_stop_timeout_seconds` minus 30 seconds, so 90 seconds by default. The 30 seconds cover the stop grace, the releases, the runner's last status write, the log flush and the span export.
 3. When the time runs out, it stops the legs still running and releases them to the queue. It logs `shutdown timeout reached; releasing unfinished legs`.
 4. Another runner claims the released legs and resumes them.
 
-Terraform sets the runner container's `stopTimeout` to `runner_stop_timeout_seconds`. The value must be between 30 and 120 seconds. 120 is the Fargate maximum, and it covers a Spot reclaim's two-minute warning.
+Terraform sets the runner container's `stopTimeout` to `runner_stop_timeout_seconds`. The value must be between 40 and 120 seconds. 120 is the Fargate maximum, and it covers a Spot reclaim's two-minute warning.
 
 ## Watch it
 
@@ -83,7 +83,7 @@ Use these five views together. Replace the placeholders with the names from the 
 
    Use the cluster and runner service names from the Terraform example.
 
-5. **The two target-tracking alarms.** In CloudWatch, open the alarms whose names start with `TargetTracking-service/<cluster>/<service>-`. The high alarm is in ALARM when the utilization is above the target. The low alarm is in ALARM when it is below. Do not change them.
+5. **The two target-tracking alarms.** In CloudWatch, open the alarms whose names start with `TargetTracking-service/<cluster>/<service>-`. The high alarm is in ALARM when the utilization is above the target. The low alarm is in ALARM when it stays below the target for about 15 minutes (AWS sets its threshold a little lower than the target). Do not change them.
 
 Runner log lines show what each runner does. On start, the runner logs `scale-in protection follows the busy slots`. If it cannot set the protection, it logs `could not set scale-in protection`. When it releases legs at the end of its shutdown timeout, it logs `shutdown timeout reached; releasing unfinished legs`.
 
@@ -93,7 +93,7 @@ Runner log lines show what each runner does. On start, the runner logs `scale-in
 
 **The service scales in too slowly.** This is expected. The scale-in cooldown (300 seconds by default) and the low alarm's wait of about 15 minutes both apply. Shorten `runner_scale_in_cooldown_seconds` only if the extra runners cost more than the risk of a slow start for the next job.
 
-**A runner image deploy waits.** This is expected. The deploy waits for the protected tasks, which run legs, to become idle. It stops waiting when they are idle, or after 60 minutes.
+**A runner image deploy waits.** This is expected. The deploy waits for the protected tasks, which run legs, to become idle. Under constant load that can take a long time, because a busy runner renews its protection and keeps claiming legs. Deploy the runner image when the queues are quiet.
 
 **Legs are released when a Spot runner is reclaimed.** This is expected. The legs go back to the queue, and another runner resumes them. Check that `runner_min_count` is 2 or more, so that a runner is free to take them.
 

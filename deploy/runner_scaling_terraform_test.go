@@ -47,7 +47,7 @@ func TestRunnerStopTimeoutComesFromAVariable(t *testing.T) {
 
 func TestRunnerShutdownTimeoutIsShorterThanTheStopTimeout(t *testing.T) {
 	text := readFile(t, ecsTerraform)
-	const entry = `{ name = "YUMDRAKE_SHUTDOWN_TIMEOUT", value = "${var.runner_stop_timeout_seconds - 20}s" },`
+	const entry = `{ name = "YUMDRAKE_SHUTDOWN_TIMEOUT", value = "${var.runner_stop_timeout_seconds - 30}s" },`
 	if n := strings.Count(text, "YUMDRAKE_SHUTDOWN_TIMEOUT"); n != 1 {
 		t.Fatalf("%s mentions YUMDRAKE_SHUTDOWN_TIMEOUT %d times, want once", ecsTerraform, n)
 	}
@@ -80,7 +80,19 @@ func TestRunnerScalingVariablesAreValidated(t *testing.T) {
 			t.Errorf("variable %s must default to %s", name, value)
 		}
 	}
-	if !strings.Contains(variableBlock(t, "runner_max_count"), "var.runner_min_count") {
-		t.Error("runner_max_count validation must name var.runner_min_count")
+	// The bounds are load-bearing: the runner's shutdown timeout is the stop
+	// timeout - 30 s, so 40 leaves legs at least 10 s (at 30 or less the runner
+	// refuses to start), and Fargate allows at most 120 s.
+	conditions := map[string]string{
+		"runner_scale_out_cooldown_seconds": "var.runner_scale_out_cooldown_seconds >= 0 && var.runner_scale_out_cooldown_seconds <= 3600",
+		"runner_scale_in_cooldown_seconds":  "var.runner_scale_in_cooldown_seconds >= 0 && var.runner_scale_in_cooldown_seconds <= 3600",
+		"runner_stop_timeout_seconds":       "var.runner_stop_timeout_seconds >= 40 && var.runner_stop_timeout_seconds <= 120",
+		"runner_max_count":                  "var.runner_max_count >= var.runner_min_count",
+		"runner_min_count":                  "var.runner_min_count >= 1",
+	}
+	for name, condition := range conditions {
+		if !strings.Contains(variableBlock(t, name), condition) {
+			t.Errorf("variable %s must be validated with %q", name, condition)
+		}
 	}
 }
