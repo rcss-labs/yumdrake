@@ -19,5 +19,9 @@ CREATE INDEX run_waits_run_id_idx ON run_waits (run_id, started_at, id);
 -- A run waits for one thing at a time.
 CREATE UNIQUE INDEX run_waits_one_open_per_run_idx ON run_waits (run_id) WHERE ended_at IS NULL;
 
+-- The orchestrator records waits as it moves runs and reads them for the API;
+-- rows go only with their run (ON DELETE CASCADE). The runner never moves runs.
+GRANT SELECT, INSERT, UPDATE ON run_waits TO yumdrake_orchestrator;
+
 -- +goose Down
 DROP TABLE run_waits;
