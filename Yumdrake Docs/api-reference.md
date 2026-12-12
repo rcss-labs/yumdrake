@@ -506,6 +506,22 @@ Errors for these routes: `403` when a non-admin touches administrator power, or 
 
 Create takes `{"environment": "prod-01", "jobs": ["deploy-backend"], "reason": "Release week", "expires_at": "2026-12-05T09:00:00Z"}`. `environment` must be in the active inventory. `jobs` lists job ids that must be registered jobs; leave it out or empty to freeze every job in the environment. An unknown environment or job id is a `400` and nothing is stored, and so is a job whose last good definition does not allow the environment's label (or that has none): `job "<id>" cannot run in environment "<env>" (label "<label>")`. `reason` is required and at most 300 characters; `expires_at` must be in the future and at most 30 days away. A freeze is `{"id", "environment", "jobs", "reason", "created_by", "created_by_name", "created_at", "expires_at", "ended_at", "ended_by_name", "active"}`.
 
+### GET /api/v1/calendar
+
+| Method and path | Permission | Does |
+| --- | --- | --- |
+| `GET /api/v1/calendar` | `view` | The freezes, scheduled firings and runs of one time range. `200`. |
+
+Query parameters: `from` and `to` are required RFC 3339 times, with `to` after `from` and at most 62 days later. `environment` (optional, at most 200 characters) keeps one environment; `label` (optional) keeps one label and must be a label of the inventory. Everyone with `view` gets the same items. The calendar has no run failure detail and no fields that depend on the viewer. A missing or invalid parameter is a `400` with one of these messages: `from and to must be RFC 3339 times`, `to must be after from`, `the range may span at most 62 days`, `environment must be at most 200 characters`, `unknown label "<label>"`.
+
+The response is `{"from", "to", "freezes", "occurrences", "runs", "runs_truncated", "occurrences_truncated"}`. `from` and `to` are the range in UTC.
+
+- `freezes` are the freezes that overlap the range, oldest start first, at most 500. A freeze is `{"id", "environment", "label", "jobs", "reason", "created_by_name", "starts_at", "ends_at", "active"}`. `starts_at` is when it was made; `ends_at` is when it stopped applying: its lift time if it was lifted before it expired, otherwise its expiry. `jobs` is empty when the freeze covers every job, and `label` is `""` when the environment has left the inventory's label. `active` is true when it is not lifted and has not expired.
+- `occurrences` are the next firings of active schedules in the range, from now on, soonest first. Paused and done schedules have none. An occurrence is `{"schedule_id", "name", "job_id", "job_title", "environment", "label", "at", "when"}`, with `when` the timing in words, as `GET /api/v1/schedules` gives it. At most 100 per schedule and 1000 in all; past the limit `occurrences_truncated` is `true`.
+- `runs` are the runs created in the range, oldest first. The newest 500 are kept; past that `runs_truncated` is `true`. A run is `{"id", "kind", "job_id", "job_title", "environment", "label", "state", "via", "schedule_id", "created_at", "started_at", "finished_at"}`, where `started_at` and `finished_at` are `null` until they happen.
+
+See [Plan a release with the calendar](how-to/plan-a-release-with-the-calendar.md).
+
 ## Schedules
 
 | Method and path | Permission | Does |
