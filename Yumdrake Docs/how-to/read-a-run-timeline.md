@@ -10,7 +10,7 @@ Open a run. Under **Progress**, press **Show timeline**. The address of the page
 
 The chart has one row per leg, in this order: **Resolve**, **Revalidate**, then each service of each step in run order. Every row uses the same time axis, which starts when the run was created.
 
-Each row has a bar from the time its leg started to the time it finished. The bar takes the colour of the leg's state, as it does elsewhere: green for done, blue for running, red for failed, and grey for waiting or skipped. Before the bar, a lighter part shows the time the leg sat queued for a runner.
+Each row has a bar from the time its leg started to the time it finished. The bar takes the colour of the leg's state, as it does elsewhere: green for done, blue for running, red for failed, and grey for skipped or not started. Before the bar, a lighter part shows the time the leg sat queued for a runner.
 
 A retried leg shows its last try only, because the earlier tries are not kept with its times.
 
@@ -34,7 +34,7 @@ While the run goes on, its bars grow, and an open bar, one that has not ended ye
 
 Hover a bar, or move the keyboard focus to it, to see its start, end, duration and reason.
 
-To use the keyboard, press Tab until the chart has focus, then use the arrow keys to move between bars. **Home** goes to the first bar and **End** to the last.
+To use the keyboard, press Tab until a bar has focus, then use the arrow keys to move between bars. **Home** goes to the first bar and **End** to the last, and **Escape** hides the details. Times are in your browser's time zone.
 
 Press **Table** to see the same bars as a table. A screen reader reads the table row by row.
 
@@ -44,7 +44,7 @@ Runs made before this version show no approval, lock, freeze or capacity waits, 
 
 ## Find where the time went
 
-A run took 40 minutes. On its timeline, the Lock row shows 25 minutes of waiting for run #N, which held a lock this run needed. The deploy itself took the other 15 minutes, so it was fast. To shorten the next deploy, look at run #N and at what held its lock, not at the steps of this run.
+A run took 40 minutes. On its timeline, the Run row shows a 25-minute Lock wait for run #N, which held a lock this run needed. The deploy itself took the other 15 minutes, so it was fast. To shorten the next deploy, look at run #N and at what held its lock, not at the steps of this run.
 
 ## From the API
 
