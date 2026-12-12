@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sync"
 	"testing"
 	"time"
 )
@@ -171,41 +170,76 @@ func TestClaimSecretRemindersConcurrentClaimsDoNotDuplicate(t *testing.T) {
 		reminderSecret(t, pool, fmt.Sprintf("secret_%d", i), "#ops", &soon)
 	}
 
-	var wg sync.WaitGroup
-	results := make([][]SecretReminder, 2)
-	errs := make([]error, 2)
-	for i := range results {
-		tx, err := pool.Begin(ctx)
-		if err != nil {
-			t.Fatalf("Begin: %v", err)
-		}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			results[i], errs[i] = ClaimSecretReminders(ctx, tx, now)
-			if errs[i] == nil {
-				errs[i] = tx.Commit(ctx)
-			} else {
-				_ = tx.Rollback(ctx)
-			}
-		}()
+	// tx1 claims everything and stays open. tx2 starts its claim only now, and
+	// must block on the row locks tx1 holds; once tx1 commits, tx2 re-checks the
+	// rows, finds them claimed and returns nothing. A non-atomic claim (select
+	// first, then update) would hand the same reminders to both.
+	tx1, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("Begin tx1: %v", err)
 	}
-	wg.Wait()
-	seen := map[string]int{}
-	for i, rs := range results {
-		if errs[i] != nil {
-			t.Fatalf("claim %d: %v", i, errs[i])
-		}
-		for _, r := range rs {
-			seen[r.Name]++
-		}
+	defer tx1.Rollback(ctx) //nolint:errcheck // rolled back only if the test fails before the commit
+	tx2, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("Begin tx2: %v", err)
 	}
-	if len(seen) != 5 {
-		t.Fatalf("claimed %v, want 5 secrets", seen)
+	defer tx2.Rollback(ctx) //nolint:errcheck // rolled back only if the test fails before the commit
+	var tx2Backend int
+	if err := tx2.QueryRow(ctx, "SELECT pg_backend_pid()").Scan(&tx2Backend); err != nil {
+		t.Fatalf("tx2 backend pid: %v", err)
 	}
-	for name, n := range seen {
-		if n != 1 {
-			t.Errorf("%s claimed %d times, want once", name, n)
+
+	first, err := ClaimSecretReminders(ctx, tx1, now)
+	if err != nil {
+		t.Fatalf("claim in tx1: %v", err)
+	}
+	if len(first) != 5 {
+		t.Fatalf("tx1 claimed %d reminders, want 5", len(first))
+	}
+
+	type claim struct {
+		reminders []SecretReminder
+		err       error
+	}
+	second := make(chan claim, 1)
+	go func() {
+		reminders, err := ClaimSecretReminders(ctx, tx2, now)
+		second <- claim{reminders, err}
+	}()
+
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		var waitingOnLock bool
+		if err := pool.QueryRow(ctx,
+			"SELECT COALESCE(bool_or(wait_event_type = 'Lock'), false) FROM pg_stat_activity WHERE pid = $1",
+			tx2Backend).Scan(&waitingOnLock); err != nil {
+			t.Fatalf("read tx2 wait state: %v", err)
 		}
+		if waitingOnLock {
+			break
+		}
+		select {
+		case got := <-second:
+			t.Fatalf("tx2 returned %d reminders without waiting for tx1's row locks (err %v)", len(got.reminders), got.err)
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("tx2 never blocked on tx1's row locks")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	if err := tx1.Commit(ctx); err != nil {
+		t.Fatalf("commit tx1: %v", err)
+	}
+	got := <-second
+	if got.err != nil {
+		t.Fatalf("claim in tx2: %v", got.err)
+	}
+	if err := tx2.Commit(ctx); err != nil {
+		t.Fatalf("commit tx2: %v", err)
+	}
+	if len(got.reminders) != 0 {
+		t.Errorf("tx2 claimed %v after tx1 claimed all five, want none", got.reminders)
 	}
 }

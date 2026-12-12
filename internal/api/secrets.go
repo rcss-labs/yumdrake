@@ -285,6 +285,11 @@ func (s *server) updateSecret(w http.ResponseWriter, r *http.Request) {
 				rotateBy = parsed
 			}
 		}
+		if req.Rotated && req.RotateBy == nil && current.RotateBy != nil &&
+			current.RotateBy.Format(time.DateOnly) <= s.Now().UTC().Format(time.DateOnly) {
+			// The new value makes a passed date meaningless; a future date still applies.
+			rotateBy = nil
+		}
 		valueChanged := req.Rotated || arn != current.ARN
 		updated, err = store.UpdateSecret(ctx, tx, id, store.SecretUpdate{Label: label, ARN: arn,
 			RotateBy: rotateBy, Owner: owner, ValueChanged: valueChanged}, principal.UserID, s.Now())
