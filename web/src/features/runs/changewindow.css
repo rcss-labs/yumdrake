@@ -1,0 +1,26 @@
+.change-window-description {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ink3);
+}
+
+.emergency-start {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.emergency-start-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.emergency-start textarea.conn-textarea {
+  width: 100%;
+  min-height: 72px;
+  font-family: inherit;
+}

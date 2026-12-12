@@ -33,6 +33,7 @@ describe('the admin page', () => {
     const { names } = await tabNames(adminMe)
     expect(names).toEqual([
       'General',
+      'Change windows',
       'Users',
       'CLI tokens',
       'Groups and permissions',

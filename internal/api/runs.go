@@ -61,6 +61,8 @@ func (s *server) runRoutes() []routeDef {
 		{"POST /api/v1/runs/{id}/legs/{leg}/reconcile", auth.View, s.reconcileLeg},
 		{"POST /api/v1/runs/{id}/legs/{leg}/check-again", auth.View, s.checkLegAgain},
 		{"POST /api/v1/admin/runs/{id}/release-locks", auth.ManageAccess, s.releaseLocks},
+		{"POST /api/v1/runs/{id}/emergency-start", auth.View, s.requestEmergencyStart},
+		{"POST /api/v1/runs/{id}/emergency-start/confirm", auth.View, s.confirmEmergencyStart},
 	}
 }
 
@@ -242,6 +244,10 @@ type runDetailView struct {
 	// RequiresMet is the run that satisfied each requires entry of the run's job;
 	// always a list.
 	RequiresMet []store.RequiresMet `json:"requires_met"`
+	// ChangeWindow says whether change windows hold the run back now; null for a restore.
+	ChangeWindow *changeWindowStatusView `json:"change_window"`
+	// EmergencyStart is the run's request to start outside its windows; null when none.
+	EmergencyStart *emergencyStartView `json:"emergency_start"`
 	// StartedRuns are the runs the run's run-job steps started, in the order
 	// they were started; always a list. A run the viewer may not see into is
 	// listed without its content (see startedRunView).
@@ -599,6 +605,12 @@ func (s *server) buildDetail(ctx context.Context, run store.Run) (runDetailView,
 		FailureStepsStartedAt: run.FailureStepsStartedAt, SuccessStepsStartedAt: run.SuccessStepsStartedAt, AlwaysStepsStartedAt: run.AlwaysStepsStartedAt,
 		RestoreNote: run.RestoreNote,
 	}
+	if out.ChangeWindow, err = s.runChangeWindow(ctx, run, s.Now()); err != nil {
+		return runDetailView{}, err
+	}
+	if out.EmergencyStart, err = s.runEmergencyStart(ctx, run.ID); err != nil {
+		return runDetailView{}, err
+	}
 	if id, found, err := store.AutomaticRestoreOf(ctx, s.Pool, run.ID); err != nil {
 		return runDetailView{}, err
 	} else if found {
@@ -743,6 +755,10 @@ func (s *server) engineError(w http.ResponseWriter, r *http.Request, err error) 
 		writeError(w, http.StatusConflict, codeConflict, "The plan changed. Reload and review it again.")
 	case errors.Is(err, engine.ErrApprovalExpired):
 		writeError(w, http.StatusConflict, codeConflict, "The approval expired before the decision. The run has been expired.")
+	case errors.Is(err, engine.ErrSecondPersonRequired):
+		writeError(w, http.StatusForbidden, codeForbidden, errorMessageOf(err))
+	case errors.Is(err, engine.ErrNoChangeWindow), errors.Is(err, engine.ErrEmergencyAlreadyRequested), errors.Is(err, engine.ErrNoEmergencyRequest):
+		writeError(w, http.StatusConflict, codeConflict, errorMessageOf(err))
 	case errors.Is(err, store.ErrAlreadyDecided):
 		writeError(w, http.StatusConflict, codeConflict, "This run was already decided.")
 	case errors.Is(err, engine.ErrWrongState), errors.Is(err, engine.ErrNotRunnable):

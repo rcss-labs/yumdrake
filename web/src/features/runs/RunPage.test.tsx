@@ -414,3 +414,20 @@ describe('the run page and the assistant', () => {
     expect(document.querySelector('[aria-current="true"].con-ln')).toBeNull()
   })
 })
+
+describe('the emergency start on a queued run held outside its change window', () => {
+  it('offers the emergency start box', async () => {
+    moveStoredRun(runIds.running, 'queued', {
+      wait_reason: 'Outside the change window',
+      change_window: {
+        governed: true,
+        open: false,
+        next_opens_at: null,
+        windows: [{ id: 1, name: 'Business hours', description: 'Weekdays 09:00-16:00 Europe/Berlin' }],
+      },
+      emergency_start: null,
+    })
+    renderRun(runIds.running)
+    expect(await screen.findByRole('button', { name: 'Emergency start' })).toBeInTheDocument()
+  })
+})

@@ -57,6 +57,7 @@ Start with **Admin, System health** (it lists problems in words) and the run's l
 | Plan check "destination readable" or "write permission" fails | The deployment role cannot read or write the S3 destination, or the bucket's KMS key is not allowed. |
 | The run is `resolving` for a long time | No runner is running, or none can reach Valkey or the database. See System health. |
 | The run is `queued` with "frozen: ..." | A [freeze](how-to/freeze-an-environment.md) applies. |
+| The run is `queued` with "outside change window: ..." | A [change window](how-to/limit-changes-to-change-windows.md) applies and none is open. See [A run waits with outside change window](#a-run-waits-with-outside-change-window). |
 | The run is `queued` and another run is named | Another run holds the same ECS service or config destination. It will go on when that run finishes. |
 | "waiting for capacity in <env>" or "waiting for capacity in AWS account <account id>" | The per-environment or per-account limit is reached. |
 | "The plan changed. Reload and review it again." | The run was planned again after you opened it. Reload and approve the new plan. |
@@ -96,6 +97,14 @@ Other messages about a refusal:
 - A `new-version` trigger on a job whose rule applies to the trigger's environment is normally refused, because the new version cannot have run in the required environment yet. The sync shows the warning `trigger new-backend will be refused until deploy-backends has run in staging (requires)`; the job can still run. The trigger does not fire again for that version, so run the job by hand, once the rule is met.
 
 Nothing overrides the rule, not even for administrators. See [FAQ](faq.md#can-i-force-a-run-past-requires).
+
+### A run waits with outside change window
+
+The run is `queued` with a reason such as `outside change window: Prod hours; next opens 2026-12-15 08:00 UTC`. An enabled [change window](how-to/limit-changes-to-change-windows.md) applies to its environment or label, and none of the windows is open. The run starts by itself when one opens, so it is not stuck. A run that is already running is not affected when a window closes.
+
+Wait for the next opening shown in the reason (UTC), or plan the run for a time a window is open. If it must go now, a person with permission to start the run can ask for an emergency start with a reason, and a second person who may approve the run (`approve` on its environment, and wherever another AWS account it changes needs approval) confirms it. Both steps are in the audit log. An emergency start does not lift a freeze, so check the run for a `frozen` reason too.
+
+If the wait does not make sense, open **Admin, Change windows** (administrators only) and check the windows for the environment or label: a window that names the wrong label or environment, a wrong time zone, or a window you meant to turn off still enabled. The reason lists the windows that apply.
 
 ## Frontend steps
 

@@ -98,6 +98,10 @@ type calendarResponse struct {
 	Runs                 []calendarRunView `json:"runs"`
 	RunsTruncated        bool              `json:"runs_truncated"`
 	OccurrencesTruncated bool              `json:"occurrences_truncated"`
+	// ChangeWindows are the open spans of enabled change windows that overlap
+	// [from, to), clipped to it, earliest start first.
+	ChangeWindows          []calendarChangeWindowView `json:"change_windows"`
+	ChangeWindowsTruncated bool                       `json:"change_windows_truncated"`
 }
 
 // getCalendar serves GET /api/v1/calendar?from=&to=&environment=&label=.
@@ -138,6 +142,7 @@ func (s *server) getCalendar(w http.ResponseWriter, r *http.Request) {
 	out := calendarResponse{
 		From: from, To: to,
 		Freezes: []calendarFreezeView{}, Occurrences: []calendarOccurrenceView{}, Runs: []calendarRunView{},
+		ChangeWindows: []calendarChangeWindowView{},
 	}
 	if out.Freezes, err = s.calendarFreezes(ctx, world, from, to, now, environment, label); err != nil {
 		s.internalError(w, r, err)
@@ -148,6 +153,10 @@ func (s *server) getCalendar(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if out.Runs, out.RunsTruncated, err = s.calendarRuns(ctx, world, from, to, environment, label); err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	if out.ChangeWindows, out.ChangeWindowsTruncated, err = s.calendarChangeWindows(ctx, world, from, to, environment, label); err != nil {
 		s.internalError(w, r, err)
 		return
 	}
