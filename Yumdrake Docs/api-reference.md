@@ -303,7 +303,7 @@ Each service has its own reason. A refusal names only run numbers, environments,
 
 ### The run
 
-Every run action answers with the run detail:
+Every run action answers with the run detail, and `GET /api/v1/runs/{id}` returns the same:
 
 ```json
 {"id": 14, "kind": "deploy", "job_source_id": 3, "job_id": "deploy-backend", "job_name": "Backend and microservices",
@@ -324,6 +324,8 @@ Every run action answers with the run detail:
 ```
 
 Each entry of `summary.failures` (legs that are `failed` or `unknown`) is `{"leg_id", "service", "step", "kind", "state", "short", "detail"}`.
+
+The detail has `waits`, a list of the waits the run has had, oldest first: `{kind, reason, step_id, batch, started_at, ended_at}`. `kind` is `approval`, `lock`, `freeze`, `capacity` or `wave`. `step_id` and `batch` are set only for `wave` (the step, and the wave number that waited); they are `null` and `0` for the other kinds. `ended_at` is `null` while the run still waits. The waits of a run made before this version are not recorded, so its list has no approval, lock, freeze or capacity waits; batch waves are worked out from the legs and are there for older runs too. The `state` event of the [events stream](#get-apiv1runsidevents) has the same `waits` list.
 
 A step has `batch_size` (the wave size, 0 for a step without `batch`), `batch_wait` (the pause after a wave, in whole seconds), `batches` (the number of waves: 0 without `batch`, 1 when the step fits one wave) and `next_batch_at` (an RFC 3339 time while the step waits for its `wait` to pass before the next wave, otherwise `null`). A leg has `batch`, its wave number counted from 1, or 0 when its step has no `batch`.
 
@@ -385,7 +387,7 @@ Query: `step` (a step name of the run), `service`, `level` (`info`, `ok`, `warn`
 
 ### GET /api/v1/runs/{id}/events
 
-A `text/event-stream`. The first event is `state`. Then `log` events (the SSE `id` is the cursor after the batch; a reconnect with `Last-Event-ID`, or `?after=`, continues with no repeated or lost line), further `state` events as the run changes, and a final `end` event once the run is final and its last lines were sent. Idle streams send a `ping` event every 15 seconds. A client without `view_logs` gets `state` events only. The `state` body has the run's state, reasons, times, `legs`, `locks`, `summary` and `cancel_requested`.
+A `text/event-stream`. The first event is `state`. Then `log` events (the SSE `id` is the cursor after the batch; a reconnect with `Last-Event-ID`, or `?after=`, continues with no repeated or lost line), further `state` events as the run changes, and a final `end` event once the run is final and its last lines were sent. Idle streams send a `ping` event every 15 seconds. A client without `view_logs` gets `state` events only. The `state` body has the run's state, reasons, times, `legs`, `locks`, `summary`, `waits` and `cancel_requested`. `waits` is the same list as in the run detail (see [The run](#the-run)).
 
 The stream checks the caller again every 30 seconds. If the session has ended, the token was revoked or expired, or the user was disabled, the server sends an `unauthorized` event and closes the stream; the client treats that as signed out and does not reconnect. If the caller loses `view_logs`, the stream goes on without `log` events. If the check itself cannot run (a Valkey or database error), the stream is closed and the client reconnects. An open stream does not keep an idle session alive. A stream is closed after 24 hours, the longest a session lives; reconnect with `Last-Event-ID`.
 

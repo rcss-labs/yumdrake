@@ -78,6 +78,7 @@ export const guides: GuideEntry[] = [
   { file: 'restore-a-previous-version.md', group: 'recover', summary: 'Put the services of a run back to what ran before.', added: '2026-11-28' },
   { file: 'read-logs-and-system-health.md', group: 'recover', summary: 'Where to look first.', added: '2026-11-28' },
   { file: 'find-flaky-steps.md', group: 'recover', summary: 'See which steps fail and pass when run again, and what they cost.', added: '2026-12-12' },
+  { file: 'read-a-run-timeline.md', group: 'recover', summary: 'Where the time of a run went: its steps, and its waits.', added: '2026-12-12' },
   { file: 'require-approvals.md', group: 'control', summary: 'Which runs wait for a second person.', added: '2026-11-28' },
   { file: 'freeze-an-environment.md', group: 'control', summary: 'Stop new runs for a while.', added: '2026-11-28' },
   { file: 'plan-a-release-with-the-calendar.md', group: 'control', summary: 'Freezes, schedules and recent runs on one calendar.', added: '2026-12-12' },

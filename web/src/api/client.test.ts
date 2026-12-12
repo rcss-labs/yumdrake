@@ -28,7 +28,7 @@ describe('api', () => {
   it('turns the null lists of runs, plans, logs, approvals and freezes into empty ones', async () => {
     const lists = [
       'legs', 'locks', 'failures', 'lines', 'gaps', 'runs', 'checks', 'config', 'common',
-      'added', 'removed', 'changed', 'approvals', 'active', 'ended', 'services', 'steps',
+      'added', 'removed', 'changed', 'approvals', 'active', 'ended', 'services', 'steps', 'waits',
     ]
     server.use(http.get('/api/v1/me', () => HttpResponse.json({ nested: Object.fromEntries(lists.map((name) => [name, null])) })))
     const body = await api<{ nested: Record<string, unknown> }>('GET', '/api/v1/me')
