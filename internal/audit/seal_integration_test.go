@@ -259,6 +259,35 @@ func TestSealReturnsZeroWhileAnotherSealerHoldsTheLock(t *testing.T) {
 	}
 }
 
+func TestSealReleasesTheLockWhenItCommits(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := newPool(t)
+	writeEvent(t, pool, "a.one", "")
+	c1, err := pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c1.Release()
+	c2, err := pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c2.Release()
+	if n, err := Seal(ctx, c1.Conn(), nil, time.Now(), 10); err != nil || n != 1 {
+		t.Fatalf("Seal = %d, %v; want 1", n, err)
+	}
+	tx, err := c2.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	// A session-level lock would still be held by c1 here.
+	if ok, err := store.TryLockAuditChain(ctx, tx); err != nil || !ok {
+		t.Fatalf("lock after Seal committed = %v, %v; want true: the seal lock must end with its transaction", ok, err)
+	}
+}
+
 func TestSealUnderConcurrentWriters(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
