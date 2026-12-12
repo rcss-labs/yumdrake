@@ -5,8 +5,11 @@
 //
 // The version string selects the outcome of the ecs-deploy fake: containing
 // "fail" it fails with "health checks failed", containing "unknown" it ends
-// unknown, containing "slow" it takes Options.SlowFor, otherwise it succeeds
-// after Options.StepTime.
+// unknown, containing "slow" it takes Options.SlowFor, containing "wait" it makes
+// the change (taking Options.StepTime) and then waits Options.SlowFor, as
+// ecs-deploy waits for the service to be stable, so a runner can be stopped in
+// the wait. The words apply to every step of a leg with that version, not only
+// ecs-deploy. Otherwise it succeeds after Options.StepTime.
 package fake
 
 import (
@@ -14,6 +17,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -42,32 +48,104 @@ type Options struct {
 type World struct {
 	mu      sync.Mutex
 	applied map[string]int
+	dir     string
 }
 
 // NewWorld returns an empty world.
 func NewWorld() *World { return &World{applied: map[string]int{}} }
 
-// Apply records one application of the change named key.
+// NewFileWorld returns a world kept in dir (created if missing), shared by every
+// process that opens the same directory: each Apply appends one line to the
+// file applied.log there, and Count and Keys read the file. The high
+// availability test gives it to every runner process, so the runner that takes a
+// leg over sees what the killed one changed and the test can count each change.
+// It returns an error when dir is empty, not absolute or cannot be created.
+func NewFileWorld(dir string) (*World, error) {
+	if dir == "" || !filepath.IsAbs(dir) {
+		return nil, fmt.Errorf("fake: world directory %q must be an absolute path", dir)
+	}
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return nil, fmt.Errorf("fake: create world directory: %w", err)
+	}
+	return &World{applied: map[string]int{}, dir: dir}, nil
+}
+
+// worldLog is the file a file world keeps its applied changes in.
+func (w *World) worldLog() string { return filepath.Join(w.dir, "applied.log") }
+
+// Apply records one application of the change named key. A file world that
+// cannot record it panics: a silent loss would make a test pass wrongly.
 func (w *World) Apply(key string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.applied[key]++
+	if w.dir == "" {
+		w.applied[key]++
+		return
+	}
+	f, err := os.OpenFile(w.worldLog(), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		panic(fmt.Sprintf("fake: open world log: %v", err))
+	}
+	if _, err := f.Write([]byte(key + "\n")); err != nil {
+		_ = f.Close()
+		panic(fmt.Sprintf("fake: write world log: %v", err))
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		panic(fmt.Sprintf("fake: sync world log: %v", err))
+	}
+	if err := f.Close(); err != nil {
+		panic(fmt.Sprintf("fake: close world log: %v", err))
+	}
+}
+
+// logLines returns the complete lines of a file world's log; the caller holds mu.
+func (w *World) logLines() []string {
+	b, err := os.ReadFile(w.worldLog())
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		panic(fmt.Sprintf("fake: read world log: %v", err))
+	}
+	lines := strings.Split(string(b), "\n")
+	// The last element is empty when the file ends in a newline, or a partial line being written: drop it either way.
+	return lines[:len(lines)-1]
 }
 
 // Count is how many times the change named key was applied.
 func (w *World) Count(key string) int {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return w.applied[key]
+	if w.dir == "" {
+		return w.applied[key]
+	}
+	n := 0
+	for _, line := range w.logLines() {
+		if line == key {
+			n++
+		}
+	}
+	return n
 }
 
 // Keys lists the applied changes, sorted.
 func (w *World) Keys() []string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	keys := make([]string, 0, len(w.applied))
-	for k := range w.applied {
-		keys = append(keys, k)
+	keys := make([]string, 0)
+	if w.dir == "" {
+		for k := range w.applied {
+			keys = append(keys, k)
+		}
+	} else {
+		seen := map[string]bool{}
+		for _, line := range w.logLines() {
+			if !seen[line] {
+				seen[line] = true
+				keys = append(keys, line)
+			}
+		}
 	}
 	sort.Strings(keys)
 	return keys
@@ -320,8 +398,10 @@ func (f *fakes) ecsDeploy(ctx context.Context, env runner.Env, task queue.Claime
 // through Env.Do, reconcile when an earlier attempt left it ambiguous.
 func (f *fakes) change(ctx context.Context, env runner.Env, task queue.Claimed, use, doing, done string) queue.Outcome {
 	key := fmt.Sprintf("%s/%s/%s", use, task.Leg.Service, task.Leg.Version)
+	word := selector(task)
 	duration := f.opts.StepTime
-	if strings.Contains(selector(task), "slow") {
+	settle := strings.Contains(word, "wait")
+	if !settle && strings.Contains(word, "slow") {
 		duration = f.opts.SlowFor
 	}
 	env.Log("info", fmt.Sprintf("%s: %s %s", use, task.Leg.Service, task.Leg.Version))
@@ -351,6 +431,12 @@ func (f *fakes) change(ctx context.Context, env runner.Env, task queue.Claimed, 
 	default:
 		env.Log("error", err.Error())
 		return queue.Outcome{State: "failed", FailureShort: "change failed", FailureDetail: err.Error()}
+	}
+	if settle {
+		env.Log("info", "waiting for the pretend service to settle")
+		if !pause(ctx, f.opts.SlowFor) {
+			return stopped(env, ctx)
+		}
 	}
 	env.Log("ok", done)
 	return queue.Outcome{State: "succeeded", Result: []byte(`{}`)}

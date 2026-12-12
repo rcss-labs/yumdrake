@@ -507,7 +507,7 @@ A runner executes up to `YUMDRAKE_RUNNER_CONCURRENCY` legs at once (8 by default
 
 Keep **two or more** runners so that one can take over the work of another that stops. All runners must share one `YUMDRAKE_VALKEY_KEY_PREFIX` with the orchestrator, and the same `artifacts` volume (or the same S3 bucket), because the runner that executes a leg reads the config copies made by the one that planned it.
 
-Cap the load on the targets rather than the runners: `YUMDRAKE_LIMIT_PER_ENVIRONMENT` (10) and `YUMDRAKE_LIMIT_PER_ACCOUNT` (20) limit how many legs are active in one environment or AWS account, and `max_parallel` on a job step limits one step. Running more than one orchestrator is supported; each advances runs under database locks.
+Cap the load on the targets rather than the runners: `YUMDRAKE_LIMIT_PER_ENVIRONMENT` (10) and `YUMDRAKE_LIMIT_PER_ACCOUNT` (20) limit how many legs are active in one environment or AWS account, and `max_parallel` on a job step limits one step. Running more than one orchestrator is supported; each advances runs under database locks. The tested layout, with what happens on each failure, is in [Run Yumdrake highly available](how-to/run-yumdrake-highly-available.md).
 
 ## Valkey users
 

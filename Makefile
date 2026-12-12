@@ -13,7 +13,7 @@ BINARY_PACKAGES := orchestrator runner
 # Compose builds read VERSION and COMMIT from the environment (see compose.yaml).
 export VERSION COMMIT
 
-.PHONY: help build cli-dist lint test cli-lint cli-test assistant-lint assistant-test assistant-build dev-up dev-down test-integration test-floci floci-clean test-e2e images smoke compose-check demo demo-down demo-check tf-check web-install web-lint web-test web-build web-e2e assistant-live-check
+.PHONY: help build cli-dist lint test cli-lint cli-test assistant-lint assistant-test assistant-build dev-up dev-down test-integration test-floci floci-clean test-e2e test-ha images smoke compose-check demo demo-down demo-check tf-check web-install web-lint web-test web-build web-e2e assistant-live-check
 
 help: ## List available targets
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  %-18s %s\n", $$1, $$2}'
@@ -33,10 +33,10 @@ build: web-build ## Build yumdrake-orchestrator, yumdrake-runner, yumdrake-valid
 cli-dist: ## Cross-compile the yumdrake CLI into cli/dist/ (see cli/Makefile)
 	$(MAKE) -C cli dist VERSION=$(VERSION) COMMIT=$(COMMIT)
 
-# lint compiles the test files behind every build tag (no file excludes a tag, so this is a superset of the untagged build).
-LINT_TAGS := integration,floci,e2e
+# lint compiles the test files behind every build tag (integration, floci, e2e and ha) (no file excludes a tag, so this is a superset of the untagged build).
+LINT_TAGS := integration,floci,e2e,ha
 
-lint: ## Check gofmt, go vet and golangci-lint (with the integration, floci and e2e tags; root module; the CLI has cli-lint)
+lint: ## Check gofmt, go vet and golangci-lint (with the integration, floci, e2e and ha tags; root module; the CLI has cli-lint)
 	@command -v golangci-lint >/dev/null 2>&1 || { \
 		echo "golangci-lint is not on PATH. Install it: brew install golangci-lint (https://golangci-lint.run/welcome/install/)" >&2; \
 		exit 2; }
@@ -113,6 +113,9 @@ ifeq ($(E2E_FLOCI_ENDPOINT),)
 else
 	go test -race -tags "e2e floci" -timeout 45m ./test/e2e/...
 endif
+
+test-ha: ## Run the high-availability chaos test (real orchestrator and runner processes, SIGKILL mid-run) against the local services (see dev-up)
+	go test -tags "e2e ha" -run '^TestHA' -count=1 -timeout 12m ./test/e2e/
 
 images: ## Build the yumdrake-orchestrator, yumdrake-runner and yumdrake-assistant images (tag :dev)
 	@for svc in orchestrator runner assistant; do \

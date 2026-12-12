@@ -44,7 +44,7 @@ Yumdrake could not tell whether a change happened (for example, a write got no a
 
 ## What happens if a runner dies in the middle of a deployment?
 
-Another runner takes the leg over after the lease runs out (30 seconds by default), asks AWS what the world looks like, and carries on. If it cannot tell, the leg becomes `unknown`.
+Another runner takes the leg over after the lease runs out (30 seconds by default), asks AWS what the world looks like, and carries on. If it cannot tell, the leg becomes `unknown`. See [Run Yumdrake highly available](how-to/run-yumdrake-highly-available.md) for each failure.
 
 ## Does it show my secrets in the plan?
 

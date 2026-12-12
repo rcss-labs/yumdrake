@@ -201,6 +201,16 @@ type Runner struct {
 	// replacing them with the real ones (YUMDRAKE_FAKE_RESOLVE; the demo has no
 	// AWS or GitHub). Only with FakeSteps.
 	FakeResolve bool
+	// FakeWorldDir (YUMDRAKE_FAKE_WORLD_DIR) is a directory where the fake
+	// steps record every pretend change, shared by all runner processes that
+	// name it, so a change made by one runner is visible to the runner that
+	// takes its leg over. Empty keeps the record in the process. Only with
+	// FakeSteps; must be an absolute path.
+	FakeWorldDir string
+	// FakeStepTime (YUMDRAKE_FAKE_STEP_TIME, default 2s) is how long a normal
+	// fake step takes, and FakeSlowFor (YUMDRAKE_FAKE_SLOW_FOR, default 30s)
+	// how long a "slow" or "wait" one does. Only with FakeSteps.
+	FakeStepTime, FakeSlowFor time.Duration
 	// ArtifactDir is the directory for config copies (YUMDRAKE_ARTIFACT_DIR),
 	// an alternative to ArtifactBucket.
 	ArtifactDir string
@@ -600,6 +610,19 @@ func LoadRunner(getenv func(string) string) (Runner, error) {
 	}
 	if cfg.FakeResolve && !cfg.FakeSteps {
 		l.fail("YUMDRAKE_FAKE_RESOLVE", `needs YUMDRAKE_FAKE_STEPS=true (and so YUMDRAKE_ENV=dev)`)
+	}
+	cfg.FakeWorldDir = l.getenv("YUMDRAKE_FAKE_WORLD_DIR")
+	if cfg.FakeWorldDir != "" && !filepath.IsAbs(cfg.FakeWorldDir) {
+		l.fail("YUMDRAKE_FAKE_WORLD_DIR", "must be an absolute path")
+	}
+	cfg.FakeStepTime = l.duration("YUMDRAKE_FAKE_STEP_TIME", "2s")
+	cfg.FakeSlowFor = l.duration("YUMDRAKE_FAKE_SLOW_FOR", "30s")
+	if !cfg.FakeSteps {
+		for _, variable := range []string{"YUMDRAKE_FAKE_WORLD_DIR", "YUMDRAKE_FAKE_STEP_TIME", "YUMDRAKE_FAKE_SLOW_FOR"} {
+			if l.getenv(variable) != "" {
+				l.fail(variable, "is allowed only with YUMDRAKE_FAKE_STEPS=true")
+			}
+		}
 	}
 	cfg.ArtifactDir = l.getenv("YUMDRAKE_ARTIFACT_DIR")
 	if cfg.ArtifactDir != "" && !filepath.IsAbs(cfg.ArtifactDir) {

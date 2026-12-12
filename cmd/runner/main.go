@@ -102,6 +102,15 @@ func serve(ctx context.Context, getenv func(string) string, stdout, stderr io.Wr
 		_, _ = fmt.Fprintln(stderr, err)
 		return app.ExitUsage
 	}
+	// Built once so that every fake step, in both registrations, shares one world.
+	var devFake fake.Options
+	if cfg.FakeSteps && cfg.Env == "dev" {
+		devFake, err = fakeOptions(cfg)
+		if err != nil {
+			_, _ = fmt.Fprintln(stderr, err)
+			return app.ExitUsage
+		}
+	}
 	return app.Run(ctx, app.Service{
 		Name:   serviceName,
 		Common: cfg.Common,
@@ -112,10 +121,10 @@ func serve(ctx context.Context, getenv func(string) string, stdout, stderr io.Wr
 			sink := logs.NewWriter(pool, logFlushEvery, logMaxBatch, time.Now, func(runID int64) {
 				bus.Publish(context.Background(), wake.TopicLogs, runID)
 			}, log)
-			r := newRunner(cfg, pool, sink, bus, log)
+			r := newRunner(cfg, devFake, pool, sink, bus, log)
 			tracer, tracerLoops, tracerShutdown := app.NewTracer(cfg.Traces, serviceName, cfg.RunnerID, log)
 			r.WithTracer(tracer)
-			if err := registerExecutors(ctx, cfg, pool, r, log); err != nil {
+			if err := registerExecutors(ctx, cfg, devFake, pool, r, log); err != nil {
 				return app.Extension{}, err
 			}
 			background := []func(context.Context){
@@ -204,9 +213,10 @@ func legWakeups(ctx context.Context, bus *wake.Bus) <-chan struct{} {
 // the runner announces its run on the "runs" topic so the orchestrator
 // advances it at once. In dev fake mode (YUMDRAKE_ENV=dev and
 // YUMDRAKE_FAKE_STEPS=true; config.LoadRunner refuses fakes anywhere else) the
-// fakes are registered here and then replaced by registerExecutors, except
-// for the deploy steps, which registerExecutors registers again as fakes.
-func newRunner(cfg config.Runner, pool *pgxpool.Pool, sink runner.LineSink, bus *wake.Bus, log *slog.Logger) *runner.Runner {
+// fakes are registered here with fakeOpts and then replaced by
+// registerExecutors, except for the deploy steps, which registerExecutors
+// registers again as fakes.
+func newRunner(cfg config.Runner, fakeOpts fake.Options, pool *pgxpool.Pool, sink runner.LineSink, bus *wake.Bus, log *slog.Logger) *runner.Runner {
 	q := queue.New(pool, cfg.Lease, nil) // nil: the database clock, shared by every runner and orchestrator
 	r := runner.New(q, sink, cfg.RunnerID, cfg.Concurrency, cfg.Heartbeat, cfg.Poll, log).
 		WithShutdownTimeout(cfg.ShutdownTimeout).
@@ -219,7 +229,7 @@ func newRunner(cfg config.Runner, pool *pgxpool.Pool, sink runner.LineSink, bus 
 		log.Info("scale-in protection follows the busy slots")
 	}
 	if cfg.FakeSteps && cfg.Env == "dev" {
-		fake.Register(r, devFakeOptions)
+		fake.Register(r, fakeOpts)
 		log.Warn("fake steps are registered; nothing real will be changed")
 	}
 	return r
@@ -229,7 +239,7 @@ func newRunner(cfg config.Runner, pool *pgxpool.Pool, sink runner.LineSink, bus 
 // (YUMDRAKE_FAKE_RESOLVE, which has no AWS or GitHub) keeps every fake. In
 // other dev fake modes the real resolve and revalidate replace the fakes, but
 // the fake copy-config and ecs-deploy win over the real ones.
-func registerExecutors(ctx context.Context, cfg config.Runner, pool *pgxpool.Pool, r *runner.Runner, log *slog.Logger) error {
+func registerExecutors(ctx context.Context, cfg config.Runner, fakeOpts fake.Options, pool *pgxpool.Pool, r *runner.Runner, log *slog.Logger) error {
 	if cfg.FakeResolve {
 		return nil
 	}
@@ -237,10 +247,24 @@ func registerExecutors(ctx context.Context, cfg config.Runner, pool *pgxpool.Poo
 		return err
 	}
 	if cfg.FakeSteps && cfg.Env == "dev" {
-		fake.RegisterDeploySteps(r, devFakeOptions)
+		fake.RegisterDeploySteps(r, fakeOpts)
 	}
 	return nil
 }
 
-// devFakeOptions is how long the dev fake steps take.
-var devFakeOptions = fake.Options{StepTime: 2 * time.Second, SlowFor: 30 * time.Second}
+// fakeOptions is the dev fake steps' timing and world, from the configuration.
+// With YUMDRAKE_FAKE_WORLD_DIR the world is kept in that directory, so runner
+// processes that name the same one share the record of pretend changes.
+func fakeOptions(cfg config.Runner) (fake.Options, error) {
+	opts := fake.Options{StepTime: cfg.FakeStepTime, SlowFor: cfg.FakeSlowFor}
+	if cfg.FakeWorldDir == "" {
+		opts.World = fake.NewWorld()
+		return opts, nil
+	}
+	world, err := fake.NewFileWorld(cfg.FakeWorldDir)
+	if err != nil {
+		return fake.Options{}, fmt.Errorf("fake world: %w", err)
+	}
+	opts.World = world
+	return opts, nil
+}

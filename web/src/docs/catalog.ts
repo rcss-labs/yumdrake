@@ -79,6 +79,7 @@ export const guides: GuideEntry[] = [
   { file: 'read-logs-and-system-health.md', group: 'recover', summary: 'Where to look first.', added: '2026-11-28' },
   { file: 'find-flaky-steps.md', group: 'recover', summary: 'See which steps fail and pass when run again, and what they cost.', added: '2026-12-12' },
   { file: 'read-a-run-timeline.md', group: 'recover', summary: 'Where the time of a run went: its steps, and its waits.', added: '2026-12-12' },
+  { file: 'run-yumdrake-highly-available.md', group: 'recover', summary: 'Two orchestrators behind a load balancer and three runners: what happens when one dies, what to watch, which settings matter.', added: '2026-12-12' },
   { file: 'check-that-a-backup-restores.md', group: 'recover', summary: 'Restore the latest backup into a scratch database and check it, weekly.', added: '2026-12-12' },
   { file: 'require-approvals.md', group: 'control', summary: 'Which runs wait for a second person.', added: '2026-11-28' },
   { file: 'freeze-an-environment.md', group: 'control', summary: 'Stop new runs for a while.', added: '2026-11-28' },
