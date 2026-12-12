@@ -495,10 +495,17 @@ describe('Restore', () => {
 describe('the cross-account rule refusing an action', () => {
   const refusal = 'this job changes AWS account 222222222222 (step "publish"), and you may not run jobs in prod-b there'
 
+  it('shows Start for the same planned run without a refusal (control: the plan loads in this setup)', async () => {
+    moveStoredRun(runIds.planned, 'planned', { requested_by: adminMe.id, foreign_refusals: { start: '', rerun: '', run_again: '', restore: '' } })
+    renderRun(runIds.planned, adminMe)
+    expect(await screen.findByRole('button', { name: 'Start' })).toBeInTheDocument()
+  })
+
   it('hides Start and says why when the cross-account rule refuses it', async () => {
     moveStoredRun(runIds.planned, 'planned', { requested_by: adminMe.id, foreign_refusals: { start: refusal, rerun: '', run_again: '', restore: '' } })
     renderRun(runIds.planned, adminMe)
     expect(await screen.findByText(refusal)).toBeInTheDocument()
+    await waitFor(() => expect(requests.find((request) => request.path.endsWith('/plan'))?.status).toBe(200))
     expect(screen.queryByRole('button', { name: 'Start' })).not.toBeInTheDocument()
   })
 
