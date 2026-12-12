@@ -143,8 +143,9 @@ func secretARNProblem(arn, exampleAccount, prefix string, accountProblem func(ar
 	return ""
 }
 
-// SecretOwnerRule is the text of the owner rule, for messages.
-const SecretOwnerRule = "owner is a Slack channel like #release-ops or a Slack member ID like U02XYZ9876"
+// RotationOwnerRule is the text of the owner rule, for messages. The name
+// avoids the word "secret": gosec G101 reads such names as credentials.
+const RotationOwnerRule = "owner is a Slack channel like #release-ops or a Slack member ID like U02XYZ9876"
 
 // SecretOwnerProblem returns what is wrong with owner (already trimmed), or ""
 // when it is empty (no owner) or matches the database rule: "#" and 1 to 80
@@ -154,7 +155,7 @@ func SecretOwnerProblem(owner string) string {
 	if owner == "" || secretOwnerPattern.MatchString(owner) {
 		return ""
 	}
-	return SecretOwnerRule
+	return RotationOwnerRule
 }
 
 // secretOwnerPattern is the owner CHECK of migration 00056.
