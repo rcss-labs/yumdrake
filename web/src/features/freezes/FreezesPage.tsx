@@ -64,7 +64,13 @@ function jobsText(freeze: Freeze, titles: Map<string, string>): string {
   return freeze.jobs.map((id) => titles.get(id) || id).join(", ");
 }
 
-function FreezeForm({ account }: { account: string }) {
+function FreezeForm({
+  account,
+  initialEnvironment,
+}: {
+  account: string;
+  initialEnvironment: string;
+}) {
   const me = useMe();
   const inventory = useInventory();
   const jobsQuery = useJobs();
@@ -114,6 +120,20 @@ function FreezeForm({ account }: { account: string }) {
     setEnvironment(name);
     const allowed = new Set(jobsFor(name).map((job) => job.job_id));
     setChosenJobs((current) => current.filter((jobId) => allowed.has(jobId)));
+  }
+
+  // A link such as ?environment=dev-01 opens the form with that environment chosen, once the inventory is known.
+  // Only an environment the form offers under the chosen account is taken; the first load decides it once.
+  const [preselected, setPreselected] = useState(false);
+  if (!preselected && inventory.data) {
+    setPreselected(true);
+    const offered =
+      initialEnvironment !== "" &&
+      knownEnvironments.has(initialEnvironment) &&
+      accounts.some((candidate) =>
+        candidate.environments.includes(initialEnvironment),
+      );
+    if (offered && environment === "") chooseEnvironment(initialEnvironment);
   }
 
   async function submit(event: FormEvent) {
@@ -315,6 +335,7 @@ export function FreezesPage() {
   const jobsQuery = useJobs();
   const [params, setParams] = useSearchParams();
   const account = params.get("account") ?? "";
+  const initialEnvironment = params.get("environment") ?? "";
   const [lifting, setLifting] = useState<Freeze | null>(null);
   const [failure, setFailure] = useState("");
 
@@ -488,7 +509,12 @@ export function FreezesPage() {
               />
             </Card>
           </section>
-          {canFreeze && <FreezeForm account={account} />}
+          {canFreeze && (
+            <FreezeForm
+              account={account}
+              initialEnvironment={initialEnvironment}
+            />
+          )}
           <section className="freezes-ended">
             <Card flush>
               <h2 className="freezes-title">Recently ended</h2>

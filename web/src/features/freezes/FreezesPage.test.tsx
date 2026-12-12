@@ -18,6 +18,7 @@ import {
   chooseOption,
   groupHeadings,
   optionLabels,
+  selectedValue,
 } from '../../test/select'
 
 const route = "/freezes";
@@ -127,6 +128,39 @@ describe("the freezes page", () => {
       "hetzner-02",
       "hetzner-03",
     ]);
+  });
+
+  it("preselects an environment named in the address that the person may freeze", async () => {
+    await openAt("/freezes?environment=hetzner-01", devFreezerMe);
+    await waitFor(() =>
+      expect(selectedValue(screen.getByLabelText("Environment"))).toBe(
+        "hetzner-01",
+      ),
+    );
+  });
+
+  it("ignores an environment named in the address that the person may not freeze", async () => {
+    await openAt("/freezes?environment=prod-01", devFreezerMe);
+    expect(await environmentOptions()).toContain("hetzner-01");
+    expect(selectedValue(screen.getByLabelText("Environment"))).toBe("");
+  });
+
+  it("leaves the choice empty when the named environment is in another account than the one chosen", async () => {
+    await openAt("/freezes?account=111111111111&environment=prod-01", freezeManagerMe);
+    await waitFor(() =>
+      expect(selectedValue(screen.getByLabelText("Environment"))).toBe(""),
+    );
+    expect(await environmentOptions()).not.toContain("prod-01");
+  });
+
+  it("creates nothing by opening a link that preselects an environment", async () => {
+    await openAt("/freezes?environment=hetzner-01", devFreezerMe);
+    await waitFor(() =>
+      expect(selectedValue(screen.getByLabelText("Environment"))).toBe(
+        "hetzner-01",
+      ),
+    );
+    expect(posts()).toHaveLength(0);
   });
 
   it("shows Lift only on freezes the person may lift", async () => {
