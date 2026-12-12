@@ -15,7 +15,7 @@ import (
 )
 
 const (
-	assistantReadAuditRows = 2000
+	assistantReadAuditRows = 10000
 	assistantReadIndex     = "audit_log_assistant_read_request_idx"
 	assistantReadAtIndex   = "audit_log_assistant_read_at_idx"
 )
@@ -108,18 +108,29 @@ func (q *planCapturingQuerier) assertPlan(t *testing.T, want ...string) {
 	}
 }
 
-// seedAssistantReadAudit writes assistantReadAuditRows audit rows from start on:
-// one in ten is an assistant.read pointing at one of requests, the rest are
-// run.start. Then it refreshes the planner statistics.
+// seedAssistantReadAudit writes assistantReadAuditRows audit rows from start on,
+// all inside the test period: half are run.start, half assistant.read. Like a
+// real log, most reads belong to requests that are not on the activity page
+// (500 other ids); one read in a hundred points at one of requests. Then it
+// refreshes the planner statistics.
+//
+// The shape matters: when every read in the period belongs to the page, as in
+// an earlier version of this fixture, scanning the at index over the period is
+// as cheap as looking up the page's requests, and PostgreSQL 19 picks it. In
+// production the period holds every request's reads and the page at most 500
+// ids, so the request index is the one that keeps the activity page fast.
 func seedAssistantReadAudit(t *testing.T, pool *pgxpool.Pool, start time.Time, requests []string) {
 	t.Helper()
 	ctx := context.Background()
 	if _, err := pool.Exec(ctx, `INSERT INTO audit_log (at, actor, action, target_type, target_id, detail)
 SELECT $1::timestamptz + g * interval '1 second', 'tester',
-       CASE WHEN g % 10 = 0 THEN 'assistant.read' ELSE 'run.start' END,
+       CASE WHEN g % 2 = 0 THEN 'assistant.read' ELSE 'run.start' END,
        'assistant_request', '',
-       CASE WHEN g % 10 = 0
-            THEN jsonb_build_object('request', ($2::text[])[1 + (g / 10) % cardinality($2::text[])],
+       CASE WHEN g % 200 = 0
+            THEN jsonb_build_object('request', ($2::text[])[1 + (g / 200) % cardinality($2::text[])],
+                                    'route', '/route-' || (g % 3))
+            WHEN g % 2 = 0
+            THEN jsonb_build_object('request', 'unpaged-' || (g % 1000),
                                     'route', '/route-' || (g % 3))
        END
 FROM generate_series(1, $3) g`, start, requests, assistantReadAuditRows); err != nil {
