@@ -32,3 +32,7 @@ terraform.tfvars
 # The feature-test overlay of the demo: a throwaway certificate authority and key, made by scripts/demo-new-features-up.sh.
 /deploy/compose/features-certs/
 /.demo-features/
+
+# Binaries that `go build ./cmd/...` leaves in the repo root
+/orchestrator
+/yumdrake-demo
