@@ -17,7 +17,8 @@ func sampleEntry() store.AuditEntry {
 		ID: 42, At: time.Date(2026, 12, 12, 10, 4, 5, 123456000, time.FixedZone("x", 2*3600)),
 		ActorID: &actor, Actor: "ada@example.com", Action: "user.create", TargetType: "user", TargetID: "9",
 		// As PostgreSQL prints jsonb: spaces after ':' and ','.
-		Detail: json.RawMessage(`{"a": "<b>&", "n": 1}`),
+		// Big integers and decimals must keep their exact digits; float64 would not.
+		Detail: json.RawMessage(`{"a": "<b>&", "big": 12345678901234567890, "dec": 1.0, "n": 1}`),
 	}
 }
 
@@ -34,7 +35,7 @@ func TestCanonicalFormIsFixed(t *testing.T) {
 	}
 	want := `{"seq":3,"prev_hash":"` + strings.Repeat("a", 64) + `","id":42,"at":"2026-12-12T08:04:05.123456Z",` +
 		`"actor_id":7,"actor":"ada@example.com","action":"user.create","target_type":"user","target_id":"9",` +
-		`"detail":{"a":"<b>&","n":1}}`
+		`"detail":{"a":"<b>&","big":12345678901234567890,"dec":1.0,"n":1}}`
 	if string(got) != want {
 		t.Fatalf("canonical =\n%s\nwant\n%s", got, want)
 	}
@@ -76,7 +77,9 @@ func TestHashCoversEveryField(t *testing.T) {
 		"action":      func(e *ChainedEvent) { e.Action = "user.delete" },
 		"target_type": func(e *ChainedEvent) { e.TargetType = "group" },
 		"target_id":   func(e *ChainedEvent) { e.TargetID = "10" },
-		"detail":      func(e *ChainedEvent) { e.Detail = json.RawMessage(`{"a":"<b>&","n":2}`) },
+		"detail": func(e *ChainedEvent) {
+			e.Detail = json.RawMessage(`{"a":"<b>&","big":12345678901234567890,"dec":1.0,"n":2}`)
+		},
 	}
 	for field, change := range changes {
 		e := base
@@ -90,7 +93,7 @@ func TestHashCoversEveryField(t *testing.T) {
 		}
 	}
 	// Whitespace, key order and escaping of the detail are not part of the event.
-	for _, same := range []string{`{"a":"<b>&","n":1}`, `{"n": 1, "a": "<b>&"}`} {
+	for _, same := range []string{`{"a":"<b>&","big":12345678901234567890,"dec":1.0,"n":1}`, `{"n": 1, "dec": 1.0, "big": 12345678901234567890, "a": "<b>&"}`} {
 		e := base
 		e.Detail = json.RawMessage(same)
 		if h, _ := e.ComputeHash(); h != base.Hash {

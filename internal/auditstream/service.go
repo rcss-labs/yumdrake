@@ -58,6 +58,9 @@ type Service struct {
 	targets []Target
 	now     func() time.Time
 	log     *slog.Logger
+	// deliverTimeout bounds one Deliver call. It must stay under the outbox
+	// claim lease, or another orchestrator re-claims the rows mid-delivery.
+	deliverTimeout time.Duration
 }
 
 // NewService builds a Service. A nil now means time.Now; a nil log discards.
@@ -69,7 +72,7 @@ func NewService(outbox Outbox, seal Sealer, targets []Target, now func() time.Ti
 	if log == nil {
 		log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
-	return &Service{outbox: outbox, seal: seal, targets: targets, now: now, log: log}
+	return &Service{outbox: outbox, seal: seal, targets: targets, now: now, log: log, deliverTimeout: 90 * time.Second}
 }
 
 // Run seals and delivers every interval until ctx ends. One goroutine seals
@@ -144,7 +147,11 @@ func (s *Service) DeliverDue(ctx context.Context, t Target) (sent, retried int, 
 		if len(events) == 0 {
 			continue
 		}
-		if derr := t.Deliver(ctx, events); derr != nil {
+		dctx, dcancel := context.WithTimeout(ctx, s.deliverTimeout)
+		derr := t.Deliver(dctx, events)
+		dcancel()
+		if derr != nil {
+			// Shutdown is judged on the parent ctx: a timed-out delivery is a retry.
 			if ctx.Err() != nil {
 				s.release(readable)
 				return sent, retried, ctx.Err()

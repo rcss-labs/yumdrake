@@ -236,6 +236,46 @@ func TestDeliverDueReleasesOnShutdown(t *testing.T) {
 	}
 }
 
+func TestDeliverDueBoundsADelivery(t *testing.T) {
+	kind := store.KindAuditPrefix + TargetS3
+	o := newFakeOutbox(eventRow(t, 1, kind, 0))
+	tgt := &fakeTarget{name: TargetS3, batch: 5, deliver: func(ctx context.Context, _ []audit.ChainedEvent) error {
+		<-ctx.Done()
+		return ctx.Err()
+	}}
+	svc := newTestService(o, nil, tgt)
+	svc.deliverTimeout = 50 * time.Millisecond
+	parent, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	done := make(chan struct{})
+	var err error
+	go func() {
+		_, _, err = svc.DeliverDue(parent, tgt)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("DeliverDue did not return within 1s: the delivery was not bounded")
+	}
+	if err != nil {
+		t.Fatalf("err = %v, want nil: a timed-out delivery is a retry, not a shutdown", err)
+	}
+	if parent.Err() != nil {
+		t.Fatalf("parent context ended: %v", parent.Err())
+	}
+	if _, ok := o.retried[1]; !ok {
+		t.Fatalf("row 1 not rescheduled; retried=%v released=%v", o.retried, o.released)
+	}
+	if len(o.released) != 0 {
+		t.Fatalf("rows released on a live service: %v", o.released)
+	}
+	if o.codes[1] != "unreachable" {
+		t.Errorf("code = %q, want the ErrorCode of the timeout", o.codes[1])
+	}
+}
+
 func TestSealAllLoopsUntilAShortBatch(t *testing.T) {
 	results := []int{500, 500, 3}
 	calls := 0
