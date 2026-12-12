@@ -150,3 +150,23 @@ func TestApprovalsListChecksTheForeignAccountOfAJobTheRunStarts(t *testing.T) {
 		t.Errorf("approver for both: can_approve = %v (%v)", got["can_approve"], got["reason"])
 	}
 }
+
+func TestRunDetailSaysWhyTheStartIsRefusedForAnotherAccount(t *testing.T) {
+	f := newRunFixture(t)
+	jobID := f.addForeignJob()
+	id := f.newRun(jobID, devEnvironment, "s1")
+	f.exec(`UPDATE runs SET state = 'planned' WHERE id = $1`, id)
+	devOnly := f.userWith("devrunner", store.Grant{Action: "run", Label: "dev"})
+	both := f.userWith("bothrunner", store.Grant{Action: "run", Label: "dev"}, store.Grant{Action: "run", Label: "prod"})
+
+	want := `this job changes AWS account 444455556666 (step "wipe"), and you may not run jobs in ` + prodEnvironment + ` there`
+	body := f.getJSON(devOnly, runPath(id, ""), http.StatusOK)
+	refusals := asMap(t, body["foreign_refusals"], "foreign_refusals")
+	if refusals["start"] != want || refusals["rerun"] != "" || refusals["run_again"] != "" || refusals["restore"] != "" {
+		t.Errorf("foreign_refusals for a dev-only runner = %v, want only start = %q", refusals, want)
+	}
+	body = f.getJSON(both, runPath(id, ""), http.StatusOK)
+	if refusals := asMap(t, body["foreign_refusals"], "foreign_refusals"); refusals["start"] != "" {
+		t.Errorf("foreign_refusals.start for a runner of both = %v, want empty", refusals["start"])
+	}
+}
