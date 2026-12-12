@@ -116,6 +116,8 @@ func (p *parser) step(n *yaml.Node) Step {
 		p.asgActionStep(n, fields, &step)
 	case "ecs-scale":
 		p.ecsScaleStep(n, fields, &step)
+	case "ecs-deploy":
+		p.ecsDeployStep(n, fields, &step)
 	case "ecs-run-task":
 		p.ecsRunTaskStep(n, fields, &step)
 	case "log-check":
@@ -551,6 +553,24 @@ func (p *parser) ecsScaleStep(n *yaml.Node, fields map[string]*yaml.Node, step *
 	step.Desired = p.groupSize(fields["desired"], "desired")
 	if fields["min"] == nil && fields["max"] == nil && fields["desired"] == nil {
 		p.add(n.Line, "step %q has none of min, max, desired", step.Name)
+	}
+}
+
+// ecsDeployStep reads the optional strategy of an ecs-deploy step: rolling or
+// blue-green, written out (no placeholders).
+func (p *parser) ecsDeployStep(n *yaml.Node, fields map[string]*yaml.Node, step *Step) {
+	node := fields["strategy"]
+	if node == nil {
+		return
+	}
+	value := p.text(node, "strategy")
+	switch {
+	case strings.ContainsAny(value, "{}"):
+		p.add(node.Line, "step %q: strategy is written out: it takes no placeholders", step.Name)
+	case value != StrategyRolling && value != StrategyBlueGreen:
+		p.add(node.Line, "step %q: strategy must be rolling or blue-green, found %q", step.Name, value)
+	default:
+		step.Strategy = value
 	}
 }
 
