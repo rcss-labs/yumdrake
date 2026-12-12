@@ -266,6 +266,7 @@ func writeKeep(b *strings.Builder, i int, u Upload) {
 	}
 	fmt.Fprintf(b, "if [ -L %s ]; then %s\n", p, fail(quote("the kept path "+u.Path+" is a link; links cannot be kept in the workspace")))
 	fmt.Fprintf(b, "elif [ -d %s ]; then\n", p)
+	fmt.Fprintf(b, "yd_tarh=\n")
 	fmt.Fprintf(b, "yd_found=$(find %s -type l | head -n 1)\n", p)
 	fmt.Fprintf(b, "if [ -n \"$yd_found\" ]; then\n")
 	fmt.Fprintf(b, "command -v readlink >/dev/null 2>&1 || %s\n", fail(quote("the kept folder "+u.Path+" holds a link and the image has no readlink to check it")))
@@ -276,8 +277,13 @@ func writeKeep(b *strings.Builder, i int, u Upload) {
 	// The check and the pack (tar -h) are separate steps, so a process the code left running could swap a link in between; this is not a boundary, because the code runs as the same user in the same container and could copy any file into the folder itself.
 	fmt.Fprintf(b, "yd_bad=$(find %s -type l | yd_checklinks \"$yd_real\" %s)\n", p, p)
 	fmt.Fprintf(b, "[ -z \"$yd_bad\" ] || yd_fail %d %s \"$yd_bad\"\n", StatusKeep, quote("the kept folder "+u.Path+" holds a link that cannot be kept in the workspace:"))
+	// GNU tar stores names that dereference to the same file as hard links; --hard-dereference packs each as a copy.
+	// That would also turn a real hard link (possibly to a file outside the folder) into a copy, so those are refused first.
+	fmt.Fprintf(b, "yd_hard=$(find %s -type f -links +1 | head -n 1)\n", p)
+	fmt.Fprintf(b, "[ -z \"$yd_hard\" ] || yd_fail %d %s \"$yd_hard\"\n", StatusKeep, quote("the kept folder "+u.Path+" holds a hard link, which cannot be kept in the workspace:"))
+	fmt.Fprintf(b, "tar --hard-dereference -cf /dev/null -T /dev/null >/dev/null 2>&1 && yd_tarh=--hard-dereference\n")
 	fmt.Fprintf(b, "fi\n")
-	fmt.Fprintf(b, "tar -czhf %s -C %s . || %s\n", archive, p, fail(quote("could not pack the kept folder "+u.Path)))
+	fmt.Fprintf(b, "tar $yd_tarh -czhf %s -C %s . || %s\n", archive, p, fail(quote("could not pack the kept folder "+u.Path)))
 	fmt.Fprintf(b, "yd_link=$(tar -tvzf %s | yd_firstlink)\n", archive)
 	fmt.Fprintf(b, "[ -z \"$yd_link\" ] || yd_fail %d %s \"$yd_link\"\n", StatusKeep, quote("the kept folder "+u.Path+" holds a link, which cannot be kept in the workspace:"))
 	fmt.Fprintf(b, "curl -fsS --retry 3 -T %s %s || %s\n", archive, quote(u.FolderURL), fail(quote("could not upload the kept folder "+u.Path)))

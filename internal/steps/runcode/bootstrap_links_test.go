@@ -136,6 +136,18 @@ func TestAKeptFolderStillRefusesAHardLink(t *testing.T) {
 	}
 }
 
+// With a symbolic link in the folder, GNU tar packs with --hard-dereference, which
+// would turn a hard link to a file outside the folder into a copy.
+func TestAKeptFolderWithALinkStillRefusesAHardLinkToAFileOutsideIt(t *testing.T) {
+	status, output, store := keepDist(t, "mkdir dist\necho secret > outside.txt\nln outside.txt dist/copy\necho a > dist/a\nln -s a dist/alias\n")
+	if status != StatusKeep || len(store.puts) != 0 {
+		t.Fatalf("status %d, uploads %v\n%s", status, store.puts, output)
+	}
+	if !strings.Contains(output, "hard link") {
+		t.Errorf("the message does not say hard link: %s", output)
+	}
+}
+
 func tarListing(archive []byte) (string, error) {
 	cmd := exec.Command("tar", "-tvzf", "-")
 	cmd.Stdin = bytes.NewReader(archive)

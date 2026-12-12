@@ -49,7 +49,7 @@ func TestBootstrapTextCoversInputsEnvironmentAndKeeps(t *testing.T) {
 		"curl -fsS --retry 3 -T",
 		"'http://store/put/f?sig=3'",
 		"'http://store/put/d?sig=4'",
-		"tar -czhf",
+		"-czhf",
 	} {
 		if !strings.Contains(script, want) {
 			t.Errorf("script lacks %q", want)
