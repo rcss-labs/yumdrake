@@ -91,3 +91,28 @@ func TestExpireStaleMarkers(t *testing.T) {
 		t.Fatalf("the Slack row must still be expirable: %d, %v", n, err)
 	}
 }
+
+func TestPendingMarkerDoesNotHoldBackSlackOrWebhook(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := newPool(t)
+	fx := newRunFixture(t, pool)
+	run := fx.insert(t, pool, "running")
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	// The marker is the earliest row of the run and stays pending.
+	for _, n := range []Notification{
+		markerNotif(run.ID, "metric:api", now.Add(-time.Minute)),
+		notif(run.ID, "started", now),
+		notif(run.ID, "webhook:started", now),
+	} {
+		if err := EnqueueNotification(ctx, pool, n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := ClaimDueNotifications(ctx, pool, now, 10); err != nil || len(got) != 1 || got[0].Kind != "started" {
+		t.Fatalf("slack claim = %+v, %v; want the Slack row", got, err)
+	}
+	if got, err := ClaimDueWebhooks(ctx, pool, now, 10); err != nil || len(got) != 1 || got[0].Kind != "webhook:started" {
+		t.Fatalf("webhook claim = %+v, %v; want the webhook row", got, err)
+	}
+}
