@@ -10,7 +10,7 @@ The rules for which steps get a marker, how restores are marked, retries, and th
 
 ### Set up the token
 
-1. In Grafana, create a service account. Give it the **Annotation Writer** role, or any role with the `annotations:create` permission.
+1. In Grafana, create a service account. Give it a role with the `annotations:create` permission: **Editor** on Grafana OSS, or the narrower **Annotation Writer** role on Grafana Enterprise and Grafana Cloud.
 2. Create a token for the service account.
 3. Store the token in **Admin, Secrets** with a name, for example `grafana_token`.
 
@@ -68,7 +68,7 @@ Yumdrake sends each marker to `https://event-management-intake.<site>/api/v2/eve
 - `title`: the marker's title.
 - `tags`: `service:<service>`, `env:<environment>`, `version:<version>` when the version is known, `yumdrake_kind:deploy` or `yumdrake_kind:restore`, `yumdrake_job:<job>`, and `yumdrake_run:<run>`.
 
-To overlay the events on a dashboard, add the timeseries widget's **Event Overlays** and search for the tags, for example `tags:service:api env:prod`. To see them on a monitor, the events show on its status graph by the same tags.
+To overlay the events on a dashboard, add the timeseries widget's **Event Overlays** and search for the tags, for example `tags:service:api env:prod`. You can search the same tags in the Event Explorer, or in Change Tracking on the service's page.
 
 Datadog refuses an event that is more than 18 hours old. A marker that waited longer than that is given up.
 

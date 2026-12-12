@@ -276,7 +276,7 @@ func TestGrafanaSinkRefusesAPrivateAddress(t *testing.T) {
 
 func TestGrafanaSinkRefusesARefusedURL(t *testing.T) {
 	g := newGrafanaServer(t, http.StatusOK)
-	for _, url := range []string{"http://example.com", "https://localhost", "https://example.com/?a=b", "https://example.com/#x", "https://u:p@example.com"} {
+	for _, url := range []string{"http://example.com", "https://localhost", "https://example.com/?a=b", "https://example.com/#x", "https://example.com/?", "https://u:p@example.com"} {
 		t.Run(url, func(t *testing.T) {
 			err := g.sink().Send(context.Background(), grafanaTestRow(url))
 			me := requireMarkerError(t, err, "could not reach Grafana", true)

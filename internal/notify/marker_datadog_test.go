@@ -221,6 +221,36 @@ func TestDatadogSinkCutsALongTitle(t *testing.T) {
 	}
 }
 
+func TestDatadogSinkCutsALongMessage(t *testing.T) {
+	srv, rec := newCoralogixTestServer(t, http.StatusAccepted)
+	row := datadogTestRow()
+	row.Marker.Version = strings.Repeat("é", 5000)
+	if err := datadogTestSink(srv).Send(context.Background(), row); err != nil {
+		t.Fatalf("Send() = %v, want nil", err)
+	}
+	message := decodeDatadogEvent(t, rec.body).Data.Attributes.Message
+	if n := utf8.RuneCountInString(message); n != 4000 {
+		t.Errorf("message has %d runes, want 4000", n)
+	}
+	if !utf8.ValidString(message) {
+		t.Errorf("message is not valid UTF-8")
+	}
+}
+
+func TestDatadogSinkRefusesAnUnknownSite(t *testing.T) {
+	srv, rec := newCoralogixTestServer(t, http.StatusAccepted)
+	row := datadogTestRow()
+	row.Datadog.Site = "attacker.example"
+	err := datadogTestSink(srv).Send(context.Background(), row)
+	var marker *MarkerError
+	if !errors.As(err, &marker) || marker.Code != "bad marker" || !marker.Permanent {
+		t.Fatalf("Send() = %v, want a permanent bad marker", err)
+	}
+	if rec.calls != 0 {
+		t.Errorf("the server got %d requests, want none", rec.calls)
+	}
+}
+
 func TestDatadogSinkMapsStatuses(t *testing.T) {
 	cases := []struct {
 		status    int

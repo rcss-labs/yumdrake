@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/rcss-labs/yumdrake/internal/spec"
@@ -16,6 +17,7 @@ const (
 	datadogDefaultTimeout = 10 * time.Second
 	datadogAnswerRead     = 1024 // bytes of the answer that are read, and none are kept
 	datadogTitleRunes     = 500  // the intake's limit on a title
+	datadogMessageRunes   = 4000 // the intake's limit on a message
 )
 
 // What a person who wrote the job may learn of a marker that did not arrive.
@@ -94,6 +96,10 @@ func (s DatadogSink) Send(ctx context.Context, row MarkerRow) error {
 	if row.Datadog == nil {
 		return &MarkerError{Code: codeDatadogBadRow, Detail: "the row has no datadog block", Permanent: true}
 	}
+	// The key goes only to a known intake host, whatever the stored row says.
+	if !slices.Contains(spec.DatadogSites, row.Datadog.Site) {
+		return &MarkerError{Code: codeDatadogBadRow, Detail: "the site is not a Datadog site", Permanent: true}
+	}
 	timeout := s.Timeout
 	if timeout <= 0 {
 		timeout = datadogDefaultTimeout
@@ -165,16 +171,12 @@ func datadogEventFor(m Marker) datadogEvent {
 	}
 	tags = append(tags, "yumdrake_kind:"+kind, "yumdrake_job:"+m.JobID, fmt.Sprintf("yumdrake_run:%d", m.RunID))
 
-	title := []rune(m.Title())
-	if len(title) > datadogTitleRunes {
-		title = title[:datadogTitleRunes]
-	}
 	return datadogEvent{Data: datadogEventData{
 		Type: "event",
 		Attributes: datadogEventFields{
-			Title:         string(title),
+			Title:         cutRunes(m.Title(), datadogTitleRunes),
 			Category:      "change",
-			Message:       fmt.Sprintf("%s to %s by job %s. Run: %s", what, m.Environment, m.JobID, m.RunURL),
+			Message:       cutRunes(fmt.Sprintf("%s to %s by job %s. Run: %s", what, m.Environment, m.JobID, m.RunURL), datadogMessageRunes),
 			Timestamp:     m.At.UTC().Format(time.RFC3339),
 			IntegrationID: "custom-events",
 			Tags:          tags,
@@ -207,4 +209,13 @@ func (s DatadogSink) readKey(ctx context.Context, name string, timeout time.Dura
 		return "", &MarkerError{Code: codeDatadogKey, Detail: "the secret is empty"}
 	}
 	return key, nil
+}
+
+// cutRunes keeps at most limit runes of text.
+func cutRunes(text string, limit int) string {
+	runes := []rune(text)
+	if len(runes) > limit {
+		return string(runes[:limit])
+	}
+	return text
 }
