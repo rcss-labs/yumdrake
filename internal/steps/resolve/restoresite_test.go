@@ -151,3 +151,17 @@ func TestRestoreCheckAsksForTheHeadersOfAFileThePublishWrote(t *testing.T) {
 		t.Errorf("no HeadObject of the file the publish wrote; calls:\n%s", calls)
 	}
 }
+
+func TestRestoreCheckFailsWhenTheHeadersOfALiveFileCannotBeRead(t *testing.T) {
+	plan := strings.NewReplacer("AAAA", md5Of("A1"), "CCCC", md5Of("C1"), `"version":1`, `"version":2`).Replace(sitePlan)
+	h, task := siteRestoreHarness(t, plan)
+	h.world.put(siteAccount, "site-bucket/live/a.html", []byte("A1"))
+	h.world.put(siteAccount, "site-bucket/live/c.js", []byte("C1"))
+	h.world.put(siteAccount, "site-bucket/live/b.css", []byte("B2"))
+	h.world.unreadable[siteAccount+" site-bucket/live/a.html"] = true
+	out, m := h.run(t, task)
+	dest, _ := check(m, "site", "destination reachable publish")
+	if out.State != "failed" || dest.Status != "failed" || !strings.Contains(dest.Detail, "comparing the live files") {
+		t.Errorf("state %q, destination check %+v", out.State, dest)
+	}
+}
