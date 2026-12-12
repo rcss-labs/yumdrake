@@ -100,6 +100,9 @@ type Deps struct {
 	// Versions lists the versions new-version triggers watch. Optional: without
 	// it no trigger is looked at.
 	Versions VersionLister
+	// MarkerMetric queues a Deployments or Restores metric marker; on when the
+	// EMF output is on.
+	MarkerMetric bool
 }
 
 // Engine creates runs, advances them under a run row lock and carries out
@@ -115,6 +118,8 @@ type Engine struct {
 	// onRunFinal is Deps.OnRunFinal.
 	onRunFinal func(ctx context.Context, runID int64)
 	versions   VersionLister
+	// markerMetric is Deps.MarkerMetric.
+	markerMetric bool
 	// publicURL is the base of the run links in notifications.
 	publicURL string
 	// lastPruned is when the loop last deleted old runner rows and system
@@ -127,7 +132,7 @@ type Engine struct {
 
 // New builds an Engine, filling defaults for the clock, logger and limits.
 func New(deps Deps) *Engine {
-	e := &Engine{db: deps.DB, limits: deps.Limits, now: deps.Now, log: deps.Log, quotas: deps.Quotas, pub: deps.Publisher, aws: deps.AWS, publicURL: deps.PublicURL, onRunFinal: deps.OnRunFinal, versions: deps.Versions}
+	e := &Engine{db: deps.DB, limits: deps.Limits, now: deps.Now, log: deps.Log, quotas: deps.Quotas, pub: deps.Publisher, aws: deps.AWS, publicURL: deps.PublicURL, onRunFinal: deps.OnRunFinal, versions: deps.Versions, markerMetric: deps.MarkerMetric}
 	if e.limits == (Limits{}) {
 		e.limits = Limits{PerEnvironment: defaultLimitPerEnvironment, PerAccount: defaultLimitPerAccount}
 	}

@@ -64,6 +64,7 @@ func KnownFields(kind string) []string {
 		under("requires[].when.", requiresWhen)
 		under("notify.", notifyFields)
 		under("notify.webhook.", webhookFields)
+		under("notify.coralogix.", coralogixFields)
 		under("steps[].", stepFields)
 		under("steps[].", includeKeys)
 		paths = append(paths, "steps[].with.*")

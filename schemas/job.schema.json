@@ -292,8 +292,8 @@
     "notify": {
       "type": "object",
       "additionalProperties": false,
-      "anyOf": [{ "required": ["slack"] }, { "required": ["webhook"] }],
-      "description": "Optional notifications: a Slack channel, a webhook, or both. The events listed in on (all of them when it is left out) go to both.",
+      "anyOf": [{ "required": ["slack"] }, { "required": ["webhook"] }, { "required": ["coralogix"] }],
+      "description": "Optional notifications: a Slack channel, a webhook, Coralogix tags on each deploy, or any mix. The events listed in on (all of them when it is left out) go to Slack and the webhook; Coralogix is not filtered by on.",
       "properties": {
         "slack": {
           "type": "string",
@@ -325,6 +325,29 @@
               "type": "string",
               "pattern": "^[a-z][a-z0-9_]{0,62}$",
               "description": "Optional name of a stored secret (Admin, Secrets). With it each request carries X-Yumdrake-Signature: sha256=<hex HMAC-SHA256 of the body>."
+            }
+          }
+        },
+        "coralogix": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["region", "secret"],
+          "description": "Coralogix tags: a version tag is created for each service a run deploys or restores, in the Coralogix account of the region.",
+          "properties": {
+            "region": {
+              "type": "string",
+              "enum": ["us1", "us2", "us3", "eu1", "eu2", "ap1", "ap2", "ap3"],
+              "description": "The Coralogix region of the account, such as eu2."
+            },
+            "secret": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,62}$",
+              "description": "Name of the stored secret (Admin, Secrets) that holds the Coralogix API key."
+            },
+            "application": {
+              "type": "string",
+              "maxLength": 100,
+              "description": "Optional application name the tags are put on, at most 100 characters. Left out: the run's environment."
             }
           }
         }

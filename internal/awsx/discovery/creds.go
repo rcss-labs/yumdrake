@@ -2,7 +2,8 @@
 // account. The orchestrator uses it; it can open only the discovery secret
 // (encryption purpose awsx.PurposeDiscovery) and has no way to reach the
 // deployment credential, which lives in internal/awsx/deploy. The boundary
-// test in internal/awsx keeps it that way.
+// test in internal/awsx keeps it that way. Apart from the optional CloudWatch
+// dashboard read and write for deploy markers, its grants are read-only.
 //
 // For the role method that separation rests on the distinct IAM identities of
 // the orchestrator and the runner and on the trust policy of the deploy role

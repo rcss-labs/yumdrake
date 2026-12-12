@@ -178,3 +178,71 @@ func TestEmitterSplitsMoreThan100Durations(t *testing.T) {
 		t.Errorf("few samples gave %d lines, want 1", n)
 	}
 }
+
+func TestWriteWithPropertiesAddsStringMembers(t *testing.T) {
+	at := time.Unix(1_700_000_000, 0)
+	var out bytes.Buffer
+	err := WriteWithProperties(&out, "Yumdrake", map[string]string{"Service": "api"},
+		map[string]string{"RunURL": "https://yd.example/runs/45", "Job": "deploy"}, at,
+		[]Sample{{Name: "Deployments", Value: 1, Unit: "Count"}})
+	if err != nil {
+		t.Fatalf("WriteWithProperties: %v", err)
+	}
+	line := out.String()
+	if !strings.HasSuffix(line, "\n") || strings.Count(line, "\n") != 1 {
+		t.Fatalf("output %q is not exactly one line", line)
+	}
+
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(line), &doc); err != nil {
+		t.Fatalf("output is not a JSON object: %v\n%s", err, line)
+	}
+	if got := string(doc["RunURL"]); got != `"https://yd.example/runs/45"` {
+		t.Errorf("RunURL = %s, want the string", got)
+	}
+	if got := string(doc["Job"]); got != `"deploy"` {
+		t.Errorf("Job = %s, want \"deploy\"", got)
+	}
+	var aws struct {
+		CloudWatchMetrics []struct {
+			Dimensions [][]string
+			Metrics    []struct{ Name string }
+		}
+	}
+	if err := json.Unmarshal(doc["_aws"], &aws); err != nil {
+		t.Fatalf("_aws: %v", err)
+	}
+	d := aws.CloudWatchMetrics[0]
+	if len(d.Dimensions) != 1 || strings.Join(d.Dimensions[0], ",") != "Service" {
+		t.Errorf("Dimensions = %v, want one set with Service only", d.Dimensions)
+	}
+	if len(d.Metrics) != 1 || d.Metrics[0].Name != "Deployments" {
+		t.Errorf("Metrics = %v, want only Deployments", d.Metrics)
+	}
+}
+
+func TestWriteWithPropertiesRefusesClashingNames(t *testing.T) {
+	dims := map[string]string{"Service": "api"}
+	samples := []Sample{{Name: "Deployments", Value: 1, Unit: "Count"}}
+	cases := []struct {
+		name string
+		prop string
+	}{
+		{"empty name", ""},
+		{"_aws", "_aws"},
+		{"a dimension name", "Service"},
+		{"a sample name", "Deployments"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			var out bytes.Buffer
+			err := WriteWithProperties(&out, "Yumdrake", dims, map[string]string{c.prop: "x"}, time.Unix(1, 0), samples)
+			if err == nil {
+				t.Fatal("WriteWithProperties returned no error")
+			}
+			if out.Len() != 0 {
+				t.Fatalf("WriteWithProperties failed but wrote %q", out.String())
+			}
+		})
+	}
+}

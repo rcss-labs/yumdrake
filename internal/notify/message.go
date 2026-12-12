@@ -43,7 +43,9 @@ type Event struct {
 	Actor     string // who decided, for approved and rejected
 	// Updated and Total count services, for finished.
 	Updated, Total int
-	Failures       []Failure // for finished
+	// UpdatedServices names the updated services, sorted, for finished.
+	UpdatedServices []string
+	Failures        []Failure // for finished
 	// AlsoFailed are the steps of the job's on_failure, on_success and always blocks that failed after
 	// the run did (one per step and service); RestoreNote says why the automatic
 	// restore was not made, "" when there is nothing to say. Both are for finished.

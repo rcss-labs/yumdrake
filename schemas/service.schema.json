@@ -227,6 +227,18 @@
                 }
               }
             },
+            "cloudwatch_dashboards": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 10,
+              "uniqueItems": true,
+              "description": "CloudWatch dashboards in the environment's own account that get a vertical annotation for each deploy and restore of this service.",
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,255}$",
+                "description": "A dashboard name: letters, digits, - and _."
+              }
+            },
             "events": {
               "type": "object",
               "additionalProperties": false,

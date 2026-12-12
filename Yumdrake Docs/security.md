@@ -61,7 +61,7 @@ Any person or token with `run` can create runs, and every new run queues a resol
 
 An AWS account is connected with **two** credentials, and they are kept apart on purpose:
 
-- The **discovery** credential is read-only (list ECS, read ECR). The **orchestrator** uses it.
+- The **discovery** credential is read-only, apart from the optional cloudwatch:GetDashboard and cloudwatch:PutDashboard on the dashboards you name for deploy markers (see below). It lists ECS and reads ECR. The **orchestrator** uses it.
 - The **deployment** credential can register task definitions, update services and write config files. Only the **runner** uses it.
 
 The orchestrator can store a deployment credential when an admin enters it, but it never decrypts or uses it. This is enforced in code (a test fails the build if the orchestrator's code opens a deployment secret) and, in `kms` mode, by AWS: the key policy lets only the runner's role decrypt the `aws-deploy` purpose. A compromised orchestrator therefore cannot deploy to AWS by itself.
@@ -73,6 +73,8 @@ Rules to keep this true:
 - Scope the deployment role to the clusters, services, repositories, buckets, task definition families and `iam:PassRole` targets that Yumdrake needs. The Terraform example in `deploy/terraform/example/target-account` is written this way. Three permissions cannot be scoped that way, because AWS accepts only `*` for them: reading and changing Application Auto Scaling targets (used to lower and restore auto scaling around a shutdown) and reading load balancer target health (used by `verify`). The role can tag and untag only the services of the named clusters, which is where a shutdown keeps the task count it will put back.
 
   Frontend jobs add three things the deployment role may do, each only for the buckets and distributions you name in the example: read build buckets, write and delete the files of site buckets, and invalidate named CloudFront distributions. A role that may write a site bucket may also delete everything in it, so list only the buckets a job may change, and use a prefix per site; Yumdrake's own guards (a publish never targets a bucket root, refuses a new tree under half the size of the live one, and saves the files it replaces first) are protection against mistakes, not against someone who controls the job file. The runner's own role (not the deployment role) keeps the workspace bucket and, for `run-code`, starts tasks in one named cluster and passes two named roles to ECS.
+
+Deploy markers add two grants, both optional. The discovery role may be given `cloudwatch:GetDashboard` and `cloudwatch:PutDashboard` on the named dashboards only, and only for the markers of [Mark deploys in CloudWatch and Coralogix](how-to/mark-deploys-in-cloudwatch-and-coralogix.md); an unnamed dashboard is never read or written. The Coralogix API key is a stored secret that the orchestrator's own identity reads, as it reads the webhook signing secret. Yumdrake never logs it or puts it in an error.
 
 ## What run-code isolates, and what it does not
 

@@ -90,7 +90,7 @@ func EnqueueNotification(ctx context.Context, tx DBTX, n Notification) error {
 // Audit deliveries (kind "audit:") are not Slack messages and are never
 // returned here; ClaimDueAudit claims them.
 func ClaimDueNotifications(ctx context.Context, db DBTX, now time.Time, limit int) ([]Notification, error) {
-	return claimDue(ctx, db, now, limit, false)
+	return claimDue(ctx, db, now, limit, queueSlack)
 }
 
 // ClaimDueWebhooks is ClaimDueNotifications for the webhook calls (rows whose
@@ -99,29 +99,53 @@ func ClaimDueNotifications(ctx context.Context, db DBTX, now time.Time, limit in
 // nothing but the later calls of its own run. Audit deliveries are excluded
 // here too; ClaimDueAudit claims them.
 func ClaimDueWebhooks(ctx context.Context, db DBTX, now time.Time, limit int) ([]Notification, error) {
-	return claimDue(ctx, db, now, limit, true)
+	return claimDue(ctx, db, now, limit, queueWebhook)
 }
 
-func claimDue(ctx context.Context, db DBTX, now time.Time, limit int, webhooks bool) ([]Notification, error) {
+// ClaimDueMarkers is ClaimDueNotifications for the deploy markers (rows whose
+// kind starts with "marker:"), a queue of its own. Markers have no order: a
+// pending marker of a run does not hold back another of the same run, and a
+// Slack message or webhook call never holds back a marker.
+func ClaimDueMarkers(ctx context.Context, db DBTX, now time.Time, limit int) ([]Notification, error) {
+	return claimDue(ctx, db, now, limit, queueMarker)
+}
+
+// outboxQueue says which of the three queues of the outbox a sender works.
+type outboxQueue string
+
+const (
+	queueSlack   outboxQueue = "slack"
+	queueWebhook outboxQueue = "webhook"
+	queueMarker  outboxQueue = "marker"
+)
+
+// queueOf is the SQL that classifies a row's kind, written with the alias of
+// the row; its value is one of the outboxQueue constants, or "audit" for an
+// audit delivery, which none of these senders takes (ClaimDueAudit does).
+func queueOf(alias string) string {
+	return `(CASE WHEN ` + alias + `kind LIKE 'webhook:%' THEN 'webhook' WHEN ` + alias + `kind LIKE 'marker:%' THEN 'marker' WHEN ` + alias + `kind LIKE 'audit:%' THEN 'audit' ELSE 'slack' END)`
+}
+
+func claimDue(ctx context.Context, db DBTX, now time.Time, limit int, queue outboxQueue) ([]Notification, error) {
 	if limit < 1 {
 		return []Notification{}, nil
 	}
 	now = dbTime(now)
 	rows, err := db.Query(ctx,
-		`UPDATE notifications SET claimed_until = $3
-		 WHERE id IN (
+		`WITH picked AS MATERIALIZED (
 		     SELECT n.id FROM notifications n
 		     WHERE n.state = 'pending' AND n.next_attempt_at <= $1
-		       AND (n.kind LIKE 'webhook:%') = $4
-		       AND n.kind NOT LIKE 'audit:%'
+		       AND `+queueOf("n.")+` = $4
 		       AND (n.claimed_until IS NULL OR n.claimed_until <= $1)
-		       AND NOT EXISTS (SELECT 1 FROM notifications earlier
+		       AND ($4::text = 'marker' OR NOT EXISTS (SELECT 1 FROM notifications earlier
 		                       WHERE earlier.run_id = n.run_id AND earlier.id < n.id AND earlier.state = 'pending'
-		                         AND (earlier.kind LIKE 'webhook:%') = $4)
+		                         AND `+queueOf("earlier.")+` = $4))
 		     ORDER BY n.id LIMIT $2
 		     FOR UPDATE SKIP LOCKED)
+		 UPDATE notifications SET claimed_until = $3
+		 WHERE id IN (SELECT id FROM picked)
 		   AND state = 'pending' AND (claimed_until IS NULL OR claimed_until <= $1)
-		 RETURNING `+notificationColumns, now, limit, now.Add(notificationLease), webhooks)
+		 RETURNING `+notificationColumns, now, limit, now.Add(notificationLease), string(queue))
 	if err != nil {
 		return nil, fmt.Errorf("claim notifications: %w", mapError(err))
 	}
@@ -220,29 +244,34 @@ func DeferNotification(ctx context.Context, db DBTX, id int64, next time.Time) e
 // would leave a backlog that grows without bound. Audit deliveries are never
 // given up on, so they are not expired here.
 func ExpireStaleNotifications(ctx context.Context, db DBTX, createdBefore, now time.Time, reason string) (int, error) {
-	return expireStale(ctx, db, createdBefore, now, reason, false)
+	return expireStale(ctx, db, createdBefore, now, reason, queueSlack)
 }
 
 // ExpireStaleWebhooks is ExpireStaleNotifications for the webhook calls.
 func ExpireStaleWebhooks(ctx context.Context, db DBTX, createdBefore, now time.Time, reason string) (int, error) {
-	return expireStale(ctx, db, createdBefore, now, reason, true)
+	return expireStale(ctx, db, createdBefore, now, reason, queueWebhook)
 }
 
-func expireStale(ctx context.Context, db DBTX, createdBefore, now time.Time, reason string, webhooks bool) (int, error) {
+// ExpireStaleMarkers is ExpireStaleNotifications for the deploy markers.
+func ExpireStaleMarkers(ctx context.Context, db DBTX, createdBefore, now time.Time, reason string) (int, error) {
+	return expireStale(ctx, db, createdBefore, now, reason, queueMarker)
+}
+
+func expireStale(ctx context.Context, db DBTX, createdBefore, now time.Time, reason string, queue outboxQueue) (int, error) {
 	// The messages given up add to notification_failures in the same statement.
 	var expired int
 	err := db.QueryRow(ctx,
 		`WITH upd AS (
 			UPDATE notifications SET state = 'failed', last_error = $3, claimed_until = NULL, failed_at = $2
 			WHERE state = 'pending' AND created_at < $1 AND (claimed_until IS NULL OR claimed_until <= $2)
-			  AND (kind LIKE 'webhook:%') = $4 AND kind NOT LIKE 'audit:%'
+			  AND `+queueOf("")+` = $4
 			RETURNING id
 		), ins AS (
 			INSERT INTO metric_totals (name, value) SELECT '`+TotalNotificationFailures+`', count(*) FROM upd HAVING count(*) > 0
 			ON CONFLICT (name, kind, state, environment, le) DO UPDATE SET value = metric_totals.value + EXCLUDED.value
 		)
 		SELECT count(*) FROM upd`,
-		dbTime(createdBefore), dbTime(now), reason, webhooks).Scan(&expired)
+		dbTime(createdBefore), dbTime(now), reason, string(queue)).Scan(&expired)
 	if err != nil {
 		return 0, fmt.Errorf("expire notifications: %w", mapError(err))
 	}

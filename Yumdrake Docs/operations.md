@@ -102,8 +102,12 @@ With `emf` in `YUMDRAKE_METRICS`, the orchestrator writes CloudWatch **embedded 
 | `AuditChainLag` | Seconds | How long the oldest audit event not yet in the hash chain has waited; 0 when none waits. |
 | `AuditStreamPending` | Count | Audit events waiting to be delivered, all targets together. |
 | `AuditStreamLag` | Seconds | How long the oldest audit event waiting for a target has waited since it was sealed; the largest of the targets. 0 when none waits. |
+| `Deployments` | Count | One per deploy marker: a service updated by a finished run. Dimensions `Service` and `Environment`, plus `YUMDRAKE_METRICS_DIMENSIONS`. |
+| `Restores` | Count | One per restore marker, with the same dimensions as `Deployments`. |
 
-The **System health** page shows the same facts without CloudWatch; see [Read logs and the System health page](how-to/read-logs-and-system-health.md).
+`Deployments` and `Restores` are written per marker, when a run finishes, not every minute. A value of 1 marks the time of the deploy or restore. See [Mark deploys in CloudWatch and Coralogix](how-to/mark-deploys-in-cloudwatch-and-coralogix.md) for how to show them on your graphs.
+
+The **System health** page shows the same facts without CloudWatch; see [Read logs and the System health page](how-to/read-logs-and-system-health.md). Deploy markers share the notification outbox: a marker given up counts in `NotificationFailures`, and a marker waiting for a retry counts in `NotificationsPending` and in System health's pending figures. An alarm on `NotificationFailures` therefore also fires on a dashboard permission mistake.
 
 ### Prometheus
 
