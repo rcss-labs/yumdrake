@@ -2,8 +2,6 @@
 
 export const S = {
   ask: 'Ask Yumdrake',
-  shortcutMac: '⌘K',
-  shortcutOther: 'Ctrl+K',
   panelTitle: 'Assistant',
   footer: 'Reads with your permissions · read-only',
   send: 'Send',

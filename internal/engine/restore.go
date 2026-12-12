@@ -241,6 +241,7 @@ func (e *Engine) planRestore(ctx context.Context, db store.DBTX, p auth.Principa
 
 	// A restore of a site changes the destination's account, which the job may not be allowed to run in
 	// (a foreign change account, as for a deploy; the permission needed in each environment is restore).
+	var foreign []spec.ForeignChange
 	if len(sites) > 0 {
 		var pinnedJob spec.Job
 		if err := json.Unmarshal(source.JobSnapshot, &pinnedJob); err != nil {
@@ -258,7 +259,8 @@ func (e *Engine) planRestore(ctx context.Context, db store.DBTX, p auth.Principa
 		if !ok {
 			return restorePrepared{}, fmt.Errorf("restore run %d: %w: environment %s is not in the inventory the run was planned against", sourceRunID, ErrNotRunnable, source.Environment)
 		}
-		if err := checkForeignRun(p, auth.Restore, jobSource.FolderID, RestoreForeignChanges(pinnedJob, pinnedInventory, pinnedEnvironment, sites)); err != nil {
+		foreign = RestoreForeignChanges(pinnedJob, pinnedInventory, pinnedEnvironment, sites)
+		if err := checkForeignRun(p, auth.Restore, jobSource.FolderID, foreign); err != nil {
 			return restorePrepared{}, fmt.Errorf("restore run %d: %w", sourceRunID, err)
 		}
 	}
@@ -285,6 +287,7 @@ func (e *Engine) planRestore(ctx context.Context, db store.DBTX, p auth.Principa
 
 	now := e.now()
 	steps, legs := restorePlan(chosen, versions, scopes, now)
+	steps = withChangedAccounts(steps, foreign)
 	parent := source.ID
 	run := store.Run{
 		Kind: "restore", ParentRunID: &parent,

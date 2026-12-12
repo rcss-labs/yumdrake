@@ -1,6 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useNavigate } from "react-router-dom";
 import { App } from "../../App";
 import { renderApp } from "../../test/render";
 import {
@@ -18,6 +19,7 @@ import {
   chooseOption,
   groupHeadings,
   optionLabels,
+  selectedValue,
 } from '../../test/select'
 
 const route = "/freezes";
@@ -38,6 +40,12 @@ const posts = () =>
   requests.filter(
     (request) => request.method === "POST" && request.path === createPath,
   );
+
+// Stands in for the palette: a button that moves the open page to another address inside the same router.
+function GoTo({ to }: { to: string }) {
+  const navigate = useNavigate();
+  return <button onClick={() => void navigate(to)}>Go to {to}</button>;
+}
 
 async function openAt(route: string, me = freezeManagerMe) {
   const view = renderApp(<App />, { route, me });
@@ -127,6 +135,59 @@ describe("the freezes page", () => {
       "hetzner-02",
       "hetzner-03",
     ]);
+  });
+
+  it("preselects an environment named in the address that the person may freeze", async () => {
+    await openAt("/freezes?environment=hetzner-01", devFreezerMe);
+    await waitFor(() =>
+      expect(selectedValue(screen.getByLabelText("Environment"))).toBe(
+        "hetzner-01",
+      ),
+    );
+  });
+
+  it("follows a later ?environment= in the same page", async () => {
+    renderApp(
+      <>
+        <App />
+        <GoTo to="/freezes?environment=hetzner-01" />
+      </>,
+      { route, me: devFreezerMe },
+    );
+    await screen.findByRole("button", { name: "Freeze deployments" });
+    await screen.findByRole("heading", { name: "Recently ended" });
+    await userEvent.click(
+      screen.getByRole("button", { name: "Go to /freezes?environment=hetzner-01" }),
+    );
+    await waitFor(() =>
+      expect(selectedValue(screen.getByLabelText("Environment"))).toBe(
+        "hetzner-01",
+      ),
+    );
+  });
+
+  it("ignores an environment named in the address that the person may not freeze", async () => {
+    await openAt("/freezes?environment=prod-01", devFreezerMe);
+    expect(await environmentOptions()).toContain("hetzner-01");
+    expect(selectedValue(screen.getByLabelText("Environment"))).toBe("");
+  });
+
+  it("leaves the choice empty when the named environment is in another account than the one chosen", async () => {
+    await openAt("/freezes?account=111111111111&environment=prod-01", freezeManagerMe);
+    await waitFor(() =>
+      expect(selectedValue(screen.getByLabelText("Environment"))).toBe(""),
+    );
+    expect(await environmentOptions()).not.toContain("prod-01");
+  });
+
+  it("creates nothing by opening a link that preselects an environment", async () => {
+    await openAt("/freezes?environment=hetzner-01", devFreezerMe);
+    await waitFor(() =>
+      expect(selectedValue(screen.getByLabelText("Environment"))).toBe(
+        "hetzner-01",
+      ),
+    );
+    expect(posts()).toHaveLength(0);
   });
 
   it("shows Lift only on freezes the person may lift", async () => {

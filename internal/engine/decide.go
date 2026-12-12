@@ -43,7 +43,12 @@ type View struct {
 	// RunningInEnv and RunningInAccount count legs of OTHER runs that are
 	// queued, claimed or running.
 	RunningInEnv, RunningInAccount int
-	Limits                         Limits
+	// RunningInOtherAccounts counts the same legs per AWS account other than the
+	// run's own, for the accounts its steps change (RunStep.ChangedAccounts): a
+	// leg counts against its run's account and against every account its step
+	// changes.
+	RunningInOtherAccounts map[string]int
+	Limits                 Limits
 	// Now is the time a leg waiting for its next try is compared against.
 	Now time.Time
 	// DBNow is the database's time, the clock that stamps the finish of a leg a
@@ -973,7 +978,26 @@ func scheduleStepLegs(v View) Decision {
 
 	envRoom := room(v.Limits.PerEnvironment, v.RunningInEnv+activeOwn)
 	accountRoom := room(v.Limits.PerAccount, v.RunningInAccount+activeOwn)
+	// Another account a step changes has its own room: the legs of other runs
+	// that count there plus this run's own active legs whose step changes it.
+	otherRoom := map[string]int{}
+	roomIn := func(account string) int {
+		if _, known := otherRoom[account]; !known {
+			inUse := v.RunningInOtherAccounts[account]
+			for _, l := range v.Legs {
+				if l.StepID == nil || !legActive(l.State) {
+					continue
+				}
+				if own := stepsByID[*l.StepID]; own.Use != "run-job" && slices.Contains(own.ChangedAccounts, account) {
+					inUse++
+				}
+			}
+			otherRoom[account] = room(v.Limits.PerAccount, inUse)
+		}
+		return otherRoom[account]
+	}
 	heldBack := false
+	capacityReason := "waiting for capacity in " + v.Run.Environment
 	for _, l := range ready {
 		if envRoom == 0 || accountRoom == 0 {
 			heldBack = true
@@ -981,6 +1005,15 @@ func scheduleStepLegs(v View) Decision {
 		}
 		step := stepsByID[*l.StepID]
 		if step.MaxParallel > 0 && activeByStep[step.ID] >= step.MaxParallel {
+			continue
+		}
+		changed := otherAccountsOf(step, v.Run.AWSAccount)
+		if full := slices.IndexFunc(changed, func(account string) bool { return roomIn(account) == 0 }); full >= 0 {
+			// Only that account is full: legs that need nothing there may still go.
+			if !heldBack {
+				capacityReason = "waiting for capacity in AWS account " + changed[full]
+			}
+			heldBack = true
 			continue
 		}
 		d.QueueLegs = append(d.QueueLegs, l.ID)
@@ -991,6 +1024,11 @@ func scheduleStepLegs(v View) Decision {
 		if accountRoom > 0 {
 			accountRoom--
 		}
+		for _, account := range changed {
+			if otherRoom[account] > 0 {
+				otherRoom[account]--
+			}
+		}
 	}
 
 	if released {
@@ -998,7 +1036,6 @@ func scheduleStepLegs(v View) Decision {
 	}
 	// Say why the run is idle when a limit alone holds its ready legs back, and
 	// take the reason away as soon as a leg is queued or none is held back.
-	capacityReason := "waiting for capacity in " + v.Run.Environment
 	switch {
 	case heldBack && len(d.QueueLegs) == 0:
 		if v.Run.WaitReason != capacityReason {
@@ -1008,6 +1045,18 @@ func scheduleStepLegs(v View) Decision {
 		d.ClearWaitReason = true
 	}
 	return d
+}
+
+// otherAccountsOf lists the accounts a step changes besides the run's own,
+// each once: the run's own account is counted by the run's own limit.
+func otherAccountsOf(step store.RunStep, own string) []string {
+	var others []string
+	for _, account := range step.ChangedAccounts {
+		if account != "" && account != own && !slices.Contains(others, account) {
+			others = append(others, account)
+		}
+	}
+	return others
 }
 
 // room is how many more legs fit under limit, or -1 for no limit.

@@ -19,15 +19,16 @@ function modalOpen(): boolean {
 }
 
 /** Calls onTrigger on Cmd+K (macOS) or Ctrl+K elsewhere, unless a modal dialog is open. Registers nothing when disabled. */
-export function useAskShortcut(enabled: boolean, onTrigger: () => void): void {
+export function useCommandK(enabled: boolean, onTrigger: () => void): void {
   useEffect(() => {
     if (!enabled) return
     function onKeyDown(event: KeyboardEvent) {
       if (event.key.toLowerCase() !== 'k') return
       const usesMac = isMacPlatform()
       if (usesMac ? !event.metaKey : !event.ctrlKey) return
-      if (modalOpen()) return
+      // The browser's own Ctrl+K (search bar) is suppressed even when the palette does not open.
       event.preventDefault()
+      if (modalOpen()) return
       onTrigger()
     }
     window.addEventListener('keydown', onKeyDown)

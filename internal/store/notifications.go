@@ -305,6 +305,27 @@ ORDER BY channel`)
 	return out, rows.Err()
 }
 
+// PruneNotifications deletes the sent and failed messages settled before
+// olderThan whose run is finished (finished before olderThan and not waiting
+// for reconciliation), or that belong to no run. Pending messages and messages
+// of unfinished runs stay: HasNotification and the unique (run_id, kind) key
+// dedupe messages, and a pruned row could be sent again. It returns how many
+// it deleted.
+func PruneNotifications(ctx context.Context, db DBTX, olderThan time.Time) (int, error) {
+	tag, err := db.Exec(ctx,
+		`DELETE FROM notifications n
+		 WHERE n.state IN ('sent', 'failed')
+		   AND coalesce(n.sent_at, n.failed_at, n.created_at) < $1
+		   AND (n.run_id IS NULL OR EXISTS (
+		         SELECT 1 FROM runs r
+		         WHERE r.id = n.run_id AND r.finished_at < $1 AND r.state <> 'needs_reconciliation'))`,
+		dbTime(olderThan))
+	if err != nil {
+		return 0, fmt.Errorf("prune notifications: %w", mapError(err))
+	}
+	return int(tag.RowsAffected()), nil
+}
+
 // HasNotification reports whether the run already has a message of the kind.
 func HasNotification(ctx context.Context, db DBTX, runID int64, kind string) (bool, error) {
 	var found bool
