@@ -1,6 +1,9 @@
 package spec
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestParseStrategy(t *testing.T) {
 	deploy := func(strategy string) string {
@@ -33,6 +36,28 @@ func TestParseStrategy(t *testing.T) {
 			step, _ := job.Step("deploy")
 			if step.Strategy != tc.want {
 				t.Errorf("Strategy = %q, want %q", step.Strategy, tc.want)
+			}
+		})
+	}
+}
+
+func TestParseStrategyReportsOneProblemForANonStringValue(t *testing.T) {
+	cases := []struct{ name, strategy string }{
+		{"empty", `""`},
+		{"list", `[a]`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			steps := "  - {name: deploy, use: ecs-deploy, group: backends, strategy: " + tc.strategy + "}\n"
+			_, problems := ParseJob("jobs/api.yaml", []byte(jobYAML(ecsGroup, steps)))
+			count := 0
+			for _, problem := range problems {
+				if strings.Contains(problem.Message, "strategy") {
+					count++
+				}
+			}
+			if count != 1 {
+				t.Errorf("got %d strategy problems, want 1:\n%s", count, problemsText(problems))
 			}
 		})
 	}
