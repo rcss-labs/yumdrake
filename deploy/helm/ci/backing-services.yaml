@@ -1,0 +1,198 @@
+# PostgreSQL and Valkey for the kind check (scripts/helm-kind-check.sh), the same
+# images, users and Valkey ACL rules as deploy/compose/compose.yaml. For tests
+# only: one replica, data in an emptyDir. The script creates the namespace
+# yumdrake-kind and the Secret "backing-services" (the passwords) first.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: postgres
+  namespace: yumdrake-kind
+  labels:
+    app: yumdrake
+    env: kind
+    owner: platform-team
+    app.kubernetes.io/name: postgres
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: postgres
+  template:
+    metadata:
+      labels:
+        app: yumdrake
+        env: kind
+        owner: platform-team
+        app.kubernetes.io/name: postgres
+    spec:
+      securityContext:
+        runAsUser: 70
+        runAsGroup: 70
+        fsGroup: 70
+      containers:
+        - name: postgres
+          image: postgres:19.0-alpine3.24
+          env:
+            - name: POSTGRES_DB
+              value: yumdrake
+            # The database owner is the superuser, as in Compose.
+            - name: POSTGRES_USER
+              value: yumdrake
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: backing-services
+                  key: POSTGRES_PASSWORD
+          ports:
+            - name: postgres
+              containerPort: 5432
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "yumdrake", "-d", "yumdrake"]
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 20
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql
+      volumes:
+        - name: data
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: yumdrake-kind
+  labels:
+    app: yumdrake
+    env: kind
+    owner: platform-team
+    app.kubernetes.io/name: postgres
+spec:
+  selector:
+    app.kubernetes.io/name: postgres
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: valkey
+  namespace: yumdrake-kind
+  labels:
+    app: yumdrake
+    env: kind
+    owner: platform-team
+    app.kubernetes.io/name: valkey
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: valkey
+  template:
+    metadata:
+      labels:
+        app: yumdrake
+        env: kind
+        owner: platform-team
+        app.kubernetes.io/name: valkey
+    spec:
+      securityContext:
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+      containers:
+        - name: valkey
+          image: valkey/valkey:9.2.1-alpine3.24
+          # Two users and no default user; the rules are the ones in
+          # internal/cache/acl.go and deploy/compose/compose.yaml. set -f stops
+          # the shell from expanding the * in them.
+          command:
+            - sh
+            - -c
+            - |
+              set -f
+              exec valkey-server --appendonly yes \
+                --maxmemory 192mb --maxmemory-policy noeviction \
+                --user default off \
+                --user orchestrator on ">$ORCHESTRATOR_PASSWORD" $ORCHESTRATOR_RULES \
+                --user runner on ">$RUNNER_PASSWORD" $RUNNER_RULES
+          env:
+            - name: ORCHESTRATOR_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: backing-services
+                  key: ORCHESTRATOR_VALKEY_PASSWORD
+            - name: RUNNER_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: backing-services
+                  key: RUNNER_VALKEY_PASSWORD
+            - name: ORCHESTRATOR_RULES
+              value: resetkeys resetchannels ~* &* +@all -@admin -@dangerous
+            - name: RUNNER_RULES
+              value: resetkeys resetchannels -@all &wake:* +subscribe +unsubscribe +publish +ping
+            # The readiness probe signs in as the orchestrator through the environment.
+            - name: VALKEYCLI_AUTH
+              valueFrom:
+                secretKeyRef:
+                  name: backing-services
+                  key: ORCHESTRATOR_VALKEY_PASSWORD
+          ports:
+            - name: valkey
+              containerPort: 6379
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", "valkey-cli --user orchestrator ping | grep -q PONG"]
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 20
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      volumes:
+        - name: data
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: valkey
+  namespace: yumdrake-kind
+  labels:
+    app: yumdrake
+    env: kind
+    owner: platform-team
+    app.kubernetes.io/name: valkey
+spec:
+  selector:
+    app.kubernetes.io/name: valkey
+  ports:
+    - name: valkey
+      port: 6379
+      targetPort: valkey

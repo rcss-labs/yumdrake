@@ -1,0 +1,40 @@
+# Values for the kind check (scripts/helm-kind-check.sh): the images are built
+# locally and loaded into the cluster, PostgreSQL and Valkey run from
+# backing-services.yaml in the same namespace, and the Secrets are created by the
+# script. For tests only; never a model for a real install.
+env: kind
+owner: platform-team
+image:
+  # No registry prefix: the images are yumdrake-<component>:dev, loaded with kind load.
+  registry: ""
+  tag: dev
+  pullPolicy: Never
+publicURL: https://yumdrake.kind.test
+database:
+  host: postgres.yumdrake-kind.svc
+  # The test PostgreSQL has no TLS.
+  sslmode: disable
+valkey:
+  addr: valkey.yumdrake-kind.svc:6379
+# Smaller requests than the defaults, so four pods fit a CI runner next to the backing services.
+orchestrator:
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+runner:
+  artifacts:
+    # Pod-local config copies: no S3 in kind.
+    store: emptyDir
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+assistant:
+  enabled: false

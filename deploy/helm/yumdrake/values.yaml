@@ -1,0 +1,204 @@
+# Yumdrake on Kubernetes. Read "Yumdrake Docs/how-to/install-on-eks-with-helm.md".
+#
+# PostgreSQL and Valkey are external: give their addresses below. Secrets never
+# go in these values: each component reads its own existing Kubernetes Secret,
+# named below, whose keys are listed next to it. Settings that have no value
+# here can be passed with each component's extraEnv.
+
+# Labels on every resource: app is always "yumdrake"; env and owner are required.
+env: ""
+owner: ""
+
+image:
+  # Registry path that holds the images, without a tag. Images are
+  # <registry>/yumdrake-orchestrator:<tag>, yumdrake-runner and yumdrake-assistant.
+  # Empty: no registry prefix (images loaded into the cluster, such as kind).
+  registry: ghcr.io/rcss-labs
+  # Required: an exact release tag such as v1.2.3. "latest" is refused.
+  tag: ""
+  pullPolicy: IfNotPresent
+# Names of existing docker-registry Secrets, for a private registry.
+imagePullSecrets: []
+
+# YUMDRAKE_PUBLIC_URL (required): the address people open, such as https://yumdrake.example.com.
+publicURL: ""
+# YUMDRAKE_LOG_LEVEL: debug, info, warn or error.
+logLevel: info
+# YUMDRAKE_TRUSTED_PROXIES: comma-separated CIDRs of the load balancer whose
+# X-Forwarded-For is believed. Empty believes none.
+trustedProxies: ""
+
+secrets:
+  # YUMDRAKE_SECRETS_MODE: local (keys in the Secrets below) or kms.
+  mode: local
+  # YUMDRAKE_KMS_KEY_ID: required when mode is kms.
+  kmsKeyId: ""
+
+database:
+  # Required: the PostgreSQL host. The URLs carry no password: each component
+  # reads its role's password from PGPASSWORD in its own Secret.
+  host: ""
+  port: 5432
+  name: yumdrake
+  # sslmode of every database URL.
+  sslmode: require
+  # The database owner, used only by the migrate Job.
+  ownerUser: yumdrake
+
+valkey:
+  # Required: Valkey as host:port.
+  addr: ""
+  # YUMDRAKE_VALKEY_TLS: ElastiCache with encryption in transit needs true.
+  tls: false
+  # YUMDRAKE_VALKEY_KEY_PREFIX.
+  keyPrefix: ""
+  # The ACL users (YUMDRAKE_VALKEY_USERNAME) of the orchestrator and the runners.
+  orchestratorUser: orchestrator
+  runnerUser: runner
+
+aws:
+  # AWS_REGION of every component. Empty: the SDK's default chain decides.
+  region: ""
+  # AWS_ENDPOINT_URL and YUMDRAKE_AWS_ENDPOINT_URL, for a local AWS stand-in only.
+  endpointURL: ""
+
+# YUMDRAKE_WORKSPACE_BUCKET, given to the orchestrator and the runners. Empty: off.
+workspaceBucket: ""
+
+metrics:
+  # YUMDRAKE_METRICS: the outputs that are on (prometheus, emf). With
+  # prometheus the orchestrator serves /metrics on port 9464, named "metrics"
+  # on its Service. An optional YUMDRAKE_METRICS_TOKEN key in the orchestrator's
+  # Secret makes /metrics ask for a bearer token.
+  outputs:
+    - prometheus
+
+orchestrator:
+  replicas: 2
+  # Existing Secret. Keys: PGPASSWORD (the yumdrake_orchestrator role's password),
+  # YUMDRAKE_VALKEY_PASSWORD; with secrets.mode local also
+  # YUMDRAKE_LOCAL_SECRET_KEY, YUMDRAKE_LOCAL_SHARED_SECRET_KEY and
+  # YUMDRAKE_LOCAL_DEPLOY_PUBLIC_KEY; with the assistant on,
+  # YUMDRAKE_ASSISTANT_SHARED_KEY; optional YUMDRAKE_METRICS_TOKEN.
+  existingSecret: yumdrake-orchestrator
+  # YUMDRAKE_LOG_BUCKET: S3 bucket that settled logs are archived to. Empty: logs stay in PostgreSQL.
+  logBucket: ""
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+  serviceAccount:
+    create: true
+    # Empty: <release>-yumdrake-orchestrator.
+    name: ""
+    # IAM role for service accounts (IRSA): sets eks.amazonaws.com/role-arn.
+    roleArn: ""
+  service:
+    type: ClusterIP
+    port: 80
+  podDisruptionBudget:
+    enabled: true
+    maxUnavailable: 1
+  # Longer than YUMDRAKE_SHUTDOWN_TIMEOUT (20s), so legs and buffered logs drain.
+  terminationGracePeriodSeconds: 30
+  # Extra container env entries (Kubernetes EnvVar objects; use valueFrom for secrets).
+  extraEnv: []
+  podAnnotations: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+runner:
+  replicas: 2
+  # YUMDRAKE_RUNNER_CONCURRENCY.
+  concurrency: 8
+  # Existing Secret. Keys: PGPASSWORD (the yumdrake_runner role's password),
+  # YUMDRAKE_VALKEY_PASSWORD; with secrets.mode local also
+  # YUMDRAKE_LOCAL_SHARED_SECRET_KEY and YUMDRAKE_LOCAL_RUNNER_SECRET_KEY.
+  existingSecret: yumdrake-runner
+  artifacts:
+    # Where config copies go: bucket (YUMDRAKE_ARTIFACT_BUCKET, required then)
+    # or emptyDir (YUMDRAKE_ARTIFACT_DIR on a pod-local volume, lost with the
+    # pod: for tests only).
+    store: bucket
+    bucket: ""
+    # YUMDRAKE_ARTIFACT_KMS_KEY_ID, optional.
+    kmsKeyId: ""
+  # Size limit of the /tmp volume (YUMDRAKE_TEMP_DIR), where s3-publish unpacks.
+  tmpSizeLimit: 16Gi
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+  serviceAccount:
+    create: true
+    name: ""
+    roleArn: ""
+  podDisruptionBudget:
+    enabled: true
+    maxUnavailable: 1
+  terminationGracePeriodSeconds: 30
+  extraEnv: []
+  podAnnotations: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# The schema migration: a pre-install and pre-upgrade hook Job that runs
+# "yumdrake-orchestrator migrate" as the database owner and sets the service
+# roles' passwords. The orchestrator never migrates on start.
+migrate:
+  enabled: true
+  # Existing Secret. Keys: PGPASSWORD (the owner's password),
+  # YUMDRAKE_ORCHESTRATOR_DATABASE_PASSWORD, YUMDRAKE_RUNNER_DATABASE_PASSWORD;
+  # with secrets.mode local also YUMDRAKE_LOCAL_SECRET_KEY,
+  # YUMDRAKE_LOCAL_SHARED_SECRET_KEY and YUMDRAKE_LOCAL_DEPLOY_PUBLIC_KEY; with
+  # the assistant on, YUMDRAKE_ASSISTANT_DATABASE_PASSWORD.
+  existingSecret: yumdrake-migrate
+  # An existing ServiceAccount for the Job (it runs before the chart's own
+  # ServiceAccounts exist). Empty: the namespace's default, with no token mounted.
+  serviceAccountName: ""
+  activeDeadlineSeconds: 600
+  backoffLimit: 1
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: "1"
+      memory: 512Mi
+
+# The optional assistant. Off by default.
+assistant:
+  enabled: false
+  replicas: 1
+  # Existing Secret. Keys: PGPASSWORD (the yumdrake_assistant role's password),
+  # YUMDRAKE_ASSISTANT_SHARED_KEY (the same value as the orchestrator's);
+  # optional YUMDRAKE_ASSISTANT_ANTHROPIC_API_KEY, YUMDRAKE_ASSISTANT_OPENAI_API_KEY
+  # and YUMDRAKE_ASSISTANT_GEMINI_API_KEY.
+  existingSecret: yumdrake-assistant
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+  serviceAccount:
+    create: true
+    name: ""
+    roleArn: ""
+  service:
+    port: 8090
+  terminationGracePeriodSeconds: 30
+  extraEnv: []
+  podAnnotations: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}

@@ -1,0 +1,38 @@
+{{- $orchestrator := dict "root" $ "component" "orchestrator" -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "yumdrake.componentName" $orchestrator }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "yumdrake.labels" $orchestrator | nindent 4 }}
+spec:
+  type: {{ .Values.orchestrator.service.type }}
+  selector:
+    {{- include "yumdrake.selectorLabels" $orchestrator | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.orchestrator.service.port }}
+      targetPort: http
+      protocol: TCP
+{{- if include "yumdrake.prometheusEnabled" . }}
+---
+# Its own ClusterIP Service, so an Ingress or a LoadBalancer on the main Service
+# never exposes /metrics.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "yumdrake.componentName" $orchestrator }}-metrics
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "yumdrake.labels" $orchestrator | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "yumdrake.selectorLabels" $orchestrator | nindent 4 }}
+  ports:
+    - name: metrics
+      port: 9464
+      targetPort: metrics
+      protocol: TCP
+{{- end }}

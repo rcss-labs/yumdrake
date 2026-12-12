@@ -1,0 +1,47 @@
+# Every optional part on: the assistant, KMS, IRSA roles, buckets, extra env.
+env: staging
+owner: platform-team
+image:
+  registry: 123456789012.dkr.ecr.eu-west-1.amazonaws.com/yumdrake
+  tag: v1.2.3
+imagePullSecrets:
+  - registry-pull
+publicURL: https://yumdrake.example.com
+trustedProxies: 10.0.0.0/16
+secrets:
+  mode: kms
+  kmsKeyId: arn:aws:kms:eu-west-1:123456789012:key/11111111-2222-3333-4444-555555555555
+database:
+  host: yumdrake.cluster-abc.eu-west-1.rds.amazonaws.com
+  sslmode: verify-full
+valkey:
+  addr: master.yumdrake.abc.euw1.cache.amazonaws.com:6379
+  tls: true
+  keyPrefix: "yd:"
+aws:
+  region: eu-west-1
+workspaceBucket: yumdrake-workspace
+metrics:
+  outputs:
+    - prometheus
+    - emf
+orchestrator:
+  logBucket: yumdrake-log-archive
+  serviceAccount:
+    roleArn: arn:aws:iam::123456789012:role/yumdrake-orchestrator
+  extraEnv:
+    - name: YUMDRAKE_LIMIT_PER_ACCOUNT
+      value: "4"
+runner:
+  replicas: 3
+  artifacts:
+    bucket: yumdrake-config-copies
+    kmsKeyId: arn:aws:kms:eu-west-1:123456789012:key/66666666-7777-8888-9999-000000000000
+  serviceAccount:
+    roleArn: arn:aws:iam::123456789012:role/yumdrake-runner
+migrate:
+  serviceAccountName: yumdrake-migrate
+assistant:
+  enabled: true
+  serviceAccount:
+    roleArn: arn:aws:iam::123456789012:role/yumdrake-assistant

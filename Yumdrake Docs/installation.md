@@ -1,9 +1,10 @@
 # Installation
 
-Two supported setups:
+Three supported setups:
 
 - [Docker Compose](#docker-compose): everything on one host that has only Docker. It uses the same images as ECS and needs no AWS service of its own.
 - [Terraform on ECS](#terraform-example-on-ecs): an example configuration for ECS Fargate with managed PostgreSQL and Valkey.
+- [Kubernetes with Helm](how-to/install-on-eks-with-helm.md): the Helm chart in `deploy/helm/yumdrake`, for an EKS cluster with external PostgreSQL and Valkey.
 
 The images are `ghcr.io/rcss-labs/yumdrake-orchestrator:<tag>` and `ghcr.io/rcss-labs/yumdrake-runner:<tag>`, published for `linux/amd64` and `linux/arm64` for every version tag. The optional assistant has a third image, `ghcr.io/rcss-labs/yumdrake-assistant:<tag>`, published with them. Pin a specific tag; never `latest`.
 

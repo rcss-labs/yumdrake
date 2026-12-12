@@ -1,0 +1,14 @@
+apiVersion: v2
+name: yumdrake
+description: "Yumdrake on Kubernetes (EKS): the orchestrator, the runners, the schema migration Job and the optional assistant. PostgreSQL and Valkey are external."
+type: application
+# The chart's own version. The image version is image.tag in the values, which has no default.
+version: 0.1.0
+kubeVersion: ">=1.29.0-0"
+home: https://github.com/rcss-labs/yumdrake
+sources:
+  - https://github.com/rcss-labs/yumdrake
+keywords:
+  - deployment
+  - kubernetes
+  - aws

@@ -1,0 +1,156 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "title": "Yumdrake chart values",
+  "type": "object",
+  "definitions": {
+    "label": { "type": "string", "maxLength": 63, "pattern": "^([A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?)?$" },
+    "resources": {
+      "type": "object",
+      "required": ["requests", "limits"],
+      "properties": {
+        "requests": { "type": "object", "required": ["cpu", "memory"] },
+        "limits": { "type": "object", "required": ["cpu", "memory"] }
+      }
+    },
+    "serviceAccount": {
+      "type": "object",
+      "properties": {
+        "create": { "type": "boolean" },
+        "name": { "type": "string" },
+        "roleArn": { "type": "string", "pattern": "^(arn:aws[a-z-]*:iam::[0-9]{12}:role/.+)?$" }
+      }
+    },
+    "podDisruptionBudget": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "maxUnavailable": { "type": ["integer", "string"] }
+      }
+    },
+    "pod": {
+      "type": "object",
+      "properties": {
+        "replicas": { "type": "integer", "minimum": 0 },
+        "existingSecret": { "type": "string", "minLength": 1 },
+        "resources": { "$ref": "#/definitions/resources" },
+        "terminationGracePeriodSeconds": { "type": "integer", "minimum": 0 },
+        "extraEnv": { "type": "array", "items": { "type": "object", "required": ["name"] } },
+        "podAnnotations": { "type": "object" },
+        "nodeSelector": { "type": "object" },
+        "tolerations": { "type": "array" },
+        "affinity": { "type": "object" }
+      }
+    }
+  },
+  "properties": {
+    "env": { "$ref": "#/definitions/label" },
+    "owner": { "$ref": "#/definitions/label" },
+    "image": {
+      "type": "object",
+      "properties": {
+        "registry": { "type": "string" },
+        "tag": { "type": "string" },
+        "pullPolicy": { "enum": ["Always", "IfNotPresent", "Never"] }
+      }
+    },
+    "imagePullSecrets": { "type": "array", "items": { "type": "string" } },
+    "publicURL": { "type": "string", "pattern": "^(https://.+|http://(localhost|127\\.0\\.0\\.1)(:[0-9]+)?(/.*)?)?$" },
+    "logLevel": { "enum": ["debug", "info", "warn", "error"] },
+    "trustedProxies": { "type": "string" },
+    "secrets": {
+      "type": "object",
+      "properties": {
+        "mode": { "enum": ["local", "kms"] },
+        "kmsKeyId": { "type": "string" }
+      }
+    },
+    "database": {
+      "type": "object",
+      "properties": {
+        "host": { "type": "string" },
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "name": { "type": "string", "minLength": 1 },
+        "sslmode": { "enum": ["disable", "allow", "prefer", "require", "verify-ca", "verify-full"] },
+        "ownerUser": { "type": "string", "minLength": 1 }
+      }
+    },
+    "valkey": {
+      "type": "object",
+      "properties": {
+        "addr": { "type": "string" },
+        "tls": { "type": "boolean" },
+        "keyPrefix": { "type": "string", "maxLength": 64 },
+        "orchestratorUser": { "type": "string", "minLength": 1 },
+        "runnerUser": { "type": "string", "minLength": 1 }
+      }
+    },
+    "aws": {
+      "type": "object",
+      "properties": {
+        "region": { "type": "string" },
+        "endpointURL": { "type": "string" }
+      }
+    },
+    "workspaceBucket": { "type": "string" },
+    "metrics": {
+      "type": "object",
+      "properties": {
+        "outputs": { "type": "array", "items": { "enum": ["prometheus", "emf"] }, "uniqueItems": true }
+      }
+    },
+    "orchestrator": {
+      "allOf": [{ "$ref": "#/definitions/pod" }],
+      "properties": {
+        "logBucket": { "type": "string" },
+        "serviceAccount": { "$ref": "#/definitions/serviceAccount" },
+        "podDisruptionBudget": { "$ref": "#/definitions/podDisruptionBudget" },
+        "service": {
+          "type": "object",
+          "properties": {
+            "type": { "enum": ["ClusterIP", "NodePort", "LoadBalancer"] },
+            "port": { "type": "integer", "minimum": 1, "maximum": 65535 }
+          }
+        }
+      }
+    },
+    "runner": {
+      "allOf": [{ "$ref": "#/definitions/pod" }],
+      "properties": {
+        "concurrency": { "type": "integer", "minimum": 1 },
+        "artifacts": {
+          "type": "object",
+          "properties": {
+            "store": { "enum": ["bucket", "emptyDir"] },
+            "bucket": { "type": "string" },
+            "kmsKeyId": { "type": "string" }
+          }
+        },
+        "tmpSizeLimit": { "type": "string" },
+        "serviceAccount": { "$ref": "#/definitions/serviceAccount" },
+        "podDisruptionBudget": { "$ref": "#/definitions/podDisruptionBudget" }
+      }
+    },
+    "migrate": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "existingSecret": { "type": "string", "minLength": 1 },
+        "serviceAccountName": { "type": "string" },
+        "activeDeadlineSeconds": { "type": "integer", "minimum": 1 },
+        "backoffLimit": { "type": "integer", "minimum": 0 },
+        "resources": { "$ref": "#/definitions/resources" }
+      }
+    },
+    "assistant": {
+      "allOf": [{ "$ref": "#/definitions/pod" }],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "serviceAccount": { "$ref": "#/definitions/serviceAccount" },
+        "service": {
+          "type": "object",
+          "properties": { "port": { "type": "integer", "minimum": 1, "maximum": 65535 } }
+        }
+      }
+    }
+  }
+}

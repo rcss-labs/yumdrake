@@ -13,7 +13,7 @@ BINARY_PACKAGES := orchestrator runner
 # Compose builds read VERSION and COMMIT from the environment (see compose.yaml).
 export VERSION COMMIT
 
-.PHONY: help build cli-dist lint test cli-lint cli-test assistant-lint assistant-test assistant-build dev-up dev-down test-integration test-floci floci-clean test-e2e test-ha images smoke compose-check demo demo-down demo-check tf-check web-install web-lint web-test web-build web-e2e assistant-live-check
+.PHONY: help build cli-dist lint test cli-lint cli-test assistant-lint assistant-test assistant-build dev-up dev-down test-integration test-floci floci-clean test-e2e test-ha images smoke compose-check helm-lint helm-kind-check demo demo-down demo-check tf-check web-install web-lint web-test web-build web-e2e assistant-live-check
 
 help: ## List available targets
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  %-18s %s\n", $$1, $$2}'
@@ -145,6 +145,18 @@ smoke: ## Build and start the app profile in Compose and check it is healthy (YU
 
 compose-check: ## Run the production Compose setup (deploy/compose) for real: sign-in, restart, HTTPS front
 	./scripts/compose-check.sh
+
+helm-lint: ## Lint the Helm chart (helm lint --strict with the test values) and run its render tests; needs helm on PATH
+	@set -euo pipefail; \
+	command -v helm >/dev/null 2>&1 || { echo "helm is not on PATH (CI uses 3.19.0)" >&2; exit 2; }; \
+	for values in deploy/testdata/helm/minimal.yaml deploy/testdata/helm/full.yaml deploy/helm/ci/kind-values.yaml; do \
+		echo "== helm lint --strict -f $$values"; \
+		helm lint --strict deploy/helm/yumdrake -f "$$values"; \
+	done; \
+	YUMDRAKE_HELM_REQUIRED=1 go test ./deploy -run Helm -count=1
+
+helm-kind-check: ## Install the chart into the current kind cluster for real (images loaded first; CI does this)
+	./scripts/helm-kind-check.sh
 
 # The demo runs under its own Compose project, so it never touches the dev stack (project yumdrake).
 DEMO_COMPOSE := docker compose -p yumdrake-demo --env-file deploy/compose/demo/demo.env -f deploy/compose/compose.yaml -f deploy/compose/compose.demo.yaml
