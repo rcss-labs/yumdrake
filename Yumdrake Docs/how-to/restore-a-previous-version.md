@@ -9,6 +9,10 @@ You need the `restore` permission for the environment's current label and the jo
 - The source run must be finished: `succeeded`, `partially_succeeded`, `failed` or `cancelled`. (Runs that were rejected, expired or invalidated changed nothing.)
 - It must have a plan and must have changed at least one service. A service is "changed" when its config was written or its ECS service was updated.
 
+## ECS's own rollback
+
+When ECS is still deploying a service (a deploy that timed out or ended unknown), a restore can ask ECS to roll that deployment back instead of starting a new one. This happens only when the rollback lands on the previous task definition. The restore then waits for ECS to report `ROLLBACK_SUCCESSFUL`, and the leg shows `ECS rolled back the deployment in progress`. In every other case the restore updates the service as described below, and ECS deploys the previous revision with the service's own strategy, hooks and bake time. See [Deploy an ECS service blue/green](deploy-an-ecs-service-blue-green.md#restore).
+
 ## Restore from the web
 
 1. Open the finished run.
