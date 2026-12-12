@@ -56,6 +56,9 @@ func TestSchedulesMigrationGoesDownAndUpAgain(t *testing.T) {
 	if _, err := pool.Exec(ctx, "INSERT INTO grants (group_id, action) VALUES ($1, 'view_inventory')", groupID); err != nil {
 		t.Fatalf("a view_inventory grant: %v", err)
 	}
+	if _, err := provider.Down(ctx); err != nil { // the step health migration
+		t.Fatalf("down (step health): %v", err)
+	}
 	if _, err := provider.Down(ctx); err != nil { // the metric totals migration
 		t.Fatalf("down (metric totals): %v", err)
 	}
@@ -172,6 +175,9 @@ func TestTriggersMigrationKeepsOnFailureInTheViaConstraint(t *testing.T) {
 	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, migrations)
 	if err != nil {
 		t.Fatalf("provider: %v", err)
+	}
+	if _, err := provider.Down(ctx); err != nil { // the step health migration
+		t.Fatalf("down (step health): %v", err)
 	}
 	if _, err := provider.Down(ctx); err != nil { // the metric totals migration
 		t.Fatalf("down (metric totals): %v", err)
