@@ -146,7 +146,7 @@ Orchestrator only. These variables send each audit event to a copy outside Yumdr
 | `YUMDRAKE_AUDIT_S3_LOCK_MODE` | `COMPLIANCE` | `COMPLIANCE` or `GOVERNANCE`. Needs `YUMDRAKE_AUDIT_S3_RETENTION_DAYS` above 0. Needs the bucket. |
 | `YUMDRAKE_AUDIT_CLOUDWATCH_LOG_GROUP` | empty | The name of a log group that already exists, with letters, digits, `.`, `-`, `_`, `/` and `#`, at most 512 characters. Turns the CloudWatch target on. |
 | `YUMDRAKE_AUDIT_CLOUDWATCH_LOG_STREAM` | `yumdrake-audit` | At most 512 characters, with no `:` or `*`. Created when missing. Needs the log group. |
-| `YUMDRAKE_AUDIT_WEBHOOK_URL` | empty | The URL that receives signed batches. Turns the webhook target on. Needs `YUMDRAKE_AUDIT_WEBHOOK_SECRET`. |
+| `YUMDRAKE_AUDIT_WEBHOOK_URL` | empty | An absolute `http` or `https` URL that receives signed batches. Turns the webhook target on. Needs `YUMDRAKE_AUDIT_WEBHOOK_SECRET`. |
 | `YUMDRAKE_AUDIT_WEBHOOK_SECRET` | none | At least 32 characters. Keys the HMAC of each request. Required with the URL. A `<placeholder>` value is refused. Never printed. Needs the URL. |
 | `YUMDRAKE_AUDIT_STREAM_INTERVAL` | `5s` | How often events are sealed and due deliveries are sent. From 1s to 5m. |
 

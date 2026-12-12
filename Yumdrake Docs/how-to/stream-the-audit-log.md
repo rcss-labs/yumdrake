@@ -59,7 +59,7 @@ Object Lock is the strongest copy, because a locked object cannot be changed or 
 ## Set up S3 with Object Lock
 
 1. Create the bucket with Object Lock enabled. Object Lock can be turned on only when the bucket is created. It also turns on versioning. Keep versioning on.
-2. Set a default retention on the bucket, or set `YUMDRAKE_AUDIT_S3_RETENTION_DAYS` on the orchestrator. With neither, the objects are written without a lock.
+2. Set a default retention on the bucket, or set `YUMDRAKE_AUDIT_S3_RETENTION_DAYS` on the orchestrator. With neither, the objects are written without a lock and can be deleted, so the copy proves nothing: always set one of the two.
 3. Choose the lock mode in `YUMDRAKE_AUDIT_S3_LOCK_MODE`:
    - `COMPLIANCE` (the default): nobody can delete or shorten a locked object before its retention ends, not even the account's root user.
    - `GOVERNANCE`: users with `s3:BypassGovernanceRetention` can remove the lock early. Use it only if you need to undo a mistake.
