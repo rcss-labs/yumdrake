@@ -54,7 +54,7 @@
       }
     },
     "imagePullSecrets": { "type": "array", "items": { "type": "string" } },
-    "publicURL": { "type": "string", "pattern": "^(https?://.+)?$" },
+    "publicURL": { "type": "string", "pattern": "^(https://.+|http://(localhost|127\\.0\\.0\\.1)(:[0-9]+)?(/.*)?)?$" },
     "logLevel": { "enum": ["debug", "info", "warn", "error"] },
     "trustedProxies": { "type": "string" },
     "secrets": {

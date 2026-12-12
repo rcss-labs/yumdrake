@@ -443,6 +443,19 @@ func TestHelmRequiredValues(t *testing.T) {
 	}
 }
 
+func TestHelmPublicURLScheme(t *testing.T) {
+	t.Parallel()
+	for _, bad := range []string{"http://yumdrake.example.com", "ftp://yumdrake.example.com", "http://localhost.example.com", "yumdrake.example.com"} {
+		message := renderChartError(t, []string{helmMinimalFile}, "publicURL="+bad)
+		if !messageNamesValue(message, "publicURL") {
+			t.Errorf("publicURL=%q: error does not name publicURL:\n%s", bad, message)
+		}
+	}
+	for _, good := range []string{"https://yumdrake.example.com", "http://localhost:8080", "http://127.0.0.1", "http://localhost/"} {
+		renderChart(t, []string{helmMinimalFile}, "publicURL="+good)
+	}
+}
+
 // sensitiveEnvMarkers are the name fragments of variables that hold a secret.
 var sensitiveEnvMarkers = []string{"PASSWORD", "SECRET", "TOKEN", "SHARED_KEY", "API_KEY", "PUBLIC_KEY"}
 
