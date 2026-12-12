@@ -49,7 +49,9 @@ export function useRevokeCalendarFeed() {
  * filters as query parameters (each only when set).
  */
 export function feedLink(url: string, environment: string, label: string): string {
-  void environment
-  void label
-  return url
+  const params = new URLSearchParams()
+  if (environment) params.set('environment', environment)
+  if (label) params.set('label', label)
+  const query = params.toString()
+  return query === '' ? url : `${url}?${query}`
 }
