@@ -90,6 +90,7 @@ func signIn(t *testing.T, base, databaseURL string) client {
 		Admin bool   `json:"admin"`
 	}
 	resp := c.do(http.MethodPost, "/api/v1/auth/login", map[string]string{"email": adminEmail, "password": adminPassword}, &me)
+	_ = resp.Body.Close()
 	for _, cookie := range resp.Cookies() {
 		if cookie.Name == "yumdrake_session" {
 			c.session = cookie.Value
@@ -104,7 +105,8 @@ func signIn(t *testing.T, base, databaseURL string) client {
 // call sends one API request and decodes a JSON answer into out (when non-nil).
 func (c client) call(method, path string, body, out any) {
 	c.t.Helper()
-	c.do(method, path, body, out)
+	resp := c.do(method, path, body, out)
+	_ = resp.Body.Close()
 }
 
 // do is call that also returns the response (its body already read). A failure

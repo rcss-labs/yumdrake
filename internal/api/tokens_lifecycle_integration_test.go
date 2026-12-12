@@ -52,7 +52,10 @@ func TestSAMLUserTokenNeedsARecentSSOSignIn(t *testing.T) {
 	}
 	for name, age := range map[string]time.Duration{"fresh": 0, "just inside": maxAge - time.Second, "exactly the limit": maxAge} {
 		setNow(t0.Add(age))
-		if got := me(token).StatusCode; got != http.StatusOK {
+		resp := me(token)
+		got := resp.StatusCode
+		_ = resp.Body.Close()
+		if got != http.StatusOK {
 			t.Errorf("%s: status %d, want 200", name, got)
 		}
 	}
@@ -73,7 +76,10 @@ func TestSAMLUserTokenNeedsARecentSSOSignIn(t *testing.T) {
 		t.Fatalf("UpsertSAMLUser: %v", err)
 	}
 	setNow(t0.Add(maxAge + 2*time.Minute))
-	if got := me(token).StatusCode; got != http.StatusOK {
+	resp := me(token)
+	got := resp.StatusCode
+	_ = resp.Body.Close()
+	if got != http.StatusOK {
 		t.Errorf("after a new SSO sign-in: status %d, want 200", got)
 	}
 }

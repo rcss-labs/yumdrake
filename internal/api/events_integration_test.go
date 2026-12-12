@@ -49,7 +49,7 @@ func (f *runFixture) openStream(server *httptest.Server, token, path string, hea
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := http.DefaultClient.Do(req) //nolint:bodyclose // the stream stays open; sseStream.close closes the body
 	if err != nil {
 		cancel()
 		f.t.Fatalf("open stream: %v", err)
@@ -568,8 +568,8 @@ func TestEventsOfAHugeLogAreWrittenPageByPageInBoundedMemory(t *testing.T) {
 	if !ended {
 		t.Fatalf("the stream never sent end")
 	}
-	growth := int64(peak.Load()) - int64(base.HeapAlloc)
-	const bound = 24 << 20 // the log's JSON is over 20 MB; one page is about 100 KB
+	growth := int64(peak.Load()) - int64(base.HeapAlloc) //nolint:gosec // G115: heap sizes are non-negative byte counts that fit in int64
+	const bound = 24 << 20                               // the log's JSON is over 20 MB; one page is about 100 KB
 	if growth > bound {
 		t.Fatalf("heap grew by %d MB while streaming %d lines, want under %d MB: the handler holds more than a page", growth>>20, counted, bound>>20)
 	}
@@ -845,7 +845,7 @@ func TestStreamCapPerUser(t *testing.T) {
 		open = append(open, s)
 	}
 	ninth := f.openStatus(server, token, path)
-	ninth.Body.Close()
+	_ = ninth.Body.Close()
 	if ninth.StatusCode != http.StatusTooManyRequests {
 		t.Fatalf("ninth stream = %d, want 429", ninth.StatusCode)
 	}
@@ -863,7 +863,7 @@ func TestStreamCapPerUser(t *testing.T) {
 	for {
 		resp := f.openStatus(server, token, path)
 		status := resp.StatusCode
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		if status == http.StatusOK {
 			return
 		}
@@ -889,7 +889,7 @@ func TestStreamCapInTotal(t *testing.T) {
 	}
 	token, _ := f.userWithID("fourth", store.Grant{Action: "view_logs", Label: "dev"})
 	resp := f.openStatus(server, token, path)
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusTooManyRequests {
 		t.Fatalf("stream over the total cap = %d, want 429", resp.StatusCode)
 	}

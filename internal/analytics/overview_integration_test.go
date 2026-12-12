@@ -159,8 +159,6 @@ var prodAndStaging = []spec.Environment{
 	{Name: "prod-eu", Label: "prod"}, {Name: "prod-us", Label: "prod"}, {Name: "stg", Label: "staging"},
 }
 
-func ptr[T any](v T) *T { return &v }
-
 func TestTotalsAndPreviousPeriod(t *testing.T) {
 	f := newFixture(t, prodAndStaging...)
 	// This period: 2 succeeded, 1 failed, 1 partially, 1 running, 1 restore that succeeded.
