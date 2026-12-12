@@ -71,6 +71,7 @@ export const guides: GuideEntry[] = [
   { file: 'set-up-slack-notifications.md', group: 'auto', summary: 'Who hears about which run events.', added: '2026-11-28' },
   { file: 'send-run-events-to-your-own-system.md', group: 'auto', summary: 'A signed request for each event you choose.', added: '2026-12-04' },
   { file: 'mark-deploys-in-cloudwatch-and-coralogix.md', group: 'auto', summary: 'A marker on your graphs for each deploy and restore.', added: '2026-12-12' },
+  { file: 'mark-deploys-in-grafana-and-datadog.md', group: 'auto', summary: 'An annotation or change event for each deploy and restore.', added: '2026-12-12' },
   { file: 'handle-a-failed-or-unknown-run.md', group: 'recover', summary: 'What each end state means and what to do next.', added: '2026-11-28' },
   { file: 'clean-up-after-a-failed-run.md', group: 'recover', summary: 'Steps that run only after a failure, or always.', added: '2026-12-04' },
   { file: 'restore-a-previous-version.md', group: 'recover', summary: 'Put the services of a run back to what ran before.', added: '2026-11-28' },
