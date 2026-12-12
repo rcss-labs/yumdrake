@@ -189,3 +189,68 @@ func TestCrashingImageFailsByStoppedTasks(t *testing.T) {
 		t.Errorf("detail = %q", out.FailureDetail)
 	}
 }
+
+// restore runs the executor as a restore of the service to its previous revision.
+func (s *flociService) restore(t *testing.T) (queue.Outcome, *runnertest.Env) {
+	t.Helper()
+	raw, err := json.Marshal(manifest.Manifest{ID: "floci-restore", RunID: 9201, AWSAccount: s.acct.ID, Services: []manifest.Service{{
+		Name: "web", ECSService: s.serviceARN, PreviousTaskDefinition: s.prevTaskDef, TargetTaskDefinition: s.prevTaskDef,
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := queue.Claimed{
+		Leg:  store.Leg{ID: 9202, RunID: 9201, Kind: "step", Service: "web", Attempt: 1},
+		Run:  store.Run{ID: 9201, AWSAccount: s.acct.ID, Manifest: raw},
+		Step: &store.RunStep{Timeout: 3 * time.Minute},
+	}
+	env := &runnertest.Env{Attempt: 1}
+	out := ecsdeploy.New(ecsdeploy.Deps{
+		AWS: func(context.Context, string, string, string) (aws.Config, error) {
+			return s.acct.AWSConfig(flociRegion), nil
+		},
+		Options:   awsx.Options{EndpointURL: s.w.Endpoint},
+		PollEvery: 2 * time.Second,
+	}).Execute(context.Background(), env, task)
+	return out, env
+}
+
+// TestRollingDeployAndRestoreWithFlociServiceDeployments: Floci reports no
+// deploymentConfiguration.strategy, so the service is judged as rolling; it
+// answers the service deployment calls (an empty list before any deployment, a
+// SUCCESSFUL deployment after one), which the leg records. Floci does not
+// implement StopServiceDeployment, and has no circuit breaker, blue/green
+// strategy or lifecycle hooks, so none of those run here. The restore finds no
+// deployment in progress for ECS to roll back and updates the service as before.
+func TestRollingDeployAndRestoreWithFlociServiceDeployments(t *testing.T) {
+	s := newFlociService(t)
+	digest := s.acct.RepoImage(flociRegion, s.repo, "next", "second")
+
+	out, env := s.deploy(t, s.acct.AWSConfig(flociRegion), digest)
+	if out.State != "succeeded" {
+		t.Fatalf("deploy = %q %q: %s\n%s", out.State, out.FailureShort, out.FailureDetail, logOf(env))
+	}
+	res := resultOf(t, out)
+	if res.Rollout == nil || res.Rollout.Via != ecsdeploy.ViaUpdate || (res.Rollout.Strategy != "" && res.Rollout.Strategy != "ROLLING") {
+		t.Errorf("rollout = %+v", res.Rollout)
+	}
+	if res.Rollout != nil && res.Rollout.ServiceDeployment != "" && res.Rollout.Status != "SUCCESSFUL" {
+		t.Errorf("Floci's service deployment is %q, want SUCCESSFUL", res.Rollout.Status)
+	}
+	if strings.Contains(logOf(env), "could not be read") {
+		t.Errorf("Floci answers the service deployment calls:\n%s", logOf(env))
+	}
+
+	out, env = s.restore(t)
+	if out.State != "succeeded" {
+		t.Fatalf("restore = %q %q: %s\n%s", out.State, out.FailureShort, out.FailureDetail, logOf(env))
+	}
+	if r := resultOf(t, out); r.TaskDefinition != s.prevTaskDef || r.Rollout == nil || r.Rollout.Via != ecsdeploy.ViaUpdate {
+		t.Errorf("restore result = %+v", r)
+	}
+	client := ecs.NewFromConfig(s.acct.AWSConfig(flociRegion))
+	svc, err := client.DescribeServices(context.Background(), &ecs.DescribeServicesInput{Cluster: aws.String(s.cluster), Services: []string{"web"}})
+	if err != nil || len(svc.Services) != 1 || aws.ToString(svc.Services[0].TaskDefinition) != s.prevTaskDef {
+		t.Fatalf("the service is not back on %s: %v", s.prevTaskDef, err)
+	}
+}
