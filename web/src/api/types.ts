@@ -2741,7 +2741,7 @@ export interface ChangeWindowStatus {
   open: boolean;
   /** True when the windows are closed and only a confirmed emergency start lets the run through. Always sent; optional for older fixtures. */
   open_by_emergency_start?: boolean;
-  /** Soonest opening; null when open or when none opens within eight days. */
+  /** The earliest the windows can let the run start (latest opening among its closed environments); null when open or when one has no opening within eight days. */
   next_opens_at: string | null;
   windows: ChangeWindowRef[];
 }

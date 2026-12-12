@@ -41,8 +41,12 @@ type windowEvaluation struct {
 	Governed bool
 	// Open is false when a governing evaluation is closed.
 	Open bool
-	// NextOpensAt is the soonest opening among the closed evaluations; zero when none.
+	// NextOpensAt is the latest of the next openings of the closed evaluations:
+	// the run needs all of them open, so it cannot start before. Zero when one
+	// of them opens in none of the next eight days (unknown), or when Open.
 	NextOpensAt time.Time
+	// neverOpens is true when a closed evaluation has no opening in sight.
+	neverOpens bool
 	// Windows are the windows that apply, without repeats, own environment first.
 	Windows []changewindow.Window
 	// ClosedReason is the wait reason of the first closed evaluation, "" when Open.
@@ -74,7 +78,10 @@ func evaluateWindows(windows []changewindow.Window, run store.Run, changes []spe
 		if result.ClosedReason == "" {
 			result.ClosedReason = changewindow.Reason(st) + where
 		}
-		if !st.NextOpensAt.IsZero() && (result.NextOpensAt.IsZero() || st.NextOpensAt.Before(result.NextOpensAt)) {
+		switch {
+		case st.NextOpensAt.IsZero():
+			result.neverOpens = true
+		case st.NextOpensAt.After(result.NextOpensAt):
 			result.NextOpensAt = st.NextOpensAt
 		}
 	}
@@ -90,6 +97,9 @@ func evaluateWindows(windows []changewindow.Window, run store.Run, changes []spe
 	for _, job := range jobs {
 		foreign(job.Changes, fmt.Sprintf("job %s, started by step %s; ", job.PlannedChild.Job, job.Step))
 	}
+	if result.neverOpens {
+		result.NextOpensAt = time.Time{}
+	}
 	return result
 }
 
@@ -103,8 +113,9 @@ type ChangeWindowState struct {
 	// Open is true when no governing window is closed (by a window alone, not
 	// counting an emergency start).
 	Open bool
-	// NextOpensAt is the soonest opening among the closed windows; zero when
-	// Open or when none opens within eight days.
+	// NextOpensAt is the earliest the windows can let the run start: the latest
+	// next opening among its closed environments. Zero when Open or when one of
+	// them opens in none of the next eight days.
 	NextOpensAt time.Time
 	// Windows are the windows that apply, without repeats, in order.
 	Windows []changewindow.Window

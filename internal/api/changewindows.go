@@ -83,8 +83,9 @@ type changeWindowStatusView struct {
 	// OpenByEmergencyStart is true when the windows are closed and only a
 	// confirmed emergency start lets the run through.
 	OpenByEmergencyStart bool `json:"open_by_emergency_start"`
-	// NextOpensAt is the soonest opening of an applying window; null when open
-	// (by a window) or when none opens within eight days.
+	// NextOpensAt is the earliest the windows can let the run start (the latest
+	// next opening among its closed environments); null when open, or when one
+	// of them opens in none of the next eight days.
 	NextOpensAt *time.Time `json:"next_opens_at"`
 	// Windows are the windows that apply, by name.
 	Windows []changeWindowRef `json:"windows"`

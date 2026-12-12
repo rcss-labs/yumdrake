@@ -2,6 +2,10 @@ package engine
 
 import (
 	"testing"
+	"time"
+
+	"github.com/rcss-labs/yumdrake/internal/changewindow"
+	"github.com/rcss-labs/yumdrake/internal/spec"
 
 	"github.com/rcss-labs/yumdrake/internal/store"
 )
@@ -42,5 +46,26 @@ func TestQueuedRunWithoutWindowProblemStarts(t *testing.T) {
 	d := Decide(View{Run: run("queued"), Legs: queuedLegs()})
 	if !d.TryAcquireLocks || d.NewState != "running" || !d.CreateRevalidateLeg {
 		t.Fatalf("a run with no window problem should start: %+v", d)
+	}
+}
+
+// A run that changes two environments starts only when both are open, so the
+// next opening shown is the later of the two.
+func TestNextOpeningIsTheLatestAmongClosedEnvironments(t *testing.T) {
+	now := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC) // Monday
+	windows := []changewindow.Window{
+		{ID: 1, Name: "Own", Environment: "prod", Weekdays: []time.Weekday{time.Tuesday}, Start: "09:00", End: "16:00", Timezone: "UTC", Enabled: true},
+		{ID: 2, Name: "Other", Environment: "prod-2", Weekdays: []time.Weekday{time.Thursday}, Start: "09:00", End: "16:00", Timezone: "UTC", Enabled: true},
+		{ID: 3, Name: "Never", Environment: "prod-3", Weekdays: []time.Weekday{time.Friday}, Start: "09:00", End: "16:00", Timezone: "Mars/Olympus", Enabled: true},
+	}
+	run := store.Run{Environment: "prod", Label: "production"}
+	changes := []spec.ForeignChange{{Account: "222222222222", Environments: []spec.ForeignEnvironment{{Name: "prod-2", Label: "production"}}}}
+	got := evaluateWindows(windows, run, changes, nil, now)
+	if want := time.Date(2026, 12, 17, 9, 0, 0, 0, time.UTC); !got.NextOpensAt.Equal(want) {
+		t.Errorf("NextOpensAt = %s, want the later opening %s", got.NextOpensAt, want)
+	}
+	changes[0].Environments = append(changes[0].Environments, spec.ForeignEnvironment{Name: "prod-3", Label: "production"})
+	if got := evaluateWindows(windows, run, changes, nil, now); !got.NextOpensAt.IsZero() {
+		t.Errorf("with an environment that never opens, NextOpensAt = %s, want zero (unknown)", got.NextOpensAt)
 	}
 }
