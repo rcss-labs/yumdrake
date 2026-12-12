@@ -85,6 +85,10 @@ With `emf` in `YUMDRAKE_METRICS`, the orchestrator writes CloudWatch **embedded 
 | `AWSThrottles` | Count | Throttling answers AWS gave the orchestrator or a runner in the window. Each service records its count every 10 seconds. |
 | `NotificationFailures` | Count | Notifications given up on. |
 | `NotificationsPending` | Count | Notifications waiting to be sent. |
+| `Deployments` | Count | One per deploy marker: a service updated by a finished run. Dimensions `Service` and `Environment`, plus `YUMDRAKE_METRICS_DIMENSIONS`. |
+| `Restores` | Count | One per restore marker, with the same dimensions as `Deployments`. |
+
+`Deployments` and `Restores` are written per marker, when a run finishes, not every minute. A value of 1 marks the time of the deploy or restore. See [Mark deploys in CloudWatch and Coralogix](how-to/mark-deploys-in-cloudwatch-and-coralogix.md) for how to show them on your graphs.
 
 The **System health** page shows the same facts without CloudWatch; see [Read logs and the System health page](how-to/read-logs-and-system-health.md).
 

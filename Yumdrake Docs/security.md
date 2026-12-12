@@ -74,6 +74,8 @@ Rules to keep this true:
 
   Frontend jobs add three things the deployment role may do, each only for the buckets and distributions you name in the example: read build buckets, write and delete the files of site buckets, and invalidate named CloudFront distributions. A role that may write a site bucket may also delete everything in it, so list only the buckets a job may change, and use a prefix per site; Yumdrake's own guards (a publish never targets a bucket root, refuses a new tree under half the size of the live one, and saves the files it replaces first) are protection against mistakes, not against someone who controls the job file. The runner's own role (not the deployment role) keeps the workspace bucket and, for `run-code`, starts tasks in one named cluster and passes two named roles to ECS.
 
+Deploy markers add two grants, both optional. The discovery role may be given `cloudwatch:GetDashboard` and `cloudwatch:PutDashboard` on the named dashboards only, and only for the markers of [Mark deploys in CloudWatch and Coralogix](how-to/mark-deploys-in-cloudwatch-and-coralogix.md); an unnamed dashboard is never read or written. The Coralogix API key is a stored secret that the orchestrator's own identity reads, as it reads the webhook signing secret. Yumdrake never logs it or puts it in an error.
+
 ## What run-code isolates, and what it does not
 
 A `run-code` step runs the job's own code, so whoever can write a job file can run code. Yumdrake limits what that code can reach:
