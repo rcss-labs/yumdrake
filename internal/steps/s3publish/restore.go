@@ -112,14 +112,14 @@ func (l *leg) restoreSite(dir string) queue.Outcome {
 		return refuse(storedCopyProblem("reading the saved plan", err), "")
 	}
 	var source sitediff.Plan
-	if err := json.Unmarshal(planBytes, &source); err != nil || source.Version != 1 {
+	if err := json.Unmarshal(planBytes, &source); err != nil || !sitediff.ReadableVersion(source.Version) {
 		return refuse("the saved plan of run #"+fmt.Sprint(sourceRun)+" cannot be read", "")
 	}
 	objects, err := l.readSourceArchive(dir, src)
 	if err != nil {
 		return refuse(err.Error(), "")
 	}
-	l.env.Log("info", fmt.Sprintf("Read the saved copy of the previous site of run #%d: %d objects.", sourceRun, len(objects)))
+	l.env.Log("info", fmt.Sprintf("Read the saved copy of the previous site of run #%d: %s.", sourceRun, sitediff.Plural(len(objects), "object", "objects")))
 
 	var cp checkpoint
 	resumed, err := l.env.Resume(&cp)
@@ -271,7 +271,7 @@ func (l *leg) deriveRestore(dir string, source sitediff.Plan, objects map[string
 	for _, object := range live {
 		liveByKey[object.Key] = object
 	}
-	l.env.Log("info", fmt.Sprintf("%s holds %d objects.", target, len(live)))
+	l.env.Log("info", fmt.Sprintf("%s holds %s.", target, sitediff.Plural(len(live), "object", "objects")))
 	for _, key := range source.Deletes {
 		if !l.underDestination(key) || source.DeleteETags[key] == "" {
 			return refuse("the saved plan of run #"+fmt.Sprint(sourceRun)+" lists a key it should not", "")
@@ -282,12 +282,23 @@ func (l *leg) deriveRestore(dir string, source sitediff.Plan, objects map[string
 			return refuse("the saved plan of run #"+fmt.Sprint(sourceRun)+" lists a key it should not", "")
 		}
 	}
-	var holdsErr error
+	var holdsErr, headersErr error
 	items, err := sitediff.Classify(source, l.dest.Key, liveByKey, sourceRun, func(object manifest.PinnedObject, md5sum string, size int64) (bool, error) {
 		ok, err := l.holdsBytes(object, md5sum, size)
 		holdsErr = err
 		return ok, err
-	}, nil)
+	}, func(object manifest.PinnedObject) (sitediff.Headers, error) {
+		out, err := l.api.HeadObject(l.ctx, &s3.HeadObjectInput{Bucket: aws.String(l.dest.Bucket), Key: aws.String(object.Key)})
+		if err != nil {
+			headersErr = err
+			return sitediff.Headers{}, err
+		}
+		return sitediff.Headers{ContentType: aws.ToString(out.ContentType), CacheControl: aws.ToString(out.CacheControl)}, nil
+	})
+	if headersErr != nil {
+		l.env.Log("error", "The headers of the live files could not be read; nothing was changed.")
+		return refuse("could not read the headers of the live files; nothing was changed", resolve.ErrorDetail("s3:HeadObject", headersErr))
+	}
 	if err != nil {
 		l.env.Log("error", "The live files could not be compared; nothing was changed.")
 		return refuse("could not compare the live files with what run #"+fmt.Sprint(sourceRun)+" left; nothing was changed", resolve.ErrorDetail("s3:GetObject", holdsErr))
@@ -305,7 +316,7 @@ func (l *leg) deriveRestore(dir string, source sitediff.Plan, objects map[string
 		return refuse(sitediff.Nothing(counts, sourceRun), "")
 	}
 
-	plan := &savedPlan{Version: 1, Unchanged: counts.AlreadyBack, DeleteETags: map[string]string{}}
+	plan := &savedPlan{Version: sitediff.HeadersVersion, Unchanged: counts.AlreadyBack, DeleteETags: map[string]string{}}
 	var archived []manifest.PinnedObject
 	reasons := map[string]string{}
 	var added []string
@@ -317,7 +328,7 @@ func (l *leg) deriveRestore(dir string, source sitediff.Plan, objects map[string
 			if !ok {
 				return refuse("the saved copy of the previous site does not hold "+item.Key, "")
 			}
-			planned := plannedFile{Key: item.Key, Size: object.meta.Size, MD5: object.md5}
+			planned := plannedFile{Key: item.Key, Size: object.meta.Size, MD5: object.md5, ContentType: object.meta.ContentType, CacheControl: object.meta.CacheControl}
 			if item.Live.Key != "" {
 				planned.ETag = item.Live.ETag
 				archived = append(archived, item.Live)
@@ -368,7 +379,7 @@ func (l *leg) deriveRestore(dir string, source sitediff.Plan, objects map[string
 	if err := l.env.Checkpoint(l.ctx, cp); err != nil {
 		return refuse("could not save the plan of the restore; nothing was changed", resolve.ErrorDetail("saving the checkpoint", err))
 	}
-	l.env.Log("ok", fmt.Sprintf("Saved the current state of the site (%d objects, %d bytes) and the plan; %d restored files can be removed again.", len(archived), archiveBytes, len(added)))
+	l.env.Log("ok", fmt.Sprintf("Saved the current state of the site (%s, %d bytes) and the plan; %s can be removed again.", sitediff.Plural(len(archived), "object", "objects"), archiveBytes, sitediff.Plural(len(added), "restored file", "restored files")))
 	return plan, cp, nil
 }
 
@@ -383,7 +394,7 @@ func (l *leg) loadRestorePlan(cp checkpoint, objects map[string]*archivedObject)
 		return nil, errors.New(resolve.ErrorDetail("reading the saved plan", err))
 	}
 	var plan savedPlan
-	if err := json.Unmarshal(data, &plan); err != nil || plan.Version != 1 {
+	if err := json.Unmarshal(data, &plan); err != nil || !sitediff.ReadableVersion(plan.Version) {
 		return nil, errors.New("the saved plan cannot be read")
 	}
 	for _, key := range plan.Deletes {
