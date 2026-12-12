@@ -9,33 +9,27 @@ import (
 )
 
 // runChangeWindow is the change window status of the run at now, including a
-// confirmed emergency start; nil for a restore. T5.
+// confirmed emergency start; nil for a restore. The engine says how the windows
+// stand, as its gate sees them: own, foreign and tree environments. T5.
 func (s *server) runChangeWindow(ctx context.Context, run store.Run, now time.Time) (*changeWindowStatusView, error) {
 	if run.Kind == "restore" {
 		return nil, nil
 	}
-	windows, err := store.ListChangeWindows(ctx, s.Pool)
+	st, err := s.Runs.ChangeWindowStatus(ctx, s.Pool, run, now)
 	if err != nil {
 		return nil, err
 	}
-	st := changewindow.Evaluate(windows, run.Environment, run.Label, now)
 	view := &changeWindowStatusView{Governed: st.Governed, Open: st.Open, Windows: []changeWindowRef{}}
 	for _, w := range st.Windows {
 		view.Windows = append(view.Windows, changeWindowRef{ID: w.ID, Name: w.Name, Description: changewindow.Describe(w)})
 	}
-	if !st.Open && !st.NextOpensAt.IsZero() {
+	switch {
+	case st.Governed && !st.Open && st.EmergencyStartConfirmed:
+		view.Open = true
+		view.OpenByEmergencyStart = true
+	case !st.Open && !st.NextOpensAt.IsZero():
 		next := st.NextOpensAt.UTC()
 		view.NextOpensAt = &next
-	}
-	if st.Governed && !st.Open {
-		emergency, found, err := store.GetEmergencyStart(ctx, s.Pool, run.ID)
-		if err != nil {
-			return nil, err
-		}
-		if found && emergency.Confirmed() {
-			view.Open = true
-			view.NextOpensAt = nil
-		}
 	}
 	return view, nil
 }

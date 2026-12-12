@@ -76,7 +76,7 @@ func (e *Engine) checkQueuedRun(ctx context.Context, tx pgx.Tx, view *View) erro
 		// looked at again.
 		view.Frozen = treeFreeze(run, active)
 	}
-	changes, err := e.foreignChecks(ctx, tx, view, requester, active)
+	changes, jobs, err := e.foreignChecks(ctx, tx, view, requester, active)
 	if err != nil {
 		return err
 	}
@@ -84,7 +84,7 @@ func (e *Engine) checkQueuedRun(ctx context.Context, tx pgx.Tx, view *View) erro
 	if view.Frozen != "" || view.RequesterProblem != "" || run.Kind == "restore" {
 		return nil
 	}
-	return e.windowCheck(ctx, tx, view, changes)
+	return e.windowCheck(ctx, tx, view, changes, jobs)
 }
 
 // checkQueuedRequires checks the requires entries of the run's pinned job, and
