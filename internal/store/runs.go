@@ -459,6 +459,9 @@ func UpdateRunState(ctx context.Context, tx DBTX, id int64, state, waitReason st
 		return fmt.Errorf("update run state: %w", mapError(err))
 	}
 	if updated == 1 {
+		if err := recordRunWait(ctx, tx, id, state, waitReason, at); err != nil {
+			return fmt.Errorf("update run state: %w", mapError(err))
+		}
 		return nil
 	}
 	var exists bool

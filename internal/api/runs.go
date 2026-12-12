@@ -154,6 +154,8 @@ type runProgress struct {
 	Legs            []legView   `json:"legs"`
 	Locks           []string    `json:"locks"`
 	Summary         summaryView `json:"summary"`
+	// Waits are what the run waited for, oldest first; always a list.
+	Waits []waitView `json:"waits"`
 }
 
 // runStateView is what changes while a run goes: it is the body of the stream's
@@ -404,6 +406,14 @@ func (s *server) buildProgress(ctx context.Context, run store.Run, steps []store
 	if err != nil {
 		return runProgress{}, err
 	}
+	stored, err := store.RunWaitsOfRun(ctx, s.Pool, run.ID)
+	if err != nil {
+		return runProgress{}, err
+	}
+	now, err := engine.DatabaseNow(ctx, s.Pool) // the engine judges batch waits on the database clock
+	if err != nil {
+		return runProgress{}, err
+	}
 	stepName := make(map[int64]string, len(steps))
 	stepUse := make(map[int64]string, len(steps))
 	for _, st := range steps {
@@ -419,6 +429,7 @@ func (s *server) buildProgress(ctx context.Context, run store.Run, steps []store
 		CancelRequested: run.CancelRequestedAt != nil || run.CancelRequestedBy != nil,
 		Legs:            make([]legView, 0, len(legs)), Locks: locks,
 		Summary: summarizeLegsAllowing(legs, stepName, afterwards, allowed),
+		Waits:   shapeWaits(stored, steps, legs, now),
 	}
 	for _, l := range legs {
 		name := ""
