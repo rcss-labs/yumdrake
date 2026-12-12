@@ -111,6 +111,8 @@ const (
 	systemRecordsKeep = 7 * 24 * time.Hour
 	// pruneEvery is the least time between two prunes.
 	pruneEvery = time.Hour
+	// notificationsKeep is how long settled messages of finished runs are kept.
+	notificationsKeep = 30 * 24 * time.Hour
 )
 
 // pruneSystemRecords deletes runner rows not seen, and system events recorded,
@@ -134,8 +136,12 @@ func (e *Engine) pruneSystemRecords(ctx context.Context) {
 	if err != nil && ctx.Err() == nil {
 		e.log.Error("could not prune old system events", "error", err.Error())
 	}
-	if runners > 0 || events > 0 {
-		e.log.Info("pruned old runner rows and system events", "runners", runners, "events", events)
+	notifications, err := store.PruneNotifications(ctx, e.db, now.Add(-notificationsKeep))
+	if err != nil && ctx.Err() == nil {
+		e.log.Error("could not prune old notifications", "error", err.Error())
+	}
+	if runners > 0 || events > 0 || notifications > 0 {
+		e.log.Info("pruned old runner rows and system events", "runners", runners, "events", events, "notifications", notifications)
 	}
 }
 
