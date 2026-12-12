@@ -344,6 +344,10 @@ func New(deps Deps) http.Handler {
 	// token. The signature over the timestamp and the body is the credential;
 	// see fireTrigger for what is checked in which order.
 	root.HandleFunc("POST /api/v1/triggers/{id}/fire", s.fireTrigger)
+	// A person's calendar feed is fetched by a calendar client, which sends no
+	// session and no token: the link itself is the credential. The handler checks
+	// the person again on every fetch and never logs the path; see serveCalendarFeed.
+	root.HandleFunc("GET /api/v1/ical/{file}", s.serveCalendarFeed)
 	// Single sign-on. These are open to everyone by nature: the identity
 	// provider's browser post carries no session of ours, so /saml/acs is exempt
 	// from the same-origin check (and only from that); it is protected by the

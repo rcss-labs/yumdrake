@@ -2,6 +2,7 @@
 // before every test. The Me presets and `knownPassword` are what tests sign in with.
 import type {
   AdminGrant,
+  CalendarFeedStatus,
   CalendarResponse,
   AssistantStatus,
   GeneralSettings,
@@ -893,6 +894,15 @@ export interface PendingDevice {
   permissions?: TokenPermissions
 }
 
+/** The calendar feed link the mock server makes; its token is shown only in the POST answer. */
+export const calendarFeedUrl = `https://yumdrake.example/api/v1/ical/ycal_${'A'.repeat(43)}.ics`
+
+/** When the mock server says the calendar feed link was made. */
+export const calendarFeedCreatedAt = '2026-11-27T12:00:00Z'
+
+/** The calendar feed state before anyone makes a link. */
+export const calendarFeedFixture: CalendarFeedStatus = { exists: false, created_at: null, last_used_at: null }
+
 /**
  * What GET /api/v1/calendar knows; the mock keeps the items in the asked range and filters. Times sit around
  * Fri 27 Nov 2026 08:00Z, the clock the calendar tests fake.
@@ -1024,6 +1034,8 @@ export interface MockState {
   freezes: Freeze[]
   /** Everything GET /api/v1/calendar can answer with; from and to are set per request. */
   calendar: CalendarResponse
+  /** The person's calendar feed link: whether there is one and when it was made and last fetched. */
+  calendarFeed: CalendarFeedStatus
   /** Schedules without can_manage, which the server works out for whoever asks. */
   schedules: Omit<Schedule, 'can_manage'>[]
   /** The firings of each schedule, newest first. */
@@ -1064,6 +1076,7 @@ export function createMockState(): MockState {
     logGaps: {},
     freezes: freezesFixture,
     calendar: calendarFixture,
+    calendarFeed: calendarFeedFixture,
     schedules: schedulesFixture,
     scheduleFirings: scheduleFiringsFixture,
     slack: slackFixture,

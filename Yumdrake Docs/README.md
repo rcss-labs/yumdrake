@@ -36,6 +36,7 @@ Yumdrake is a YAML-driven deployment tool for Amazon ECS. This folder is the ful
 | [Require approvals](how-to/require-approvals.md) | Make a label need a second person. |
 | [Freeze an environment](how-to/freeze-an-environment.md) | Stop deployments of all jobs, or of chosen jobs, to an environment for a while. |
 | [Plan a release with the calendar](how-to/plan-a-release-with-the-calendar.md) | See freezes, scheduled runs and recent runs by day or week, filtered by environment and label, before you plan a release. |
+| [Subscribe to the calendar](how-to/subscribe-to-the-calendar.md) | Show freezes and scheduled runs in Google Calendar, Outlook or Apple Calendar with a private link that you can turn off. |
 | [Promote only what staging ran](how-to/promote-only-what-staging-ran.md) | Refuse a prod run unless a staging run already succeeded with the same versions, or another job's run succeeded in time. |
 | [Start a run from a trigger](how-to/start-a-run-from-a-trigger.md) | Start a run when a new version appears or a signed request arrives, as the person who switched the trigger on. |
 | [Schedule a run](how-to/schedule-a-run.md) | Start a run later, once or every week, with the authority of the person who saved the schedule. |
