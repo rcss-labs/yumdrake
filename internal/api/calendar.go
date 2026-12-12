@@ -25,8 +25,9 @@ const (
 	calendarMaxSpan = 62 * 24 * time.Hour
 	// calendarFreezeLimit bounds the freezes in one answer.
 	calendarFreezeLimit = 500
-	// calendarRunLimit bounds the runs in one answer; past it runs_truncated is set.
-	calendarRunLimit = maxRunListLimit
+	// calendarRunLimit bounds the runs in one answer (the newest 500, as the docs
+	// say); past it runs_truncated is set.
+	calendarRunLimit = 500
 	// calendarOccurrencesPerSchedule bounds the expanded occurrences of one schedule.
 	calendarOccurrencesPerSchedule = 100
 	// calendarOccurrenceLimit bounds all occurrences in one answer; past it

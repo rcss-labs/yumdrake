@@ -273,6 +273,31 @@ func TestCalendarListsRunsCreatedInTheRange(t *testing.T) {
 	}
 }
 
+func TestCalendarMarksRunsTruncatedAndKeepsTheNewest(t *testing.T) {
+	f := newRunFixture(t)
+	base := time.Now().UTC().Truncate(time.Second).Add(-24 * time.Hour)
+	const seeded = 501
+	ids := make([]int64, 0, seeded)
+	for i := range seeded {
+		ids = append(ids, f.calendarRun(devEnvironment, "dev", base.Add(time.Duration(i)*time.Minute)))
+	}
+
+	body := f.calendar(base.Add(-time.Hour), base.Add(24*time.Hour), nil)
+	if body["runs_truncated"] != true {
+		t.Errorf("runs_truncated = %v, want true", body["runs_truncated"])
+	}
+	got := idsOf(t, listOf(t, body, "runs"), "id")
+	if len(got) != 500 {
+		t.Fatalf("got %d runs, want 500", len(got))
+	}
+	if slices.Contains(got, ids[0]) {
+		t.Errorf("the oldest run %d is in the answer, want it dropped", ids[0])
+	}
+	if !slices.Equal(got, ids[1:]) {
+		t.Errorf("run ids = %v, want the newest 500 oldest first %v", got, ids[1:])
+	}
+}
+
 func TestCalendarFiltersByEnvironmentAndLabel(t *testing.T) {
 	f := newRunFixture(t)
 	token, _ := f.schedulers("noa")
