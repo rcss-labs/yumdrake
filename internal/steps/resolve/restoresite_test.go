@@ -87,7 +87,7 @@ func TestARestoreOfAPublishPlansWhatItPutsBackRemovesAndLeavesAlone(t *testing.T
 	copyCheck, _ := check(m, "site", "previous site copy publish")
 	dest, _ := check(m, "site", "destination reachable publish")
 	if copyCheck.Status != "passed" || dest.Status != "passed" ||
-		!strings.Contains(dest.Detail, "1 files will be put back, 1 removed and 1 left alone") {
+		!strings.Contains(dest.Detail, "1 file will be put back, 1 removed and 1 left alone because it changed since run #") {
 		t.Errorf("checks = %+v / %+v", copyCheck, dest)
 	}
 	for _, call := range h.world.callsBy(account) {
@@ -124,5 +124,30 @@ func TestARestoreWithNothingToPutBackFailsTheCheck(t *testing.T) {
 	c, _ := check(m, "site", "destination reachable publish")
 	if out.State != "failed" || c.Status != "failed" || !strings.Contains(c.Detail, "nothing can be restored: all 3 files changed since run #40") {
 		t.Errorf("state %q, check %+v", out.State, c)
+	}
+}
+
+func TestRestoreCheckReadsAVersion2Plan(t *testing.T) {
+	plan := strings.NewReplacer("AAAA", md5Of("A1"), "CCCC", md5Of("C1"), `"version":1`, `"version":2`).Replace(sitePlan)
+	h, task := siteRestoreHarness(t, plan)
+	h.world.put(siteAccount, "site-bucket/live/a.html", []byte("A1"))
+	h.world.put(siteAccount, "site-bucket/live/c.js", []byte("C1"))
+	h.world.put(siteAccount, "site-bucket/live/b.css", []byte("B2"))
+	_, m := h.run(t, task)
+	copyCheck, _ := check(m, "site", "previous site copy publish")
+	if copyCheck.Status != "passed" {
+		t.Errorf("previous site copy check = %+v", copyCheck)
+	}
+}
+
+func TestRestoreCheckAsksForTheHeadersOfAFileThePublishWrote(t *testing.T) {
+	plan := strings.NewReplacer("AAAA", md5Of("A1"), "CCCC", md5Of("C1"), `"version":1`, `"version":2`).Replace(sitePlan)
+	h, task := siteRestoreHarness(t, plan)
+	h.world.put(siteAccount, "site-bucket/live/a.html", []byte("A1"))
+	h.world.put(siteAccount, "site-bucket/live/c.js", []byte("C1"))
+	h.world.put(siteAccount, "site-bucket/live/b.css", []byte("B2"))
+	h.run(t, task)
+	if calls := strings.Join(h.world.callsBy(siteAccount), "\n"); !strings.Contains(calls, siteAccount+" HeadObject site-bucket/live/a.html") {
+		t.Errorf("no HeadObject of the file the publish wrote; calls:\n%s", calls)
 	}
 }
