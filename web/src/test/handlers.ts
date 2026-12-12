@@ -54,7 +54,6 @@ import type {
   ScheduleFiring,
   Selection,
   TeamDigest,
-  TeamDigests,
   TokenPermissions,
 } from '../api/types'
 import { buildJobDefinition, createMockState, knownPassword, mePresets } from './fixtures'
@@ -65,50 +64,14 @@ import { stepFailingRuns, stepHealthFixture } from './stepHealthFixtures'
 
 // ---- State, request log, injected failures and delays ------------------------------
 
-/** The mock state plus the weekly digests, which the mock keeps beside the rest of the fixtures. */
-type MockStateWithDigests = MockState & { digests: TeamDigests }
+let state: MockState = createMockState()
 
-function digestsFixture(): TeamDigests {
-  return {
-    assistant_available: true,
-    teams: [
-      {
-        channel: '#payments',
-        configured: true,
-        enabled: true,
-        weekday: 1,
-        local_time: '09:00',
-        timezone: 'Europe/Berlin',
-        use_assistant: true,
-        webhook_url: '',
-        webhook_secret: '',
-        updated_by_name: 'Dana Levi',
-        updated_at: '2026-11-20T10:00:00Z',
-        next_at: '2026-12-14T08:00:00Z',
-        last_send: { due_at: '2026-12-07T08:00:00Z', state: 'queued', summary_by: 'assistant', fallback_reason: '', finished_at: null },
-      },
-      {
-        channel: '#web',
-        configured: false,
-        enabled: false,
-        weekday: 1,
-        local_time: '09:00',
-        timezone: 'UTC',
-        use_assistant: false,
-        webhook_url: '',
-        webhook_secret: '',
-        updated_by_name: '',
-        updated_at: null,
-        next_at: null,
-        last_send: null,
-      },
-    ],
-  }
+/** Whether the server would accept a time zone: UTC, or a name the runtime knows. */
+function isKnownTimeZone(zone: string): boolean {
+  if (zone === 'UTC') return true
+  if (typeof Intl.supportedValuesOf !== 'function') return true
+  return Intl.supportedValuesOf('timeZone').includes(zone)
 }
-
-const withDigests = (base: MockState): MockStateWithDigests => ({ ...base, digests: digestsFixture() })
-
-let state: MockStateWithDigests = withDigests(createMockState())
 
 export interface SeenRequest {
   method: string
@@ -138,13 +101,13 @@ const delays = new Map<string, number[]>()
 const keyOf = (method: string, path: string) => `${method.toUpperCase()} ${path}`
 
 /** The state behind the mock API; change it to arrange a scenario, read it to check a result. */
-export function mockState(): MockStateWithDigests {
+export function mockState(): MockState {
   return state
 }
 
 /** Puts everything back to the fixtures, signed in as the admin. Called after every test by setup.ts. */
 export function resetMockApi(): void {
-  state = withDigests(createMockState())
+  state = createMockState()
   requests.length = 0
   failures.clear()
   delays.clear()
@@ -2536,16 +2499,25 @@ export const handlers: HttpHandler[] = [
   route('PUT', '/api/v1/admin/digests/:name', manageConnections, ({ me, params, body }) => {
     const input = fields(body)
     if (typeof input.weekday !== 'number' || !Number.isInteger(input.weekday) || input.weekday < 0 || input.weekday > 6) {
-      return invalid('weekday must be a day from 0 (Sunday) to 6 (Saturday)')
+      return invalid('weekday must be 0 (Sunday) to 6 (Saturday)')
     }
     if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(text(input.local_time))) {
       return invalid('the time must be written HH:MM, for example 20:00')
     }
-    if (text(input.timezone).trim() === '') {
-      return invalid('timezone is required')
+    const timeZone = text(input.timezone).trim()
+    if (!isKnownTimeZone(timeZone)) {
+      return invalid(`"${timeZone}" is not a known time zone; use a name such as Europe/Berlin`)
     }
-    if (text(input.webhook_secret) !== '' && text(input.webhook_url) === '') {
-      return invalid('a webhook secret needs a webhook URL')
+    const webhookURL = text(input.webhook_url)
+    if (webhookURL !== '' && !webhookURL.startsWith('https://')) {
+      return invalid('webhook_url: must be an https address')
+    }
+    const secret = text(input.webhook_secret)
+    if (secret !== '' && webhookURL === '') {
+      return invalid('webhook_secret needs a webhook_url')
+    }
+    if (secret !== '' && !/^[a-z][a-z0-9_]*$/.test(secret)) {
+      return invalid('webhook_secret must use lower-case letters, digits and underscores, starting with a letter')
     }
     const channel = `#${params.name}`
     const team: TeamDigest = {
@@ -2554,10 +2526,10 @@ export const handlers: HttpHandler[] = [
       enabled: input.enabled === true,
       weekday: input.weekday,
       local_time: text(input.local_time),
-      timezone: text(input.timezone).trim(),
+      timezone: timeZone,
       use_assistant: input.use_assistant === true,
-      webhook_url: text(input.webhook_url),
-      webhook_secret: text(input.webhook_secret),
+      webhook_url: webhookURL,
+      webhook_secret: secret,
       updated_by_name: me?.name ?? '',
       updated_at: now(),
       next_at: input.enabled === true ? '2026-12-14T08:00:00Z' : null,
@@ -2578,19 +2550,19 @@ export const handlers: HttpHandler[] = [
     if (!team?.configured) {
       return notFound('digest')
     }
+    // The backend keeps past sends; only the setting goes back to its defaults.
     Object.assign(team, {
       configured: false,
       enabled: false,
       weekday: 1,
       local_time: '09:00',
-      timezone: 'UTC',
-      use_assistant: false,
+      timezone: state.general.default_timezone || 'UTC',
+      use_assistant: true,
       webhook_url: '',
       webhook_secret: '',
       updated_by_name: '',
       updated_at: null,
       next_at: null,
-      last_send: null,
     })
     recordAudit('digest.delete', 'digest', params.name)
     return noContent()

@@ -17,6 +17,11 @@ function rowOf(channel: string): HTMLElement {
   return screen.getByText(channel).closest('tr') as HTMLElement
 }
 
+// The "Written by" cell of a team's row (the third column).
+function writtenByOf(channel: string): string {
+  return rowOf(channel).querySelectorAll('td')[2]?.textContent ?? ''
+}
+
 async function openEditor(channel: string) {
   await userEvent.click(within(rowOf(channel)).getByRole('button', { name: `Edit digest of ${channel}` }))
   await screen.findByLabelText('Time')
@@ -27,6 +32,8 @@ describe('the weekly digests section', () => {
     await openSection()
     expect(rowOf('#payments')).toHaveTextContent('Mondays at 09:00, Europe/Berlin')
     expect(rowOf('#web')).toHaveTextContent('Not set')
+    expect(writtenByOf('#web')).toBe('—')
+    expect(writtenByOf('#payments')).toBe('Assistant')
   })
 
   it('saves a team\'s day, time and time zone', async () => {
@@ -34,8 +41,7 @@ describe('the weekly digests section', () => {
     await openEditor('#web')
     await chooseOption(userEvent, screen.getByRole('combobox', { name: 'Day' }), 'Friday')
     fireEvent.change(screen.getByLabelText('Time'), { target: { value: '16:30' } })
-    await userEvent.clear(screen.getByLabelText('Time zone'))
-    await userEvent.type(screen.getByLabelText('Time zone'), 'America/New_York')
+    await chooseOption(userEvent, screen.getByRole('combobox', { name: 'Time zone' }), 'America/New_York')
     await userEvent.click(screen.getByLabelText('Send a weekly digest'))
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() =>
@@ -44,7 +50,7 @@ describe('the weekly digests section', () => {
         weekday: 5,
         local_time: '16:30',
         timezone: 'America/New_York',
-        use_assistant: false,
+        use_assistant: true,
         webhook_url: '',
         webhook_secret: '',
       }),
@@ -65,18 +71,43 @@ describe('the weekly digests section', () => {
     await openSection()
     expect(screen.getByText('The assistant is off, so digests use the plain template.')).toBeInTheDocument()
     expect(within(rowOf('#payments')).getByText('Template')).toBeInTheDocument()
-    expect(within(rowOf('#web')).getByText('Template')).toBeInTheDocument()
+    expect(writtenByOf('#web')).toBe('—')
     await openEditor('#payments')
     expect(screen.getByLabelText('Write it with the assistant')).toBeDisabled()
     expect(screen.getByText('The assistant is off; the template is used.')).toBeInTheDocument()
   })
 
-  it('stops a team\'s digests', async () => {
+  it('asks before stopping a team\'s digests', async () => {
     await openSection()
     await openEditor('#payments')
     await userEvent.click(screen.getByRole('button', { name: 'Stop digests' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText('Stop the weekly digest of #payments?')).toBeInTheDocument()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Go back' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(requests.some((request) => request.method === 'DELETE')).toBe(false)
+    expect(rowOf('#payments')).toHaveTextContent('Mondays at 09:00, Europe/Berlin')
+  })
+
+  it('stops a team\'s digests once confirmed', async () => {
+    await openSection()
+    await openEditor('#payments')
+    await userEvent.click(screen.getByRole('button', { name: 'Stop digests' }))
+    const dialog = await screen.findByRole('dialog')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Stop digests' }))
     await waitFor(() => expect(rowOf('#payments')).toHaveTextContent('Not set'))
     expect(requests.some((request) => request.method === 'DELETE' && request.path === '/api/v1/admin/digests/payments')).toBe(true)
+  })
+
+  it.each([
+    ['queued', 'Queued'],
+    ['building', 'Building'],
+    ['failed', 'Failed'],
+  ])('names a %s digest as %s', async (state, word) => {
+    const payments = mockState().digests.teams.find((team) => team.channel === '#payments')!
+    payments.last_send = { due_at: '2026-12-07T08:00:00Z', state: state as 'queued', summary_by: '', fallback_reason: '', finished_at: null }
+    await openSection()
+    expect(rowOf('#payments')).toHaveTextContent(`${word} `)
   })
 
   it('shows why the template was used', async () => {

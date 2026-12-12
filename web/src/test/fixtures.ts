@@ -31,6 +31,7 @@ import type {
   SecretsResponse,
   SlackSettings,
   SsoSettings,
+  TeamDigests,
 } from '../api/types'
 import { logsFixture, plansFixture, runsFixtureList } from './runFixtures'
 
@@ -794,6 +795,42 @@ export const schedulesFixture: Omit<Schedule, 'can_manage'>[] = [
   },
 ]
 
+export const digestsFixture: TeamDigests = {
+  assistant_available: true,
+  teams: [
+    {
+      channel: '#payments',
+      configured: true,
+      enabled: true,
+      weekday: 1,
+      local_time: '09:00',
+      timezone: 'Europe/Berlin',
+      use_assistant: true,
+      webhook_url: '',
+      webhook_secret: '',
+      updated_by_name: 'Dana Levi',
+      updated_at: '2026-11-20T10:00:00Z',
+      next_at: '2026-12-14T08:00:00Z',
+      last_send: { due_at: '2026-12-07T08:00:00Z', state: 'queued', summary_by: 'assistant', fallback_reason: '', finished_at: null },
+    },
+    {
+      channel: '#web',
+      configured: false,
+      enabled: false,
+      weekday: 1,
+      local_time: '09:00',
+      timezone: 'UTC',
+      use_assistant: true,
+      webhook_url: '',
+      webhook_secret: '',
+      updated_by_name: '',
+      updated_at: null,
+      next_at: null,
+      last_send: null,
+    },
+  ],
+}
+
 export const slackFixture: SlackSettings = { token_set: true, set_at: t('2026-11-20T10:00:00Z'), set_by_name: 'Dana Levi' }
 
 export const generalFixture: GeneralSettings = { week_start: 'sunday', default_timezone: 'UTC', default_job_repo: '', default_job_branch: '' }
@@ -999,6 +1036,8 @@ export interface MockState {
   /** The account and name prefix the server reports for secret references; "" account means not configured. */
   secretsSettings: Pick<SecretsResponse, 'account' | 'prefix'>
   devices: Record<string, PendingDevice>
+  /** The weekly digest of each team, and whether the assistant can write them. */
+  digests: TeamDigests
   nextId: Record<string, number>
 }
 
@@ -1033,6 +1072,7 @@ export function createMockState(): MockState {
     secrets: secretsFixture,
     secretsSettings: { account: secretsAccountFixture, prefix: 'yumdrake-jobs/' },
     devices: {},
+    digests: digestsFixture,
     nextId: { folder: 6, job: 5, user: 10, group: 3, grant: 4, audit: 6, connection: 3, aws: 3, token: 5, run: 110, freeze: 3, secret: 3, schedule: 4 },
   })
 }
