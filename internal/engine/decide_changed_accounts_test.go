@@ -32,6 +32,14 @@ func TestALegThatChangesAnotherAccountCountsAgainstItsLimit(t *testing.T) {
 	v.RunningInOtherAccounts = map[string]int{"other": 0}
 	v.Legs = append(v.Legs, stepLeg(200, 10, "t", "running"))
 	wantIDs(t, "QueueLegs with an own leg already there", Decide(v).QueueLegs, 100)
+
+	// the own limit of 3 has room, so only the other account's count can hold
+	// the second ready leg back: the own running leg counts there too
+	v = viewOfStepsChanging([]string{"other"})
+	v.Limits = Limits{PerAccount: 3}
+	v.RunningInOtherAccounts = map[string]int{"other": 1}
+	v.Legs = append(v.Legs, stepLeg(200, 10, "t", "running"), stepLeg(300, 10, "t", "pending"))
+	wantIDs(t, "QueueLegs with an own leg running in the other account", Decide(v).QueueLegs, 100)
 }
 
 func TestOtherRunsChangingThisAccountCountAgainstItsLimit(t *testing.T) {

@@ -17,6 +17,9 @@ type refusalRecorder struct {
 	reason string
 }
 
+// Unwrap lets http.ResponseController reach the writer underneath.
+func (rr *refusalRecorder) Unwrap() http.ResponseWriter { return rr.ResponseWriter }
+
 func (rr *refusalRecorder) WriteHeader(status int) {
 	if rr.status == 0 {
 		rr.status = status
