@@ -1970,6 +1970,55 @@ export interface SlackTestResult {
   code: string;
 }
 
+// ---- Weekly digests --------------------------------------------------------------------
+
+/** The newest digest of a team. */
+export interface DigestSend {
+  due_at: string;
+  state: "building" | "queued" | "failed";
+  /** "" while building. */
+  summary_by: "" | "assistant" | "template";
+  /** Why the template was used although the team asked for the assistant; "" otherwise. */
+  fallback_reason: string;
+  finished_at: string | null;
+}
+
+/** One team: a Slack channel jobs name in notify.slack. configured is false for a channel with no digest set. */
+export interface TeamDigest {
+  channel: string;
+  configured: boolean;
+  enabled: boolean;
+  /** 0 is Sunday. */
+  weekday: number;
+  /** HH:MM in timezone. */
+  local_time: string;
+  timezone: string;
+  use_assistant: boolean;
+  webhook_url: string;
+  webhook_secret: string;
+  updated_by_name: string;
+  updated_at: string | null;
+  /** The next time the digest goes out; null when disabled or not configured. */
+  next_at: string | null;
+  last_send: DigestSend | null;
+}
+
+export interface TeamDigests {
+  teams: TeamDigest[];
+  /** True when the assistant is configured and enabled, so use_assistant can take effect. */
+  assistant_available: boolean;
+}
+
+export interface TeamDigestInput {
+  enabled: boolean;
+  weekday: number;
+  local_time: string;
+  timezone: string;
+  use_assistant: boolean;
+  webhook_url: string;
+  webhook_secret: string;
+}
+
 // ---- General settings ----------------------------------------------------------------
 
 export type WeekStart = "sunday" | "monday";
