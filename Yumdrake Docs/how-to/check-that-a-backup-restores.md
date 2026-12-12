@@ -173,6 +173,6 @@ Drop each name you have checked, for example with `DROP DATABASE "yumdrake_backu
 
 ## How Yumdrake tests it
 
-The weekly workflow `.github/workflows/backup-check.yml` runs the same check in CI. It migrates a fresh database, loads the fixtures in `scripts/testdata/backup-check-seed.sql`, dumps the database, and restores the dump with this command. It also runs on manual starts and on pull requests that change the feature or the migrations.
+The weekly workflow `.github/workflows/backup-check.yml` runs the same check in CI. It migrates a fresh database, loads the fixtures in `scripts/testdata/backup-check-seed.sql`, dumps the database, and restores the dump with this command, through `scripts/backup-check-ci.sh`. The script expects three things: the good dump passes (exit 0), a copy cut to half its size is refused (exit 3), and no `yumdrake_backup_check_` database is left behind. It also runs on manual starts and on pull requests that change the feature or the migrations.
 
 When a scheduled run fails, the workflow posts to Slack with the repository secret `BACKUP_CHECK_SLACK_WEBHOOK_URL`. When that secret is not set, the workflow logs a line that it did not post.
