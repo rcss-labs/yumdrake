@@ -22,7 +22,7 @@ Several enabled windows that apply to one environment unite. A run may start whi
 ## Add a window
 
 1. Open **Admin, Change windows**. Only administrators see this page.
-2. Add a window. Enter a **name** (1 to 100 characters), choose the **environment** or the **label**, the **weekdays**, the **start**, the **end** and the **time zone**.
+2. Select **New change window**. Enter a **name** (1 to 100 characters), choose the **environment** or the **label**, the **weekdays**, the **start**, the **end** and the **time zone**.
 3. Save.
 
 To change a window, edit it on the same page. To stop a window from applying without deleting it, turn it off. A waiting run is checked against the windows that remain.
@@ -61,14 +61,14 @@ A run that changes another AWS account is also held by the windows of that accou
 
 An emergency start lets one queued run go ahead outside its windows. It is for an urgent fix, when waiting is worse than starting late. It needs two people:
 
-1. The first person has permission to start the run. They open the run and ask for an emergency start, with a **reason** of up to 300 characters.
-2. A second person confirms it. The second person needs `approve` on the run's environment. The person who asked may not confirm, and that includes an administrator.
+1. The first person has permission to start the run. They open the run, select **Emergency start**, give a **reason** of up to 300 characters and select **Ask for emergency start**.
+2. A second person opens the run and selects **Confirm emergency start**. The second person needs `approve` on the run's environment, and on every environment and job the run changes that an approval would need. The person who asked may not confirm, and that includes an administrator.
 
 Both steps are written to the audit log, as `run.emergency_start_request` and `run.emergency_start_confirm`. The run page shows the reason, who asked and who confirmed.
 
 An emergency start does not lift a freeze. A frozen run still waits for the freeze to end or be lifted.
 
-An emergency start applies only to a run that is waiting for a window. It is refused when no enabled window applies to the run, and for restores.
+You can ask while the run is planned, waiting for approval or queued, as long as an enabled window applies to it, so a run can be cleared before it reaches the queue. It is refused when no enabled window applies to the run, and for restores. A confirmed emergency start starts a queued run at once.
 
 ## From the API
 
