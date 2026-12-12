@@ -270,6 +270,13 @@ export function RunTab({ job }: { job: JobDetail }) {
   const location = useLocation()
   const inventory = useInventory()
   const definition = job.definition
+  // The last fill from the palette and the navigation that brought it. It outlives the navigations that follow (a
+  // change of environment drops the location state), and a new fill gives the form a new key, so it starts again.
+  const arrived = readRunPrefill(location.state)
+  const [filled, setFilled] = useState<{ key: string; prefill: RunPrefill } | null>(() =>
+    arrived ? { key: location.key, prefill: arrived } : null,
+  )
+  if (arrived && filled?.key !== location.key) setFilled({ key: location.key, prefill: arrived })
 
   if (!job.runnable || !definition) {
     return (
@@ -305,13 +312,14 @@ export function RunTab({ job }: { job: JobDetail }) {
 
   return (
     <RunForm
+      key={filled?.key ?? 'form'}
       job={job}
       groups={definition.groups ?? []}
       environment={environment}
       environments={environments}
       onEnvironment={chooseEnvironment}
       assistantCard={assistantCard}
-      prefill={readRunPrefill(location.state)}
+      prefill={filled?.prefill ?? null}
     />
   )
 }

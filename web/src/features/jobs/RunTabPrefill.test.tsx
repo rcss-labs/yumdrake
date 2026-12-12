@@ -2,10 +2,10 @@ import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { http, HttpResponse } from 'msw'
-import { Navigate, Route, Routes } from 'react-router-dom'
+import { Navigate, Route, Routes, useNavigate } from 'react-router-dom'
 import { adminMe, mockState, server } from '../../test/server'
 import { renderApp } from '../../test/render'
-import { selectedValue } from '../../test/select'
+import { chooseOption, selectedValue } from '../../test/select'
 import type { JobInput } from '../../api/types'
 import { JobPage } from './JobPage'
 import { RUN_PREFILL_STATE, type RunPrefill } from './runPrefill'
@@ -35,6 +35,16 @@ function renderWithPrefill(state: RunPrefill | null, search = '&env=hetzner-02')
       <Route path="/runs/:id" element={<p>Run page</p>} />
     </Routes>,
     { route: '/start', me: adminMe },
+  )
+}
+
+// A second palette fill while the same Run tab is open: the same route, new state.
+function FillAgain({ state }: { state: RunPrefill }) {
+  const navigate = useNavigate()
+  return (
+    <button type="button" onClick={() => void navigate('/jobs/deploy-backend?tab=run&env=hetzner-02', { state: { [RUN_PREFILL_STATE]: state } })}>
+      Fill again
+    </button>
   )
 }
 
@@ -90,6 +100,33 @@ describe('the Run tab started from the palette', () => {
       inputs: { workers: 6, reason: 'peak load' },
       start: true,
     })
+  })
+
+  it('takes the values of a second fill while the Run tab is already open', async () => {
+    const second: RunPrefill = { ...prefill, text: 'deploy backend with 9 workers', inputs: { workers: '9' } }
+    renderApp(
+      <Routes>
+        <Route
+          path="/start"
+          element={<Navigate to="/jobs/deploy-backend?tab=run&env=hetzner-02" replace state={{ [RUN_PREFILL_STATE]: prefill }} />}
+        />
+        <Route path="/jobs/:id" element={<><JobPage /><FillAgain state={second} /></>} />
+      </Routes>,
+      { route: '/start', me: adminMe },
+    )
+    expect(await screen.findByRole('spinbutton', { name: 'Number of workers' })).toHaveValue(6)
+    await userEvent.click(screen.getByRole('button', { name: 'Fill again' }))
+    await waitFor(() => expect(screen.getByRole('spinbutton', { name: 'Number of workers' })).toHaveValue(9))
+    expect(screen.getByText('Filled in from "deploy backend with 9 workers". Check everything, then press Run.')).toBeInTheDocument()
+  })
+
+  it('keeps the filled values and the banner when the person changes the environment', async () => {
+    renderWithPrefill(prefill)
+    expect(await screen.findByRole('spinbutton', { name: 'Number of workers' })).toHaveValue(6)
+    await chooseOption(userEvent, await screen.findByRole('combobox', { name: 'Environment' }), 'hetzner-03 (dev)')
+    await waitFor(() => expect(selectedValue(screen.getByRole('combobox', { name: 'Environment' }))).toBe('hetzner-03'))
+    expect(screen.getByRole('spinbutton', { name: 'Number of workers' })).toHaveValue(6)
+    expect(screen.getByText('Filled in from "deploy backend 1.9.4 with 6 workers". Check everything, then press Run.')).toBeInTheDocument()
   })
 
   it('without a prefill, the form is the default form with no banner', async () => {
