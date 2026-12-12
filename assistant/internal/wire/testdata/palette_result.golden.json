@@ -1,0 +1,28 @@
+{
+  "outcome": "done",
+  "choices": [
+    {
+      "job_id": "deploy-web",
+      "environment": "qa",
+      "inputs": [
+        {
+          "name": "ticket",
+          "value": "OPS-12"
+        }
+      ],
+      "selection": [
+        {
+          "group": "apps",
+          "version": "1.4.2",
+          "services": [
+            "web"
+          ]
+        }
+      ],
+      "confidence": 0.92
+    }
+  ],
+  "units_in": 1200,
+  "units_out": 80,
+  "error": ""
+}

@@ -169,6 +169,19 @@ describe('the assistant activity tab', () => {
     expect(href.searchParams.get('user')).toBe('12')
   })
 
+  it('names the tasks that are not chat questions: the palette and the weekly digest', async () => {
+    serveActivity({
+      items: [
+        { ...omer, request_id: 'r5', task: 'palette_ask' },
+        { ...omer, request_id: 'r6', user_id: 0, name: 'Weekly digests', task: 'weekly_digest' },
+      ],
+      next: '',
+    })
+    renderTab()
+    expect(await screen.findByText('Fill the run form (palette)')).toBeInTheDocument()
+    expect(screen.getByText('Weekly digest')).toBeInTheDocument()
+  })
+
   it('says no answer matches when the filter leaves nothing', async () => {
     serveActivity({ items: [], next: '' })
     renderTab({ outcome: 'budget' })

@@ -145,3 +145,20 @@ func TestSystemAndToolsMarshalIdenticallyAcrossCalls(t *testing.T) {
 		}
 	}
 }
+
+func TestParamsForcesTheNamedTool(t *testing.T) {
+	req := sampleRequest()
+	req.ToolChoice = "alpha"
+	body := marshalParams(t, req)
+	choice, _ := body["tool_choice"].(map[string]any)
+	if choice["type"] != "tool" || choice["name"] != "alpha" {
+		t.Errorf("tool_choice = %v, want the named tool alpha", body["tool_choice"])
+	}
+}
+
+func TestParamsLeavesToolChoiceUnsetByDefault(t *testing.T) {
+	body := marshalParams(t, sampleRequest())
+	if _, ok := body["tool_choice"]; ok {
+		t.Errorf("request carries tool_choice without a named tool: %v", body["tool_choice"])
+	}
+}

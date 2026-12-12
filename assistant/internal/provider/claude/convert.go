@@ -10,13 +10,17 @@ import (
 	"github.com/rcss-labs/yumdrake/assistant/internal/provider"
 )
 
-// Params builds the request. Tool choice, sampling parameters and thinking are left unset on purpose. The system
-// prompt is one cached block and tools keep the order given, so those bytes are identical across the calls of a task.
+// Params builds the request. Tool choice is unset unless the request names a tool, and sampling parameters and
+// thinking are left unset on purpose. The system prompt is one cached block and tools keep the order given, so those
+// bytes are identical across the calls of a task.
 func Params(req provider.Request) anthropicsdk.MessageNewParams {
 	params := anthropicsdk.MessageNewParams{
 		Model:     anthropicsdk.Model(req.Model),
 		MaxTokens: int64(req.MaxOutput),
 		Messages:  messages(req.Messages),
+	}
+	if req.ToolChoice != "" {
+		params.ToolChoice = anthropicsdk.ToolChoiceUnionParam{OfTool: &anthropicsdk.ToolChoiceToolParam{Name: req.ToolChoice}}
 	}
 	if req.System != "" {
 		params.System = []anthropicsdk.TextBlockParam{{

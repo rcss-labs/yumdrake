@@ -1,10 +1,16 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { useLocation } from 'react-router-dom'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AssistantContext, type AssistantApi, type AssistantOpenRequest } from '../assistant/context'
 import { renderApp } from '../../test/render'
-import { adminMe } from '../../test/fixtures'
+import { adminMe, assistantStatusFixture, paletteChooseFixture, paletteFillFixture, paletteNoneFixture } from '../../test/fixtures'
+import { failNext, requests } from '../../test/server'
+import { server } from '../../test/server'
+import { http, HttpResponse } from 'msw'
+import type { AssistantStatus } from '../../api/types'
+import { RUN_PREFILL_STATE } from '../jobs/runPrefill'
 import { CommandPalette } from './CommandPalette'
 import { runItem } from './items'
 import { MAX_RECENT, P, type PaletteItem } from './types'
@@ -44,8 +50,14 @@ vi.mock('./search', () => {
   }
 })
 
-function assistantApi(): AssistantApi {
-  return { status: undefined, visible: true, open: vi.fn<(request: AssistantOpenRequest) => void>(), setPage: vi.fn(), focus: null, setFocus: vi.fn() }
+function assistantApi(status?: AssistantStatus): AssistantApi {
+  return { status, visible: true, open: vi.fn<(request: AssistantOpenRequest) => void>(), setPage: vi.fn(), focus: null, setFocus: vi.fn() }
+}
+
+// Shows the router's location state, so a test can see what a navigation handed over.
+function StateProbe() {
+  const { state } = useLocation()
+  return <div data-testid="location-state">{JSON.stringify(state)}</div>
 }
 
 function Harness({ api }: { api: AssistantApi }) {
@@ -55,6 +67,7 @@ function Harness({ api }: { api: AssistantApi }) {
       <button type="button" onClick={() => setOpen(true)}>
         opener
       </button>
+      <StateProbe />
       <CommandPalette open={open} onClose={() => setOpen(false)} />
     </AssistantContext.Provider>
   )
@@ -192,5 +205,150 @@ describe('the command palette', () => {
   it('the status region stays mounted and is empty while results show', async () => {
     await openPalette()
     expect(screen.getByRole('status').textContent).toBe('')
+  })
+})
+
+const usableStatus: AssistantStatus = { ...assistantStatusFixture, available: true, enabled: true, may_use: true, day_cap: 10, day_used: 0 }
+const words = 'deploy web 1.4.2 to qa'
+
+async function typeWords(status: AssistantStatus | undefined = usableStatus) {
+  const opened = await openPalette(assistantApi(status))
+  await userEvent.type(opened.input, words)
+  return opened
+}
+
+describe('filling the run form from plain words', () => {
+  afterEach(() => {
+    // Nothing the palette does may start a run.
+    expect(requests.filter((r) => r.method === 'POST' && /^\/api\/v1\/jobs\/[^/]+\/runs$/.test(r.path))).toEqual([])
+  })
+
+  it('TestFillEntryAppearsForPlainWords', async () => {
+    await typeWords()
+    const option = screen.getByRole('option', { name: new RegExp(`^${P.fillTitle(words).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`) })
+    expect(option).toBeInTheDocument()
+    expect(screen.queryByText(/is off:/)).toBeNull()
+  })
+
+  it('offers no entry for one word', async () => {
+    const { input } = await openPalette(assistantApi(usableStatus))
+    await userEvent.type(input, 'deploy')
+    expect(screen.queryByRole('option', { name: /Fill the run form/ })).toBeNull()
+    expect(screen.queryByText(/is off:/)).toBeNull()
+  })
+
+  it.each([
+    ['not set up', { ...usableStatus, available: false }, 'the assistant is not set up'],
+    ['switched off', { ...usableStatus, enabled: false }, 'the assistant is switched off'],
+    ['budget used', { ...usableStatus, month_exhausted: true }, "the assistant's monthly budget is used up"],
+  ])('shows the off line and no entry when the assistant is %s', async (_name, status, reason) => {
+    await typeWords(status)
+    expect(screen.getByText(P.fillOff(reason))).toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: /Fill the run form/ })).toBeNull()
+  })
+
+  it('fill opens the run form with the prefill and does not run anything', async () => {
+    const { input, location } = await typeWords()
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(screen.getByRole('status')).toHaveTextContent(P.asking)
+    await waitFor(() => expect(location().pathname).toBe('/jobs/deploy-web'))
+    expect(location().search).toBe('?tab=run&env=qa')
+    const match = paletteFillFixture.matches[0]
+    expect(JSON.parse(screen.getByTestId('location-state').textContent ?? 'null')).toEqual({
+      [RUN_PREFILL_STATE]: { text: words, inputs: match?.inputs, selection: match?.selection, unresolved: [] },
+    })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(requests.filter((r) => r.path === '/api/v1/assistant/palette')).toHaveLength(1)
+  })
+
+  it('choose shows the options and picking one navigates', async () => {
+    server.use(http.post('/api/v1/assistant/palette', () => HttpResponse.json(paletteChooseFixture)))
+    const { input, location } = await typeWords()
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(P.chooseHeading))
+    const options = screen.getAllByRole('option')
+    expect(options).toHaveLength(2)
+    expect(options[1]).toHaveAccessibleName(/^Deploy web in staging/)
+    await userEvent.click(options[1] as HTMLElement)
+    expect(location().pathname).toBe('/jobs/deploy-web')
+    expect(location().search).toBe('?tab=run&env=staging')
+  })
+
+  it('typing after choose returns to normal search', async () => {
+    server.use(http.post('/api/v1/assistant/palette', () => HttpResponse.json(paletteChooseFixture)))
+    const { input } = await typeWords()
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(P.chooseHeading))
+    await userEvent.type(input, '!')
+    expect(screen.queryByRole('option', { name: /in staging/ })).toBeNull()
+    expect(screen.getByRole('option', { name: /Fill the run form/ })).toBeInTheDocument()
+  })
+
+  it('none shows the message and goes back to the search', async () => {
+    server.use(http.post('/api/v1/assistant/palette', () => HttpResponse.json(paletteNoneFixture)))
+    const { input, location } = await typeWords()
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(paletteNoneFixture.message))
+    expect(location().pathname).toBe('/')
+    expect(screen.getByRole('option', { name: /Fill the run form/ })).toBeInTheDocument()
+  })
+
+  it('a 429 shows the server message', async () => {
+    failNext('POST', '/api/v1/assistant/palette', 429, 'rate_limited', 'Slow down for a minute.')
+    const { input, location } = await typeWords()
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Slow down for a minute.'))
+    expect(location().pathname).toBe('/')
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+  })
+
+  it('typing while it reads cancels the ask', async () => {
+    server.use(
+      http.post('/api/v1/assistant/palette', async () => {
+        await new Promise((resolve) => setTimeout(resolve, 50))
+        return HttpResponse.json(paletteFillFixture)
+      }),
+    )
+    const { input, location } = await typeWords()
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(screen.getByRole('status')).toHaveTextContent(P.asking)
+    await userEvent.type(input, ' now')
+    expect(screen.getByRole('status')).not.toHaveTextContent(P.asking)
+    await new Promise((resolve) => setTimeout(resolve, 120))
+    expect(location().pathname).toBe('/')
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+  })
+  it('closing while it reads drops the answer: no navigation and no prefill', async () => {
+    server.use(
+      http.post('/api/v1/assistant/palette', async () => {
+        await new Promise((resolve) => setTimeout(resolve, 50))
+        return HttpResponse.json(paletteFillFixture)
+      }),
+    )
+    const { input, location } = await typeWords()
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(screen.getByRole('status')).toHaveTextContent(P.asking)
+    fireEvent.keyDown(input, { key: 'Escape' })
+    await new Promise((resolve) => setTimeout(resolve, 120))
+    expect(location().pathname).toBe('/')
+    expect(screen.getByTestId('location-state').textContent).toBe('null')
+  })
+
+  it('keeps the fill entry highlighted after a none answer, so Enter asks again', async () => {
+    let asked = 0
+    server.use(
+      http.post('/api/v1/assistant/palette', () => {
+        asked += 1
+        return HttpResponse.json(paletteNoneFixture)
+      }),
+    )
+    const { input, location } = await openPalette(assistantApi(usableStatus))
+    await userEvent.type(input, 'deploy api')
+    fireEvent.keyDown(input, { key: 'End' })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(paletteNoneFixture.message))
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(asked).toBe(2))
+    expect(location().pathname).toBe('/')
   })
 })

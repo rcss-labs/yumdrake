@@ -809,3 +809,25 @@ func TestDigestGoldenIsSharedByBothModules(t *testing.T) {
 		t.Fatal("the two golden digest request files differ; change both together")
 	}
 }
+
+// TestPaletteGoldenIsSharedByBothModules: each module's own test checks its side of the golden palette request and
+// result (in internal/assistantproxy and assistant/internal/wire); this checks they are one file each.
+func TestPaletteGoldenIsSharedByBothModules(t *testing.T) {
+	pairs := [][2]string{
+		{"testdata/assistant/palette.golden.json", "../../assistant/internal/wire/testdata/palette.golden.json"},
+		{"testdata/assistant/palette_result.golden.json", "../../assistant/internal/wire/testdata/palette_result.golden.json"},
+	}
+	for _, pair := range pairs {
+		orchestratorSide, err := os.ReadFile(pair[0])
+		if err != nil {
+			t.Fatalf("read the orchestrator side's golden file %s: %v", pair[0], err)
+		}
+		assistantSide, err := os.ReadFile(pair[1])
+		if err != nil {
+			t.Fatalf("read the assistant side's golden file %s: %v", pair[1], err)
+		}
+		if !bytes.Equal(orchestratorSide, assistantSide) {
+			t.Fatalf("the two golden files %s and %s differ; change both together", pair[0], pair[1])
+		}
+	}
+}
