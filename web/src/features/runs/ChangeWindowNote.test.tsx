@@ -27,6 +27,21 @@ describe('ChangeWindowNote', () => {
     expect(screen.getByText('Every day 01:00-03:00 UTC')).toBeInTheDocument()
   })
 
+  it('says a confirmed emergency start lets a run through outside the windows, in the warning tone', () => {
+    render(<ChangeWindowNote status={status({ open: true, open_by_emergency_start: true })} />)
+    const note = screen.getByText('Outside the change window (Business hours). A confirmed emergency start lets the run go ahead.')
+    expect(note.closest('[data-tone]')).toHaveAttribute('data-tone', 'warning')
+    expect(screen.queryByText(/Inside the change window/)).not.toBeInTheDocument()
+  })
+
+  it('uses the warning tone for a closed window and the info tone for an open one', () => {
+    const { unmount } = render(<ChangeWindowNote status={status({ next_opens_at: null })} />)
+    expect(screen.getByText(/Outside the change window/).closest('[data-tone]')).toHaveAttribute('data-tone', 'warning')
+    unmount()
+    render(<ChangeWindowNote status={status({ open: true })} />)
+    expect(screen.getByText('Inside the change window (Business hours).').closest('[data-tone]')).toHaveAttribute('data-tone', 'info')
+  })
+
   it('says the run waits in the queue until the next window opens, with the time and how far away it is', () => {
     const opens = new Date(Date.now() + 3 * 3_600_000).toISOString()
     render(<ChangeWindowNote status={status({ next_opens_at: opens })} />)
