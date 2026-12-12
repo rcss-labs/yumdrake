@@ -27,6 +27,11 @@ type View struct {
 	// Frozen is a non-empty reason when a freeze blocks the run's job in its
 	// environment. Only filled for queued runs.
 	Frozen string
+	// OutsideWindow is a non-empty wait reason (it starts with
+	// changewindow.ReasonPrefix) when the run's change windows are closed and no
+	// confirmed emergency start lets it through. A freeze is reported first.
+	// Only filled for queued runs.
+	OutsideWindow string
 	// RequesterProblem is non-empty when a queued run's requester may no
 	// longer run it (permission removed, or disabled): the reason to end it with.
 	RequesterProblem string
@@ -313,6 +318,13 @@ func decide(v View) Decision {
 			var d Decision
 			if reason := "frozen: " + v.Frozen; reason != v.Run.WaitReason {
 				d.WaitReason = reason
+			}
+			return d
+		}
+		if v.OutsideWindow != "" {
+			var d Decision
+			if v.OutsideWindow != v.Run.WaitReason {
+				d.WaitReason = v.OutsideWindow
 			}
 			return d
 		}

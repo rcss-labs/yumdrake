@@ -81,6 +81,7 @@ export const guides: GuideEntry[] = [
   { file: 'read-a-run-timeline.md', group: 'recover', summary: 'Where the time of a run went: its steps, and its waits.', added: '2026-12-12' },
   { file: 'require-approvals.md', group: 'control', summary: 'Which runs wait for a second person.', added: '2026-11-28' },
   { file: 'freeze-an-environment.md', group: 'control', summary: 'Stop new runs for a while.', added: '2026-11-28' },
+  { file: 'limit-changes-to-change-windows.md', group: 'control', summary: 'Start runs only in set hours, and ask for an emergency start.', added: '2026-12-12' },
   { file: 'plan-a-release-with-the-calendar.md', group: 'control', summary: 'Freezes, schedules and recent runs on one calendar.', added: '2026-12-12' },
   { file: 'subscribe-to-the-calendar.md', group: 'control', summary: 'Freezes and scheduled runs in Google Calendar or Outlook.', added: '2026-12-12' },
   { file: 'promote-only-what-staging-ran.md', group: 'control', summary: 'Refuse prod runs that staging has not run first.', added: '2026-12-07' },
