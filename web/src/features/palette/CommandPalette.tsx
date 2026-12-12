@@ -66,8 +66,8 @@ function PaletteDialog({ onClose }: { onClose(): void }) {
   const choosing = ask.phase === 'choose'
   const results = useMemo(() => {
     if (ask.phase === 'choose') {
-      return ask.matches.map((match): PaletteItem => ({
-        id: `match:${match.job_id}:${match.environment}`,
+      return ask.matches.map((match, index): PaletteItem => ({
+        id: `match:${index}:${match.job_id}:${match.environment}`,
         kind: 'action',
         title: `${match.job_title} in ${match.environment}`,
         subtitle: matchSummary(match),
@@ -109,7 +109,6 @@ function PaletteDialog({ onClose }: { onClose(): void }) {
   async function askWords(text: string) {
     const token = ++askToken.current
     setAsk({ phase: 'asking' })
-    setActive(0)
     try {
       const answer = await api<PaletteAskResponse>('POST', '/api/v1/assistant/palette', { text })
       if (token !== askToken.current) return
@@ -118,6 +117,7 @@ function PaletteDialog({ onClose }: { onClose(): void }) {
         openRunForm(first, text)
       } else if (answer.outcome === 'choose' && answer.matches.length > 0) {
         setAsk({ phase: 'choose', matches: answer.matches, text })
+        setActive(0)
       } else {
         setAsk({ phase: 'message', text: answer.message })
       }

@@ -110,8 +110,9 @@ function RunForm({ job, groups, environment, environments, onEnvironment, assist
         <Note tone="warning">
           <p>Not filled in:</p>
           <ul>
-            {prefill.unresolved.map((item) => (
-              <li key={`${item.field}/${item.value}`}>{`${item.field}: ${item.value} — ${item.reason}`}</li>
+            {prefill.unresolved.map((item, index) => (
+              // The list never reorders, and the same field and value can be reported twice.
+              <li key={index}>{`${item.field}: ${item.value} — ${item.reason}`}</li>
             ))}
           </ul>
         </Note>

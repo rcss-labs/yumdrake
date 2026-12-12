@@ -318,4 +318,37 @@ describe('filling the run form from plain words', () => {
     expect(location().pathname).toBe('/')
     expect(screen.getByRole('dialog')).toBeInTheDocument()
   })
+  it('closing while it reads drops the answer: no navigation and no prefill', async () => {
+    server.use(
+      http.post('/api/v1/assistant/palette', async () => {
+        await new Promise((resolve) => setTimeout(resolve, 50))
+        return HttpResponse.json(paletteFillFixture)
+      }),
+    )
+    const { input, location } = await typeWords()
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(screen.getByRole('status')).toHaveTextContent(P.asking)
+    fireEvent.keyDown(input, { key: 'Escape' })
+    await new Promise((resolve) => setTimeout(resolve, 120))
+    expect(location().pathname).toBe('/')
+    expect(screen.getByTestId('location-state').textContent).toBe('null')
+  })
+
+  it('keeps the fill entry highlighted after a none answer, so Enter asks again', async () => {
+    let asked = 0
+    server.use(
+      http.post('/api/v1/assistant/palette', () => {
+        asked += 1
+        return HttpResponse.json(paletteNoneFixture)
+      }),
+    )
+    const { input, location } = await openPalette(assistantApi(usableStatus))
+    await userEvent.type(input, 'deploy api')
+    fireEvent.keyDown(input, { key: 'End' })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(paletteNoneFixture.message))
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(asked).toBe(2))
+    expect(location().pathname).toBe('/')
+  })
 })
