@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"reflect"
 	"testing"
 
 	"github.com/rcss-labs/yumdrake/internal/store"
@@ -86,5 +87,87 @@ func TestEnvelopeMarshalsToTheGoldenBytes(t *testing.T) {
 	got = append(got, '\n')
 	if !bytes.Equal(got, want) {
 		t.Fatalf("the envelope no longer marshals to the golden bytes:\n got: %s\nwant: %s", got, want)
+	}
+}
+
+// goldenPaletteFile is the palette request both services must agree on; assistant/internal/wire holds the same file.
+const goldenPaletteFile = "../../test/e2e/testdata/assistant/palette.golden.json"
+
+// goldenPaletteResultFile is the palette answer both services must agree on; assistant/internal/wire holds the same file.
+const goldenPaletteResultFile = "../../test/e2e/testdata/assistant/palette_result.golden.json"
+
+func goldenPaletteRequest() PaletteRequest {
+	minReplicas, maxReplicas := 1, 10
+	return PaletteRequest{
+		RequestID:      "11111111-2222-4333-8444-000000000002",
+		Provider:       store.ProviderAnthropic,
+		Model:          "claude-haiku-5-5",
+		ProviderConfig: map[string]string{"key_secret": "yumdrake/assistant/anthropic"},
+		Policy: store.AssistantPolicy{
+			Default: store.LabelPolicy{Send: store.SendBedrockOnly, Redact: true},
+			Labels: map[string]store.LabelPolicy{
+				"qa": {Send: store.SendAny},
+			},
+		},
+		Labels: []string{"qa"},
+		Text:   "deploy web 1.4.2 to qa",
+		Jobs: []PaletteJob{{
+			ID:           "deploy-web",
+			Title:        "Deploy web",
+			Environments: []PaletteEnvironment{{Name: "qa", Label: "qa"}},
+			Inputs: []PaletteInput{
+				{Name: "ticket", Title: "Ticket", Type: "text"},
+				{Name: "replicas", Title: "Replicas", Type: "integer", Min: &minReplicas, Max: &maxReplicas},
+				{Name: "mode", Title: "Mode", Type: "choice", Options: []string{"fast", "safe"}},
+			},
+			Groups: []PaletteGroup{{ID: "apps", Label: "Apps", Services: []string{"web", "worker"}, NeedsVersion: true}},
+		}},
+		MaxUnits: 20000,
+	}
+}
+
+func goldenPaletteResult() PaletteResult {
+	return PaletteResult{
+		Outcome: PaletteDone,
+		Choices: []PaletteChoice{{
+			JobID:       "deploy-web",
+			Environment: "qa",
+			Inputs:      []PaletteValue{{Name: "ticket", Value: "OPS-12"}},
+			Selection:   []PaletteGroupChoice{{Group: "apps", Version: "1.4.2", Services: []string{"web"}}},
+			Confidence:  0.92,
+		}},
+		UnitsIn:  1200,
+		UnitsOut: 80,
+	}
+}
+
+func TestPaletteRequestMarshalsToTheGoldenBytes(t *testing.T) {
+	want, err := os.ReadFile(goldenPaletteFile)
+	if err != nil {
+		t.Fatalf("read the golden palette request: %v", err)
+	}
+	got, err := json.MarshalIndent(goldenPaletteRequest(), "", "  ")
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	got = append(got, '\n')
+	if !bytes.Equal(got, want) {
+		t.Fatalf("the palette request no longer marshals to the golden bytes:\n got: %s\nwant: %s", got, want)
+	}
+}
+
+func TestPaletteResultUnmarshalsFromTheGoldenBytes(t *testing.T) {
+	golden, err := os.ReadFile(goldenPaletteResultFile)
+	if err != nil {
+		t.Fatalf("read the golden palette result: %v", err)
+	}
+	decoder := json.NewDecoder(bytes.NewReader(golden))
+	decoder.DisallowUnknownFields()
+	var got PaletteResult
+	if err := decoder.Decode(&got); err != nil {
+		t.Fatalf("the golden palette result has a field the orchestrator does not know: %v", err)
+	}
+	if !reflect.DeepEqual(got, goldenPaletteResult()) {
+		t.Fatalf("the golden palette result decodes to\n got: %+v\nwant: %+v", got, goldenPaletteResult())
 	}
 }
