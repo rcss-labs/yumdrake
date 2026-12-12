@@ -25,6 +25,17 @@ type Observation struct {
 	// PreviousTaskDefinition is the revision the service ran before; it only
 	// sharpens the wording of a rollback.
 	PreviousTaskDefinition string
+	// Strategy is the service's deployment strategy; "" means ROLLING.
+	Strategy ecstypes.DeploymentStrategy
+	// Deployment is the ECS service deployment that puts the service on our
+	// revision; nil when it was not found or the API is not available.
+	Deployment *ecstypes.ServiceDeployment
+	// BreakerRollback is set when the service's circuit breaker is enabled with
+	// rollback: ECS then owns the decision that tasks keep failing.
+	BreakerRollback bool
+	// ECSRollback is set for a restore that had ECS roll back a deployment in
+	// progress: ourTaskDef is then the revision ECS rolls back to.
+	ECSRollback bool
 }
 
 // Verdict is Judge's reading of an observation. State is "waiting",
@@ -50,6 +61,16 @@ func Judge(o Observation, ourTaskDef string, timeout time.Duration) Verdict {
 	if svc.DesiredCount == 0 && aws.ToString(svc.TaskDefinition) == ourTaskDef {
 		return Verdict{"succeeded", "", "desired count is 0, nothing to wait for"}
 	}
+	// A restore that had ECS roll a deployment back, and a service ECS deploys
+	// with a native strategy (blue/green, linear, canary): only the service
+	// deployment decides. ECS bakes the revision itself, so there is no stable
+	// window either.
+	if o.ECSRollback {
+		return judgeECSRollback(o, ourTaskDef, timeout)
+	}
+	if isNative(o.Strategy) {
+		return judgeNative(o, ourTaskDef, timeout)
+	}
 	// 3. ECS put another revision in charge (circuit breaker rollback).
 	if primary != nil && aws.ToString(primary.TaskDefinition) != ourTaskDef {
 		now := aws.ToString(primary.TaskDefinition)
@@ -57,16 +78,24 @@ func Judge(o Observation, ourTaskDef string, timeout time.Duration) Verdict {
 		if o.PreviousTaskDefinition != "" && now == o.PreviousTaskDefinition {
 			detail += " (the service is back on the previous revision)"
 		}
-		return Verdict{"failed", "ECS rolled back", detail}
+		return Verdict{"failed", "ECS rolled back", withECSWords(detail, o.Deployment)}
+	}
+	// 3b. The service deployment says ECS rolled ours back or stopped it, even
+	// before the primary deployment flips.
+	if v, ended := judgeEndedDeployment(o.Deployment); ended {
+		return v
 	}
 	// 4. ECS says our rollout failed.
 	if ours != nil && ours.RolloutState == ecstypes.DeploymentRolloutStateFailed {
-		return Verdict{"failed", "the rollout failed", aws.ToString(ours.RolloutStateReason)}
+		return Verdict{"failed", "the rollout failed", withECSWords(aws.ToString(ours.RolloutStateReason), o.Deployment)}
 	}
 	// 5. Our revision's tasks keep dying. Checked before success so a revision
-	// that is briefly stable between crashes is not called good.
-	if crashing := unreplacedStops(o.StoppedTasks, ourTaskDef); len(crashing) >= stoppedTaskLimit {
-		return Verdict{"failed", "tasks keep stopping", describeStop(crashing[0])}
+	// that is briefly stable between crashes is not called good. With the
+	// circuit breaker rolling back, ECS owns this decision.
+	if !o.BreakerRollback {
+		if crashing := unreplacedStops(o.StoppedTasks, ourTaskDef); len(crashing) >= stoppedTaskLimit {
+			return Verdict{"failed", "tasks keep stopping", describeStop(crashing[0])}
+		}
 	}
 	// 6. Rolled out and steady.
 	if ours != nil && ours.RolloutState == ecstypes.DeploymentRolloutStateCompleted &&
