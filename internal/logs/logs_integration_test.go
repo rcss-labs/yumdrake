@@ -166,9 +166,9 @@ func TestWriterBatchesAndNumbersPerLeg(t *testing.T) {
 	a, b := e.legs[0].ID, e.legs[1].ID
 
 	for i := 0; i < 7; i++ {
-		w.Write(e.runID, a, 0, "info", fmt.Sprintf("a%d", i+1))
+		_ = w.Write(e.runID, a, 0, "info", fmt.Sprintf("a%d", i+1))
 		if i < 2 {
-			w.Write(e.runID, b, 0, "warn", fmt.Sprintf("b%d", i+1))
+			_ = w.Write(e.runID, b, 0, "warn", fmt.Sprintf("b%d", i+1))
 		}
 	}
 	// The flush interval is an hour, so these first lines can only have been
@@ -206,15 +206,15 @@ func TestWriterContinuesNumberingAfterRestart(t *testing.T) {
 
 	first := newTestWriter(e, 10, nil)
 	for i := 1; i <= 3; i++ {
-		first.Write(e.runID, leg, 0, "info", fmt.Sprintf("before %d", i))
+		_ = first.Write(e.runID, leg, 0, "info", fmt.Sprintf("before %d", i))
 	}
 	if err := first.Close(context.Background()); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
 
 	second := newTestWriter(e, 10, nil)
-	second.Write(e.runID, leg, 0, "info", "after 1")
-	second.Write(e.runID, leg, 0, "info", "after 2")
+	_ = second.Write(e.runID, leg, 0, "info", "after 1")
+	_ = second.Write(e.runID, leg, 0, "info", "after 2")
 	if err := second.Close(context.Background()); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
@@ -241,7 +241,7 @@ func TestDuplicateBatchIsDropped(t *testing.T) {
 		return nil
 	}
 	for i := 1; i <= 3; i++ {
-		w.Write(e.runID, leg, 0, "info", fmt.Sprintf("line %d", i))
+		_ = w.Write(e.runID, leg, 0, "info", fmt.Sprintf("line %d", i))
 	}
 	if err := w.Flush(context.Background(), leg); err == nil {
 		t.Fatal("first Flush: want the injected error")
@@ -292,7 +292,7 @@ func TestFailedBatchIsRetriedBeforeLaterOnes(t *testing.T) {
 		return nil
 	}
 	for i := 1; i <= 5; i++ {
-		w.Write(e.runID, leg, 0, "info", fmt.Sprintf("line %d", i))
+		_ = w.Write(e.runID, leg, 0, "info", fmt.Sprintf("line %d", i))
 	}
 	// The failure may surface in the background flush; Flush must end with
 	// everything stored in order, retrying as needed.
@@ -327,8 +327,8 @@ func TestLongLineIsCut(t *testing.T) {
 	leg := e.legs[0].ID
 	w := newTestWriter(e, 10, nil)
 	long := strings.Repeat("é", 20000) // 40,000 bytes; must be cut on a character boundary
-	w.Write(e.runID, leg, 0, "info", long)
-	w.Write(e.runID, leg, 0, "bogus-level", "bad level and a nul \x00 byte")
+	_ = w.Write(e.runID, leg, 0, "info", long)
+	_ = w.Write(e.runID, leg, 0, "bogus-level", "bad level and a nul \x00 byte")
 	if err := w.Close(context.Background()); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
@@ -354,8 +354,8 @@ func TestStaleGenerationLinesAreDropped(t *testing.T) {
 	w := newTestWriter(e, 10, nil)
 	t.Cleanup(func() { _ = w.Close(ctx) })
 
-	w.Write(e.runID, leg, 0, "info", "gen0 first")
-	w.Write(e.runID, leg, 0, "info", "gen0 second")
+	_ = w.Write(e.runID, leg, 0, "info", "gen0 first")
+	_ = w.Write(e.runID, leg, 0, "info", "gen0 second")
 	if err := w.Flush(ctx, leg); err != nil {
 		t.Fatalf("Flush: %v", err)
 	}
@@ -365,8 +365,8 @@ func TestStaleGenerationLinesAreDropped(t *testing.T) {
 	}
 	// Both are queued before the flush, so the writer numbers the stale line
 	// first and must restart numbering for the new generation.
-	w.Write(e.runID, leg, 0, "info", "stale line from the old runner")
-	w.Write(e.runID, leg, 1, "info", "gen1 first")
+	_ = w.Write(e.runID, leg, 0, "info", "stale line from the old runner")
+	_ = w.Write(e.runID, leg, 1, "info", "gen1 first")
 	if err := w.Flush(ctx, leg); err != nil {
 		t.Fatalf("Flush: %v (a refused batch is dropped, not an error)", err)
 	}
@@ -907,7 +907,7 @@ func TestBatchRacingAnArchiveCommitIsRefused(t *testing.T) {
 
 	w := newTestWriter(e, 10, nil)
 	t.Cleanup(func() { _ = w.Close(ctx) })
-	w.Write(e.runID, leg, 0, "info", "late line")
+	_ = w.Write(e.runID, leg, 0, "info", "late line")
 	flushed := make(chan error, 1)
 	go func() { flushed <- w.Flush(ctx, leg) }()
 	select {
@@ -951,7 +951,7 @@ func TestStaleBatchRacingAClaimIsRefused(t *testing.T) {
 	}
 	w := newTestWriter(e, 10, nil)
 	t.Cleanup(func() { _ = w.Close(ctx) })
-	w.Write(e.runID, leg, 0, "info", "line of the old runner")
+	_ = w.Write(e.runID, leg, 0, "info", "line of the old runner")
 	flushed := make(chan error, 1)
 	go func() { flushed <- w.Flush(ctx, leg) }()
 	select {
@@ -1392,7 +1392,7 @@ func TestLogWriterRecordsPersistFailure(t *testing.T) {
 		return n
 	}
 
-	w.Write(e.runID, leg, 0, "info", "line 1")
+	_ = w.Write(e.runID, leg, 0, "info", "line 1")
 	// The writer retries a batch; one or two failures are a blip, not a lost log.
 	for attempt := 1; attempt < persistFailureThreshold; attempt++ {
 		if err := w.Flush(context.Background(), leg); err == nil {
