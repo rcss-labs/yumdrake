@@ -46,10 +46,37 @@ export function arnProblem(arn: string, account: string, prefix: string): string
   return ''
 }
 
+const OWNER_PATTERN = /^(#[a-z0-9][a-z0-9._-]{0,79}|[UW][A-Z0-9]{8,20})$/
+const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/
+
+/** An owner is a Slack channel or member ID; "" means none. */
+export function ownerProblem(owner: string): string {
+  const value = owner.trim()
+  return value === '' || OWNER_PATTERN.test(value) ? '' : 'Owner must be a Slack channel like #team-payments or a Slack member ID'
+}
+
+export function rotateByProblem(rotateBy: string): string {
+  return rotateBy === '' || DATE_PATTERN.test(rotateBy) ? '' : 'Rotate by must be a date'
+}
+
+const DAY_MS = 86_400_000
+
+/** Whole days since the value last changed, by the clock; 0 is today. */
+export function ageInDays(iso: string, now: number = Date.now()): number {
+  return Math.max(0, Math.floor((now - Date.parse(iso)) / DAY_MS))
+}
+
+export function ageText(days: number): string {
+  if (days === 0) return 'today'
+  return days === 1 ? '1 day ago' : `${days} days ago`
+}
+
 interface Problems {
   name?: string
   label?: string
   arn?: string
+  rotateBy?: string
+  owner?: string
 }
 
 interface FormProps {
@@ -67,6 +94,8 @@ function SecretForm({ secret, account, prefix, onDone }: FormProps) {
   const [name, setName] = useState(secret?.name ?? '')
   const [label, setLabel] = useState(secret?.label ?? '')
   const [arn, setArn] = useState(secret?.arn ?? '')
+  const [rotateBy, setRotateBy] = useState(secret?.rotate_by ?? '')
+  const [owner, setOwner] = useState(secret?.owner ?? '')
   const [problems, setProblems] = useState<Problems>({})
   const [failure, setFailure] = useState('')
   const pending = create.isPending || update.isPending
@@ -80,16 +109,29 @@ function SecretForm({ secret, account, prefix, onDone }: FormProps) {
     if (!editing && nameProblem(name) !== '') found.name = nameProblem(name)
     if (labelProblem(label) !== '') found.label = labelProblem(label)
     if (arnProblem(arn, account, prefix) !== '') found.arn = arnProblem(arn, account, prefix)
+    if (rotateByProblem(rotateBy) !== '') found.rotateBy = rotateByProblem(rotateBy)
+    if (ownerProblem(owner) !== '') found.owner = ownerProblem(owner)
     setProblems(found)
     if (Object.keys(found).length > 0) return
     try {
       if (secret) {
-        await update.mutateAsync({ id: secret.id, request: { label: label.trim(), arn: arn.trim() } })
+        await update.mutateAsync({
+          id: secret.id,
+          request: { label: label.trim(), arn: arn.trim(), rotate_by: rotateBy, owner: owner.trim() },
+        })
       } else {
-        await create.mutateAsync({ name, label: label.trim(), arn: arn.trim() })
+        await create.mutateAsync({
+          name,
+          label: label.trim(),
+          arn: arn.trim(),
+          ...(rotateBy !== '' ? { rotate_by: rotateBy } : {}),
+          ...(owner.trim() !== '' ? { owner: owner.trim() } : {}),
+        })
         setName('')
         setLabel('')
         setArn('')
+        setRotateBy('')
+        setOwner('')
       }
       onDone?.()
     } catch (error) {
@@ -119,6 +161,24 @@ function SecretForm({ secret, account, prefix, onDone }: FormProps) {
       <Field label="ARN" error={problems.arn} hint="The ARN of the secret in AWS Secrets Manager, not its value.">
         <TextInput value={arn} autoComplete="off" spellCheck={false} className="mono" onChange={(event) => setArn(event.target.value)} />
       </Field>
+      <div className="conn-grid">
+        <Field
+          label="Rotate by"
+          error={problems.rotateBy}
+          hint="Owner is reminded 14 and 3 days before. Plans that use it after this date show a warning."
+        >
+          <TextInput type="date" value={rotateBy} onChange={(event) => setRotateBy(event.target.value)} />
+        </Field>
+        <Field label="Owner" error={problems.owner} hint="Slack channel like #team-payments or a member ID like U0123ABCD.">
+          <TextInput
+            value={owner}
+            autoComplete="off"
+            spellCheck={false}
+            className="mono"
+            onChange={(event) => setOwner(event.target.value)}
+          />
+        </Field>
+      </div>
       {failure && <Note tone="error">{failure}</Note>}
       <div className="conn-actions">
         <Button type="submit" variant="primary" loading={pending} disabled={blocked}>
@@ -138,8 +198,10 @@ function SecretForm({ secret, account, prefix, onDone }: FormProps) {
 export function SecretsSection({ readOnly = false }: { readOnly?: boolean }) {
   const secrets = useSecrets()
   const remove = useDeleteSecret()
+  const markRotated = useUpdateSecret()
   const [editing, setEditing] = useState<SecretRef | null>(null)
   const [deleting, setDeleting] = useState<SecretRef | null>(null)
+  const [rotating, setRotating] = useState<SecretRef | null>(null)
 
   if (secrets.isPending) return <Loading />
   if (secrets.isError) return <ErrorState error={secrets.error} onRetry={() => void secrets.refetch()} />
@@ -149,6 +211,32 @@ export function SecretsSection({ readOnly = false }: { readOnly?: boolean }) {
     { key: 'label', header: 'Label', render: (secret) => secret.label },
     { key: 'name', header: 'Name', render: (secret) => <span className="mono">{secret.name}</span> },
     { key: 'arn', header: 'ARN', render: (secret) => <span className="mono secrets-arn">{secret.arn}</span> },
+    {
+      key: 'changed',
+      header: 'Value changed',
+      render: (secret) =>
+        secret.value_changed_at === null ? (
+          <span className="secrets-unknown" title="Changed before Yumdrake recorded this">
+            unknown
+          </span>
+        ) : (
+          <span className="secrets-updated">
+            <time dateTime={secret.value_changed_at}>{secret.value_changed_at.slice(0, 10)}</time>
+            <span className="secrets-age">{ageText(ageInDays(secret.value_changed_at))}</span>
+          </span>
+        ),
+    },
+    {
+      key: 'rotate',
+      header: 'Rotate by',
+      render: (secret) => (
+        <span className="secrets-updated">
+          <span>{secret.rotate_by ?? '—'}</span>
+          {secret.overdue && <span className="secrets-overdue">Overdue</span>}
+          {secret.owner !== '' && <span className="secrets-owner">{`Owner ${secret.owner}`}</span>}
+        </span>
+      ),
+    },
     {
       key: 'updated',
       header: 'Updated',
@@ -169,6 +257,9 @@ export function SecretsSection({ readOnly = false }: { readOnly?: boolean }) {
           <Button size="sm" aria-label={`Edit ${secret.name}`} onClick={() => setEditing(secret)}>
             Edit
           </Button>
+          <Button size="sm" aria-label={`Mark ${secret.name} rotated`} onClick={() => setRotating(secret)}>
+            Mark rotated
+          </Button>
           <Button size="sm" variant="danger" aria-label={`Delete ${secret.name}`} onClick={() => setDeleting(secret)}>
             Delete
           </Button>
@@ -185,6 +276,14 @@ export function SecretsSection({ readOnly = false }: { readOnly?: boolean }) {
     remove.mutate(id)
   }
 
+  const confirmRotated = () => {
+    if (rotating === null) return
+    const id = rotating.id
+    setRotating(null)
+    markRotated.reset()
+    markRotated.mutate({ id, request: { rotated: true } })
+  }
+
   return (
     <div>
       <div className="conn-intro">
@@ -199,6 +298,7 @@ export function SecretsSection({ readOnly = false }: { readOnly?: boolean }) {
         )}
       </div>
       {remove.error && <Note tone="error">{errorMessage(remove.error)}</Note>}
+      {markRotated.error && <Note tone="error">{errorMessage(markRotated.error)}</Note>}
       {!readOnly && (
         <Card>
           {editing ? (
@@ -225,6 +325,14 @@ export function SecretsSection({ readOnly = false }: { readOnly?: boolean }) {
         danger
         onConfirm={confirmDelete}
         onCancel={() => setDeleting(null)}
+      />
+      <ConfirmDialog
+        open={rotating !== null}
+        title={`Mark ${rotating?.name ?? ''} rotated?`}
+        body="Records now as when the value last changed. Do this after you change the value in AWS Secrets Manager. Set a new rotate-by date if there is one."
+        confirmLabel="Mark rotated"
+        onConfirm={confirmRotated}
+        onCancel={() => setRotating(null)}
       />
     </div>
   )
