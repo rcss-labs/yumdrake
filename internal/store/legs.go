@@ -317,7 +317,8 @@ func ServicesWithDoneOperation(ctx context.Context, db DBTX, runID int64, names 
 
 // RetryLeg gives a failed leg its next try: the leg goes back to pending on
 // try fromTry+1, to be queued once wait has passed, and starts clean. Its
-// operations, checkpoint, result and failure of the failed try are dropped, so
+// operations, checkpoint, result and failure of the failed try are dropped (its
+// run time is added to failed_tries_ns first), so
 // nothing the executor recorded for try fromTry makes the new try think its
 // work is done; generation and log stay (the generation only grows, it fences
 // stale runners). line, when not empty, is added to the leg's log as the leg
@@ -330,6 +331,7 @@ func RetryLeg(ctx context.Context, tx DBTX, legID int64, fromTry int, wait time.
 	var runID int64
 	err := tx.QueryRow(ctx,
 		`UPDATE legs SET state = 'pending', try = try + 1,
+			failed_tries_ns = failed_tries_ns + coalesce((extract(epoch FROM finished_at - started_at) * 1e9)::bigint, 0),
 			retry_at = $3::timestamptz + make_interval(secs => $4::float8),
 			attempt = 0, lease_expiries = 0, runner_id = '', lease_until = NULL, cancel_requested = false,
 			resume = NULL, result = NULL, outputs = NULL, failure_short = '', failure_detail = '',

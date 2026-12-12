@@ -1218,3 +1218,48 @@ func TestAnotherTryOfAStepStartsWithNoOutputs(t *testing.T) {
 		t.Errorf("the new try kept outputs %v of the earlier one", got)
 	}
 }
+
+// A new try keeps how long the given-up tries ran, so the step health report
+// can count the time a retried step lost even after it passed.
+func TestAnotherTryAddsTheFailedTryDuration(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	e := newEnv(t)
+	e.addLeg("web", e.clock.Now())
+	c := e.claim("r")
+	if err := e.q.Complete(ctx, c.Leg.ID, c.Leg.Generation, Outcome{State: "failed", FailureShort: "no"}); err != nil {
+		t.Fatalf("Complete: %v", err)
+	}
+	start := time.Date(2026, 11, 20, 10, 0, 0, 0, time.UTC)
+	setTimes := func(d time.Duration) {
+		t.Helper()
+		if _, err := e.pool.Exec(ctx, `UPDATE legs SET started_at = $2, finished_at = $3 WHERE id = $1`, c.Leg.ID, start, start.Add(d)); err != nil {
+			t.Fatalf("set times: %v", err)
+		}
+	}
+	failedTries := func() time.Duration {
+		t.Helper()
+		var ns int64
+		if err := e.pool.QueryRow(ctx, `SELECT failed_tries_ns FROM legs WHERE id = $1`, c.Leg.ID).Scan(&ns); err != nil {
+			t.Fatalf("read failed_tries_ns: %v", err)
+		}
+		return time.Duration(ns)
+	}
+	setTimes(90 * time.Second)
+	if err := store.RetryLeg(ctx, e.pool, c.Leg.ID, 1, time.Second, e.clock.Now(), ""); err != nil {
+		t.Fatalf("RetryLeg: %v", err)
+	}
+	if got := failedTries(); got != 90*time.Second {
+		t.Fatalf("after try 1 failed_tries = %v, want 1m30s", got)
+	}
+	if _, err := e.pool.Exec(ctx, `UPDATE legs SET state = 'failed' WHERE id = $1`, c.Leg.ID); err != nil {
+		t.Fatalf("fail try 2: %v", err)
+	}
+	setTimes(30 * time.Second)
+	if err := store.RetryLeg(ctx, e.pool, c.Leg.ID, 2, time.Second, e.clock.Now(), ""); err != nil {
+		t.Fatalf("RetryLeg: %v", err)
+	}
+	if got := failedTries(); got != 2*time.Minute {
+		t.Errorf("after try 2 failed_tries = %v, want 2m (the sum)", got)
+	}
+}
