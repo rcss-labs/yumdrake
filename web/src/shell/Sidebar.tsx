@@ -21,6 +21,7 @@ interface NavItem {
 const navGroups: NavItem[][] = [
   [
     { to: '/', label: 'Overview', icon: 'overview' },
+    { to: '/step-health', label: 'Step health', icon: 'runs' },
     { to: '/jobs', label: 'Jobs', icon: 'jobs' },
     { to: '/runs', label: 'Runs', icon: 'runs' },
     { to: '/queue', label: 'Queue', icon: 'queue' },
