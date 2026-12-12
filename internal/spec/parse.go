@@ -80,7 +80,7 @@ var (
 		"url", "expect_status", "expect_text", "health",
 		"min", "max", "desired",
 		"alias", "payload", "qualifier",
-		"command", "container", "entrypoint", "run_in", "max_concurrency",
+		"command", "container", "entrypoint", "strategy", "run_in", "max_concurrency",
 		"pattern", "watch",
 		"channel", "text", "retry", "batch", "allow_failure", "job", "versions",
 		"method", "headers", "body",
