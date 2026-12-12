@@ -2442,6 +2442,9 @@ export interface TriggerDetail extends Trigger {
 
 export type AssistantTask = "explain_failure" | "plan_summary" | "ask" | "explain_job" | "explain_sync";
 
+/** A task as the usage ledger records it: a chat task, or one that is asked outside the chat (the weekly digest, the command palette). */
+export type AssistantLedgerTask = AssistantTask | "weekly_digest" | "palette_ask";
+
 export interface AssistantPageContext {
   page: "run" | "approval" | "job" | "inventory" | "overview" | "queue" | "other";
   run_id?: number;
@@ -2622,7 +2625,7 @@ export interface AssistantUsageDay {
 }
 
 export interface AssistantTaskRow {
-  task: AssistantTask;
+  task: AssistantLedgerTask;
   answers: number;
   cost_usd: number;
 }
@@ -2653,7 +2656,7 @@ export interface AssistantGroupRow {
   answers: number;
   cost_usd: number;
   limit_hits: number;
-  top_task: AssistantTask | "";
+  top_task: AssistantLedgerTask | "";
 }
 
 export interface AssistantAlert {
@@ -2712,7 +2715,7 @@ export interface AssistantActivityItem {
   name: string;
   started_at: string;
   ended_at: string | null;
-  task: AssistantTask;
+  task: AssistantLedgerTask;
   provider: string;
   model: string;
   run_id?: number;

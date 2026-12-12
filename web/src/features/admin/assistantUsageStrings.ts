@@ -1,4 +1,4 @@
-import type { AssistantCardRow, AssistantOutcome, AssistantTask, AssistantUsagePeriodKey } from '../../api/types'
+import type { AssistantCardRow, AssistantLedgerTask, AssistantOutcome, AssistantUsagePeriodKey } from '../../api/types'
 
 /** Text of the administrator's assistant screens: Overview, Usage and Activity. */
 export const U = {
@@ -25,7 +25,9 @@ export const U = {
     ask: 'Question',
     explain_job: 'Explain a job',
     explain_sync: 'Explain a sync',
-  } satisfies Record<AssistantTask, string>,
+    weekly_digest: 'Weekly digest',
+    palette_ask: 'Fill the run form (palette)',
+  } satisfies Record<AssistantLedgerTask, string>,
   outcomes: {
     open: 'Still answering',
     done: 'Finished',
