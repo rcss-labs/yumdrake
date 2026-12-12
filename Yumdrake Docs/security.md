@@ -113,7 +113,7 @@ An `ssm-command` step runs a shell command as **root** on EC2 instances, with th
 
 ## Secrets in run-code steps
 
-A step's `secrets` give the code values from AWS Secrets Manager as environment variables. The value never passes through Yumdrake's database, API, plan, manifest, audit log or run log: the plan pins the ARN, ECS reads the value with the execution role when the task starts, and the runner reads it once into memory only to mask it. Errors name the secret and the AWS error code, never the value.
+A step's `secrets` give the code values from AWS Secrets Manager as environment variables. The value never passes through Yumdrake's database, API, plan, manifest, audit log or run log: the plan pins the ARN, ECS reads the value with the execution role when the task starts, and the runner reads it once into memory only to mask it. Errors name the secret and the AWS error code, never the value. Rotation reminders and the plan warnings for overdue secrets carry only names, owners and dates, never a value or an ARN.
 
 Masking has two layers. In the task, the code's stdout and stderr go through an `awk` filter that replaces the value, its base64 forms and each line of a multi-line value with `***` before they reach CloudWatch Logs; the task fails before the code runs if the filter cannot run. In the runner, the log is masked again when it is copied into the run log. A value shorter than 4 characters is refused, because masking it would destroy the log.
 

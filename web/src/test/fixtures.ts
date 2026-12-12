@@ -827,6 +827,10 @@ export const secretsFixture: SecretRef[] = [
     updated_by: 1,
     updated_by_name: 'Dana Levi',
     updated_at: t('2026-11-21T10:00:00Z'),
+    value_changed_at: t('2026-11-20T10:00:00Z'),
+    rotate_by: '2026-12-01',
+    owner: '#team-payments',
+    overdue: true,
   },
   {
     id: 2,
@@ -839,6 +843,10 @@ export const secretsFixture: SecretRef[] = [
     updated_by: 1,
     updated_by_name: 'Dana Levi',
     updated_at: t('2026-11-22T10:00:00Z'),
+    value_changed_at: null,
+    rotate_by: null,
+    owner: '',
+    overdue: false,
   },
 ]
 

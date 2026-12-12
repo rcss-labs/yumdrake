@@ -10,6 +10,8 @@ PLANNED = {"id": 15, "job_id": "deploy-api", "environment": "dev-01", "label": "
 PLAN_OK = {"id": "m15", "services": [{"name": "api", "group": "backends", "version": "1.4.2", "previous_version": "1.4.1"}],
            "checks": [{"name": "Health", "service": "api", "status": "passed", "detail": ""}]}
 PLAN_FROZEN = {**PLAN_OK, "checks": [{"name": "Frozen", "service": "", "status": "failed", "detail": "release window"}]}
+PLAN_WARNING = {**PLAN_OK, "checks": [*PLAN_OK["checks"],
+                                      {"name": "secrets rotated", "service": "api", "status": "warning", "detail": "DB_PASSWORD is past its rotate-by date"}]}
 
 
 def route_a_deploy(server, plan=PLAN_OK, final_state="queued"):
@@ -36,7 +38,17 @@ def test_start_run_creates_plans_checks_and_starts_in_the_cli_order(server, ctx)
     assert server.calls("POST")[1]["body"] == {}
     assert result["started"] is True and result["run_id"] == 15 and result["state"] == "queued"
     assert result["url"] == f"{server.url}/runs/15"
-    assert result["plan"]["checks"] == {"passed": 1, "failed": 0, "not_verified": 0}
+    assert result["plan"]["checks"] == {"passed": 1, "failed": 0, "not_verified": 0, "warning": 0}
+
+
+def test_start_run_counts_a_warning_apart_and_still_starts(server, ctx):
+    route_a_deploy(server, plan=PLAN_WARNING)
+    result = ctx.call("yumdrake_start_run", job="deploy-api", environment="dev-01", versions={"backends": "1.4.2"})
+    assert result["plan"]["checks"] == {"passed": 1, "failed": 0, "not_verified": 0, "warning": 1}
+    assert result["plan"]["problems"] == [
+        {"name": "secrets rotated (api)", "status": "warning", "detail": "DB_PASSWORD is past its rotate-by date"}]
+    assert result["started"] is True
+    assert "POST /api/v1/runs/15/start" in server.paths()
 
 
 def test_start_run_supports_a_per_service_version_and_only(server, ctx):

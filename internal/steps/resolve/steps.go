@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
@@ -29,6 +30,7 @@ const (
 	checkWorkspace            = "workspace configured"
 	checkRunCode              = "run-code is configured"
 	checkSecrets              = "secrets defined"
+	checkSecretRotation       = "secrets rotated"
 	checkPlaceholders         = "placeholders"
 	checkSourceReadable       = "source readable"
 	checkDestinationReachable = "destination reachable"
@@ -187,7 +189,12 @@ func (s *serviceRun) planSecrets(ctx context.Context, step spec.Step, plan *mani
 	if step.RunIn != "" {
 		taskAccount = s.r.run.AWSAccount
 	}
-	var lines, problems []string
+	now := time.Now()
+	if d.Now != nil {
+		now = d.Now()
+	}
+	var lines, problems, overdue []string
+	seenOverdue := map[string]bool{}
 	var pinned []manifest.PlannedSecret
 	for _, env := range sortedKeys(step.Secrets) {
 		secretName := step.Secrets[env]
@@ -216,6 +223,10 @@ func (s *serviceRun) planSecrets(ctx context.Context, step spec.Step, plan *mani
 			}
 			pinned = append(pinned, manifest.PlannedSecret{Env: env, Name: secretName, ARN: secret.ARN})
 			lines = append(lines, env+" ← secret "+secretName)
+			if store.SecretOverdue(secret, now) && !seenOverdue[secretName] {
+				seenOverdue[secretName] = true
+				overdue = append(overdue, fmt.Sprintf("secret %q was due for rotation on %s", secretName, secret.RotateBy.Format(time.DateOnly)))
+			}
 		}
 	}
 	if len(problems) > 0 {
@@ -225,6 +236,9 @@ func (s *serviceRun) planSecrets(ctx context.Context, step spec.Step, plan *mani
 	}
 	plan.Secrets = pinned
 	s.add(&s.core, name, "passed", strings.Join(lines, "; "))
+	if len(overdue) > 0 {
+		s.add(&s.core, checkSecretRotation+" "+step.Name, "warning", strings.Join(overdue, "; ")+". Rotate it in AWS Secrets Manager and mark it rotated in Secrets; the run is not blocked")
+	}
 }
 
 // escapedValues is values with every one escaped for Slack.

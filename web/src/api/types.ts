@@ -1807,7 +1807,8 @@ export interface PlanScaling {
   suspended: boolean;
 }
 
-export type CheckStatus = "passed" | "failed" | "not_verified";
+/** "warning" is shown and never stops a run (for example a secret past its rotate-by date). */
+export type CheckStatus = "passed" | "failed" | "not_verified" | "warning";
 
 export interface Check {
   name: string;
@@ -2017,6 +2018,14 @@ export interface SecretRef {
   updated_by: number | null;
   updated_by_name: string;
   updated_at: string;
+  /** When the value last changed as far as Yumdrake knows; null is unknown (made before this was recorded). */
+  value_changed_at: string | null;
+  /** "YYYY-MM-DD" (UTC) or null for none. */
+  rotate_by: string | null;
+  /** Slack channel ("#name") or member ID that is reminded; "" for none. */
+  owner: string;
+  /** The rotate-by date has passed (UTC). */
+  overdue: boolean;
 }
 
 /** GET /api/v1/admin/secrets (view_secrets, or manage_secrets which includes it). `account` is "" until YUMDRAKE_SECRETS_ACCOUNT is set. */
@@ -2031,12 +2040,19 @@ export interface CreateSecretRequest {
   name: string;
   label: string;
   arn: string;
+  /** "YYYY-MM-DD"; omitted or "" for none. */
+  rotate_by?: string;
+  /** Slack channel or member ID; omitted or "" for none. */
+  owner?: string;
 }
 
-/** PATCH /api/v1/admin/secrets/{id}: the name cannot change. */
+/** PATCH /api/v1/admin/secrets/{id}: the name cannot change. rotate_by "" and owner "" clear them; rotated true records now as when the value changed. */
 export interface UpdateSecretRequest {
   label?: string;
   arn?: string;
+  rotate_by?: string;
+  owner?: string;
+  rotated?: boolean;
 }
 
 // ---- Overview (Plan 9) -------------------------------------------------------

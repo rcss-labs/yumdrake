@@ -239,6 +239,19 @@ function secretArnProblem(arn: string): string {
 
 const now = () => '2026-11-27T12:00:00Z'
 
+// The same rules as the server (internal/store/secretrules.go).
+const secretOwnerPattern = /^(#[a-z0-9][a-z0-9._-]{0,79}|[UW][A-Z0-9]{8,20})$/
+const secretDatePattern = /^\d{4}-\d{2}-\d{2}$/
+const secretOwnerProblem = (owner: string): string =>
+  owner === '' || secretOwnerPattern.test(owner) ? '' : 'owner must be a Slack channel like #team-payments or a Slack member ID'
+const secretRotateByProblem = (rotateBy: string): string =>
+  rotateBy === '' || secretDatePattern.test(rotateBy) ? '' : 'rotate_by must be a date like 2026-12-01'
+/** Overdue from the day after the rotate-by date, judged on the UTC day. */
+const secretIsOverdue = (rotateBy: string | null): boolean => rotateBy !== null && rotateBy < new Date().toISOString().slice(0, 10)
+/** A rotate-by date before today (UTC) is refused when set or changed. */
+const secretRotateByIsPast = (rotateBy: string): boolean => rotateBy !== '' && rotateBy < new Date().toISOString().slice(0, 10)
+const secretRotateByIsAfterToday = (rotateBy: string): boolean => rotateBy > new Date().toISOString().slice(0, 10)
+
 function recordAudit(action: string, targetType: string, targetId: string | number, detail: Record<string, unknown> = {}) {
   const entry: AuditEntry = {
     id: takeId('audit'),
@@ -2557,6 +2570,17 @@ export const handlers: HttpHandler[] = [
     if (arnProblem !== '') {
       return invalid(arnProblem)
     }
+    const rotateBy = text(request.rotate_by)
+    const owner = text(request.owner).trim()
+    if (secretRotateByProblem(rotateBy) !== '') {
+      return invalid(secretRotateByProblem(rotateBy))
+    }
+    if (secretOwnerProblem(owner) !== '') {
+      return invalid(secretOwnerProblem(owner))
+    }
+    if (secretRotateByIsPast(rotateBy)) {
+      return invalid('rotate_by cannot be in the past')
+    }
     if (state.secrets.some((secret) => secret.name === name)) {
       return conflict('a secret with that name already exists')
     }
@@ -2571,9 +2595,13 @@ export const handlers: HttpHandler[] = [
       updated_by: me?.id ?? null,
       updated_by_name: me?.name ?? '',
       updated_at: now(),
+      value_changed_at: now(),
+      rotate_by: rotateBy === '' ? null : rotateBy,
+      owner,
+      overdue: secretIsOverdue(rotateBy === '' ? null : rotateBy),
     }
     state.secrets.push(created)
-    recordAudit('secret.create', 'secret', created.id, { name, label, arn })
+    recordAudit('secret.create', 'secret', created.id, { name, label, arn, rotate_by: rotateBy, owner })
     return json(created, 201)
   }),
 
@@ -2586,11 +2614,15 @@ export const handlers: HttpHandler[] = [
     if ('name' in request) {
       return invalid('the name cannot be changed')
     }
-    if (!('label' in request) && !('arn' in request)) {
-      return invalid('send a label or an arn to change; the name cannot be changed')
+    const changes = ['label', 'arn', 'rotate_by', 'owner', 'rotated'].some((key) => key in request)
+    if (!changes) {
+      return invalid('send a label, an arn, rotate_by, owner or rotated to change; the name cannot be changed')
     }
     const label = 'label' in request ? text(request.label).trim() : secret.label
     const arn = 'arn' in request ? text(request.arn).trim() : secret.arn
+    const rotateBy = 'rotate_by' in request ? text(request.rotate_by) : (secret.rotate_by ?? '')
+    const owner = 'owner' in request ? text(request.owner).trim() : secret.owner
+    const rotated = request.rotated === true
     if (label === '' || label.length > 200) {
       return invalid('label is required and at most 200 characters')
     }
@@ -2598,12 +2630,38 @@ export const handlers: HttpHandler[] = [
     if (arnProblem !== '') {
       return invalid(arnProblem)
     }
+    if (secretRotateByProblem(rotateBy) !== '') {
+      return invalid(secretRotateByProblem(rotateBy))
+    }
+    if (secretOwnerProblem(owner) !== '') {
+      return invalid(secretOwnerProblem(owner))
+    }
+    if (rotateBy !== (secret.rotate_by ?? '') && secretRotateByIsPast(rotateBy)) {
+      return invalid('rotate_by cannot be in the past')
+    }
+    // Marking rotated clears a rotate-by date that has come, unless the request sends a date.
+    const clearsRotateBy = rotated && !('rotate_by' in request) && rotateBy !== '' && !secretRotateByIsAfterToday(rotateBy)
+    const storedRotateBy = clearsRotateBy ? '' : rotateBy
+    // A rotation is recorded at the real clock so the page can show it as today.
+    if (rotated || arn !== secret.arn) {
+      secret.value_changed_at = new Date().toISOString()
+    }
     secret.label = label
     secret.arn = arn
+    secret.rotate_by = storedRotateBy === '' ? null : storedRotateBy
+    secret.owner = owner
+    secret.overdue = secretIsOverdue(secret.rotate_by)
     secret.updated_by = me?.id ?? null
     secret.updated_by_name = me?.name ?? ''
     secret.updated_at = now()
-    recordAudit('secret.update', 'secret', secret.id, { name: secret.name, label, arn })
+    recordAudit('secret.update', 'secret', secret.id, {
+      name: secret.name,
+      label,
+      arn,
+      rotate_by: storedRotateBy,
+      owner,
+      ...(rotated ? { rotated: true } : {}),
+    })
     return json(secret)
   }),
 
