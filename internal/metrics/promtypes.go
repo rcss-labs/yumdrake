@@ -65,4 +65,7 @@ var PromCatalog = []PromDef{
 	{"yumdrake_aws_throttles_total", "Throttling answers AWS gave the orchestrator or a runner.", PromCounter, []string{"AWSThrottles"}},
 	{"yumdrake_sync_failures_total", "Checks of the inventory or a job source that failed.", PromCounter, nil},
 	{"yumdrake_notification_failures_total", "Notifications given up on.", PromCounter, []string{"NotificationFailures"}},
+	{"yumdrake_audit_chain_lag_seconds", "How long the oldest audit event not yet in the hash chain has waited; 0 when none waits.", PromGauge, []string{"AuditChainLag"}},
+	{"yumdrake_audit_stream_pending", "Audit events waiting to be delivered, by target.", PromGauge, []string{"AuditStreamPending"}},
+	{"yumdrake_audit_stream_lag_seconds", "How long the oldest audit event waiting for a target has waited, by target; 0 when none waits.", PromGauge, []string{"AuditStreamLag"}},
 }

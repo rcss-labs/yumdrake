@@ -15,6 +15,7 @@ Both binaries are the entrypoint of their images, so with Compose you run them t
 | `yumdrake-orchestrator create-admin --email E --name N` | Creates a local user in the admin group `Administrators`. The password is read from standard input and must be at least 12 characters. Prints `created`. |
 | `yumdrake-orchestrator unlock --email E` | Clears every failed sign-in counter of one email (each client address's and the all-addresses one). Prints `unlocked` and writes an `auth.unlock` audit entry. The email is matched ignoring case and spaces. |
 | `yumdrake-orchestrator reset-password --email E` | Makes a one-time reset link for a local, enabled user, valid for 24 hours. Prints `reset link:` and `expires:`. Needs `YUMDRAKE_PUBLIC_URL`. See [Change or reset a password](how-to/change-or-reset-a-password.md#break-glass-from-the-command-line). |
+| `yumdrake-orchestrator verify-audit` | Walks the audit hash chain in the database, read-only, and reports the first break. Prints `audit chain intact:` or `audit chain BROKEN:`. See [Verify the audit chain](#verify-the-audit-chain). |
 | `yumdrake-runner` | With no subcommand, starts the service. |
 | `yumdrake-runner version` | Prints the build version. |
 | `yumdrake-runner healthcheck` | Health check against `YUMDRAKE_HEALTH_ADDR`. |
@@ -31,6 +32,19 @@ docker compose exec -T orchestrator /yumdrake-orchestrator reset-password --emai
 
 Sign-in is limited per client address, so one client cannot lock an account for others. Many addresses working together can still reach the limit of 100 attempts per email in 15 minutes and lock it, including the break-glass admin. `unlock` is the remedy; see [Security](security.md). Take the password from your secret store rather than typing it into the shell, so it stays out of shell history.
 
+### Verify the audit chain
+
+`verify-audit` checks the audit log in the database, in one read-only transaction. It needs no Valkey. It reads the orchestrator's own environment, so every other orchestrator variable must be valid. It checks that:
+
+- the chain has no gaps, and each event's `prev_hash` is the hash of the event before it;
+- each `hash` can be recomputed from its event;
+- no event in the chain is missing from the audit log;
+- no event is left out of the chain. An event still waiting to be chained is reported as waiting, not as a break.
+
+Exit codes: `0` intact, `1` could not check (for example the database cannot be reached), `2` usage or configuration error, `3` broken. When the chain is broken, the output names the first break, by sequence number or, for events left out of the chain, by audit event id, and the checked count is the number of events before it.
+
+Intact output looks like `audit chain intact: 1204 events, head seq 1204 <hash>`, with a line for events waiting to be chained when there are any. A passing check does not prove that the database was not rewritten. For that, compare the database with a copy kept outside it. See [Stream the audit log](how-to/stream-the-audit-log.md).
+
 ## Database roles
 
 Yumdrake uses three PostgreSQL roles so that a compromised runner cannot rewrite access control or the audit log.
@@ -38,7 +52,7 @@ Yumdrake uses three PostgreSQL roles so that a compromised runner cannot rewrite
 | Role | Used by | Can |
 | --- | --- | --- |
 | The owner (the role that created the database objects) | Only `yumdrake-orchestrator migrate` and migrations at start-up | Everything. Never give it to a service. |
-| `yumdrake_orchestrator` | The orchestrator | Read and write all tables except the audit log, which it can only read and append to. |
+| `yumdrake_orchestrator` | The orchestrator | Read and write all tables except the audit log and its hash chain, which it can only read and append to. |
 | `yumdrake_runner` | The runners | Read what a run needs, update leg and operation rows, insert operations, log lines and system events, and keep its heartbeat. It can update any leg row, not only its own, and it never writes runs. No access to users, groups, grants, API tokens, approvals, instance settings, freezes or the audit log. The freeze check that decides whether a run may start is made by the orchestrator when the run moves to running; the runner only shows the freezes it was handed when planning. |
 
 Set it up once, and after each upgrade, with the owner connection:
@@ -85,6 +99,9 @@ With `emf` in `YUMDRAKE_METRICS`, the orchestrator writes CloudWatch **embedded 
 | `AWSThrottles` | Count | Throttling answers AWS gave the orchestrator or a runner in the window. Each service records its count every 10 seconds. |
 | `NotificationFailures` | Count | Notifications given up on. |
 | `NotificationsPending` | Count | Notifications waiting to be sent. |
+| `AuditChainLag` | Seconds | How long the oldest audit event not yet in the hash chain has waited; 0 when none waits. |
+| `AuditStreamPending` | Count | Audit events waiting to be delivered, all targets together. |
+| `AuditStreamLag` | Seconds | How long the oldest audit event waiting for a target has waited since it was sealed; the largest of the targets. 0 when none waits. |
 
 The **System health** page shows the same facts without CloudWatch; see [Read logs and the System health page](how-to/read-logs-and-system-health.md).
 
@@ -92,7 +109,7 @@ The **System health** page shows the same facts without CloudWatch; see [Read lo
 
 With `prometheus` in `YUMDRAKE_METRICS`, the orchestrator serves Prometheus text format at `GET /metrics` on `YUMDRAKE_METRICS_ADDR` (`:9464`). Any Prometheus-compatible scraper can read it.
 
-The endpoint has 17 metric families. Each one is listed below, with its type, its labels and what it means.
+The endpoint has 20 metric families. Each one is listed below, with its type, its labels and what it means.
 
 | Name | Type | Labels | Meaning |
 | --- | --- | --- | --- |
@@ -113,6 +130,9 @@ The endpoint has 17 metric families. Each one is listed below, with its type, it
 | `yumdrake_aws_throttles_total` | counter | none | Throttling answers AWS gave the orchestrator or a runner. |
 | `yumdrake_sync_failures_total` | counter | none | Checks of the inventory or a job source that failed. |
 | `yumdrake_notification_failures_total` | counter | none | Notifications given up on. |
+| `yumdrake_audit_chain_lag_seconds` | gauge | none | How long the oldest audit event not yet in the hash chain has waited; 0 when none waits. |
+| `yumdrake_audit_stream_pending` | gauge | `target`: `s3`, `cloudwatch`, `webhook` | Audit events waiting to be delivered, by target. |
+| `yumdrake_audit_stream_lag_seconds` | gauge | `target`: `s3`, `cloudwatch`, `webhook` | How long the oldest audit event waiting for a target has waited since it was sealed, by target; 0 when none waits. |
 
 The histogram `yumdrake_run_duration_seconds` has these upper bounds, in seconds: 10, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 14400 and `+Inf`. Each `kind` has its own buckets, with the sum and the count.
 
@@ -161,6 +181,9 @@ The CloudWatch metrics map to these Prometheus series:
 | `AWSThrottles` | `yumdrake_aws_throttles_total` | |
 | `NotificationFailures` | `yumdrake_notification_failures_total` | |
 | `NotificationsPending` | `yumdrake_notifications_pending` | |
+| `AuditChainLag` | `yumdrake_audit_chain_lag_seconds` | |
+| `AuditStreamPending` | `yumdrake_audit_stream_pending` | Add up the `target` series. |
+| `AuditStreamLag` | `yumdrake_audit_stream_lag_seconds` | The largest of the `target` series. |
 
 ## Alarms
 
@@ -187,6 +210,8 @@ With Prometheus, the same five checks are these expressions. Each one is the Pro
 - `increase(yumdrake_aws_throttles_total[1m]) > 10` in 3 of 5 minutes (`aws-throttles`). PromQL has no "3 of 5" rule, so count the minutes that match.
 
 Also alert on `absent(yumdrake_build_info)`: it means the orchestrator is not reporting.
+
+For the audit stream, a suggested alarm is `AuditStreamLag` above 900 seconds for 15 minutes, which in PromQL is `yumdrake_audit_stream_lag_seconds > 900`. A second one is `AuditChainLag` above 300 seconds, `yumdrake_audit_chain_lag_seconds > 300`. The Terraform example does not create these. A target that is down shows up as a growing `AuditStreamLag`. See [Stream the audit log](how-to/stream-the-audit-log.md).
 
 ## Tracing
 

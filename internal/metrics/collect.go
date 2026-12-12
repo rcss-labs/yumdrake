@@ -27,7 +27,13 @@ const window = 60 * time.Second
 //   - RunsFinished, RunsFailed (failed or partially_succeeded), and one
 //     RunDuration sample per finished run that has a start time
 //   - NotificationFailures: notifications given up in the window;
-//     NotificationsPending: all that are pending now
+//     NotificationsPending: all that are pending now. Both leave out the audit
+//     stream's rows (kind audit:<target>), which are not Slack or webhook messages.
+//   - AuditChainLag: how long the oldest audit event not yet in the hash chain
+//     has waited; 0 when none waits
+//   - AuditStreamPending: audit deliveries pending, all targets together
+//   - AuditStreamLag: how long the oldest pending audit delivery has waited,
+//     the largest over the targets; 0 when none waits
 //   - SyncAge: the age of the oldest "last check" among the inventory and the
 //     job sources that have been checked at least once; absent when none has
 //     (a source never checked is not counted, it has no last sync to age)
@@ -116,13 +122,68 @@ func Collect(ctx context.Context, db store.DBTX, now time.Time) ([]Sample, error
 	var notificationFailures, pending int
 	err = db.QueryRow(ctx,
 		`SELECT count(*) FILTER (WHERE failed_at > $1 AND failed_at <= $2), count(*) FILTER (WHERE state = 'pending')
-		 FROM notifications`, since, now).Scan(&notificationFailures, &pending)
+		 FROM notifications WHERE kind NOT LIKE 'audit:%'`, since, now).Scan(&notificationFailures, &pending)
 	if err != nil {
 		return nil, fmt.Errorf("collect metrics: notifications: %w", err)
 	}
 	add("NotificationFailures", float64(notificationFailures), "Count")
 	add("NotificationsPending", float64(pending), "Count")
+
+	chainLag, err := auditChainLag(ctx, db, now)
+	if err != nil {
+		return nil, fmt.Errorf("collect metrics: %w", err)
+	}
+	add("AuditChainLag", chainLag, "Seconds")
+	var auditPending int
+	var auditLag float64
+	for _, target := range auditTargets {
+		n, wait, err := auditStreamWait(ctx, db, now, target)
+		if err != nil {
+			return nil, fmt.Errorf("collect metrics: %w", err)
+		}
+		auditPending += n
+		auditLag = max(auditLag, wait)
+	}
+	add("AuditStreamPending", float64(auditPending), "Count")
+	add("AuditStreamLag", auditLag, "Seconds")
 	return samples, nil
+}
+
+// auditTargets are the audit stream targets, in the order their Prometheus
+// families list them. The names are the suffixes of the outbox kinds
+// (store.KindAuditPrefix + name); internal/auditstream is not imported here.
+var auditTargets = []string{"s3", "cloudwatch", "webhook"}
+
+// auditChainLag is how long the oldest audit event not yet in the hash chain
+// has waited; 0 when none waits.
+func auditChainLag(ctx context.Context, db store.DBTX, now time.Time) (float64, error) {
+	var oldest *time.Time
+	err := db.QueryRow(ctx,
+		`SELECT min(a.at) FROM audit_unsealed u JOIN audit_log a ON a.id = u.audit_id`).Scan(&oldest)
+	if err != nil {
+		return 0, fmt.Errorf("audit chain lag: %w", err)
+	}
+	if oldest == nil {
+		return 0, nil
+	}
+	return max(now.Sub(*oldest).Seconds(), 0), nil
+}
+
+// auditStreamWait returns how many audit deliveries to target are pending and
+// how long the oldest of them has waited (0 when none is pending).
+func auditStreamWait(ctx context.Context, db store.DBTX, now time.Time, target string) (int, float64, error) {
+	var pending int
+	var oldest *time.Time
+	err := db.QueryRow(ctx,
+		`SELECT count(*), min(created_at) FROM notifications WHERE state = 'pending' AND kind = $1`,
+		store.KindAuditPrefix+target).Scan(&pending, &oldest)
+	if err != nil {
+		return 0, 0, fmt.Errorf("audit stream %s: %w", target, err)
+	}
+	if oldest == nil {
+		return pending, 0, nil
+	}
+	return pending, max(now.Sub(*oldest).Seconds(), 0), nil
 }
 
 // utilization is demand legs over slots as a percentage. Without slots any
