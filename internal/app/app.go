@@ -225,6 +225,14 @@ type Extension struct {
 	Background []func(ctx context.Context)
 	// Health adds fields to the /readyz response (see health.WithDetail).
 	Health []health.Option
+	// Servers are more listeners the service opens next to its main one.
+	Servers []Server
+}
+
+// Server is one more listener a service opens next to its main one.
+type Server struct {
+	Name, Addr string
+	Handler    http.Handler
 }
 
 // Run executes the shared start-up sequence and serves until ctx is cancelled.
@@ -303,7 +311,14 @@ func Run(ctx context.Context, svc Service, stdout io.Writer) int {
 	// closed), so none is still running when the pool closes.
 	requests, cancelRequests := context.WithCancel(context.WithoutCancel(ctx))
 	server.BaseContext = func(net.Listener) context.Context { return requests }
-	err = Serve(ctx, log, svc.Common.ShutdownTimeout, server)
+	servers := []*http.Server{server}
+	for _, extra := range ext.Servers {
+		log.Info("extra listener", "name", extra.Name, "addr", extra.Addr)
+		extraServer := newHTTPServer(extra.Addr, extra.Handler)
+		extraServer.BaseContext = server.BaseContext
+		servers = append(servers, extraServer)
+	}
+	err = Serve(ctx, log, svc.Common.ShutdownTimeout, servers...)
 	cancelRequests()
 	// Stop the loops and wait for them while the pool is still open.
 	stopBackground()

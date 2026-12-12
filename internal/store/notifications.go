@@ -171,14 +171,23 @@ func MarkNotificationRetry(ctx context.Context, db DBTX, id int64, lastError str
 		state = "failed"
 		failedAt = dbTimePtr(&next)
 	}
-	tag, err := db.Exec(ctx,
-		`UPDATE notifications SET state = $2, attempts = attempts + 1, last_error = $3, next_attempt_at = $4, claimed_until = NULL,
-			failed_at = $5
-		 WHERE id = $1 AND state = 'pending'`, id, state, lastError, dbTime(next), failedAt)
+	// A given-up message adds to notification_failures in the same statement.
+	var updated int
+	err := db.QueryRow(ctx,
+		`WITH upd AS (
+			UPDATE notifications SET state = $2, attempts = attempts + 1, last_error = $3, next_attempt_at = $4, claimed_until = NULL,
+				failed_at = $5
+			WHERE id = $1 AND state = 'pending'
+			RETURNING id
+		), ins AS (
+			INSERT INTO metric_totals (name, value) SELECT '`+TotalNotificationFailures+`', 1 FROM upd WHERE $6::boolean
+			ON CONFLICT (name, kind, state, environment, le) DO UPDATE SET value = metric_totals.value + EXCLUDED.value
+		)
+		SELECT count(*) FROM upd`, id, state, lastError, dbTime(next), failedAt, failed).Scan(&updated)
 	if err != nil {
 		return fmt.Errorf("mark notification retry: %w", mapError(err))
 	}
-	if tag.RowsAffected() == 0 {
+	if updated == 0 {
 		return fmt.Errorf("mark notification retry: %w", ErrNotFound)
 	}
 	return nil
@@ -215,15 +224,24 @@ func ExpireStaleWebhooks(ctx context.Context, db DBTX, createdBefore, now time.T
 }
 
 func expireStale(ctx context.Context, db DBTX, createdBefore, now time.Time, reason string, webhooks bool) (int, error) {
-	tag, err := db.Exec(ctx,
-		`UPDATE notifications SET state = 'failed', last_error = $3, claimed_until = NULL, failed_at = $2
-		 WHERE state = 'pending' AND created_at < $1 AND (claimed_until IS NULL OR claimed_until <= $2)
-		   AND (kind LIKE 'webhook:%') = $4`,
-		dbTime(createdBefore), dbTime(now), reason, webhooks)
+	// The messages given up add to notification_failures in the same statement.
+	var expired int
+	err := db.QueryRow(ctx,
+		`WITH upd AS (
+			UPDATE notifications SET state = 'failed', last_error = $3, claimed_until = NULL, failed_at = $2
+			WHERE state = 'pending' AND created_at < $1 AND (claimed_until IS NULL OR claimed_until <= $2)
+			  AND (kind LIKE 'webhook:%') = $4
+			RETURNING id
+		), ins AS (
+			INSERT INTO metric_totals (name, value) SELECT '`+TotalNotificationFailures+`', count(*) FROM upd HAVING count(*) > 0
+			ON CONFLICT (name, kind, state, environment, le) DO UPDATE SET value = metric_totals.value + EXCLUDED.value
+		)
+		SELECT count(*) FROM upd`,
+		dbTime(createdBefore), dbTime(now), reason, webhooks).Scan(&expired)
 	if err != nil {
 		return 0, fmt.Errorf("expire notifications: %w", mapError(err))
 	}
-	return int(tag.RowsAffected()), nil
+	return expired, nil
 }
 
 // WebhookFailure is why the run's latest webhook call that was given up on did

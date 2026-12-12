@@ -215,7 +215,7 @@ Every change is written to an append-only log: sign-ins and failures, token crea
 
 ## What data leaves the system
 
-Yumdrake makes calls only to the services you connect, and sends no telemetry.
+Yumdrake makes calls only to the services you connect, and sends telemetry only where you turn it on.
 
 | To | What | Why |
 | --- | --- | --- |
@@ -225,8 +225,13 @@ Yumdrake makes calls only to the services you connect, and sends no telemetry.
 | Your identity provider | A SAML sign-in request, from the user's browser | SSO, only if you set it up |
 | Let's Encrypt | Certificate requests from Caddy | The Compose HTTPS front |
 | The model provider you chose (Amazon Bedrock, Anthropic API, OpenAI or Gemini), only if the assistant is on | The question, the page it was asked from and the tool results of a turn, redacted as the label's policy requires; Bedrock calls stay in the one region you set | Answering questions in the assistant panel |
+| The OTLP endpoint you set with `OTEL_EXPORTER_OTLP_*`, only with `YUMDRAKE_TRACES=otlp` | Span names, times and the attributes listed in [Attributes](operations.md#attributes) | Tracing of runs |
 
 Messages to Slack never contain env file values, log text or raw error bodies, and are escaped so a job title cannot ping a channel.
+
+Spans never hold env file values, log text, inputs, plans or secrets. Besides names and ids, the only text a span carries is the short failure reason of a failed leg, which Slack messages already carry. See [What is never sent](operations.md#what-is-never-sent).
+
+**The metrics listener.** With `prometheus` in `YUMDRAKE_METRICS`, `/metrics` has a port of its own, `YUMDRAKE_METRICS_ADDR` (`:9464` by default). It is not the API port and it is not behind the public load balancer. Compose does not publish it, and the Terraform example opens it only to a security group you name. It needs no login by default. Set `YUMDRAKE_METRICS_TOKEN` (at least 32 characters) to require a bearer token. The listener shows environment names and counts of runs, legs, runners and notifications. It never shows secrets, run inputs or log text.
 
 ## The assistant
 

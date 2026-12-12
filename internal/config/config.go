@@ -28,6 +28,8 @@ type Common struct {
 	// keep their files for the length of a run (YUMDRAKE_WORKSPACE_*). The
 	// runner uses it; the orchestrator deletes a run's prefix when the run ends.
 	Workspace Workspace
+	// Traces is the span export (YUMDRAKE_TRACES and the OTEL_* variables).
+	Traces Traces
 
 	DatabaseURL string
 	ValkeyAddr  string
@@ -126,12 +128,17 @@ type Orchestrator struct {
 	// their CLI tokens to keep working (YUMDRAKE_TOKEN_SSO_MAX_AGE, default 168h,
 	// at least 1h).
 	TokenSSOMaxAge time.Duration
-	// Metrics is "" (off, the default) or "emf": write CloudWatch embedded
-	// metric format lines to standard output every minute
-	// (YUMDRAKE_METRICS). MetricsDimensions are put on every metric
-	// (YUMDRAKE_METRICS_DIMENSIONS, "Name=value,Name=value").
-	Metrics           string
+	// Metrics says which metric outputs are on (YUMDRAKE_METRICS, a
+	// comma-separated list; empty is off, the default): EMF writes CloudWatch
+	// embedded metric format lines to standard output every minute, Prometheus
+	// serves /metrics on MetricsAddr. MetricsDimensions are put on every EMF
+	// metric (YUMDRAKE_METRICS_DIMENSIONS, "Name=value,Name=value").
+	Metrics           MetricsExport
 	MetricsDimensions map[string]string
+	// MetricsAddr (YUMDRAKE_METRICS_ADDR) is where /metrics is served, and
+	// MetricsToken (YUMDRAKE_METRICS_TOKEN) the optional bearer token it needs.
+	MetricsAddr  string
+	MetricsToken Secret
 	// AssistantURL (YUMDRAKE_ASSISTANT_URL) is the assistant's internal address,
 	// an absolute http or https URL with a host and no path, query or user info.
 	// AssistantSharedKey (YUMDRAKE_ASSISTANT_SHARED_KEY, at least 32 characters)
@@ -392,6 +399,7 @@ func (l *loader) loadCommon(service string) Common {
 			l.fail("YUMDRAKE_AWS_ENDPOINT_URL", reason)
 		}
 	}
+	c.Traces = l.traces(service)
 	return c
 }
 
@@ -480,11 +488,8 @@ func loadOrchestrator(l *loader) (Orchestrator, error) {
 	if cfg.TokenSSOMaxAge > 0 && cfg.TokenSSOMaxAge < minTokenSSOMaxAge {
 		l.fail("YUMDRAKE_TOKEN_SSO_MAX_AGE", "must be at least 1h")
 	}
-	switch cfg.Metrics = l.getenv("YUMDRAKE_METRICS"); cfg.Metrics {
-	case "", "emf":
-	default:
-		l.fail("YUMDRAKE_METRICS", `must be "" or "emf"`)
-	}
+	cfg.Metrics = l.metricsExport("YUMDRAKE_METRICS")
+	l.metricsListener(&cfg)
 	cfg.MetricsDimensions = l.metricDimensions("YUMDRAKE_METRICS_DIMENSIONS")
 	l.loadAssistant(&cfg)
 	cfg.SyncSettings = l.loadSyncSettings()

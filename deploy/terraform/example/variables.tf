@@ -221,9 +221,56 @@ variable "aws_endpoint_url" {
 }
 
 variable "metrics_mode" {
-  description = "Value of YUMDRAKE_METRICS. emf makes the orchestrator write CloudWatch embedded-metric-format log lines every 60 seconds; the alarms and scaling here depend on it."
+  description = "Value of YUMDRAKE_METRICS: a comma-separated list of emf and prometheus. emf makes the orchestrator write CloudWatch embedded-metric-format log lines every 60 seconds; prometheus serves /metrics on port 9464. The alarms and runner scaling here depend on emf."
   type        = string
   default     = "emf"
+
+  validation {
+    condition = var.metrics_mode == "" || (
+      alltrue([for mode in split(",", var.metrics_mode) : contains(["emf", "prometheus"], mode)]) &&
+      length(distinct(split(",", var.metrics_mode))) == length(split(",", var.metrics_mode))
+    )
+    error_message = "metrics_mode is empty (metrics off) or a comma-separated list of emf and prometheus without repeats, for example emf or emf,prometheus."
+  }
+}
+
+variable "metrics_scrape_security_group_id" {
+  description = "Optional security group of the Prometheus scraper. When set and metrics_mode includes prometheus, port 9464 of the orchestrator opens to this group only. Empty opens nothing."
+  type        = string
+  default     = ""
+}
+
+variable "otlp_endpoint" {
+  description = "Optional OTLP/HTTP endpoint for traces (OTEL_EXPORTER_OTLP_ENDPOINT), for example an OpenTelemetry Collector. When set, the orchestrator and the runner send spans there (YUMDRAKE_TRACES=otlp). Empty turns tracing off."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.otlp_endpoint == "" || can(regex("^https?://[^[:space:]]+$", var.otlp_endpoint))
+    error_message = "otlp_endpoint must be empty or an http or https URL."
+  }
+}
+
+variable "otlp_port" {
+  description = "TCP port of the OTLP collector, opened for outbound traffic on the orchestrator and the runner when otlp_endpoint is set and otlp_egress_cidr_blocks is not empty. 4318 is the OTLP/HTTP default. Not needed for an https endpoint on 443."
+  type        = number
+  default     = 4318
+
+  validation {
+    condition     = var.otlp_port >= 1 && var.otlp_port <= 65535 && floor(var.otlp_port) == var.otlp_port
+    error_message = "otlp_port must be a whole number from 1 to 65535."
+  }
+}
+
+variable "otlp_egress_cidr_blocks" {
+  description = "CIDR blocks the orchestrator and the runner may reach on otlp_port. Used only when otlp_endpoint is set. The default, an empty list, adds no rule: an https endpoint on 443 needs nothing, because HTTPS egress is already open."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for cidr in var.otlp_egress_cidr_blocks : can(cidrhost(cidr, 0))])
+    error_message = "Each otlp_egress_cidr_blocks entry must be a CIDR block, for example 10.0.0.0/16."
+  }
 }
 
 # ---------------------------------------------------------------- connected accounts

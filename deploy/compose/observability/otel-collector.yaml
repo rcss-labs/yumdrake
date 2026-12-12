@@ -1,0 +1,17 @@
+# The local collector of compose.observability.yaml: it receives the OTLP/HTTP spans of the orchestrator and the
+# runner and writes them to its log. Nothing is exported onward. Replace the debug exporter to send them somewhere.
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+
+exporters:
+  debug:
+    verbosity: basic
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      exporters: [debug]

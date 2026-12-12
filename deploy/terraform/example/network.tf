@@ -64,6 +64,18 @@ resource "aws_vpc_security_group_ingress_rule" "orchestrator_from_load_balancer"
   to_port                      = 8080
 }
 
+# The Prometheus listener (metrics_mode includes prometheus). Only the scraper's group may connect; no CIDR.
+resource "aws_vpc_security_group_ingress_rule" "orchestrator_metrics_from_scraper" {
+  count = local.prometheus_scrape_enabled ? 1 : 0
+
+  security_group_id            = aws_security_group.orchestrator.id
+  description                  = "Prometheus metrics from the scraper group only"
+  referenced_security_group_id = var.metrics_scrape_security_group_id
+  ip_protocol                  = "tcp"
+  from_port                    = 9464
+  to_port                      = 9464
+}
+
 # GitHub, Slack, the identity provider and the AWS APIs are reached over HTTPS.
 # 0.0.0.0/0 here is a route, not an exposure: nothing can connect in. Tighten it
 # to your NAT or VPC endpoint ranges if you can.
@@ -74,6 +86,20 @@ resource "aws_vpc_security_group_egress_rule" "orchestrator_https" {
   ip_protocol       = "tcp"
   from_port         = 443
   to_port           = 443
+}
+
+# OTLP traces on a port other than 443 (a collector on 4318). Exists only when
+# otlp_endpoint is set, one rule per otlp_egress_cidr_blocks entry; the default
+# empty list adds nothing. An https endpoint on 443 is covered by the rule above.
+resource "aws_vpc_security_group_egress_rule" "orchestrator_otlp" {
+  for_each = var.otlp_endpoint == "" ? toset([]) : toset(var.otlp_egress_cidr_blocks)
+
+  security_group_id = aws_security_group.orchestrator.id
+  description       = "OTLP traces to the collector"
+  cidr_ipv4         = each.value
+  ip_protocol       = "tcp"
+  from_port         = var.otlp_port
+  to_port           = var.otlp_port
 }
 
 resource "aws_vpc_security_group_egress_rule" "orchestrator_to_database" {
@@ -103,6 +129,17 @@ resource "aws_vpc_security_group_egress_rule" "runner_https" {
   ip_protocol       = "tcp"
   from_port         = 443
   to_port           = 443
+}
+
+resource "aws_vpc_security_group_egress_rule" "runner_otlp" {
+  for_each = var.otlp_endpoint == "" ? toset([]) : toset(var.otlp_egress_cidr_blocks)
+
+  security_group_id = aws_security_group.runner.id
+  description       = "OTLP traces to the collector"
+  cidr_ipv4         = each.value
+  ip_protocol       = "tcp"
+  from_port         = var.otlp_port
+  to_port           = var.otlp_port
 }
 
 resource "aws_vpc_security_group_egress_rule" "runner_to_database" {

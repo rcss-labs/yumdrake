@@ -1,0 +1,22 @@
+# HELP yumdrake_runners_active Runners seen recently.
+# TYPE yumdrake_runners_active gauge
+yumdrake_runners_active 3
+# HELP yumdrake_legs Legs waiting, by state.
+# TYPE yumdrake_legs gauge
+yumdrake_legs{state="queued"} 3
+yumdrake_legs{state="running"} 1.5
+# HELP yumdrake_events_total Events by kind.\nPath \\ root
+# TYPE yumdrake_events_total counter
+yumdrake_events_total{kind="say \"hi\"\\\n"} 2
+# HELP yumdrake_run_duration_seconds Run time.
+# TYPE yumdrake_run_duration_seconds histogram
+yumdrake_run_duration_seconds_bucket{kind="deploy",le="10"} 1
+yumdrake_run_duration_seconds_bucket{kind="deploy",le="30"} 1
+yumdrake_run_duration_seconds_bucket{kind="deploy",le="+Inf"} 3
+yumdrake_run_duration_seconds_sum{kind="deploy"} 61.5
+yumdrake_run_duration_seconds_count{kind="deploy"} 3
+yumdrake_run_duration_seconds_bucket{kind="teardown",le="10"} 0
+yumdrake_run_duration_seconds_bucket{kind="teardown",le="30"} 3
+yumdrake_run_duration_seconds_bucket{kind="teardown",le="+Inf"} 3
+yumdrake_run_duration_seconds_sum{kind="teardown"} 25
+yumdrake_run_duration_seconds_count{kind="teardown"} 3

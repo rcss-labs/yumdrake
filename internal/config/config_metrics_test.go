@@ -38,8 +38,8 @@ func TestLoadOrchestratorMetricsSettings(t *testing.T) {
 				t.Fatalf("LoadOrchestrator() error = %v", err)
 			}
 			dimsMatch := len(cfg.MetricsDimensions) == len(tc.wantDims) && (len(tc.wantDims) == 0 || reflect.DeepEqual(cfg.MetricsDimensions, tc.wantDims))
-			if cfg.Metrics != tc.wantMetrics || !dimsMatch {
-				t.Errorf("Metrics = %q, MetricsDimensions = %v; want %q and %v", cfg.Metrics, cfg.MetricsDimensions, tc.wantMetrics, tc.wantDims)
+			if cfg.Metrics.EMF != (tc.wantMetrics == "emf") || !dimsMatch {
+				t.Errorf("Metrics.EMF = %v, MetricsDimensions = %v; want %q and %v", cfg.Metrics.EMF, cfg.MetricsDimensions, tc.wantMetrics, tc.wantDims)
 			}
 		})
 	}
@@ -53,8 +53,8 @@ func TestLoadOrchestratorRejectsBadMetricsSettings(t *testing.T) {
 	cases := []struct {
 		name, variable, value, wantMessage string
 	}{
-		{"unknown mode", "YUMDRAKE_METRICS", "prometheus", `YUMDRAKE_METRICS: must be "" or "emf"`},
-		{"mode is case sensitive", "YUMDRAKE_METRICS", "EMF", `YUMDRAKE_METRICS: must be "" or "emf"`},
+		{"unknown mode", "YUMDRAKE_METRICS", "statsd", `YUMDRAKE_METRICS: must be empty or a comma-separated list of "emf" and "prometheus"`},
+		{"mode is case sensitive", "YUMDRAKE_METRICS", "EMF", `YUMDRAKE_METRICS: must be empty or a comma-separated list of "emf" and "prometheus"`},
 		{"pair without value", "YUMDRAKE_METRICS_DIMENSIONS", "Environment", "YUMDRAKE_METRICS_DIMENSIONS"},
 		{"empty value", "YUMDRAKE_METRICS_DIMENSIONS", "Environment=", "YUMDRAKE_METRICS_DIMENSIONS"},
 		{"empty name", "YUMDRAKE_METRICS_DIMENSIONS", "=prod", "YUMDRAKE_METRICS_DIMENSIONS"},

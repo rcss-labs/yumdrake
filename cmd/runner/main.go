@@ -113,6 +113,8 @@ func serve(ctx context.Context, getenv func(string) string, stdout, stderr io.Wr
 				bus.Publish(context.Background(), wake.TopicLogs, runID)
 			}, log)
 			r := newRunner(cfg, pool, sink, bus, log)
+			tracer, tracerLoops, tracerShutdown := app.NewTracer(cfg.Traces, serviceName, cfg.RunnerID, log)
+			r.WithTracer(tracer)
 			if err := registerExecutors(ctx, cfg, pool, r, log); err != nil {
 				return app.Extension{}, err
 			}
@@ -127,12 +129,17 @@ func serve(ctx context.Context, getenv func(string) string, stdout, stderr io.Wr
 					if err := sink.Close(closeCtx); err != nil {
 						log.Error("could not store the last log lines", "error", err.Error())
 					}
+					// Every leg that emits has settled: send the spans of the last ones.
+					shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), app.TracerShutdownTimeout)
+					defer cancelShutdown()
+					tracerShutdown(shutdownCtx)
 				},
 				// AWS throttling this runner saw feeds the orchestrator's AWSThrottles metric.
 				func(ctx context.Context) {
 					metrics.RunThrottleRecorder(ctx, pool, awsx.TakeThrottles, metrics.ThrottleRecordInterval, log)
 				},
 			}
+			background = append(background, tracerLoops...)
 			if cfg.ArtifactDir != "" {
 				dir := cfg.ArtifactDir
 				background = append(background, func(ctx context.Context) { runArtifactSweeper(ctx, log, dir) })

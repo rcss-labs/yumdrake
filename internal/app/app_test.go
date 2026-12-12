@@ -14,7 +14,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rcss-labs/yumdrake/internal/config"
 	"github.com/rcss-labs/yumdrake/internal/health"
+	"github.com/rcss-labs/yumdrake/internal/metrics"
 )
 
 func discardLogger() *slog.Logger {
@@ -254,5 +256,130 @@ func TestShutdownContextStopReleasesWatcherWithoutExiting(t *testing.T) {
 	case code := <-exitCodes:
 		t.Fatalf("exit(%d) called after stop", code)
 	case <-time.After(100 * time.Millisecond):
+	}
+}
+
+func TestOnRunFinalKeepsTheWorkspaceCleanup(t *testing.T) {
+	var calls []string
+	cleanup := func(context.Context, int64) { calls = append(calls, "cleanup") }
+	trace := func(context.Context, int64) { calls = append(calls, "trace") }
+
+	chainRunFinal(trace, cleanup)(context.Background(), 1)
+	if got := strings.Join(calls, ","); got != "trace,cleanup" {
+		t.Errorf("with tracing on, calls = %q, want the span before the (slow) cleanup", got)
+	}
+
+	// The cleanup is not skipped when the span step panics.
+	calls = nil
+	panicking := func(context.Context, int64) { calls = append(calls, "trace"); panic("span step failed") }
+	func() {
+		defer func() { _ = recover() }()
+		chainRunFinal(panicking, cleanup)(context.Background(), 1)
+	}()
+	if got := strings.Join(calls, ","); got != "trace,cleanup" {
+		t.Errorf("when the span step panics, calls = %q, want the cleanup to still run", got)
+	}
+
+	calls = nil
+	chainRunFinal(nil, cleanup)(context.Background(), 1)
+	if got := strings.Join(calls, ","); got != "cleanup" {
+		t.Errorf("with tracing off, calls = %q, want cleanup only", got)
+	}
+
+	calls = nil
+	chainRunFinal(trace, nil)(context.Background(), 1)
+	if got := strings.Join(calls, ","); got != "trace" {
+		t.Errorf("without a workspace, calls = %q, want trace only", got)
+	}
+
+	if chainRunFinal(nil, nil) != nil {
+		t.Error("with neither hook the engine must get nil (no goroutine per run)")
+	}
+}
+
+func TestNewTracerIsNoopWhenOff(t *testing.T) {
+	tracer, loops, shutdown := NewTracer(config.Traces{}, "svc", "id", discardLogger())
+	if tracer.Enabled() || len(loops) != 0 {
+		t.Errorf("off: Enabled=%v loops=%d, want a Noop and no loops", tracer.Enabled(), len(loops))
+	}
+	shutdown(context.Background()) // must be safe
+}
+
+func TestNewTracerStartsAnExporterWhenOn(t *testing.T) {
+	var logs bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&logs, nil))
+	traces := config.Traces{Enabled: true, Endpoint: "https://collector.example.com:4318/v1/traces?token=hunter2", SampleRatio: 0.5,
+		ServiceName: "svc", Timeout: time.Second}
+	tracer, loops, shutdown := NewTracer(traces, "svc", "id", log)
+	if !tracer.Enabled() || len(loops) != 1 {
+		t.Fatalf("on: Enabled=%v loops=%d, want an exporter and one loop", tracer.Enabled(), len(loops))
+	}
+	shutdown(context.Background())
+	out := logs.String()
+	if !strings.Contains(out, "collector.example.com:4318") || !strings.Contains(out, "https") {
+		t.Errorf("log line lacks scheme and host: %q", out)
+	}
+	if strings.Contains(out, "hunter2") || strings.Contains(out, "/v1/traces") {
+		t.Errorf("log line leaks more than scheme and host: %q", out)
+	}
+}
+
+func TestMetricsHandlerServesOnlyTheMetricsPath(t *testing.T) {
+	collect := func(context.Context) ([]metrics.Family, error) {
+		return []metrics.Family{{Name: "yumdrake_build_info", Help: "h", Kind: metrics.PromGauge,
+			Series: []metrics.Series{{Labels: []metrics.Label{{Name: "version", Value: "test"}}, Value: 1}}}}, nil
+	}
+	handler := newMetricsHandler(collect, "test-metrics-token-0123456789abcdef0123", discardLogger())
+	get := func(path, auth string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		if auth != "" {
+			req.Header.Set("Authorization", auth)
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+	const bearer = "Bearer test-metrics-token-0123456789abcdef0123"
+	if rec := get("/metrics", bearer); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "yumdrake_build_info") {
+		t.Errorf("/metrics = %d %q, want 200 with yumdrake_build_info", rec.Code, rec.Body.String())
+	}
+	if rec := get("/metrics", ""); rec.Code != http.StatusUnauthorized {
+		t.Errorf("/metrics without a token = %d, want 401", rec.Code)
+	}
+	for _, path := range []string{"/", "/healthz", "/api/v1/runs", "/metrics/", "/metrics/x"} {
+		if rec := get(path, bearer); rec.Code != http.StatusNotFound {
+			t.Errorf("%s = %d, want 404", path, rec.Code)
+		}
+	}
+}
+
+// Shutdown waits for a run-final hook that is still building its span, but only
+// until the deadline.
+func TestRunFinalsInFlightWaitsForRunningHooks(t *testing.T) {
+	finals := &runFinalsInFlight{}
+	release := make(chan struct{})
+	started := make(chan struct{})
+	hook := finals.track(func(context.Context, int64) { close(started); <-release })
+	go hook(context.Background(), 1)
+	<-started
+
+	short, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	begun := time.Now()
+	finals.wait(short)
+	if time.Since(begun) < 90*time.Millisecond {
+		t.Error("wait returned while a hook was running")
+	}
+
+	close(release)
+	long, cancelLong := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancelLong()
+	begun = time.Now()
+	finals.wait(long)
+	if time.Since(begun) > time.Second {
+		t.Error("wait did not return once the hook finished")
+	}
+	if finals.track(nil) != nil {
+		t.Error("track(nil) must stay nil")
 	}
 }

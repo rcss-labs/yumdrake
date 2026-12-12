@@ -106,6 +106,15 @@ locals {
     { name = "YUMDRAKE_METRICS_DIMENSIONS", value = join(",", [for k, v in var.metric_dimensions : "${k}=${v}"]) },
   ])
 
+  # The Prometheus listener is mapped and its port opened only when a scraper group is named (network.tf).
+  prometheus_scrape_enabled = contains(split(",", var.metrics_mode), "prometheus") && var.metrics_scrape_security_group_id != ""
+
+  # Traces are off unless an OTLP endpoint is set; the orchestrator and the runner get the same two settings.
+  tracing_environment = var.otlp_endpoint == "" ? [] : [
+    { name = "YUMDRAKE_TRACES", value = "otlp" },
+    { name = "OTEL_EXPORTER_OTLP_ENDPOINT", value = var.otlp_endpoint },
+  ]
+
   # The workspace bucket: the orchestrator deletes a run's files from it, the runner moves them.
   workspace_environment = var.workspace_enabled ? [{ name = "YUMDRAKE_WORKSPACE_BUCKET", value = aws_s3_bucket.workspace[0].id }] : []
 
@@ -119,7 +128,7 @@ locals {
     { name = "YUMDRAKE_RUN_CODE_TASK_ROLE_ARN", value = var.run_code_task_role_arn },
   ]) : []
 
-  orchestrator_environment = concat(local.orchestrator_base_environment, local.workspace_environment, [
+  orchestrator_environment = concat(local.orchestrator_base_environment, local.workspace_environment, local.tracing_environment, [
     { name = "YUMDRAKE_DATABASE_URL", value = local.orchestrator_database_url },
     { name = "YUMDRAKE_VALKEY_USERNAME", value = local.orchestrator_cache_user },
     # The migrate task applies the migrations before the service starts.
@@ -143,7 +152,7 @@ locals {
     { name = "YUMDRAKE_TEMP_DIR", value = "/tmp" },
     { name = "YUMDRAKE_ARTIFACT_BUCKET", value = aws_s3_bucket.config_copies.id },    # read from plan 5 onward
     { name = "YUMDRAKE_ARTIFACT_KMS_KEY_ID", value = aws_kms_key.config_copies.arn }, # read from plan 5 onward
-  ], local.workspace_environment, local.run_code_environment)
+  ], local.workspace_environment, local.run_code_environment, local.tracing_environment)
 
   # Disk for s3-publish: per leg that publishes at once, the workspace unpack
   # limit (YUMDRAKE_WORKSPACE_MAX_UNPACKED_BYTES, 2 GiB) plus the archive of the
@@ -179,7 +188,10 @@ resource "aws_ecs_task_definition" "orchestrator" {
       essential = true
 
       # The port is named only when Service Connect publishes it.
-      portMappings           = [merge({ containerPort = 8080, protocol = "tcp" }, var.assistant_enabled ? { name = "orchestrator" } : {})]
+      portMappings = concat(
+        [merge({ containerPort = 8080, protocol = "tcp" }, var.assistant_enabled ? { name = "orchestrator" } : {})],
+        local.prometheus_scrape_enabled ? [{ containerPort = 9464, protocol = "tcp" }] : [],
+      )
       environment            = local.orchestrator_environment
       secrets                = local.orchestrator_secrets
       readonlyRootFilesystem = true

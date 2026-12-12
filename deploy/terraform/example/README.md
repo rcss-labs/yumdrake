@@ -189,6 +189,22 @@ on. Plan and apply run in TerraDuckTel, not locally; locally only `make tf-check
   `database_parameter_group_family` with it) to the version the database runs now,
   or plan the major upgrade: see [PostgreSQL major upgrades](../../../Yumdrake%20Docs/operations.md#postgresql-major-upgrades).
 
+## Metrics and traces (optional)
+
+- `metrics_mode` is a list of `emf` and `prometheus`. The default `emf` is unchanged.
+  The alarms and runner scaling need `emf`, so keep it in the list.
+- With `prometheus`, the orchestrator serves `/metrics` on port 9464. Set
+  `metrics_scrape_security_group_id` to the scraper's security group and port 9464
+  opens to that group only. Without it nothing is opened.
+- `otlp_endpoint` (an `http` or `https` URL) turns tracing on: the orchestrator and the
+  runner get `YUMDRAKE_TRACES=otlp` and `OTEL_EXPORTER_OTLP_ENDPOINT`. Empty turns it off.
+  The example does not add the credentials a vendor endpoint may need: put them on the
+  task definition as a secret reference. The usual shape is a collector in the VPC.
+- The orchestrator and the runner may connect out on 443 only. An https endpoint on 443
+  needs nothing more. For a collector on another port (4318), set `otlp_egress_cidr_blocks`
+  to its CIDR blocks and `otlp_port` to its port (default 4318): the example then adds an
+  egress rule on both services. With the default empty list, no rule is added.
+
 ## Files
 
 | File | Contents |
