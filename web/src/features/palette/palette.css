@@ -1,0 +1,101 @@
+.shell-palette {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 32px;
+  margin-bottom: 8px;
+  padding: 0 10px;
+  border: 1px solid var(--line2);
+  border-radius: var(--r);
+  background: var(--surface);
+  color: var(--ink2);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.15s var(--ease), color 0.15s var(--ease);
+}
+.shell-palette .ui-icon {
+  color: var(--ink3);
+}
+.shell-palette:hover {
+  background: var(--bg);
+  color: var(--ink);
+}
+.shell-palette kbd {
+  margin-left: auto;
+  color: var(--ink3);
+  font-family: inherit;
+  font-size: 11px;
+}
+
+.palette {
+  width: min(640px, calc(100vw - 32px));
+  margin: 15vh auto 0;
+  padding: 0;
+  border: 1px solid var(--line2);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-dialog);
+  overflow: hidden;
+}
+.palette::backdrop {
+  background: rgba(20, 24, 31, 0.45);
+}
+.palette-input {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 14px 16px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 15px;
+}
+.palette-input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.palette-list {
+  max-height: 50vh;
+  margin: 0;
+  padding: 4px;
+  overflow-y: auto;
+  list-style: none;
+}
+.palette-option {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 8px 12px;
+  border-left: 2px solid transparent;
+  border-radius: var(--r);
+  cursor: pointer;
+}
+.palette-option[aria-selected='true'] {
+  background: var(--raised);
+  border-left-color: var(--accent);
+}
+.palette-title {
+  font-weight: 500;
+}
+.palette-subtitle {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink3);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.palette-tag {
+  margin-left: auto;
+  color: var(--ink3);
+  font-size: 11px;
+}
+.palette-empty {
+  margin: 0;
+  padding: 16px;
+  color: var(--ink2);
+}
