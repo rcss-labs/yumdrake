@@ -563,8 +563,11 @@ func (p *parser) ecsDeployStep(n *yaml.Node, fields map[string]*yaml.Node, step 
 	if node == nil {
 		return
 	}
+	problemsBefore := len(p.problems)
 	value := p.text(node, "strategy")
 	switch {
+	case len(p.problems) > problemsBefore:
+		// p.text has already reported why the value is unusable.
 	case strings.ContainsAny(value, "{}"):
 		p.add(node.Line, "step %q: strategy is written out: it takes no placeholders", step.Name)
 	case value != StrategyRolling && value != StrategyBlueGreen:
