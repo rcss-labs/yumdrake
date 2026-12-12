@@ -74,6 +74,7 @@ const LIST_FIELDS: ReadonlySet<string> = new Set([
   'tomls',
   'tools',
   'users',
+  'waits',
 ])
 
 /** Replaces a null in any list field, at any depth, with []. Pure; returns new objects only where needed. */

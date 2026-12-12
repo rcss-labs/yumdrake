@@ -43,7 +43,7 @@ const currentSecond = () => Math.floor(Date.now() / 1000) * 1000
 const noSubscription = () => () => {}
 
 /** Now, to the second; it only ticks while the run is not final (a final run's legs all have an end). */
-function useNow(ticking: boolean): number {
+export function useNow(ticking: boolean): number {
   return useSyncExternalStore(ticking ? subscribeSeconds : noSubscription, currentSecond)
 }
 
