@@ -7,7 +7,10 @@
 // does.
 package digest
 
-import "time"
+import (
+	"sort"
+	"time"
+)
 
 // Limits of what a digest lists.
 const (
@@ -86,7 +89,24 @@ type DriftFact struct {
 
 // Labels returns the distinct labels of every run and drift in f, sorted.
 func (f Facts) Labels() []string {
-	return nil
+	seen := map[string]bool{}
+	for _, runs := range [][]RunFact{f.Shipped, f.Failed, f.Restores} {
+		for _, r := range runs {
+			seen[r.Label] = true
+		}
+	}
+	for _, d := range f.Drift {
+		seen[d.Label] = true
+	}
+	if len(seen) == 0 {
+		return nil
+	}
+	labels := make([]string, 0, len(seen))
+	for label := range seen {
+		labels = append(labels, label)
+	}
+	sort.Strings(labels)
+	return labels
 }
 
 // Empty reports whether nothing happened in the period.
