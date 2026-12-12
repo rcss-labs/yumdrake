@@ -165,3 +165,36 @@ func TestRestoreCheckFailsWhenTheHeadersOfALiveFileCannotBeRead(t *testing.T) {
 		t.Errorf("state %q, destination check %+v", out.State, dest)
 	}
 }
+
+func TestRestoreCheckReadsTheHeadersOncePerFileAndLogsOneLine(t *testing.T) {
+	plan := `{"version":2,"uploads":[
+  {"key":"a.html","size":2,"md5":"` + md5Of("A1") + `"},
+  {"key":"b.css","size":2,"md5":"` + md5Of("B1") + `"},
+  {"key":"c.js","size":2,"md5":"` + md5Of("C1") + `"}]}`
+	h, task := siteRestoreHarness(t, plan)
+	for key, body := range map[string]string{"a.html": "A1", "b.css": "B1", "c.js": "C1"} {
+		h.world.put(siteAccount, "site-bucket/live/"+key, []byte(body))
+	}
+	out, _ := h.run(t, task)
+	if out.State != "succeeded" {
+		t.Fatalf("State = %q (%s: %s)", out.State, out.FailureShort, out.FailureDetail)
+	}
+	heads := 0
+	for _, call := range h.world.callsBy(siteAccount) {
+		if strings.Contains(call, " HeadObject site-bucket/live/") {
+			heads++
+		}
+	}
+	if heads != 3 {
+		t.Errorf("HeadObject calls = %d, want one per file (3)", heads)
+	}
+	lines := 0
+	for _, line := range strings.Split(h.env.text(), "\n") {
+		if strings.Contains(line, "s3:HeadObject") {
+			lines++
+		}
+	}
+	if lines != 1 {
+		t.Errorf("run-log lines for the header reads = %d, want 1:\n%s", lines, h.env.text())
+	}
+}

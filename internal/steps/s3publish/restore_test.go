@@ -400,6 +400,41 @@ func TestATakeoverOfARestoreFollowsTheCheckpointedPlan(t *testing.T) {
 	}
 }
 
+// A restore attempt that saved its plan before the headers were recorded (a
+// version-1 plan) is continued by the next attempt, not refused.
+func TestARestoreResumedFromAVersion1CheckpointStillRuns(t *testing.T) {
+	f, r := aSite(t)
+	f.world.fail[" DeleteObjects "] = errDropped
+	f.wantRestored(f.restore(r), "unknown", r)
+
+	var cp checkpoint
+	if err := json.Unmarshal(r.env.Resumed, &cp); err != nil || cp.Archive.PlanKey == "" {
+		t.Fatalf("checkpoint = %s (%v)", r.env.Resumed, err)
+	}
+	data, err := f.store.Get(context.Background(), cp.Archive.PlanKey, cp.Archive.PlanSHA256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved savedPlan
+	if err := json.Unmarshal(data, &saved); err != nil {
+		t.Fatal(err)
+	}
+	saved.Version = 1
+	raw, _ := json.Marshal(saved)
+	cp.Archive.PlanKey, cp.Archive.PlanSHA256, err = f.store.FileStore.Put(context.Background(), restoreNumber, "web", ArchiveKind, PlanName(restoreStep), false, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.env.Resumed, _ = json.Marshal(cp)
+
+	delete(f.world.fail, " DeleteObjects ")
+	r.env.Attempt = 2
+	f.wantRestored(f.restore(r), "succeeded", r)
+	if got := liveFiles(f.world, "live/"); !equalMaps(got, map[string]string{"a.html": "A0", "b.css": "B0"}) {
+		t.Errorf("live = %v", got)
+	}
+}
+
 func TestARestoreOfALargeObjectPutsItBackInPartsWithItsHeaders(t *testing.T) {
 	f := newFixture(t)
 	f.partSize = 1024

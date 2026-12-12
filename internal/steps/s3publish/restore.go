@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
@@ -283,18 +284,31 @@ func (l *leg) deriveRestore(dir string, source sitediff.Plan, objects map[string
 		}
 	}
 	var holdsErr, headersErr error
-	items, err := sitediff.Classify(source, l.dest.Key, liveByKey, sourceRun, func(object manifest.PinnedObject, md5sum string, size int64) (bool, error) {
-		ok, err := l.holdsBytes(object, md5sum, size)
-		holdsErr = err
-		return ok, err
-	}, func(object manifest.PinnedObject) (sitediff.Headers, error) {
-		out, err := l.api.HeadObject(l.ctx, &s3.HeadObjectInput{Bucket: aws.String(l.dest.Bucket), Key: aws.String(object.Key)})
-		if err != nil {
-			headersErr = err
-			return sitediff.Headers{}, err
+	var liveHeaders map[string]sitediff.Headers
+	if source.Version >= sitediff.HeadersVersion {
+		candidates := make([]string, 0, len(source.Uploads))
+		for _, u := range source.Uploads {
+			if _, there := liveByKey[l.dest.Key+u.Key]; there {
+				candidates = append(candidates, l.dest.Key+u.Key)
+			}
 		}
-		return sitediff.Headers{ContentType: aws.ToString(out.ContentType), CacheControl: aws.ToString(out.CacheControl)}, nil
-	})
+		liveHeaders, headersErr = l.liveHeaders(candidates)
+	}
+	var items []sitediff.Item
+	if headersErr == nil {
+		items, err = sitediff.Classify(source, l.dest.Key, liveByKey, sourceRun, func(object manifest.PinnedObject, md5sum string, size int64) (bool, error) {
+			ok, err := l.holdsBytes(object, md5sum, size)
+			holdsErr = err
+			return ok, err
+		}, func(object manifest.PinnedObject) (sitediff.Headers, error) {
+			headers, read := liveHeaders[object.Key]
+			if !read {
+				headersErr = fmt.Errorf("the headers of %s were not read", object.Key)
+				return sitediff.Headers{}, headersErr
+			}
+			return headers, nil
+		})
+	}
 	if headersErr != nil {
 		l.env.Log("error", "The headers of the live files could not be read; nothing was changed.")
 		return refuse("could not read the headers of the live files; nothing was changed", resolve.ErrorDetail("s3:HeadObject", headersErr))
@@ -381,6 +395,24 @@ func (l *leg) deriveRestore(dir string, source sitediff.Plan, objects map[string
 	}
 	l.env.Log("ok", fmt.Sprintf("Saved the current state of the site (%s, %d bytes) and the plan; %s can be removed again.", sitediff.Plural(len(archived), "object", "objects"), archiveBytes, sitediff.Plural(len(added), "restored file", "restored files")))
 	return plan, cp, nil
+}
+
+// liveHeaders reads the headers of the given full keys, with at most
+// headCalls requests at a time.
+func (l *leg) liveHeaders(keys []string) (map[string]sitediff.Headers, error) {
+	read := make(map[string]sitediff.Headers, len(keys))
+	var mu sync.Mutex
+	err := parallelUploads(l.ctx, headCalls, keys, func(ctx context.Context, key string) error {
+		out, err := l.api.HeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String(l.dest.Bucket), Key: aws.String(key)})
+		if err != nil {
+			return err
+		}
+		mu.Lock()
+		read[key] = sitediff.Headers{ContentType: aws.ToString(out.ContentType), CacheControl: aws.ToString(out.CacheControl)}
+		mu.Unlock()
+		return nil
+	})
+	return read, err
 }
 
 // loadRestorePlan reads the plan an earlier attempt saved and checks that the

@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/rcss-labs/yumdrake/internal/artifacts"
 	"github.com/rcss-labs/yumdrake/internal/engine"
@@ -146,21 +148,30 @@ func (s *serviceRun) restorePublish(ctx context.Context, site engine.PublishSour
 	for _, object := range live {
 		liveByKey[object.Key] = object
 	}
+	var liveHeaders map[string]sitediff.Headers
+	if saved.Version >= sitediff.HeadersVersion {
+		var keys []string
+		for _, u := range saved.Uploads {
+			if _, there := liveByKey[location.Key+u.Key]; there {
+				keys = append(keys, location.Key+u.Key)
+			}
+		}
+		if liveHeaders, err = s.readHeaders(ctx, api, location, keys); err != nil {
+			s.add(&s.dest, reachable, "failed", ErrorDetail("comparing the live files", err))
+			return
+		}
+	}
 	items, err := sitediff.Classify(saved, location.Key, liveByKey, run, func(object manifest.PinnedObject, md5 string, size int64) (bool, error) {
 		if sum, plain := sitediff.PlainMD5(object.ETag); plain {
 			return sum == md5 && object.Size == size, nil
 		}
 		return object.Size == size, nil // read when the step runs
 	}, func(object manifest.PinnedObject) (sitediff.Headers, error) {
-		var headers sitediff.Headers
-		err := s.call(ctx, "s3:HeadObject", object.Key, func(ctx context.Context) error {
-			out, callErr := api.HeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String(location.Bucket), Key: aws.String(object.Key)})
-			if callErr == nil {
-				headers = sitediff.Headers{ContentType: aws.ToString(out.ContentType), CacheControl: aws.ToString(out.CacheControl)}
-			}
-			return callErr
-		})
-		return headers, err
+		headers, read := liveHeaders[object.Key]
+		if !read {
+			return sitediff.Headers{}, fmt.Errorf("the headers of %s were not read", object.Key)
+		}
+		return headers, nil
 	})
 	if err != nil {
 		s.add(&s.dest, reachable, "failed", ErrorDetail("comparing the live files", err))
@@ -180,4 +191,40 @@ func (s *serviceRun) restorePublish(ctx context.Context, site engine.PublishSour
 	}
 	s.add(&s.dest, reachable, "passed", fmt.Sprintf("bucket %s answers to account %s; %s holds %s now: %s will be put back, %d removed and %d left alone because %s changed since run #%d",
 		location.Bucket, source.ToAccount, target, sitediff.Plural(len(live), "object", "objects"), sitediff.Plural(counts.PutBack, "file", "files"), counts.Remove, counts.LeftAlone, pronoun, run))
+}
+
+// headCalls bounds the header reads of one restore check.
+const headCalls = 16
+
+// readHeaders reads the headers of the given live keys, headCalls at a time,
+// and writes one run-log line for all of them instead of one per file.
+func (s *serviceRun) readHeaders(ctx context.Context, api S3PlanAPI, location spec.S3Location, keys []string) (map[string]sitediff.Headers, error) {
+	target := "s3://" + location.Bucket + "/" + location.Key
+	read := make(map[string]sitediff.Headers, len(keys))
+	var mu sync.Mutex
+	group, groupCtx := errgroup.WithContext(ctx)
+	group.SetLimit(headCalls)
+	for _, key := range keys {
+		group.Go(func() error {
+			if groupCtx.Err() != nil {
+				return nil
+			}
+			callCtx, cancel := context.WithTimeout(groupCtx, CallTimeout)
+			defer cancel()
+			out, err := api.HeadObject(callCtx, &s3.HeadObjectInput{Bucket: aws.String(location.Bucket), Key: aws.String(key)})
+			if err != nil {
+				return fmt.Errorf("%s: %w", key, err)
+			}
+			mu.Lock()
+			read[key] = sitediff.Headers{ContentType: aws.ToString(out.ContentType), CacheControl: aws.ToString(out.CacheControl)}
+			mu.Unlock()
+			return nil
+		})
+	}
+	if err := group.Wait(); err != nil {
+		s.logf("error", "s3:HeadObject %s: %s", target, ErrorDetail(APIOf(err, "s3:HeadObject"), err))
+		return nil, err
+	}
+	s.logf("info", "s3:HeadObject %s under %s: ok", sitediff.Plural(len(keys), "object", "objects"), target)
+	return read, nil
 }
