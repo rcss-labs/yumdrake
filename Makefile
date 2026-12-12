@@ -152,7 +152,9 @@ demo: ## Start the demo (a local AWS with real steps, sample data) on http://loc
 
 # The demo's Floci starts its ECS tasks and its registry as sibling containers, which Compose does not know:
 # they are removed first, by the demo project's own network and nothing else (the development Floci's are never touched).
+# Floci is stopped before that, or it may start its registry again while the containers are removed.
 demo-down: ## Stop the demo and delete its data and its local AWS's containers (project yumdrake-demo only)
+	$(DEMO_COMPOSE) stop -t 5 floci
 	./scripts/floci-clean.sh --network yumdrake-demo_default
 	$(DEMO_COMPOSE) down -v --remove-orphans
 
