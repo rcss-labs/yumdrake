@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from '../../App'
 import { renderApp } from '../../test/render'
 import { adminMe, connectionsManagerMe, failNext, mockState, requests, secretsManagerMe, secretsViewerMe, viewerMe } from '../../test/server'
@@ -209,9 +209,17 @@ describe('the Secrets section', () => {
   })
 
   describe('rotation, owners and overdue', () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(new Date('2026-12-12T12:00:00Z'))
+    })
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
     it('shows the age of the value and unknown for an older reference', async () => {
       await openSection()
-      expect(within(rowOf('db_password')).getAllByText(/^(today|1 day ago|\d+ days ago)$/).length).toBeGreaterThan(0)
+      expect(within(rowOf('db_password')).getByText('22 days ago')).toBeInTheDocument()
       expect(within(screen.getByRole('row', { name: /slack_webhook/ })).getByText('unknown')).toBeInTheDocument()
     })
 
@@ -273,7 +281,7 @@ describe('the Secrets section', () => {
       expect(within(dialog).getByText('Mark db_password rotated?')).toBeInTheDocument()
       expect(
         within(dialog).getByText(
-          'Records now as when the value last changed. Do this after you change the value in AWS Secrets Manager. Set a new rotate-by date if there is one.',
+          'Records now as when the value last changed. Do this after you change the value in AWS Secrets Manager. A rotate-by date that has passed is cleared; set the next one with Edit.',
         ),
       ).toBeInTheDocument()
       expect(writes()).toEqual([])
@@ -282,6 +290,16 @@ describe('the Secrets section', () => {
       expect(writes().map((request) => [request.method, request.path, request.body])).toEqual([
         ['PATCH', '/api/v1/admin/secrets/1', { rotated: true }],
       ])
+    })
+
+    it('marking an overdue secret rotated clears its rotate-by date', async () => {
+      await openSection()
+      await userEvent.click(screen.getByRole('button', { name: 'Mark db_password rotated' }))
+      const dialog = await screen.findByRole('dialog')
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Mark rotated' }))
+      await waitFor(() => expect(within(rowOf('db_password')).getByText('today')).toBeInTheDocument())
+      expect(within(rowOf('db_password')).queryByText('Overdue')).not.toBeInTheDocument()
+      expect(within(rowOf('db_password')).queryByText('2026-12-01')).not.toBeInTheDocument()
     })
 
     it('a viewer sees age and rotate-by but no Mark rotated button', async () => {

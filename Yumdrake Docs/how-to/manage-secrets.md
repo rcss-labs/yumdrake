@@ -128,8 +128,8 @@ The runner's role needs `secretsmanager:GetSecretValue` on the secret, as for th
 
 Secrets is a screen of its own, in the menu right below **Inventory**. It needs `view_secrets` or `manage_secrets` (a global admin has both); the menu item is not shown to anyone else, and `/admin/secrets` leads to it. With `view_secrets` you see the list of references, with their dates and owners, and nothing more. With `manage_secrets` you can also add, edit and delete them, as described below.
 
-- **Add**: enter the name, the label and the ARN.
-- **Edit**: change the label or the ARN. The name is read-only. Point the ARN at a new secret when you rotate to another one; to rotate the value itself, change it in AWS Secrets Manager and nothing changes here.
+- **Add**: enter the name, the label and the ARN. The **Rotate by** date and the **Owner** are optional and can be entered too.
+- **Edit**: change the label, the ARN, the **Rotate by** date or the **Owner**. The name is read-only. Point the ARN at a new secret when you rotate to another one. To rotate the value itself, change it in AWS Secrets Manager, then press **Mark rotated**.
 - **Delete**: removes the entry only. The secret stays in AWS Secrets Manager. Job files that use the name stop working until you add it again.
 
 Every change is written to the audit log as `secret.create`, `secret.update` or `secret.delete`, with the name, label and ARN. An ARN names a secret; it is not the secret's value.
@@ -142,7 +142,7 @@ Each entry also records when its value last changed, and can name a date to rota
 - **Rotate by** is the date the value should be rotated by. It is a day in UTC and cannot be set in the past.
 - **Owner** is who gets the reminder: a Slack channel, such as `#team-payments`, or a Slack member ID, such as `U0123ABCD`.
 
-Yumdrake cannot see a rotation done in AWS. After you change the value in Secrets Manager, press **Mark rotated** so that **Value changed** is right.
+Yumdrake cannot see a rotation done in AWS. After you change the value in Secrets Manager, press **Mark rotated** so that **Value changed** is right. **Mark rotated** also clears a **Rotate by** date that is today or earlier (UTC), since the next date is not known; a later date is kept. Set the next date with **Edit**.
 
 ### Reminders
 
@@ -150,7 +150,8 @@ Reminders are Slack messages to the owner. A Slack bot token must be set (see [S
 
 - Yumdrake sends one reminder 14 days before the **Rotate by** date and one 3 days before it.
 - The 3-day reminder is also sent once when the date is today or has already passed.
-- Changing the **Rotate by** date sends the reminders again for the new date.
+- Changing the **Rotate by** date re-arms both reminders for the new date.
+- Changing the **Owner** does not resend a reminder already sent for the current date.
 - A reminder gives the label, the name and the date. It never gives the value or the ARN.
 
 ### Overdue secrets
