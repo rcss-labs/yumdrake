@@ -1978,7 +1978,7 @@ export interface DigestSend {
   state: "building" | "queued" | "failed";
   /** "" while building. */
   summary_by: "" | "assistant" | "template";
-  /** Why the template was used although the team asked for the assistant; "" otherwise. */
+  /** Why the digest used the template although the team asked for the assistant, or why it could not be built; "" otherwise. */
   fallback_reason: string;
   finished_at: string | null;
 }

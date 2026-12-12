@@ -2,13 +2,11 @@ import { useId, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { errorMessage } from '../../api/client'
 import type { DigestSend, TeamDigest, TeamDigestInput } from '../../api/types'
-import { Button, Card, Checkbox, ErrorState, Field, Loading, Note, Select, TextInput } from '../../ui'
+import { Button, Card, Checkbox, ConfirmDialog, ErrorState, Field, Loading, Note, Select, TextInput } from '../../ui'
 import { browserTimeZone, dayFull, timeZones } from '../schedules/scheduleTime'
 import { useDeleteTeamDigest, useSaveTeamDigest, useTeamDigests } from './digestsQueries'
 import './connections.css'
 import './digests.css'
-
-const timeZoneListId = 'digest-time-zones'
 
 // The same date words as the audit log.
 function formatWhen(iso: string): string {
@@ -27,7 +25,7 @@ function scheduleOf(team: TeamDigest): string {
 
 function lastDigestOf(send: DigestSend | null): ReactNode {
   if (!send) return '—'
-  const word = send.state === 'failed' ? 'Failed' : send.state === 'building' ? 'Building' : 'Sent'
+  const word = send.state === 'failed' ? 'Failed' : send.state === 'building' ? 'Building' : 'Queued'
   const by = send.summary_by === 'assistant' ? ', by the assistant' : send.summary_by === 'template' ? ', from the template' : ''
   return (
     <>
@@ -63,6 +61,7 @@ function DigestForm({ team, assistantAvailable, onDone }: DigestFormProps) {
   const remove = useDeleteTeamDigest()
   const [draft, setDraft] = useState<TeamDigestInput>(() => draftOf(team))
   const [error, setError] = useState('')
+  const [confirmingStop, setConfirmingStop] = useState(false)
   const assistantHintId = useId()
 
   const update = <Key extends keyof TeamDigestInput>(key: Key, value: TeamDigestInput[Key]) => setDraft((current) => ({ ...current, [key]: value }))
@@ -85,6 +84,7 @@ function DigestForm({ team, assistantAvailable, onDone }: DigestFormProps) {
   }
 
   async function stop() {
+    setConfirmingStop(false)
     setError('')
     try {
       await remove.mutateAsync({ channel: team.channel })
@@ -95,70 +95,77 @@ function DigestForm({ team, assistantAvailable, onDone }: DigestFormProps) {
   }
 
   return (
-    <form className="conn-form digests-form" onSubmit={(event) => void submit(event)} noValidate>
-      <Checkbox label="Send a weekly digest" checked={draft.enabled} onChange={(event) => update('enabled', event.target.checked)} />
-      <div className="conn-grid">
-        <Field label="Day">
-          <Select value={String(draft.weekday)} onChange={(event) => update('weekday', Number(event.target.value))}>
-            {dayFull.map((name, index) => (
-              <option key={name} value={String(index)}>
-                {name}
-              </option>
-            ))}
-          </Select>
-        </Field>
-        <Field label="Time" hint="In the time zone below, as HH:MM.">
-          <TextInput type="time" value={draft.local_time} onChange={(event) => update('local_time', event.target.value)} />
-        </Field>
-        <Field label="Time zone">
-          <TextInput
-            list={timeZoneListId}
-            autoComplete="off"
-            value={draft.timezone}
-            onChange={(event) => update('timezone', event.target.value)}
+    <>
+      <form className="conn-form digests-form" onSubmit={(event) => void submit(event)} noValidate>
+        <Checkbox label="Send a weekly digest" checked={draft.enabled} onChange={(event) => update('enabled', event.target.checked)} />
+        <div className="conn-grid">
+          <Field label="Day">
+            <Select value={String(draft.weekday)} onChange={(event) => update('weekday', Number(event.target.value))}>
+              {dayFull.map((name, index) => (
+                <option key={name} value={String(index)}>
+                  {name}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label="Time" hint="In the time zone below, as HH:MM.">
+            <TextInput type="time" value={draft.local_time} onChange={(event) => update('local_time', event.target.value)} />
+          </Field>
+          <Field label="Time zone">
+            <Select value={draft.timezone} onChange={(event) => update('timezone', event.target.value)}>
+              {timeZones(browserTimeZone(), [draft.timezone]).map((zone) => (
+                <option key={zone} value={zone}>
+                  {zone}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        </div>
+        <div className="digests-assistant">
+          <Checkbox
+            label="Write it with the assistant"
+            checked={draft.use_assistant}
+            disabled={!assistantAvailable}
+            aria-describedby={assistantAvailable ? undefined : assistantHintId}
+            onChange={(event) => update('use_assistant', event.target.checked)}
           />
-        </Field>
-      </div>
-      <datalist id={timeZoneListId}>
-        {timeZones(browserTimeZone(), [draft.timezone]).map((zone) => (
-          <option key={zone} value={zone} />
-        ))}
-      </datalist>
-      <div className="digests-assistant">
-        <Checkbox
-          label="Write it with the assistant"
-          checked={draft.use_assistant}
-          disabled={!assistantAvailable}
-          aria-describedby={assistantAvailable ? undefined : assistantHintId}
-          onChange={(event) => update('use_assistant', event.target.checked)}
-        />
-        {!assistantAvailable && (
-          <p className="conn-hint" id={assistantHintId}>
-            The assistant is off; the template is used.
-          </p>
-        )}
-      </div>
-      <div className="conn-grid">
-        <Field label="Webhook URL (optional)">
-          <TextInput autoComplete="off" value={draft.webhook_url} onChange={(event) => update('webhook_url', event.target.value)} />
-        </Field>
-        <Field label="Webhook secret name (optional)">
-          <TextInput autoComplete="off" value={draft.webhook_secret} onChange={(event) => update('webhook_secret', event.target.value)} />
-        </Field>
-      </div>
-      {error && <Note tone="error">{error}</Note>}
-      <div className="conn-actions">
-        <Button type="submit" variant="primary" loading={save.isPending}>
-          Save
-        </Button>
-        <Button onClick={onDone}>Cancel</Button>
-        {team.configured && (
-          <Button variant="danger" loading={remove.isPending} onClick={() => void stop()}>
-            Stop digests
+          {!assistantAvailable && (
+            <p className="conn-hint" id={assistantHintId}>
+              The assistant is off; the template is used.
+            </p>
+          )}
+        </div>
+        <div className="conn-grid">
+          <Field label="Webhook URL (optional)">
+            <TextInput autoComplete="off" value={draft.webhook_url} onChange={(event) => update('webhook_url', event.target.value)} />
+          </Field>
+          <Field label="Webhook secret name (optional)">
+            <TextInput autoComplete="off" value={draft.webhook_secret} onChange={(event) => update('webhook_secret', event.target.value)} />
+          </Field>
+        </div>
+        {error && <Note tone="error">{error}</Note>}
+        <div className="conn-actions">
+          <Button type="submit" variant="primary" loading={save.isPending}>
+            Save
           </Button>
-        )}
-      </div>
-    </form>
+          <Button onClick={onDone}>Cancel</Button>
+          {team.configured && (
+            <Button variant="danger" loading={remove.isPending} onClick={() => setConfirmingStop(true)}>
+              Stop digests
+            </Button>
+          )}
+        </div>
+      </form>
+      <ConfirmDialog
+        open={confirmingStop}
+        title={`Stop the weekly digest of ${team.channel}?`}
+        body="The digest setting for this team is removed. No digest is sent until it is set again."
+        confirmLabel="Stop digests"
+        danger
+        onConfirm={() => void stop()}
+        onCancel={() => setConfirmingStop(false)}
+      />
+    </>
   )
 }
 
@@ -226,7 +233,7 @@ function TeamRows({ team, assistantAvailable, editing, onEdit, onDone }: TeamRow
       <tr>
         <td className="conn-name">{team.channel}</td>
         <td>{scheduleOf(team)}</td>
-        <td>{team.use_assistant && assistantAvailable ? 'Assistant' : 'Template'}</td>
+        <td>{!team.configured ? '—' : team.use_assistant && assistantAvailable ? 'Assistant' : 'Template'}</td>
         <td>{lastDigestOf(team.last_send)}</td>
         <td>{team.next_at ? formatWhen(team.next_at) : '—'}</td>
         <td>
