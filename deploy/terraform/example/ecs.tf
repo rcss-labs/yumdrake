@@ -148,6 +148,8 @@ locals {
     { name = "YUMDRAKE_DATABASE_URL", value = local.runner_database_url },
     { name = "YUMDRAKE_VALKEY_USERNAME", value = local.runner_cache_user },
     { name = "YUMDRAKE_RUNNER_CONCURRENCY", value = tostring(var.runner_concurrency) }, # read from plan 4 onward
+    # Legs get this long to finish after SIGTERM; the 20 s left of stopTimeout cover the stop grace, the release and the last registry write.
+    { name = "YUMDRAKE_SHUTDOWN_TIMEOUT", value = "${var.runner_stop_timeout_seconds - 20}s" },
     # s3-publish unpacks the folder it publishes here: the one writable path of the runner.
     { name = "YUMDRAKE_TEMP_DIR", value = "/tmp" },
     { name = "YUMDRAKE_ARTIFACT_BUCKET", value = aws_s3_bucket.config_copies.id },    # read from plan 5 onward
@@ -349,7 +351,7 @@ resource "aws_ecs_task_definition" "runner" {
       environment            = local.runner_environment
       secrets                = local.runner_secrets
       readonlyRootFilesystem = true
-      stopTimeout            = 30
+      stopTimeout            = var.runner_stop_timeout_seconds
 
       mountPoints = [{ sourceVolume = "tmp", containerPath = "/tmp", readOnly = false }]
 
@@ -427,7 +429,8 @@ resource "aws_appautoscaling_target" "runner" {
 # Keep the runners' slots about runner_utilization_target percent used: RunnerUtilization
 # is the legs queued or in flight over the slots of the live runners (emitted by the
 # orchestrator, see metrics_mode), so it passes 100 while legs wait. Runners protect
-# themselves from scale-in while they have legs in flight.
+# themselves from scale-in while they have legs in flight. The cooldowns are
+# runner_scale_out_cooldown_seconds and runner_scale_in_cooldown_seconds.
 resource "aws_appautoscaling_policy" "runner_utilization" {
   name               = "${local.name}-runner-utilization"
   policy_type        = "TargetTrackingScaling"
@@ -437,8 +440,8 @@ resource "aws_appautoscaling_policy" "runner_utilization" {
 
   target_tracking_scaling_policy_configuration {
     target_value       = var.runner_utilization_target
-    scale_out_cooldown = 60
-    scale_in_cooldown  = 300
+    scale_out_cooldown = var.runner_scale_out_cooldown_seconds
+    scale_in_cooldown  = var.runner_scale_in_cooldown_seconds
 
     customized_metric_specification {
       namespace   = "Yumdrake"
