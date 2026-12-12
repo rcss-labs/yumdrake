@@ -464,6 +464,9 @@ func (e *Engine) Start(ctx context.Context, p auth.Principal, runID int64) error
 		if run.State != "planned" {
 			return fmt.Errorf("start run %d: %w: it is %s", runID, ErrWrongState, run.State)
 		}
+		if e.now().Sub(run.StateChangedAt) > plannedRunLifetime {
+			return fmt.Errorf("start run %d: %w: it was planned more than %s ago; plan it again", runID, ErrWrongState, plannedRunLifetime)
+		}
 		next := "queued"
 		// The stored flag is only what the code at creation knew; the pinned data decides too.
 		treeNeeds := false

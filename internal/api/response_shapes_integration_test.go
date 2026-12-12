@@ -190,6 +190,7 @@ func TestNoRouteReturnsNullForAList(t *testing.T) {
 		list("GET /api/v1/tokens", "/api/v1/tokens", reflect.TypeFor[struct {
 			Tokens []tokenResponse `json:"tokens"`
 		}]()),
+		list("GET /api/v1/calendar", "/api/v1/calendar?from=2026-01-01T00:00:00Z&to=2026-02-01T00:00:00Z", reflect.TypeFor[calendarResponse]()),
 		list("GET /api/v1/freezes", "/api/v1/freezes", reflect.TypeFor[freezeListResponse]()),
 		list("GET /api/v1/schedules", "/api/v1/schedules", reflect.TypeFor[scheduleListResponse]()),
 		list("GET /api/v1/approvals", "/api/v1/approvals", reflect.TypeFor[approvalListResponse]()),

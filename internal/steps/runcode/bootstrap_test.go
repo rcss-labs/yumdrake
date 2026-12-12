@@ -49,7 +49,7 @@ func TestBootstrapTextCoversInputsEnvironmentAndKeeps(t *testing.T) {
 		"curl -fsS --retry 3 -T",
 		"'http://store/put/f?sig=3'",
 		"'http://store/put/d?sig=4'",
-		"tar -czf",
+		"-czhf",
 	} {
 		if !strings.Contains(script, want) {
 			t.Errorf("script lacks %q", want)
@@ -375,7 +375,7 @@ func TestBootstrapRunsForReal(t *testing.T) {
 		store, server := newFakeStore(nil)
 		defer server.Close()
 		script := mustBootstrap(t, BootstrapInput{
-			Code:    "mkdir dist\necho a > dist/a.txt\nln -s a.txt dist/alias\n",
+			Code:    "mkdir dist\necho a > dist/a.txt\necho b > outside.txt\nln -s ../outside.txt dist/alias\n",
 			Uploads: []Upload{{Path: "dist", FileURL: server.URL + "/put/f", FolderURL: server.URL + "/put/d"}},
 		})
 		status, output, _ := runScript(t, script)

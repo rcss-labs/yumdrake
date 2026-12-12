@@ -26,6 +26,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/mimetype"
 	"github.com/rcss-labs/yumdrake/internal/queue"
 	"github.com/rcss-labs/yumdrake/internal/steps/resolve"
+	"github.com/rcss-labs/yumdrake/internal/steps/sitediff"
 	"github.com/rcss-labs/yumdrake/internal/workspace"
 )
 
@@ -49,6 +50,10 @@ type plannedFile struct {
 	// archived: the write is conditional on it (If-Match). Empty means the key
 	// is new and the write is If-None-Match: *.
 	ETag string `json:"etag,omitempty"`
+	// ContentType and CacheControl are the headers the upload writes, recorded
+	// so a restore can tell a file somebody changed since (Version 2 on).
+	ContentType  string `json:"content_type,omitempty"`
+	CacheControl string `json:"cache_control,omitempty"`
 }
 
 // savedPlan is what the first attempt works out before it changes anything,
@@ -168,18 +173,18 @@ func (l *leg) derive(dir string, files []fileEntry) (*savedPlan, checkpoint, *qu
 			liveFiles++
 		}
 	}
-	l.env.Log("info", fmt.Sprintf("%s holds %d objects.", target, len(live)))
+	l.env.Log("info", fmt.Sprintf("%s holds %s.", target, sitediff.Plural(len(live), "object", "objects")))
 	if !l.plan.AllowShrink && len(files)*2 < liveFiles {
-		return refuse(fmt.Sprintf("refusing to publish %d files over %d: the new tree is less than half the live one; set allow_shrink: true if that is intended", len(files), liveFiles), "")
+		return refuse(fmt.Sprintf("refusing to publish %s over %d: the new tree is less than half the live one; set allow_shrink: true if that is intended", sitediff.Plural(len(files), "file", "files"), liveFiles), "")
 	}
 
-	plan := &savedPlan{Version: 1}
+	plan := &savedPlan{Version: sitediff.HeadersVersion}
 	newKeys := make(map[string]bool, len(files))
 	var overwritten, deleted []manifest.PinnedObject
 	var added []string
 	var sameBytes []fileEntry
 	upload := func(file fileEntry, current manifest.PinnedObject, exists bool) {
-		planned := plannedFile{Key: file.Rel, Size: file.Size, MD5: file.MD5}
+		planned := plannedFile{Key: file.Rel, Size: file.Size, MD5: file.MD5, ContentType: file.ContentType, CacheControl: file.CacheControl}
 		if exists {
 			planned.ETag = current.ETag
 		}
@@ -218,7 +223,7 @@ func (l *leg) derive(dir string, files []fileEntry) (*savedPlan, checkpoint, *qu
 		}
 	}
 	if len(stale) > 0 {
-		l.env.Log("info", fmt.Sprintf("%d files only need new headers.", len(stale)))
+		l.env.Log("info", sitediff.Plural(len(stale), "file only needs", "files only need")+" new headers.")
 	}
 	sort.Slice(plan.Uploads, func(i, j int) bool { return plan.Uploads[i].Key < plan.Uploads[j].Key })
 	sort.Strings(added)
@@ -235,7 +240,11 @@ func (l *leg) derive(dir string, files []fileEntry) (*savedPlan, checkpoint, *qu
 	sort.Strings(plan.Deletes)
 	cp.Uploads, cp.Unchanged, cp.Deletes = len(plan.Uploads), plan.Unchanged, len(plan.Deletes)
 	if l.plan.ReplaceAll {
-		l.env.Log("info", fmt.Sprintf("replace_all: all %d files will be uploaded, %d to remove.", cp.Uploads, cp.Deletes))
+		if cp.Uploads == 1 {
+			l.env.Log("info", fmt.Sprintf("replace_all: the 1 file will be uploaded, %d to remove.", cp.Deletes))
+		} else {
+			l.env.Log("info", fmt.Sprintf("replace_all: all %d files will be uploaded, %d to remove.", cp.Uploads, cp.Deletes))
+		}
 	} else {
 		l.env.Log("info", fmt.Sprintf("%d to upload, %d unchanged, %d to remove.", cp.Uploads, cp.Unchanged, cp.Deletes))
 	}
@@ -279,7 +288,7 @@ func (l *leg) derive(dir string, files []fileEntry) (*savedPlan, checkpoint, *qu
 	if err := l.env.Checkpoint(l.ctx, cp); err != nil {
 		return refuse("could not save the plan of the publish; nothing was changed", resolve.ErrorDetail("saving the checkpoint", err))
 	}
-	l.env.Log("ok", fmt.Sprintf("Saved the previous state of the site (%d objects, %d bytes) and the plan; %d new files can be removed again.", len(archived), archiveBytes, len(added)))
+	l.env.Log("ok", fmt.Sprintf("Saved the previous state of the site (%s, %d bytes) and the plan; %s can be removed again.", sitediff.Plural(len(archived), "object", "objects"), archiveBytes, sitediff.Plural(len(added), "new file", "new files")))
 	return plan, cp, nil
 }
 
@@ -413,7 +422,7 @@ func (l *leg) loadPlan(cp checkpoint, files []fileEntry) (*savedPlan, error) {
 		return nil, errors.New(resolve.ErrorDetail("reading the saved plan", err))
 	}
 	var plan savedPlan
-	if err := json.Unmarshal(data, &plan); err != nil || plan.Version != 1 {
+	if err := json.Unmarshal(data, &plan); err != nil || !sitediff.ReadableVersion(plan.Version) {
 		return nil, errors.New("the saved plan cannot be read")
 	}
 	// Defence in depth: whatever was stored, the plan only ever touches keys

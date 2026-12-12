@@ -99,7 +99,7 @@ func (j Job) StepOrder() [][]string {
 func ValidateJob(job Job, inv Inventory) Problems {
 	var problems Problems
 	add := func(line int, format string, args ...any) {
-		problems = append(problems, Problem{File: job.File, Line: line, Message: fmt.Sprintf(format, args...)})
+		problems = append(problems, Problem{File: job.File, Line: line, Message: boundMessage(fmt.Sprintf(format, args...))})
 	}
 
 	validateLabels(job, add)

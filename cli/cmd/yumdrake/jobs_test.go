@@ -109,6 +109,18 @@ func TestJobsShowSaysWhenTheFileNamesAnotherFolder(t *testing.T) {
 		"someone who may manage jobs in both folders accepts the move")
 }
 
+func TestJobsShowSaysWhatAJobWithNoFolderNeedsBeforeItMoves(t *testing.T) {
+	h, api := apiHarness(t)
+	detail := jobDetailFixture()
+	detail["folder"] = ""
+	detail["folder_id"] = 0
+	detail["pending_folder"] = "Sandbox"
+	api.reply("GET /api/v1/jobs/{id}", 200, detail)
+	_, stdout, _ := h.run("jobs", "show", "roll-backends")
+	contains(t, "no folder", stdout, "The file names folder Sandbox",
+		"the job has no folder until someone who may manage jobs in every folder and in Sandbox accepts the move")
+}
+
 func TestJobsShowJSON(t *testing.T) {
 	h, _ := apiHarness(t)
 	code, stdout, _ := h.run("jobs", "show", "roll-backends", "-o", "json")

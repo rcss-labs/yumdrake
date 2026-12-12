@@ -119,6 +119,19 @@ func Bootstrap(in BootstrapInput) (string, error) {
 	line("set -eu")
 	line("yd_fail() { yd_status=$1; shift; echo \"yumdrake: $*\" >&2; exit \"$yd_status\"; }")
 	line("yd_firstlink() { while IFS= read -r yd_line; do case $yd_line in (l*|h*) printf '%%s' \"$yd_line\"; break;; esac; done; }")
+	// yd_checklinks reads the links found in the kept folder $2 (one path per line) and prints the first
+	// that may not be packed as a copy: only a link whose final target is a regular file under the real
+	// folder $1 may. The target is never printed, so a refusal does not reveal where a link points.
+	line("yd_checklinks() {")
+	line("while IFS= read -r yd_l; do")
+	line("yd_name=${yd_l#\"$2\"/}")
+	line("[ -e \"$yd_l\" ] || { printf '%%s' \"$yd_name (it points at nothing)\"; return 0; }")
+	line("yd_t=$(readlink -f -- \"$yd_l\" 2>/dev/null) || yd_t=")
+	line("case $yd_t in (\"$1\"/*) ;; (*) printf '%%s' \"$yd_name (it leaves the kept folder or points at nothing)\"; return 0;; esac")
+	line("if [ -d \"$yd_t\" ]; then printf '%%s' \"$yd_name (it points at a folder)\"; return 0; fi")
+	line("[ -f \"$yd_t\" ] || { printf '%%s' \"$yd_name (it points at nothing)\"; return 0; }")
+	line("done")
+	line("}")
 	line("yd_main() {")
 	line("command -v curl >/dev/null 2>&1 || yd_fail %d 'the image has no curl'", StatusDownload)
 	line("command -v tar >/dev/null 2>&1 || yd_fail %d 'the image has no tar'", StatusDownload)
@@ -253,7 +266,24 @@ func writeKeep(b *strings.Builder, i int, u Upload) {
 	}
 	fmt.Fprintf(b, "if [ -L %s ]; then %s\n", p, fail(quote("the kept path "+u.Path+" is a link; links cannot be kept in the workspace")))
 	fmt.Fprintf(b, "elif [ -d %s ]; then\n", p)
-	fmt.Fprintf(b, "tar -czf %s -C %s . || %s\n", archive, p, fail(quote("could not pack the kept folder "+u.Path)))
+	fmt.Fprintf(b, "yd_tarh=\n")
+	fmt.Fprintf(b, "yd_found=$(find %s -type l | head -n 1)\n", p)
+	fmt.Fprintf(b, "if [ -n \"$yd_found\" ]; then\n")
+	fmt.Fprintf(b, "command -v readlink >/dev/null 2>&1 || %s\n", fail(quote("the kept folder "+u.Path+" holds a link and the image has no readlink to check it")))
+	fmt.Fprintf(b, "yd_real=$(cd %s && pwd -P) || %s\n", p, fail(quote("could not enter the kept folder "+u.Path)))
+	fmt.Fprintf(b, "yd_nl='\n'\n")
+	fmt.Fprintf(b, "yd_odd=$(find %s -path \"*$yd_nl*\" | head -n 1)\n", p)
+	fmt.Fprintf(b, "[ -z \"$yd_odd\" ] || %s\n", fail(quote("the kept folder "+u.Path+" holds a link and a name with a line break, which cannot be checked")))
+	// The check and the pack (tar -h) are separate steps, so a process the code left running could swap a link in between; this is not a boundary, because the code runs as the same user in the same container and could copy any file into the folder itself.
+	fmt.Fprintf(b, "yd_bad=$(find %s -type l | yd_checklinks \"$yd_real\" %s)\n", p, p)
+	fmt.Fprintf(b, "[ -z \"$yd_bad\" ] || yd_fail %d %s \"$yd_bad\"\n", StatusKeep, quote("the kept folder "+u.Path+" holds a link that cannot be kept in the workspace:"))
+	// GNU tar stores names that dereference to the same file as hard links; --hard-dereference packs each as a copy.
+	// That would also turn a real hard link (possibly to a file outside the folder) into a copy, so those are refused first.
+	fmt.Fprintf(b, "yd_hard=$(find %s -type f -links +1 | head -n 1)\n", p)
+	fmt.Fprintf(b, "[ -z \"$yd_hard\" ] || yd_fail %d %s \"$yd_hard\"\n", StatusKeep, quote("the kept folder "+u.Path+" holds a hard link, which cannot be kept in the workspace:"))
+	fmt.Fprintf(b, "tar --hard-dereference -cf /dev/null -T /dev/null >/dev/null 2>&1 && yd_tarh=--hard-dereference\n")
+	fmt.Fprintf(b, "fi\n")
+	fmt.Fprintf(b, "tar $yd_tarh -czhf %s -C %s . || %s\n", archive, p, fail(quote("could not pack the kept folder "+u.Path)))
 	fmt.Fprintf(b, "yd_link=$(tar -tvzf %s | yd_firstlink)\n", archive)
 	fmt.Fprintf(b, "[ -z \"$yd_link\" ] || yd_fail %d %s \"$yd_link\"\n", StatusKeep, quote("the kept folder "+u.Path+" holds a link, which cannot be kept in the workspace:"))
 	fmt.Fprintf(b, "curl -fsS --retry 3 -T %s %s || %s\n", archive, quote(u.FolderURL), fail(quote("could not upload the kept folder "+u.Path)))

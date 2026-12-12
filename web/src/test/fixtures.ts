@@ -2,6 +2,7 @@
 // before every test. The Me presets and `knownPassword` are what tests sign in with.
 import type {
   AdminGrant,
+  CalendarResponse,
   AssistantStatus,
   GeneralSettings,
   AdminGroup,
@@ -855,6 +856,109 @@ export interface PendingDevice {
   permissions?: TokenPermissions
 }
 
+/**
+ * What GET /api/v1/calendar knows; the mock keeps the items in the asked range and filters. Times sit around
+ * Fri 27 Nov 2026 08:00Z, the clock the calendar tests fake.
+ */
+export const calendarFixture: CalendarResponse = {
+  from: '',
+  to: '',
+  freezes: [
+    {
+      id: 1,
+      environment: 'prod-01',
+      label: 'prod',
+      jobs: [],
+      reason: 'Quarter-end change freeze',
+      created_by_name: 'Dana Levi',
+      starts_at: t('2026-11-26T09:00:00Z'),
+      ends_at: t('2026-11-30T18:00:00Z'),
+      active: true,
+    },
+    {
+      id: 2,
+      environment: 'preprod-01',
+      label: 'preprod',
+      jobs: ['deploy-billing'],
+      reason: 'Database migration',
+      created_by_name: 'Ron Shapira',
+      starts_at: t('2026-11-25T08:00:00Z'),
+      ends_at: t('2026-11-25T14:30:00Z'),
+      active: false,
+    },
+  ],
+  occurrences: [
+    ['2026-11-27T19:00:00Z', '2026-11-30T19:00:00Z', '2026-12-01T19:00:00Z'].map((at) => ({
+      schedule_id: 1,
+      name: 'Weekday evening backend',
+      job_id: 'deploy-backend',
+      job_title: 'Backend and microservices',
+      environment: 'hetzner-01',
+      label: 'dev',
+      at: t(at),
+      when: 'Mon–Fri at 20:00 · Berlin',
+    })),
+    [
+      {
+        schedule_id: 2,
+        name: 'Thursday release',
+        job_id: 'deploy-billing',
+        job_title: 'Billing service only',
+        environment: 'preprod-01',
+        label: 'preprod',
+        at: t('2026-12-03T21:00:00Z'),
+        when: 'Thu at 22:00 · Berlin',
+      },
+    ],
+  ].flat(),
+  runs: [
+    {
+      id: 105,
+      kind: 'deploy',
+      job_id: 'deploy-billing',
+      job_title: 'Billing service only',
+      environment: 'prod-01',
+      label: 'prod',
+      state: 'failed',
+      via: 'web',
+      schedule_id: null,
+      created_at: t('2026-11-24T10:15:00Z'),
+      started_at: t('2026-11-24T10:16:00Z'),
+      finished_at: t('2026-11-24T10:30:00Z'),
+    },
+    {
+      id: 104,
+      kind: 'deploy',
+      job_id: 'deploy-backend',
+      job_title: 'Backend and microservices',
+      environment: 'hetzner-01',
+      label: 'dev',
+      state: 'succeeded',
+      via: 'schedule',
+      schedule_id: 1,
+      created_at: t('2026-11-26T19:00:05Z'),
+      started_at: t('2026-11-26T19:00:10Z'),
+      finished_at: t('2026-11-26T19:12:00Z'),
+    },
+    {
+      id: 106,
+      kind: 'deploy',
+      job_id: 'deploy-billing',
+      job_title: 'Billing service only',
+      environment: 'preprod-01',
+      label: 'preprod',
+      state: 'running',
+      via: 'cli',
+      schedule_id: null,
+      created_at: t('2026-11-27T07:30:00Z'),
+      started_at: t('2026-11-27T07:31:00Z'),
+      finished_at: null,
+    },
+  ],
+  runs_truncated: false,
+  occurrences_truncated: false,
+}
+
 export interface MockState {
   /** The person the mock server believes is signed in (the session cookie's stand-in); null when signed out. */
   session: Me | null
@@ -881,6 +985,8 @@ export interface MockState {
   /** Holes the mock reports in a run's log, by run id. */
   logGaps: Record<number, ApiLogGap[]>
   freezes: Freeze[]
+  /** Everything GET /api/v1/calendar can answer with; from and to are set per request. */
+  calendar: CalendarResponse
   /** Schedules without can_manage, which the server works out for whoever asks. */
   schedules: Omit<Schedule, 'can_manage'>[]
   /** The firings of each schedule, newest first. */
@@ -918,6 +1024,7 @@ export function createMockState(): MockState {
     logs: logsFixture,
     logGaps: {},
     freezes: freezesFixture,
+    calendar: calendarFixture,
     schedules: schedulesFixture,
     scheduleFirings: scheduleFiringsFixture,
     slack: slackFixture,

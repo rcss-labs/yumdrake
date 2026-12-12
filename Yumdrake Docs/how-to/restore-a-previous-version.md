@@ -54,6 +54,8 @@ Before a publish changes anything, it saves the files it will replace or remove,
 - A file the publish added is removed.
 - A file that someone changed since, by a later publish or by hand, is left alone. The plan and the run's log name it with "changed since run #N".
 
+A file counts as changed when its content or its headers (Content-Type, Cache-Control) are not what the publish wrote, so a file whose Cache-Control somebody edited in place is left alone too. For a publish made before headers were recorded, only the content is compared.
+
 A publish that stopped part-way, for example because the runner died or an answer from S3 was lost, can be restored too, once its run has finished (a run in `needs_reconciliation` has not: check it again or reconcile it first, see [Handle a failed or unknown run](handle-a-failed-or-unknown-run.md)). Restore puts back what the publish did change and leaves everything it never reached as it is. A publish that stopped before it saved the previous files changed nothing and has nothing to restore.
 
 If no file can be put back or removed, the restore fails before it changes anything. Before its first change, a restore saves what it is about to replace or remove, so a restore can itself be restored.
