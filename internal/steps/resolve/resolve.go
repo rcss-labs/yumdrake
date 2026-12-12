@@ -200,6 +200,14 @@ type target struct {
 	// it deploys the image: there is no deploy to check the image for, and the
 	// destination is not expected to hold it yet.
 	promoteOnly bool
+	// deploys is set when an ecs-deploy step of the group runs for the service.
+	// deployStrategy is the strategy those steps ask for ("" for none),
+	// deployConflict says why they ask for different ones, and deployTimeout is
+	// the largest timeout among them. The plan checks them against the service.
+	deploys        bool
+	deployStrategy string
+	deployConflict string
+	deployTimeout  time.Duration
 }
 
 // Execute resolves the run's selection into a manifest. See the package comment.
@@ -423,6 +431,7 @@ func targetsOf(rawSelection []byte, job spec.Job, inv spec.Inventory, environmen
 			shutdown, resume, resumeCount := coverage(job, group, runs)
 			work := job.ServiceWorkFor(group, runs)
 			scale := groupHasStep(job, group, "ecs-scale", runs)
+			deploys, deployStrategy, deployConflict, deployTimeout := deployStrategyOf(job, group, runs)
 			if prior, dup := chosen[name]; dup {
 				if prior.version != version {
 					return nil, fmt.Errorf("service %q is selected in groups %q and %q with different versions", name, prior.group, group)
@@ -431,6 +440,17 @@ func targetsOf(rawSelection []byte, job spec.Job, inv spec.Inventory, environmen
 				prior.resumeCount = max(prior.resumeCount, resumeCount)
 				prior.scale = prior.scale || scale
 				prior.skipConfig, prior.skipVersion = prior.skipConfig && !work.Config, prior.skipVersion && !work.Version
+				prior.deploys = prior.deploys || deploys
+				prior.deployTimeout = max(prior.deployTimeout, deployTimeout)
+				if prior.deployConflict == "" {
+					prior.deployConflict = deployConflict
+				}
+				switch {
+				case prior.deployStrategy == "":
+					prior.deployStrategy = deployStrategy
+				case deployStrategy != "" && deployStrategy != prior.deployStrategy && prior.deployConflict == "":
+					prior.deployConflict = fmt.Sprintf("service %q is deployed by groups %q and %q with different strategies", name, prior.group, group)
+				}
 				chosen[name] = prior
 				continue
 			}
@@ -438,6 +458,7 @@ func targetsOf(rawSelection []byte, job spec.Job, inv spec.Inventory, environmen
 				name: name, group: group, version: version, versionless: versionless, skipConfig: !work.Config, skipVersion: !work.Version, env: entry, versions: inv.Services[name].Versions,
 				shutdown: shutdown, resume: resume, resumeCount: resumeCount, scale: scale, steps: genericSteps(job, group, runs),
 				promotions: job.PromotionsFor(group, runs), promoteOnly: job.GroupHasPromote(group, runs) && !job.GroupDeploysImage(group, runs),
+				deploys: deploys, deployStrategy: deployStrategy, deployConflict: deployConflict, deployTimeout: deployTimeout,
 			}
 		}
 	}
@@ -643,6 +664,7 @@ func (r *resolution) resolveService(ctx context.Context, t target) (result servi
 	// task definition to remember.
 	if t.env.HasECS() {
 		s.checkService(ctx)
+		s.checkDeploymentStrategy()
 	}
 	if (t.shutdown || t.resume || t.scale) && t.env.HasECS() {
 		s.inspectScaling(ctx)
