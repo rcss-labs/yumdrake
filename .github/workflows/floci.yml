@@ -38,30 +38,8 @@ jobs:
     name: floci
     runs-on: ubuntu-26.04
     timeout-minutes: 30
-    # Same images, environment and health checks as the integration job in ci.yml.
-    services:
-      postgres:
-        image: postgres:19.0-alpine3.24
-        env:
-          POSTGRES_DB: yumdrake
-          POSTGRES_USER: yumdrake
-          POSTGRES_PASSWORD: yumdrake
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U yumdrake"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-      valkey:
-        image: valkey/valkey:9.2.1-alpine3.24
-        ports:
-          - 6379:6379
-        options: >-
-          --health-cmd "valkey-cli ping"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
+    # No service containers: the step below restarts the Docker daemon, which would stop them. make dev-up starts
+    # postgres, valkey and Floci from compose.yaml (the same pinned images) after it.
     env:
       YUMDRAKE_TEST_DATABASE_URL: postgres://yumdrake:yumdrake@localhost:5432/yumdrake?sslmode=disable
       YUMDRAKE_TEST_VALKEY_ADDR: localhost:6379
@@ -72,9 +50,23 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      # Floci needs the Docker socket for ECS and ECR; postgres and valkey are the services above.
-      - name: Start Floci
-        run: docker compose up -d --wait floci
+      # Floci serves its ECR registry over plain HTTP at <account>.dkr.ecr.<region>.localhost:4577, and Docker pulls
+      # every ECS task image from there. With the containerd image store (the default of this runner's Docker) the
+      # daemon tries HTTPS for any name but localhost itself, and every task fails with "server gave HTTP response
+      # to HTTPS client". The classic image store treats registries resolving to 127.0.0.0/8 as insecure.
+      - name: Let Docker pull from Floci's registry
+        run: |
+          set -euo pipefail
+          config=/etc/docker/daemon.json
+          current='{}'
+          if sudo test -s "$config"; then current="$(sudo cat "$config")"; fi
+          jq '.features["containerd-snapshotter"] = false | ."insecure-registries" = (((."insecure-registries" // []) + ["127.0.0.0/8"]) | unique)' \
+            <<<"$current" | sudo tee "$config" >/dev/null
+          sudo systemctl restart docker
+          docker info --format 'storage driver: {{.Driver}}; insecure: {{.RegistryConfig.InsecureRegistryCIDRs}}'
+      # Floci needs the Docker socket for ECS and ECR.
+      - name: Start postgres, valkey and Floci
+        run: make dev-up
       - run: make test-floci
       - name: Show Floci logs on failure
         if: failure()
