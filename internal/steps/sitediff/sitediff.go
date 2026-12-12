@@ -107,11 +107,24 @@ func Classify(p Plan, prefix string, live map[string]manifest.PinnedObject, sour
 				return nil, err
 			}
 		}
+		headersChanged := false
+		if wrote && headers != nil && p.Version >= HeadersVersion {
+			h, err := headers(now)
+			if err != nil {
+				return nil, err
+			}
+			headersChanged = (u.ContentType != "" && h.ContentType != u.ContentType) || h.CacheControl != u.CacheControl
+			if headersChanged {
+				wrote = false
+			}
+		}
 		switch {
 		case wrote && item.Archived:
 			item.Action = PutBack
 		case wrote:
 			item.Action = Remove
+		case headersChanged:
+			item.Action, item.Reason = Leave, changed+": its headers changed"
 		case !item.Archived && !exists:
 			item.Action = AlreadyGone
 		case item.Archived && exists && now.ETag == u.ETag:
@@ -195,6 +208,9 @@ func Plural(n int, one, many string) string {
 // Nothing words why there is nothing to restore, for counts that have no put-back or removal.
 func Nothing(c Counts, sourceRun int64) string {
 	if c.LeftAlone > 0 {
+		if c.LeftAlone == 1 {
+			return fmt.Sprintf("nothing can be restored: the only file changed since run #%d and is left alone", sourceRun)
+		}
 		return fmt.Sprintf("nothing can be restored: all %d files changed since run #%d and are left alone", c.LeftAlone, sourceRun)
 	}
 	return fmt.Sprintf("nothing to restore: the site already is what it was before run #%d", sourceRun)
