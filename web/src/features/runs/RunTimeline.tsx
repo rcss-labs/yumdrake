@@ -4,8 +4,9 @@ import { useId, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { isFinalRunState, type RunDetail } from '../../api/types'
 import { Button, Segmented, statusTone } from '../../ui'
-import { duration, useNow } from './RunProgress'
-import { barText, buildTimeline, percentOf, waitKindLabels, waitKinds, type Timeline, type TimelineBar, type TimelineRow } from './timelineModel'
+import { useNow } from './RunProgress'
+import { barSeconds, barText, buildTimeline, percentOf, waitKindLabels, waitKinds, type Timeline, type TimelineBar, type TimelineRow } from './timelineModel'
+import { clockOf, duration } from './time'
 import './timeline.css'
 
 type View = 'chart' | 'table'
@@ -19,15 +20,9 @@ const legendTones = [
   { tone: 'ok', label: 'Done' },
   { tone: 'run', label: 'Running' },
   { tone: 'bad', label: 'Failed' },
-  { tone: 'wait', label: 'Queued or waiting' },
+  { tone: 'wait', label: 'Cancelling or unknown' },
+  { tone: 'neutral', label: 'Skipped, cancelled or not started' },
 ] as const
-
-const pad = (value: number) => String(value).padStart(2, '0')
-function clock(at: number): string {
-  const date = new Date(at)
-  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
-}
-const seconds = (bar: TimelineBar) => duration(Math.round((bar.end - bar.start) / 1000))
 
 function barStyle(bar: TimelineBar, timeline: Timeline) {
   const left = percentOf(bar.start, timeline)
@@ -43,6 +38,10 @@ function Legend() {
           {entry.label}
         </li>
       ))}
+      <li>
+        <span className="tl-swatch" data-tone="run" data-kind="queued" aria-hidden="true" />
+        Queued (lighter part of a bar)
+      </li>
       {waitKinds.map((kind) => (
         <li key={kind}>
           <span className="tl-swatch" data-wait={kind} aria-hidden="true" />
@@ -54,8 +53,10 @@ function Legend() {
 }
 
 function Chart({ timeline }: { timeline: Timeline }) {
-  const tipId = useId()
-  const all = useMemo(() => timeline.rows.flatMap((row) => row.bars), [timeline])
+  const { all, indexOf } = useMemo(() => {
+    const bars = timeline.rows.flatMap((row) => row.bars)
+    return { all: bars, indexOf: new Map(bars.map((bar, index) => [bar.id, index])) }
+  }, [timeline])
   const refs = useRef(new Map<string, HTMLElement>())
   const [lastFocused, setLastFocused] = useState<string | null>(null)
   const [shown, setShown] = useState<string | null>(null)
@@ -87,7 +88,6 @@ function Chart({ timeline }: { timeline: Timeline }) {
     event.preventDefault()
     const next = all[target]
     if (!next) return
-    setLastFocused(next.id)
     refs.current.get(next.id)?.focus()
   }
 
@@ -99,8 +99,8 @@ function Chart({ timeline }: { timeline: Timeline }) {
       </div>
       <div className="tl-track">
         {row.bars.map((bar) => {
-          const index = all.indexOf(bar)
-          const isShown = shown === bar.id
+          const index = indexOf.get(bar.id) ?? 0
+          const text = `${row.label}: ${barText(bar)}`
           return (
             // A focusable image: the bar is the chart's one kind of item, moved between with the arrow keys (see the group's label).
             // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions
@@ -112,8 +112,7 @@ function Chart({ timeline }: { timeline: Timeline }) {
               }}
               role="img"
               tabIndex={bar.id === tabStop ? 0 : -1}
-              aria-label={barText(bar)}
-              aria-describedby={isShown ? tipId : undefined}
+              aria-label={text}
               className="tl-bar"
               data-kind={bar.kind}
               data-tone={bar.kind === 'wait' || bar.state === undefined ? undefined : statusTone(bar.state)}
@@ -133,7 +132,8 @@ function Chart({ timeline }: { timeline: Timeline }) {
         })}
         {row.bars.map((bar) =>
           shown === bar.id ? (
-            <div key={`tip-${bar.id}`} id={tipId} role="tooltip" className="tl-tip" style={{ left: `${percentOf((bar.start + bar.end) / 2, timeline)}%` }}>
+            // The bar's label already says all this, so the tooltip is for sighted users only.
+            <div key={`tip-${bar.id}`} aria-hidden="true" className="tl-tip" style={{ left: `${percentOf((bar.start + bar.end) / 2, timeline)}%` }}>
               <strong>{row.label}</strong> {barText(bar)}
             </div>
           ) : null,
@@ -145,9 +145,9 @@ function Chart({ timeline }: { timeline: Timeline }) {
   return (
     <div className="tl-chart">
       <div className="tl-axis">
-        <span>{clock(timeline.start)}</span>
+        <span>{clockOf(timeline.start)}</span>
         <span className="tl-axis-total">{duration(Math.round((timeline.end - timeline.start) / 1000))} in all</span>
-        <span>{clock(timeline.end)}</span>
+        <span>{clockOf(timeline.end)}</span>
       </div>
       <div role="group" aria-label={`Run timeline chart, ${all.length} bars. Use arrow keys to move between bars.`}>
         {timeline.rows.map(renderRow)}
@@ -176,9 +176,9 @@ function BarTable({ timeline }: { timeline: Timeline }) {
             <tr key={bar.id}>
               <td>{row.label}</td>
               <td>{bar.label}</td>
-              <td>{clock(bar.start)}</td>
-              <td>{bar.open ? 'now' : clock(bar.end)}</td>
-              <td>{seconds(bar)}</td>
+              <td>{clockOf(bar.start)}</td>
+              <td>{bar.open ? 'now' : clockOf(bar.end)}</td>
+              <td>{duration(barSeconds(bar))}</td>
               <td>{bar.reason}</td>
             </tr>
           )),
@@ -188,14 +188,32 @@ function BarTable({ timeline }: { timeline: Timeline }) {
   )
 }
 
-export function RunTimeline({ run }: { run: RunDetail }) {
-  const panelId = useId()
-  const [params, setParams] = useSearchParams()
-  const open = params.get('timeline') === '1'
+// Only built while the panel is open: the clock ticks and the timeline is derived from the run just then.
+function TimelineBody({ run }: { run: RunDetail }) {
   const [view, setView] = useState<View>('chart')
   const now = useNow(!isFinalRunState(run.state))
   const timeline = useMemo(() => buildTimeline(run, now), [run, now])
   const hasBars = timeline.rows.some((row) => row.bars.length > 0)
+
+  return (
+    <>
+      <Legend />
+      {hasBars ? (
+        <>
+          <Segmented label="Timeline view" options={viewOptions} value={view} onChange={(value) => setView(value as View)} />
+          {view === 'chart' ? <Chart timeline={timeline} /> : <BarTable timeline={timeline} />}
+        </>
+      ) : (
+        <p className="tl-empty">Nothing has started yet.</p>
+      )}
+    </>
+  )
+}
+
+export function RunTimeline({ run }: { run: RunDetail }) {
+  const panelId = useId()
+  const [params, setParams] = useSearchParams()
+  const open = params.get('timeline') === '1'
 
   const toggle = () =>
     setParams(
@@ -216,20 +234,8 @@ export function RunTimeline({ run }: { run: RunDetail }) {
           {open ? 'Hide timeline' : 'Show timeline'}
         </Button>
       </div>
-      <div id={panelId} hidden={!open}>
-        {open && (
-          <>
-            <Legend />
-            {hasBars ? (
-              <>
-                <Segmented label="Timeline view" options={viewOptions} value={view} onChange={(value) => setView(value as View)} />
-                {view === 'chart' ? <Chart timeline={timeline} /> : <BarTable timeline={timeline} />}
-              </>
-            ) : (
-              <p className="tl-empty">Nothing has started yet.</p>
-            )}
-          </>
-        )}
+      <div id={panelId} className="tl-panel" hidden={!open}>
+        {open && <TimelineBody run={run} />}
       </div>
     </section>
   )

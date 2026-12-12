@@ -112,8 +112,8 @@ describe('buildTimeline', () => {
   it('orders legs: resolve, revalidate, then steps by position, then service order', () => {
     const run = makeRun({
       legs: [
-        { id: 10, step: 'deploy', service: 'billing', state: 'pending' },
-        { id: 11, step: 'deploy', service: 'backend-api', state: 'pending' },
+        { id: 11, step: 'deploy', service: 'billing', state: 'pending' },
+        { id: 10, step: 'deploy', service: 'backend-api', state: 'pending' },
         { id: 12, step: 'copy-config', service: 'backend-api', state: 'pending' },
         { id: 13, step: 'revalidate', state: 'pending' },
         { id: 14, step: 'resolve', state: 'succeeded' },
@@ -122,7 +122,7 @@ describe('buildTimeline', () => {
 
     const rows = buildTimeline(run, NOW).rows
 
-    expect(rows.map((row) => row.key)).toEqual(['leg-14', 'leg-13', 'leg-12', 'leg-10', 'leg-11'])
+    expect(rows.map((row) => row.key)).toEqual(['leg-14', 'leg-13', 'leg-12', 'leg-11', 'leg-10'])
     expect(rows.map((row) => row.label)).toEqual(['Resolve', 'Revalidate', 'copy-config · backend-api', 'deploy · billing', 'deploy · backend-api'])
     expect(rows.map((row) => row.detail)).toEqual(['Succeeded', 'Not started', 'Not started', 'Not started', 'Not started'])
   })
@@ -229,6 +229,19 @@ describe('buildTimeline', () => {
     const final = buildTimeline(makeRun({ state: 'succeeded', finishedAt: at(300), legs }), NOW)
     expect(final.start).toBe(Date.parse(CREATED))
     expect(final.end).toBe(Date.parse(at(300)))
+  })
+
+  it('ends stray open bars of a finished run at finished_at', () => {
+    const run = makeRun({
+      state: 'succeeded',
+      finishedAt: at(300),
+      legs: [{ id: 70, step: 'deploy', service: 'backend-api', state: 'running', startedAt: at(30) }],
+    })
+
+    const bar = rowOf(buildTimeline(run, NOW), 'leg-70').bars[0]!
+    expect(bar.open).toBe(false)
+    expect(bar.end).toBe(Date.parse(at(300)))
+    expect(buildTimeline(run, NOW).end).toBe(Date.parse(at(300)))
   })
 })
 

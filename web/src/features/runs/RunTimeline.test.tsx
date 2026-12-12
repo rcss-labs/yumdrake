@@ -120,41 +120,42 @@ describe('RunTimeline', () => {
 
   it('draws a bar per leg with the state tone', () => {
     show(finishedRun())
-    const resolveBar = screen.getByRole('img', { name: /^Succeeded, .* to .* \(5s\)\.$/ })
+    const resolveBar = screen.getByRole('img', { name: /^Resolve: Succeeded, .* to .* \(5s\)\.$/ })
     expect(resolveBar).toHaveAttribute('data-tone', 'ok')
-    const failedBar = screen.getByRole('img', { name: /^Failed, .*\(40s\)\. Task failed to start\.$/ })
+    const failedBar = screen.getByRole('img', { name: /^deploy · backend-api: Failed, .*\(40s\)\. Task failed to start\.$/ })
     expect(failedBar).toHaveAttribute('data-tone', 'bad')
     expect(screen.getByText('deploy · backend-api')).toBeInTheDocument()
   })
 
   it('draws run-level waits on a Run row with their kind', () => {
     show(finishedRun())
-    const wait = screen.getByRole('img', { name: /Waiting: Lock/ })
+    const wait = screen.getByRole('img', { name: /^Run: Waiting: Lock/ })
     expect(wait).toHaveAttribute('data-wait', 'lock')
     expect(screen.getByText('Run')).toBeInTheDocument()
   })
 
   it('shows the tooltip with the reason on focus and on hover, and hides it on Escape', async () => {
     show(finishedRun())
-    const wait = screen.getByRole('img', { name: /Waiting: Lock/ })
-    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+    const wait = screen.getByRole('img', { name: /^Run: Waiting: Lock/ })
+    const tipOf = () => document.querySelector('.tl-tip')
+    expect(tipOf()).toBeNull()
 
     act(() => wait.focus())
-    const tip = screen.getByRole('tooltip')
+    const tip = tipOf()!
+    expect(tip).toHaveAttribute('aria-hidden', 'true')
     expect(tip).toHaveTextContent('Run')
     expect(tip).toHaveTextContent('Waiting: Lock')
     expect(tip).toHaveTextContent('Waiting for run #9.')
-    expect(wait).toHaveAttribute('aria-describedby', tip.id)
-
-    await userEvent.keyboard('{Escape}')
-    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
     expect(wait).not.toHaveAttribute('aria-describedby')
 
+    await userEvent.keyboard('{Escape}')
+    expect(tipOf()).toBeNull()
+
     act(() => wait.blur())
-    await userEvent.hover(screen.getByRole('img', { name: /^Failed/ }))
-    expect(screen.getByRole('tooltip')).toHaveTextContent('Task failed to start.')
-    await userEvent.unhover(screen.getByRole('img', { name: /^Failed/ }))
-    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+    await userEvent.hover(screen.getByRole('img', { name: /^deploy · backend-api: Failed/ }))
+    expect(tipOf()).toHaveTextContent('Task failed to start.')
+    await userEvent.unhover(screen.getByRole('img', { name: /^deploy · backend-api: Failed/ }))
+    expect(tipOf()).toBeNull()
   })
 
   it('moves focus between bars with the arrow keys, Home and End, keeping one tab stop', async () => {
@@ -202,6 +203,20 @@ describe('RunTimeline', () => {
     expect(within(rows[3]!).getAllByRole('cell')[5]).toHaveTextContent('task failed to start')
   })
 
+  it('does not build the timeline or tick while closed', () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+    const run = makeRun({ state: 'running', legs: [{ id: 1, step: 'resolve', state: 'running', startedAt: at(0) }] })
+    show(run, '/runs/41')
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('does not put the panel layout on the tooltip', () => {
+    show(finishedRun())
+    act(() => screen.getByRole('img', { name: /^Run: Waiting: Lock/ }).focus())
+    expect(document.querySelector('.tl-tip')?.closest('.tl-panel')).not.toBeNull()
+    expect(document.querySelector('.tl-tip')).not.toHaveClass('tl-panel')
+  })
+
   it('says nothing has started for a planned run', () => {
     show(makeRun({ state: 'planned' }))
     expect(screen.getByText('Nothing has started yet.')).toBeInTheDocument()
@@ -219,7 +234,7 @@ describe('RunTimeline', () => {
       ],
     })
     show(run)
-    const running = screen.getByRole('img', { name: /^Running, .* to now/ })
+    const running = screen.getByRole('img', { name: /^deploy · backend-api: Running, .* to now/ })
     expect(running).toHaveAttribute('data-open')
     const widthBefore = parseFloat(running.style.width)
 
@@ -227,6 +242,6 @@ describe('RunTimeline', () => {
       vi.advanceTimersByTime(60_000)
     })
 
-    expect(parseFloat(screen.getByRole('img', { name: /^Running, .* to now/ }).style.width)).toBeGreaterThan(widthBefore)
+    expect(parseFloat(screen.getByRole('img', { name: /^deploy · backend-api: Running, .* to now/ }).style.width)).toBeGreaterThan(widthBefore)
   })
 })
