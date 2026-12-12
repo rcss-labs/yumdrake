@@ -20,11 +20,35 @@
 // stop the wait once the service has been updated: the outcome must be the real
 // one.
 //
+// ECS's own verdict. Terraform owns the task definitions and the service's
+// deployment configuration (strategy, circuit breaker, bake time, lifecycle
+// hooks); the leg reads them and never sets them: the only task definition field
+// it changes is the image digest, and UpdateService carries nothing but the
+// cluster, the service and the task definition. Besides the service, each poll
+// reads the ECS service deployment that puts the service on the leg's revision
+// (found through ListServiceDeployments and the task definition of its target
+// service revision, then followed by its ARN) and records what ECS says of it
+// (status, stage, circuit breaker, alarms, rollback, lifecycle hooks) in the
+// result's rollout block. A rolling service with a circuit breaker that rolls
+// back leaves the decision that tasks keep failing to ECS. A service deployed
+// with BLUE_GREEN, LINEAR or CANARY is judged by the service deployment alone,
+// without a stable window, and its default timeout grows by the bake time. If
+// the service deployment APIs are refused (no permission, an endpoint that does
+// not know them), a rolling leg judges from the service alone and a native leg
+// ends unknown. A step that asks for a strategy (blue-green or rolling) is
+// checked against the service before the first update; a mismatch ends the leg
+// with nothing changed. A restore that finds ECS still deploying a revision that
+// came from its target has ECS roll that deployment back (StopServiceDeployment,
+// stop type ROLLBACK) instead of updating the service, and waits for the
+// rollback; any failure to ask for it falls back to the update.
+//
 // IAM actions called: ecs:ListTaskDefinitions, ecs:DescribeTaskDefinition,
 // ecs:RegisterTaskDefinition (with ecs:TagResource, which RegisterTaskDefinition
 // needs when tags are passed), ecs:UpdateService, ecs:DescribeServices,
-// ecs:ListTasks, ecs:DescribeTasks, and iam:PassRole for the task and execution
-// roles of the registered definition.
+// ecs:ListTasks, ecs:DescribeTasks, ecs:ListServiceDeployments,
+// ecs:DescribeServiceDeployments, ecs:DescribeServiceRevisions,
+// ecs:StopServiceDeployment (a restore's rollback only), and iam:PassRole for
+// the task and execution roles of the registered definition.
 //
 // Log lines and outcomes name AWS failures by error code and request id; AWS
 // error messages are not copied.
@@ -64,6 +88,10 @@ type ECSAPI interface {
 	DescribeServices(ctx context.Context, in *ecs.DescribeServicesInput, opts ...func(*ecs.Options)) (*ecs.DescribeServicesOutput, error)
 	ListTasks(ctx context.Context, in *ecs.ListTasksInput, opts ...func(*ecs.Options)) (*ecs.ListTasksOutput, error)
 	DescribeTasks(ctx context.Context, in *ecs.DescribeTasksInput, opts ...func(*ecs.Options)) (*ecs.DescribeTasksOutput, error)
+	ListServiceDeployments(ctx context.Context, in *ecs.ListServiceDeploymentsInput, opts ...func(*ecs.Options)) (*ecs.ListServiceDeploymentsOutput, error)
+	DescribeServiceDeployments(ctx context.Context, in *ecs.DescribeServiceDeploymentsInput, opts ...func(*ecs.Options)) (*ecs.DescribeServiceDeploymentsOutput, error)
+	DescribeServiceRevisions(ctx context.Context, in *ecs.DescribeServiceRevisionsInput, opts ...func(*ecs.Options)) (*ecs.DescribeServiceRevisionsOutput, error)
+	StopServiceDeployment(ctx context.Context, in *ecs.StopServiceDeploymentInput, opts ...func(*ecs.Options)) (*ecs.StopServiceDeploymentOutput, error)
 }
 
 // Clock lets tests run the wait without real time.
@@ -108,6 +136,9 @@ type Result struct {
 	TaskDefinition         string `json:"task_definition"`
 	PreviousTaskDefinition string `json:"previous_task_definition"`
 	Adopted                bool   `json:"adopted"`
+	// Rollout is what ECS said about the deployment; nil until the leg has
+	// read the service after updating it.
+	Rollout *Rollout `json:"rollout,omitempty"`
 }
 
 const (
@@ -162,19 +193,35 @@ type leg struct {
 	ops     []store.Op
 	timeout time.Duration
 
+	// stepTimeout is set when the step asks for its own timeout; otherwise a
+	// native strategy's bake time is added to the default.
+	stepTimeout bool
+	configRead  bool // the first read of the service has set the timeout
+
 	res          Result
 	cancelLogged bool
 	// pending names the operations (by name) an earlier attempt left intended
 	// and this attempt has not yet reconciled against ECS.
 	pending     map[string]bool
 	lastReadErr error
+
+	// The ECS service deployment (see native.go).
+	deploymentARN  string            // ours; "" until found
+	viaRollback    bool              // a restore had ECS roll a deployment back
+	apiGone        bool              // the service deployment APIs refused us: stop asking
+	apiGoneErr     error             // what they refused with
+	revisionTD     map[string]string // service revision ARN -> task definition ARN
+	updateIntended time.Time         // when this attempt began its first UpdateService
+	savedRollout   []byte            // the Rollout last checkpointed
+	saveFailing    bool              // the last checkpoint of the Rollout failed
+	deploymentFail bool              // the last read of the service deployment failed (rolling legs ignore it)
 }
 
 // Execute puts the service on its target task definition and judges the rollout.
 func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claimed) queue.Outcome {
 	r := &leg{x: x, ctx: ctx, env: env, task: task, timeout: x.d.DefaultTimeout}
 	if task.Step != nil && task.Step.Timeout > 0 {
-		r.timeout = task.Step.Timeout
+		r.timeout, r.stepTimeout = task.Step.Timeout, true
 	}
 
 	found := json.Unmarshal(task.Run.Manifest, &r.m) == nil
@@ -198,6 +245,7 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 	}
 	r.ref = ref
 	r.res.PreviousTaskDefinition = r.service.PreviousTaskDefinition
+	resumedTD := r.resume()
 
 	ops, err := env.Ops(ctx)
 	if err != nil {
@@ -226,6 +274,9 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 
 	if out := r.settleTaskDefinition(); out != nil {
 		return *out
+	}
+	if r.res.TaskDefinition != resumedTD {
+		r.res.Rollout, r.deploymentARN, r.savedRollout = nil, "", nil
 	}
 	if out := r.updateService(); out != nil {
 		return *out
@@ -579,10 +630,19 @@ func (r *leg) updateService() *queue.Outcome {
 		return r.stopped("failed", "cancelled before the service was updated",
 			"The service was not changed; revision "+arn+" was not applied.")
 	}
-	if !r.hasKey(key) && r.env.CancelRequested(r.ctx) {
+	if !r.hasKey(key) && !r.hasOp(rollbackOp) && r.env.CancelRequested(r.ctx) {
 		return cancelled()
 	}
+	if out := r.checkStrategy(); out != nil {
+		return out
+	}
+	if handled, out := r.tryECSRollback(); out != nil {
+		return out
+	} else if handled {
+		return nil
+	}
 
+	r.updateIntended = r.x.d.Clock.Now()
 	a := r.updateOnce(arn, key)
 	if errors.Is(a.err, runner.ErrAmbiguous) {
 		svc, err := r.describeService()
@@ -663,6 +723,7 @@ func (r *leg) describeService() (ecstypes.Service, error) {
 	}
 	for _, s := range out.Services {
 		if aws.ToString(s.ServiceName) == r.ref.Service || aws.ToString(s.ServiceArn) == r.service.ECSService || len(out.Services) == 1 {
+			r.noteConfig(s)
 			return s, nil
 		}
 	}
@@ -697,6 +758,28 @@ func (r *leg) wait() queue.Outcome {
 
 		obs := Observation{Elapsed: clock.Now().Sub(start), PreviousTaskDefinition: r.service.PreviousTaskDefinition}
 		svc, err := r.describeService()
+		readAction := "ecs:DescribeServices"
+		skipRollout := false
+		var deployment *ecstypes.ServiceDeployment
+		if err == nil {
+			needed := isNative(strategyOf(svc)) || r.viaRollback
+			deployment, err = r.readServiceDeployment(needed)
+			var failed *deploymentReadError
+			if errors.As(err, &failed) {
+				readAction = failed.action
+			}
+			if err != nil && !needed && r.ctx.Err() == nil {
+				// A rolling leg is judged from the service; the service deployment
+				// is a refinement. Not knowing it this round is not a failed read.
+				if !r.deploymentFail {
+					r.deploymentFail = true
+					r.env.Log("warn", fmt.Sprintf("%s failed (%s); judging this round from the service alone.", readAction, codeOf(err)))
+				}
+				err, deployment, skipRollout = nil, nil, true
+			} else if err == nil {
+				r.deploymentFail = false
+			}
+		}
 		switch {
 		case err != nil && r.ctx.Err() != nil:
 			return r.interrupted()
@@ -705,33 +788,53 @@ func (r *leg) wait() queue.Outcome {
 			stableSince = time.Time{} // a round that saw nothing cannot count towards stability
 			if !failing {
 				failing, failingSince = true, clock.Now()
-				r.env.Log("warn", fmt.Sprintf("The service could not be read (%s); trying again.", codeOf(err)))
+				if readAction == "ecs:DescribeServices" {
+					r.env.Log("warn", fmt.Sprintf("The service could not be read (%s); trying again.", codeOf(err)))
+				} else {
+					r.env.Log("warn", fmt.Sprintf("%s failed (%s); trying again.", readAction, codeOf(err)))
+				}
 			}
 			obs.ReadFailures = clock.Now().Sub(failingSince)
 			if obs.ReadFailures >= ReadFailureLimit {
 				v := Judge(obs, ours, r.timeout)
 				r.env.Log("error", "The service could not be read for "+ReadFailureLimit.String()+"; the outcome is not known.")
-				return r.end(v.State, v.Short, resolve.ErrorDetail("ecs:DescribeServices", err))
+				return r.end(v.State, v.Short, resolve.ErrorDetail(readAction, err))
 			}
 			if lookedComplete {
-				whyUnconfirmed.service = resolve.ErrorDetail("ecs:DescribeServices", err)
+				whyUnconfirmed.service = resolve.ErrorDetail(readAction, err)
 				if obs.Elapsed > r.timeout {
 					return r.unconfirmedAtTimeout(whyUnconfirmed)
 				}
 			}
 		default:
 			failing = false
-			obs.Service = svc
-			deployment, _, _ := ourDeployments(svc, ours)
-			var since time.Time
-			if deployment != nil && deployment.CreatedAt != nil {
-				since = *deployment.CreatedAt
+			if r.apiGone && (isNative(strategyOf(svc)) || r.viaRollback) {
+				return r.deploymentUnreadable(svc)
 			}
-			r.logEvents(svc, deployment != nil, since, seen)
+			if r.viaRollback && deployment != nil && deployment.Status == ecstypes.ServiceDeploymentStatusRollbackSuccessful && aws.ToString(svc.TaskDefinition) != ours {
+				// The service was read before the deployment: read it again so a
+				// rollback that finished in between is not taken for another revision.
+				if again, err := r.describeService(); err == nil {
+					svc = again
+				}
+			}
+			obs.Service = svc
+			obs.Strategy, obs.Deployment = strategyOf(svc), deployment
+			obs.BreakerRollback, obs.ECSRollback = breakerRollsBack(svc), r.viaRollback
+			if !skipRollout {
+				r.recordRollout(svc, deployment)
+			}
+			legacy, _, _ := ourDeployments(svc, ours)
+			var since time.Time
+			if legacy != nil && legacy.CreatedAt != nil {
+				since = *legacy.CreatedAt
+			}
+			r.logEvents(svc, legacy != nil, since, seen)
 			var tasksUnread string
 			obs.StoppedTasks, tasksUnread = r.stoppedTasks(ours, since)
 			v := Judge(obs, ours, r.timeout)
-			windowed := v.State == "succeeded" && svc.DesiredCount > 0
+			// ECS bakes a native deployment and a rollback itself: no stable window.
+			windowed := v.State == "succeeded" && svc.DesiredCount > 0 && !isNative(obs.Strategy) && !obs.ECSRollback
 			if windowed && tasksUnread != "" {
 				// Nothing was seen of the stopped tasks this round: it cannot count.
 				stableSince = time.Time{}

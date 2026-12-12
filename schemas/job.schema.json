@@ -866,6 +866,11 @@
           "description": "ecs-run-task only: replaces the container's entrypoint, one item per argument. Written out as is: it takes no placeholders, so no braces.",
           "items": { "type": "string", "minLength": 1, "maxLength": 1024, "pattern": "^[^{}]*$" }
         },
+        "strategy": {
+          "type": "string",
+          "enum": ["rolling", "blue-green"],
+          "description": "ecs-deploy only: the deployment strategy the step expects the ECS service to be configured with. Without it the step follows whatever the service has (rolling, blue/green, linear or canary). ecs-deploy never sets the strategy, bake time or lifecycle hooks: they belong to the service's configuration (Terraform). The plan fails when the service is configured otherwise."
+        },
         "health": {
           "type": "boolean",
           "description": "verify only: true checks the health address of the service's environment block (its health block) instead of the ECS service. Not together with url. The step runs only for services that have the block. false is the same as leaving it out."

@@ -10,9 +10,13 @@ locals {
   account_id = data.aws_caller_identity.current.account_id
   partition  = data.aws_partition.current.partition
 
-  cluster_arns    = [for name in var.ecs_cluster_names : "arn:${local.partition}:ecs:${var.region}:${local.account_id}:cluster/${name}"]
-  service_arns    = [for name in var.ecs_cluster_names : "arn:${local.partition}:ecs:${var.region}:${local.account_id}:service/${name}/*"] # all services in a named cluster
-  task_arns       = [for name in var.ecs_cluster_names : "arn:${local.partition}:ecs:${var.region}:${local.account_id}:task/${name}/*"]    # all tasks in a named cluster
+  cluster_arns = [for name in var.ecs_cluster_names : "arn:${local.partition}:ecs:${var.region}:${local.account_id}:cluster/${name}"]
+  service_arns = [for name in var.ecs_cluster_names : "arn:${local.partition}:ecs:${var.region}:${local.account_id}:service/${name}/*"] # all services in a named cluster
+  task_arns    = [for name in var.ecs_cluster_names : "arn:${local.partition}:ecs:${var.region}:${local.account_id}:task/${name}/*"]    # all tasks in a named cluster
+
+  service_deployment_arns = [for name in var.ecs_cluster_names : "arn:${local.partition}:ecs:${var.region}:${local.account_id}:service-deployment/${name}/*"] # all service deployments in a named cluster
+  service_revision_arns   = [for name in var.ecs_cluster_names : "arn:${local.partition}:ecs:${var.region}:${local.account_id}:service-revision/${name}/*"]   # all service revisions in a named cluster
+
   log_group_arns  = [for name in var.log_group_names : "arn:${local.partition}:logs:${var.region}:${local.account_id}:log-group:${name}:*"]
   task_definition = [for family in var.task_definition_families : "arn:${local.partition}:ecs:${var.region}:${local.account_id}:task-definition/${family}:*"]
   bucket_arns     = [for name in var.config_bucket_names : "arn:${local.partition}:s3:::${name}"]
@@ -195,8 +199,22 @@ data "aws_iam_policy_document" "deployment" {
 
   statement {
     sid       = "UpdateAndObserveNamedServices"
-    actions   = ["ecs:UpdateService", "ecs:DescribeServices", "ecs:DescribeClusters", "ecs:ListServices", "ecs:ListTasks", "ecs:DescribeTasks"]
+    actions   = ["ecs:UpdateService", "ecs:DescribeServices", "ecs:DescribeClusters", "ecs:ListServices", "ecs:ListTasks", "ecs:DescribeTasks", "ecs:ListServiceDeployments"]
     resources = concat(local.cluster_arns, local.service_arns, local.task_arns)
+  }
+
+  # Reads ECS's service deployments to follow its verdict (circuit breaker, blue/green, rollback).
+  # StopServiceDeployment lets a restore roll back a deployment that is still in progress.
+  statement {
+    sid       = "ReadAndStopNamedServiceDeployments"
+    actions   = ["ecs:DescribeServiceDeployments", "ecs:StopServiceDeployment"]
+    resources = local.service_deployment_arns
+  }
+
+  statement {
+    sid       = "ReadNamedServiceRevisions"
+    actions   = ["ecs:DescribeServiceRevisions"]
+    resources = local.service_revision_arns
   }
 
   statement {
