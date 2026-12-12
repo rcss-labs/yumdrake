@@ -79,6 +79,7 @@ export const guides: GuideEntry[] = [
   { file: 'require-approvals.md', group: 'control', summary: 'Which runs wait for a second person.', added: '2026-11-28' },
   { file: 'freeze-an-environment.md', group: 'control', summary: 'Stop new runs for a while.', added: '2026-11-28' },
   { file: 'plan-a-release-with-the-calendar.md', group: 'control', summary: 'Freezes, schedules and recent runs on one calendar.', added: '2026-12-12' },
+  { file: 'subscribe-to-the-calendar.md', group: 'control', summary: 'Freezes and scheduled runs in Google Calendar or Outlook.', added: '2026-12-12' },
   { file: 'promote-only-what-staging-ran.md', group: 'control', summary: 'Refuse prod runs that staging has not run first.', added: '2026-12-07' },
   { file: 'manage-users-groups-and-permissions.md', group: 'control', summary: 'Who may see, run and approve what.', added: '2026-11-28' },
   { file: 'manage-secrets.md', group: 'control', summary: 'A secret is a name that points at AWS Secrets Manager; use it in steps.', added: '2026-12-02' },
