@@ -99,7 +99,7 @@ func OrchestratorExtension(cfg config.Orchestrator) func(context.Context, *slog.
 	return func(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool, client valkey.Client) (Extension, error) {
 		awsConfig, err := awsx.BaseConfig(ctx, cfg.AWS)
 		if err != nil {
-			if cfg.SecretsMode == "kms" || cfg.LogBucket != "" {
+			if cfg.SecretsMode == "kms" || cfg.LogBucket != "" || cfg.AuditStream.S3Bucket != "" || cfg.AuditStream.CloudWatchLogGroup != "" {
 				return Extension{}, err
 			}
 			// Without KMS the AWS configuration is only for discovery (the connection test).
@@ -249,6 +249,9 @@ func OrchestratorExtension(cfg config.Orchestrator) func(context.Context, *slog.
 		// AWS throttling this service saw (discovery, versions) feeds the AWSThrottles metric.
 		background = append(background, func(ctx context.Context) {
 			metrics.RunThrottleRecorder(ctx, pool, awsx.TakeThrottles, metrics.ThrottleRecordInterval, log)
+		})
+		background = append(background, func(ctx context.Context) {
+			auditStreamService(cfg, awsConfig, pool, log).Run(ctx, cfg.AuditStream.Interval)
 		})
 		if archiver != nil {
 			background = append(background, func(ctx context.Context) {

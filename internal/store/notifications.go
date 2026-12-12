@@ -87,6 +87,8 @@ func EnqueueNotification(ctx context.Context, tx DBTX, n Notification) error {
 //     and MarkNotificationRetry release the claim.
 //
 // Delivery is therefore at least once, never concurrent while a lease holds.
+// Audit deliveries (kind "audit:") are not Slack messages and are never
+// returned here; ClaimDueAudit claims them.
 func ClaimDueNotifications(ctx context.Context, db DBTX, now time.Time, limit int) ([]Notification, error) {
 	return claimDue(ctx, db, now, limit, queueSlack)
 }
@@ -94,7 +96,8 @@ func ClaimDueNotifications(ctx context.Context, db DBTX, now time.Time, limit in
 // ClaimDueWebhooks is ClaimDueNotifications for the webhook calls (rows whose
 // kind starts with "webhook:"). Webhook calls and Slack messages are two
 // queues: neither holds back the other, and a call that keeps failing delays
-// nothing but the later calls of its own run.
+// nothing but the later calls of its own run. Audit deliveries are excluded
+// here too; ClaimDueAudit claims them.
 func ClaimDueWebhooks(ctx context.Context, db DBTX, now time.Time, limit int) ([]Notification, error) {
 	return claimDue(ctx, db, now, limit, queueWebhook)
 }
@@ -117,9 +120,10 @@ const (
 )
 
 // queueOf is the SQL that classifies a row's kind, written with the alias of
-// the row; its value is one of the outboxQueue constants.
+// the row; its value is one of the outboxQueue constants, or "audit" for an
+// audit delivery, which none of these senders takes (ClaimDueAudit does).
 func queueOf(alias string) string {
-	return `(CASE WHEN ` + alias + `kind LIKE 'webhook:%' THEN 'webhook' WHEN ` + alias + `kind LIKE 'marker:%' THEN 'marker' ELSE 'slack' END)`
+	return `(CASE WHEN ` + alias + `kind LIKE 'webhook:%' THEN 'webhook' WHEN ` + alias + `kind LIKE 'marker:%' THEN 'marker' WHEN ` + alias + `kind LIKE 'audit:%' THEN 'audit' ELSE 'slack' END)`
 }
 
 func claimDue(ctx context.Context, db DBTX, now time.Time, limit int, queue outboxQueue) ([]Notification, error) {
@@ -237,7 +241,8 @@ func DeferNotification(ctx context.Context, db DBTX, id int64, next time.Time) e
 // ExpireStaleNotifications gives up on pending messages created before
 // createdBefore (and not being posted right now at now), recording reason as
 // their error, and returns how many it ended. Without it a long Slack outage
-// would leave a backlog that grows without bound.
+// would leave a backlog that grows without bound. Audit deliveries are never
+// given up on, so they are not expired here.
 func ExpireStaleNotifications(ctx context.Context, db DBTX, createdBefore, now time.Time, reason string) (int, error) {
 	return expireStale(ctx, db, createdBefore, now, reason, queueSlack)
 }
@@ -291,12 +296,13 @@ func WebhookFailure(ctx context.Context, db DBTX, runID int64) (reason string, f
 }
 
 // NotificationStats is for system health: how many messages are pending and
-// failed, and when the oldest pending one was created (nil when none).
+// failed, and when the oldest pending one was created (nil when none). Audit
+// deliveries are not counted: they are a stream's lag, reported by its metric.
 func NotificationStats(ctx context.Context, db DBTX) (pending, failed int, oldestPending *time.Time, err error) {
 	err = db.QueryRow(ctx,
 		`SELECT count(*) FILTER (WHERE state = 'pending'), count(*) FILTER (WHERE state = 'failed'),
 		        min(created_at) FILTER (WHERE state = 'pending')
-		 FROM notifications`).Scan(&pending, &failed, &oldestPending)
+		 FROM notifications WHERE kind NOT LIKE 'audit:%'`).Scan(&pending, &failed, &oldestPending)
 	if err != nil {
 		return 0, 0, nil, fmt.Errorf("notification stats: %w", mapError(err))
 	}

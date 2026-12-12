@@ -24,8 +24,8 @@ func TestPromCatalogCoversEveryEMFMetric(t *testing.T) {
 }
 
 func TestPromCatalogNamesAreValid(t *testing.T) {
-	if len(PromCatalog) != 17 {
-		t.Fatalf("catalogue has %d rows, want 17", len(PromCatalog))
+	if len(PromCatalog) != 20 {
+		t.Fatalf("catalogue has %d rows, want 20", len(PromCatalog))
 	}
 	seen := map[string]bool{}
 	for _, def := range PromCatalog {
