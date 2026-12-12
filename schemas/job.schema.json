@@ -292,8 +292,8 @@
     "notify": {
       "type": "object",
       "additionalProperties": false,
-      "anyOf": [{ "required": ["slack"] }, { "required": ["webhook"] }, { "required": ["coralogix"] }],
-      "description": "Optional notifications: a Slack channel, a webhook, Coralogix tags on each deploy, or any mix. The events listed in on (all of them when it is left out) go to Slack and the webhook; Coralogix is not filtered by on.",
+      "anyOf": [{ "required": ["slack"] }, { "required": ["webhook"] }, { "required": ["coralogix"] }, { "required": ["grafana"] }, { "required": ["datadog"] }],
+      "description": "Optional notifications: a Slack channel, a webhook, deploy markers in Coralogix, Grafana or Datadog, or any mix. The events listed in on (all of them when it is left out) go to Slack and the webhook; the markers are not filtered by on.",
       "properties": {
         "slack": {
           "type": "string",
@@ -348,6 +348,48 @@
               "type": "string",
               "maxLength": 100,
               "description": "Optional application name the tags are put on, at most 100 characters. Left out: the run's environment."
+            }
+          }
+        },
+        "grafana": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["url", "secret"],
+          "description": "Grafana annotations: one for each deploy and restore of a service, on the Grafana at url.",
+          "properties": {
+            "url": {
+              "type": "string",
+              "maxLength": 500,
+              "pattern": "^https://[^{}@?#]+$",
+              "description": "The Grafana address, https, with no placeholders, user name, query or fragment, at most 500 characters. The runner's address rules apply when it is called: a private network is reached only by a host name the operator allows."
+            },
+            "secret": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,62}$",
+              "description": "Name of the stored secret (Admin, Secrets) that holds a Grafana service account token with annotations:create."
+            },
+            "dashboard_uid": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,40}$",
+              "description": "Optional UID of the dashboard the annotations go to, 1 to 40 letters, digits, - and _. Left out: an organization annotation, shown on any dashboard by a tag query."
+            }
+          }
+        },
+        "datadog": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["site", "secret"],
+          "description": "Datadog change events: one for each deploy and restore of a service, sent to the intake of the site.",
+          "properties": {
+            "site": {
+              "type": "string",
+              "enum": ["datadoghq.com", "us3.datadoghq.com", "us5.datadoghq.com", "datadoghq.eu", "ap1.datadoghq.com", "ap2.datadoghq.com", "uk1.datadoghq.com", "ddog-gov.com", "us2.ddog-gov.com"],
+              "description": "The Datadog site of the account, such as datadoghq.eu (the app is at app.datadoghq.eu)."
+            },
+            "secret": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,62}$",
+              "description": "Name of the stored secret (Admin, Secrets) that holds the Datadog API key."
             }
           }
         }

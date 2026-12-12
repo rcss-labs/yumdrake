@@ -65,6 +65,8 @@ func KnownFields(kind string) []string {
 		under("notify.", notifyFields)
 		under("notify.webhook.", webhookFields)
 		under("notify.coralogix.", coralogixFields)
+		under("notify.grafana.", grafanaFields)
+		under("notify.datadog.", datadogFields)
 		under("steps[].", stepFields)
 		under("steps[].", includeKeys)
 		paths = append(paths, "steps[].with.*")

@@ -287,17 +287,31 @@ func checkWebhookSecret(ctx context.Context, db store.DBTX, job spec.Job) error 
 	return nil
 }
 
-// checkCoralogixSecret refuses a run whose job tags Coralogix with a secret
-// that is not defined (Admin, Secrets): the API key could never be read.
-func checkCoralogixSecret(ctx context.Context, db store.DBTX, job spec.Job) error {
-	if job.Coralogix == nil || job.Coralogix.Secret == "" {
-		return nil
+// checkMarkerSecrets refuses a run whose job marks deploys in Coralogix, Grafana
+// or Datadog with a secret that is not defined (Admin, Secrets): the API key or
+// token could never be read. The first undefined one is named.
+func checkMarkerSecrets(ctx context.Context, db store.DBTX, job spec.Job) error {
+	type markerSecret struct{ target, name string }
+	var secrets []markerSecret
+	if job.Coralogix != nil {
+		secrets = append(secrets, markerSecret{"coralogix", job.Coralogix.Secret})
 	}
-	if _, err := store.SecretByName(ctx, db, job.Coralogix.Secret); err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return &SelectionError{Problems: spec.Problems{{File: job.File, Message: fmt.Sprintf("notify.coralogix.secret %q is not defined (Admin, Secrets)", job.Coralogix.Secret)}}}
+	if job.Grafana != nil {
+		secrets = append(secrets, markerSecret{"grafana", job.Grafana.Secret})
+	}
+	if job.Datadog != nil {
+		secrets = append(secrets, markerSecret{"datadog", job.Datadog.Secret})
+	}
+	for _, s := range secrets {
+		if s.name == "" {
+			continue
 		}
-		return fmt.Errorf("create run: %w", err)
+		if _, err := store.SecretByName(ctx, db, s.name); err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				return &SelectionError{Problems: spec.Problems{{File: job.File, Message: fmt.Sprintf("notify.%s.secret %q is not defined (Admin, Secrets)", s.target, s.name)}}}
+			}
+			return fmt.Errorf("create run: %w", err)
+		}
 	}
 	return nil
 }

@@ -544,6 +544,32 @@ The response is `{"from", "to", "freezes", "occurrences", "runs", "runs_truncate
 
 See [Plan a release with the calendar](how-to/plan-a-release-with-the-calendar.md).
 
+### Calendar feed
+
+A calendar feed is a private link that Google Calendar, Outlook or Apple Calendar fetches for freezes and scheduled runs. See [Subscribe to the calendar](how-to/subscribe-to-the-calendar.md). Each person has one link. The management routes need a signed-in user, as the calendar does.
+
+| Method and path | Permission | Does |
+| --- | --- | --- |
+| `GET /api/v1/calendar/feed` | `view` | `{"exists", "created_at", "last_used_at"}`. The link itself is never returned here. |
+| `POST /api/v1/calendar/feed` | `view`, with a browser session | Makes a new link and replaces the old one, which stops working at once. `201` with `{"url", "created_at"}`, where `url` is the full feed address. The only time the link is returned. A token gets `403` ("Sign in with your browser to make a calendar link"). Audited as `calendar_feed.create` with `replaced`. |
+| `DELETE /api/v1/calendar/feed` | `view` | Turns the link off. `204`, or `404` when there is none. Audited as `calendar_feed.revoke`. |
+
+Yumdrake keeps only a hash of the link, so a link cannot be shown again after it is made.
+
+`GET /api/v1/ical/{token}.ics` is the address the calendar app fetches. It is registered outside the session and token checks: **no `Authorization` header is needed, and the link is the credential**. Put the filters in the query string: `environment` (one environment) and `label` (one label), both optional. Without them the feed holds every environment.
+
+- Range: from 30 days ago to 60 days ahead. Runs that already happened are not in the feed, and paused or done schedules have no firings in it. The feed shows at most 100 firings per schedule and 1000 in all, soonest first, so a very frequent schedule shows only its next firings.
+- The feed is `text/calendar; charset=utf-8`, with `Cache-Control: private, max-age=300`, `Referrer-Policy: no-referrer` and `X-Robots-Tag: noindex`.
+- Every fetch checks the person again. A disabled or deleted person, or a SAML person whose last SSO sign-in is older than `YUMDRAKE_TOKEN_SSO_MAX_AGE`, gets `404`.
+
+| Status | Meaning |
+| --- | --- |
+| `200` | `text/calendar`: the events, each with a stable `UID` (`freeze-<id>@yumdrake`, and `schedule-<schedule id>-<unix seconds>@yumdrake` for a firing). A freeze is a timed event over its exact period (all-day only when it starts and ends exactly at midnight UTC). A scheduled run is 15 minutes long. |
+| `400` | `invalid`: a malformed `label`, an `environment` over 200 characters, or a control character in the request. An unknown environment is not an error: the feed is empty. |
+| `404` | `not_found`: an unknown token, a token of the wrong format, a missing `.ics`, a disabled or deleted person, or a stale SSO sign-in. All give the same `404` body. |
+| `429` | `too_many_requests`: more than 10 fetches of one person's feed in 10 minutes. `Retry-After` says how many seconds to wait. It can come before the person is checked. |
+| `503` | `unavailable`: the rate limit could not be checked (Valkey is down); the message is "The calendar feed is temporarily unavailable". It can come before the person is checked. |
+
 ## Schedules
 
 | Method and path | Permission | Does |
