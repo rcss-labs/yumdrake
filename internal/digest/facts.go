@@ -39,6 +39,8 @@ func loadRuns(ctx context.Context, db store.DBTX, facts *Facts) error {
 	rows, err := db.Query(ctx, `SELECT r.id FROM runs r WHERE `+teamRunsWhere+`
 			AND (r.state IN `+store.FinalRunStatesSQL+` OR r.state = 'needs_reconciliation')
 			-- needs_reconciliation is not final, but the digest tells it as a failure
+			AND NOT (r.kind = 'restore' AND r.state IN ('rejected', 'expired', 'invalidated'))
+			-- a restore that never ran is not a restore of the week
 		ORDER BY coalesce(r.finished_at, r.created_at) DESC, r.id DESC`, facts.Channel, facts.From, facts.To)
 	if err != nil {
 		return fmt.Errorf("digest facts: list runs: %w", err)
@@ -167,7 +169,15 @@ func loadDrift(ctx context.Context, db store.DBTX, facts *Facts) error {
 }
 
 func loadSteps(ctx context.Context, db store.DBTX, facts *Facts) error {
-	health, err := analytics.LoadStepHealth(ctx, db, auth.Principal{}, analytics.StepHealthFilter{Channel: facts.Channel, Days: 7}, facts.To)
+	// The report counts whole UTC days: the last 7, the one of To included.
+	filter := analytics.StepHealthFilter{Channel: facts.Channel, Days: 7}
+	health, err := analytics.LoadStepHealth(ctx, db, auth.Principal{}, filter, facts.To)
+	if err != nil {
+		return fmt.Errorf("digest facts: %w", err)
+	}
+	// The report counts runs of any label and state, so their labels must
+	// reach the data policy check too.
+	facts.StepLabels, err = analytics.LoadStepHealthLabels(ctx, db, filter, facts.To)
 	if err != nil {
 		return fmt.Errorf("digest facts: %w", err)
 	}

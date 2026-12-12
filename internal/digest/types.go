@@ -39,7 +39,8 @@ type Facts struct {
 	// Failed are deploy runs that ended failed, partially_succeeded or
 	// needs_reconciliation.
 	Failed []RunFact
-	// Restores are restore runs in any final state.
+	// Restores are restore runs that ran: any final state but rejected,
+	// expired and invalidated.
 	Restores []RunFact
 	// SlowSteps are the step health rows (Channel, 7 days to To) with the
 	// highest P90Duration, at most MaxSteps; FlakySteps those with Flaky,
