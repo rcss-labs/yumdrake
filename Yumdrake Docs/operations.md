@@ -16,6 +16,7 @@ Both binaries are the entrypoint of their images, so with Compose you run them t
 | `yumdrake-orchestrator unlock --email E` | Clears every failed sign-in counter of one email (each client address's and the all-addresses one). Prints `unlocked` and writes an `auth.unlock` audit entry. The email is matched ignoring case and spaces. |
 | `yumdrake-orchestrator reset-password --email E` | Makes a one-time reset link for a local, enabled user, valid for 24 hours. Prints `reset link:` and `expires:`. Needs `YUMDRAKE_PUBLIC_URL`. See [Change or reset a password](how-to/change-or-reset-a-password.md#break-glass-from-the-command-line). |
 | `yumdrake-orchestrator verify-audit` | Walks the audit hash chain in the database, read-only, and reports the first break. Prints `audit chain intact:` or `audit chain BROKEN:`. See [Verify the audit chain](#verify-the-audit-chain). |
+| `yumdrake-orchestrator backup-check --dump FILE` | Restores a `pg_dump -Fc` file into a scratch database, checks its schema, data and audit chain, and drops the scratch database; it reads only its own `YUMDRAKE_BACKUP_CHECK_*` variables. See [Check that a backup restores](how-to/check-that-a-backup-restores.md). |
 | `yumdrake-runner` | With no subcommand, starts the service. |
 | `yumdrake-runner version` | Prints the build version. |
 | `yumdrake-runner healthcheck` | Health check against `YUMDRAKE_HEALTH_ADDR`. |
@@ -408,7 +409,7 @@ done
 docker compose up -d
 ```
 
-Test a restore on a spare host before you need it.
+Test a restore on a spare host before you need it. To check every dump automatically, restore it into a scratch database with [Check that a backup restores](how-to/check-that-a-backup-restores.md).
 
 ## Upgrades
 
