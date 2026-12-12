@@ -13,6 +13,7 @@ What you can rotate, and how, depends on the secret. This page lists each one an
 | The local secret keys (`YUMDRAKE_LOCAL_SECRET_KEY` and two more) | `.env` | [Do not change it](#the-local-secret-key) |
 | AWS credentials of the hosts | Instance role, or `.env` | [Rotate outside Yumdrake](#aws-credentials) |
 | AWS credentials and GitHub tokens stored in Yumdrake | Encrypted in the database | [Edit the connection](#credentials-stored-in-yumdrake) |
+| Secrets job steps use (Admin, Secrets) | AWS Secrets Manager | [Change it in AWS, then Mark rotated](manage-secrets.md#rotation-dates-and-owners) |
 | SAML signing key | Encrypted in the database | Generated on first use; there is no rotation operation |
 
 ## CLI tokens
@@ -80,3 +81,12 @@ To rotate a stored secret, edit its connection and press **Replace** on the secr
 A role has no secret to rotate: Yumdrake stores only its ARN and external ID. Edit the account to change either. The owner of a GitHub connection and the AWS account ID cannot change; create a new connection for those.
 
 After a save, the orchestrator and runners use the new credentials as described in [Operations](../operations.md#editing-connections).
+
+## Secrets job steps use
+
+The value of a secret that a job step uses lives in AWS Secrets Manager. Yumdrake holds only the reference (its name and ARN), so there is no replace operation here.
+
+1. Change the value in Secrets Manager.
+2. In Yumdrake, open **Secrets** and press **Mark rotated** on the entry. This needs `manage_secrets`. It sets **Value changed** to now.
+
+Yumdrake cannot see the change made in AWS, so this step is what records it. The rotate-by date and the owner are set on the same entry; see [Rotation dates and owners](manage-secrets.md#rotation-dates-and-owners).

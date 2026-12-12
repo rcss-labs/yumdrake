@@ -127,6 +127,8 @@ type Deps struct {
 	// SecretsPrefix (YUMDRAKE_SECRETS_PREFIX) are what a pinned ARN must match.
 	SecretByName                  func(ctx context.Context, name string) (store.Secret, error)
 	SecretsAccount, SecretsPrefix string
+	// Now is the clock the rotate-by dates of secrets are judged by; nil means time.Now.
+	Now func() time.Time
 	// HTTPRequestAllow is the operator's list of private addresses an
 	// http-request step may call (YUMDRAKE_HTTP_REQUEST_ALLOW); the plan's DNS
 	// check judges every address of the URL's host against it.
@@ -680,7 +682,7 @@ func (s *serviceRun) result() serviceResult {
 
 func (s *serviceRun) add(into *[]manifest.Check, name, status, detail string) {
 	*into = append(*into, manifest.Check{Name: name, Service: s.t.name, Status: status, Detail: detail})
-	level := map[string]string{"passed": "ok", "failed": "error", "not_verified": "warn"}[status]
+	level := map[string]string{"passed": "ok", "failed": "error", "not_verified": "warn", "warning": "warn"}[status]
 	s.logf(level, "Check %q: %s. %s", name, strings.ReplaceAll(status, "_", " "), detail)
 }
 

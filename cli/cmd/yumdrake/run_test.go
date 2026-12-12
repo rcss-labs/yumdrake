@@ -134,6 +134,24 @@ func planArgs(command string, extra ...string) []string {
 
 // ---- plan ----
 
+func TestPlanCountsWarningsApartFromUnverifiedChecks(t *testing.T) {
+	h, f := newFlow(t)
+	manifest := manifestFixture(false)
+	manifest["checks"] = []map[string]any{
+		{"name": "service exists", "service": "billing", "status": "passed", "detail": ""},
+		{"name": "secrets rotated", "service": "billing", "status": "warning", "detail": "DB_PASSWORD is past its rotate-by date"},
+	}
+	f.reply("GET /api/v1/runs/{id}/plan", 200, manifest)
+	code, stdout, stderr := h.run(planArgs("plan")...)
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	contains(t, "plan", stdout, "Checks: 1 passed, 0 failed, 0 not verified, 1 warnings", "WARNING", "secrets rotated (billing)")
+	if strings.Contains(stdout, "not verified: secrets rotated") {
+		t.Errorf("warning labelled as not verified:\n%s", stdout)
+	}
+}
+
 func TestPlanCreatesAPlannedRunAndPrintsIt(t *testing.T) {
 	h, f := newFlow(t)
 	code, stdout, stderr := h.run(planArgs("plan")...)

@@ -3,6 +3,7 @@ package store
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rcss-labs/yumdrake/internal/spec"
 )
@@ -152,6 +153,78 @@ func TestSecretTaskAccountProblem(t *testing.T) {
 	} {
 		if got := SecretTaskAccountProblem("x", tc.secretAccount, tc.step, tc.taskAccount, own); got != tc.want {
 			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestSecretOwnerProblem(t *testing.T) {
+	t.Parallel()
+	for owner, ok := range map[string]bool{
+		"":                            true,
+		"#team-payments":              true,
+		"#a":                          true,
+		"#ops.alerts_2":               true,
+		"#" + strings.Repeat("a", 80): true,
+		"#" + strings.Repeat("a", 81): false,
+		"U0123ABCD":                   true,
+		"W0123ABCDEF":                 true,
+		"U0123ABC":                    false,
+		"u0123abcd":                   false,
+		"team-payments":               false,
+		"#Team":                       false,
+		"#-team":                      false,
+		"#team payments":              false,
+		"@pavel":                      false,
+		"#team\n":                     false,
+		"U" + strings.Repeat("A", 21): false,
+	} {
+		problem := SecretOwnerProblem(owner)
+		if (problem == "") != ok {
+			t.Errorf("SecretOwnerProblem(%q) = %q, want ok=%v", owner, problem, ok)
+		}
+		if problem != "" && owner != "" && strings.Contains(problem, owner) {
+			t.Errorf("SecretOwnerProblem(%q) repeats the text: %q", owner, problem)
+		}
+	}
+}
+
+func TestParseRotateBy(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 12, 23, 30, 0, 0, time.FixedZone("UTC+3", 3*3600)) // 20:30 UTC
+	got, problem := ParseRotateBy("", now)
+	if got != nil || problem != "" {
+		t.Errorf(`ParseRotateBy("") = %v, %q; want nil, ""`, got, problem)
+	}
+	for _, value := range []string{"2026-12-12", "2027-03-01"} {
+		got, problem := ParseRotateBy(value, now)
+		if problem != "" || got == nil || got.Format(time.DateOnly) != value || got.Location() != time.UTC || got.Hour() != 0 {
+			t.Errorf("ParseRotateBy(%q) = %v, %q; want midnight UTC of that day", value, got, problem)
+		}
+	}
+	for _, value := range []string{"2026-12-11", "12/31/2026", "2026-13-01", "2026-12-12T00:00:00Z", "tomorrow"} {
+		if got, problem := ParseRotateBy(value, now); got != nil || problem == "" {
+			t.Errorf("ParseRotateBy(%q) = %v, %q; want a problem", value, got, problem)
+		}
+	}
+}
+
+func TestSecretOverdue(t *testing.T) {
+	t.Parallel()
+	day := time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		name     string
+		rotateBy *time.Time
+		now      time.Time
+		want     bool
+	}{
+		{"no date", nil, day.AddDate(1, 0, 0), false},
+		{"day before", &day, day.Add(-time.Second), false},
+		{"on the day", &day, day.Add(23*time.Hour + 59*time.Minute), false},
+		{"day after", &day, day.AddDate(0, 0, 1), true},
+		{"day after in another zone is still UTC", &day, time.Date(2026, 12, 13, 1, 0, 0, 0, time.FixedZone("UTC+3", 3*3600)), false},
+	} {
+		if got := SecretOverdue(Secret{RotateBy: c.rotateBy}, c.now); got != c.want {
+			t.Errorf("%s: SecretOverdue = %v, want %v", c.name, got, c.want)
 		}
 	}
 }

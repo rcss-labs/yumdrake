@@ -305,25 +305,34 @@ func (s *session) printPlan(p *planned) int {
 			}
 		}
 	}
-	var passed, failed, unverified int
+	var passed, failed, unverified, warnings int
 	for _, c := range p.plan.Checks {
 		switch c.Status {
 		case "passed":
 			passed++
 		case "failed":
 			failed++
+		case "warning":
+			warnings++
 		default:
 			unverified++
 		}
 	}
-	s.textf("Checks: %d passed, %d failed, %d not verified\n", passed, failed, unverified)
+	s.textf("Checks: %d passed, %d failed, %d not verified", passed, failed, unverified)
+	if warnings > 0 {
+		s.textf(", %d warnings", warnings)
+	}
+	s.textf("\n")
 	for _, c := range p.plan.Checks {
 		if c.Status == "passed" {
 			continue
 		}
-		label := "FAILED"
-		if c.Status != "failed" {
-			label = "not verified"
+		label := "not verified"
+		switch c.Status {
+		case "failed":
+			label = "FAILED"
+		case "warning":
+			label = "WARNING"
 		}
 		where := c.Name
 		if c.Service != "" {

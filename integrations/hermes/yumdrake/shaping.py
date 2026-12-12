@@ -158,10 +158,13 @@ def run_detail(server: str, run: dict[str, Any]) -> dict[str, Any]:
 
 def plan_summary(plan: dict[str, Any]) -> dict[str, Any]:
     checks = plan.get("checks") or []
-    counts = {"passed": 0, "failed": 0, "not_verified": 0}
+    counts = {"passed": 0, "failed": 0, "not_verified": 0, "warning": 0}
     for check in checks:
         status = check.get("status")
-        counts["passed" if status == "passed" else "failed" if status == "failed" else "not_verified"] += 1
+        if status in ("passed", "failed", "warning"):
+            counts[status] += 1
+        else:
+            counts["not_verified"] += 1
     return {
         "id": plan.get("id"),
         "services": [pick(s, "name", "group", "version", "previous_version") for s in plan.get("services") or []],
