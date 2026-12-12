@@ -9,10 +9,6 @@ You need the `restore` permission for the environment's current label and the jo
 - The source run must be finished: `succeeded`, `partially_succeeded`, `failed` or `cancelled`. (Runs that were rejected, expired or invalidated changed nothing.)
 - It must have a plan and must have changed at least one service. A service is "changed" when its config was written or its ECS service was updated.
 
-## ECS's own rollback
-
-When ECS is still deploying a service (a deploy that timed out or ended unknown), a restore can ask ECS to roll that deployment back instead of starting a new one. This happens only when the rollback lands on the previous task definition. The restore then waits for ECS to report `ROLLBACK_SUCCESSFUL`, and the leg shows `ECS rolled back the deployment in progress`. In every other case the restore updates the service as described below, and ECS deploys the previous revision with the service's own strategy, hooks and bake time. See [Deploy an ECS service blue/green](deploy-an-ecs-service-blue-green.md#restore).
-
 ## Restore from the web
 
 1. Open the finished run.
@@ -21,6 +17,10 @@ When ECS is still deploying a service (a deploy that timed out or ended unknown)
 4. If the job requires approval for the label, the restore waits in `waiting_approval` for an approver like any run.
 
 You can also start from the **service page**, which links to the last run a restore can start from.
+
+## ECS's own rollback
+
+When ECS is still deploying a service (a deploy that timed out or ended unknown), a restore can ask ECS to roll that deployment back instead of starting a new one. This happens only when the rollback lands on the previous task definition. The restore then waits for ECS to report `ROLLBACK_SUCCESSFUL`. The leg shows `ECS is rolling back the deployment in progress`, then `ECS rolled back the deployment in progress` once ECS reports `ROLLBACK_SUCCESSFUL`. If ECS's deployment ends without a rollback, the leg fails with `ECS did not roll the deployment back`; if ECS rolls back to a revision other than the previous one, it fails with `ECS rolled back to another revision`; if the rollback fails, it ends unknown with `ECS could not roll back`. In every other case the restore updates the service as described below, and ECS deploys the previous revision with the service's own strategy, hooks and bake time. See [Deploy an ECS service blue/green](deploy-an-ecs-service-blue-green.md#restore).
 
 ## Restore from the CLI
 

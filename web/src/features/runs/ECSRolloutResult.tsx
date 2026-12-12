@@ -23,15 +23,24 @@ export function ECSRolloutResult({ rollout }: { rollout: ECSRollout }) {
     facts.push({ label: 'Alarms', value: triggered.length > 0 ? `${rollout.alarms.status} (${triggered.join(', ')})` : rollout.alarms.status })
   }
   if (rollout.rollback) facts.push({ label: 'Rollback', value: rollout.rollback.reason })
-  if (rollout.via === 'ecs-rollback') facts.push({ label: 'Restore', value: 'ECS rolled back the deployment in progress' })
+  if (rollout.via === 'ecs-rollback') {
+    const value =
+      rollout.status === 'ROLLBACK_SUCCESSFUL'
+        ? 'ECS rolled back the deployment in progress'
+        : 'ECS is rolling back the deployment in progress'
+    facts.push({ label: 'Restore', value })
+  }
 
   const hooks = rollout.hooks ?? []
+  const hooksCaption = rollout.service_deployment
+    ? `Lifecycle hooks of ${rollout.service_deployment.split('/').pop()}`
+    : 'Lifecycle hooks'
   return (
     <div className="ui-table-scroll">
       <Facts items={facts} />
       {hooks.length > 0 && (
         <table className="ui-table">
-          <caption>Lifecycle hooks</caption>
+          <caption>{hooksCaption}</caption>
           <thead>
             <tr>
               <th scope="col">Hook</th>
@@ -59,7 +68,8 @@ export function ECSRolloutResult({ rollout }: { rollout: ECSRollout }) {
 
 function strategyOf(rollout: ECSRollout): string {
   const label = strategyLabels[rollout.strategy] ?? rollout.strategy.toLowerCase()
-  return rollout.bake_time_minutes === undefined ? label : `${label}, bake time ${rollout.bake_time_minutes} min`
+  const rolling = rollout.strategy === '' || rollout.strategy === 'ROLLING'
+  return rolling || rollout.bake_time_minutes === undefined ? label : `${label}, bake time ${rollout.bake_time_minutes} min`
 }
 
 function deploymentOf(rollout: ECSRollout): string {

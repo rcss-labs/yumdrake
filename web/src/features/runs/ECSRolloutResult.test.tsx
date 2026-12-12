@@ -30,13 +30,28 @@ describe('ECSRolloutResult', () => {
   })
 
   it('shows the circuit breaker verdict', () => {
-    render(<ECSRolloutResult rollout={{ strategy: 'ROLLING', circuit_breaker: { status: 'TRIPPED', failures: 3, threshold: 3 } }} />)
-    expect(rowValue('Circuit breaker')).toBe('TRIPPED: 3 of 3 failed tasks')
+    render(<ECSRolloutResult rollout={{ strategy: 'ROLLING', circuit_breaker: { status: 'TRIGGERED', failures: 3, threshold: 3 } }} />)
+    expect(rowValue('Circuit breaker')).toBe('TRIGGERED: 3 of 3 failed tasks')
   })
 
   it('shows triggered alarms', () => {
-    render(<ECSRolloutResult rollout={{ strategy: 'ROLLING', alarms: { status: 'FAILED', triggered: ['web-5xx', 'web-latency'] } }} />)
-    expect(rowValue('Alarms')).toBe('FAILED (web-5xx, web-latency)')
+    render(<ECSRolloutResult rollout={{ strategy: 'ROLLING', alarms: { status: 'TRIGGERED', triggered: ['web-5xx', 'web-latency'] } }} />)
+    expect(rowValue('Alarms')).toBe('TRIGGERED (web-5xx, web-latency)')
+  })
+
+  it('shows the alarm status alone without triggered alarms', () => {
+    render(<ECSRolloutResult rollout={{ strategy: 'ROLLING', alarms: { status: 'MONITORING_COMPLETE', triggered: [] } }} />)
+    expect(rowValue('Alarms')).toBe('MONITORING_COMPLETE')
+  })
+
+  it('shows rolling for an empty strategy', () => {
+    render(<ECSRolloutResult rollout={{ strategy: '' }} />)
+    expect(rowValue('Strategy')).toBe('rolling')
+  })
+
+  it('shows no bake time for a rolling service', () => {
+    render(<ECSRolloutResult rollout={{ strategy: 'ROLLING', bake_time_minutes: 0 }} />)
+    expect(rowValue('Strategy')).toBe('rolling')
   })
 
   it('shows the rollback reason', () => {
@@ -44,17 +59,22 @@ describe('ECSRolloutResult', () => {
     expect(rowValue('Rollback')).toBe('Alarm web-5xx went into ALARM')
   })
 
-  it('shows a restore done with ECS rollback', () => {
-    render(<ECSRolloutResult rollout={{ strategy: 'ROLLING', via: 'ecs-rollback' }} />)
+  it('shows a restore whose ECS rollback has succeeded', () => {
+    render(<ECSRolloutResult rollout={{ strategy: 'ROLLING', via: 'ecs-rollback', status: 'ROLLBACK_SUCCESSFUL' }} />)
     expect(rowValue('Restore')).toBe('ECS rolled back the deployment in progress')
+  })
+
+  it('shows a restore whose ECS rollback is still running', () => {
+    render(<ECSRolloutResult rollout={{ strategy: 'ROLLING', via: 'ecs-rollback', status: 'ROLLBACK_IN_PROGRESS' }} />)
+    expect(rowValue('Restore')).toBe('ECS is rolling back the deployment in progress')
   })
 
   it('lists lifecycle hooks and warns about a waiting pause hook', () => {
     const rollout: ECSRollout = {
       strategy: 'LINEAR',
       hooks: [
-        { id: 'smoke', target: 'billing-smoke-fn', target_type: 'LAMBDA', status: 'SUCCEEDED' },
-        { id: 'pause', target_type: 'LAMBDA', status: 'AWAITING_ACTION' },
+        { id: 'smoke', target: 'billing-smoke-fn', target_type: 'AWS_LAMBDA', status: 'SUCCEEDED' },
+        { id: 'pause', target_type: 'PAUSE', status: 'AWAITING_ACTION' },
       ],
     }
     render(<ECSRolloutResult rollout={rollout} />)
@@ -63,9 +83,27 @@ describe('ECSRolloutResult', () => {
     const rows = within(table).getAllByRole('row').slice(1)
     expect(rows.map((row) => within(row).getAllByRole('cell').map((cell) => cell.textContent))).toEqual([
       ['smoke', 'billing-smoke-fn', 'SUCCEEDED'],
-      ['pause', 'LAMBDA', 'AWAITING_ACTION'],
+      ['pause', 'PAUSE', 'AWAITING_ACTION'],
     ])
     expect(screen.getByText('A pause hook is waiting: continue or roll back the deployment in ECS.')).toBeInTheDocument()
+  })
+
+  it('names the hooks table after the service deployment it belongs to', () => {
+    render(
+      <ECSRolloutResult
+        rollout={{
+          strategy: 'BLUE_GREEN',
+          service_deployment: 'arn:aws:ecs:us-east-1:111122223333:service-deployment/yumdrake/api/ABC123',
+          hooks: [{ id: 'smoke', target_type: 'AWS_LAMBDA', status: 'SUCCEEDED' }],
+        }}
+      />,
+    )
+    expect(screen.getByRole('table', { name: 'Lifecycle hooks of ABC123' })).toBeInTheDocument()
+  })
+
+  it('shows no pause note when no hook is waiting', () => {
+    render(<ECSRolloutResult rollout={{ strategy: 'LINEAR', hooks: [{ id: 'smoke', target_type: 'AWS_LAMBDA', status: 'SUCCEEDED' }] }} />)
+    expect(screen.queryByText(/A pause hook is waiting/)).not.toBeInTheDocument()
   })
 
   it('omits rows without data', () => {
