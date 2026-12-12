@@ -40,7 +40,7 @@ database: a scratch name that is the name of a live database is refused.
 
 Flags:
   --dump FILE              the pg_dump -Fc archive to restore (required)
-  --pg-restore PROGRAM     the pg_restore to run (default "pg_restore")
+  --pg-restore PATH        the pg_restore to run (default "pg_restore")
   --scratch-database NAME  the scratch database's name (default: a generated name)
   --allow-empty            accept key tables that exist but have no rows
   --timeout DURATION       time limit for the whole check (default 1h, must be above zero)
@@ -137,9 +137,23 @@ func backupCheck(ctx context.Context, args []string, getenv func(string) string,
 	// The check's own deadline may have passed; the alert still has to go out.
 	postCtx, cancelPost := context.WithTimeout(context.WithoutCancel(ctx), slackPostTimeout)
 	defer cancelPost()
-	text := fmt.Sprintf("Yumdrake backup check failed (exit %d): %s", code, report.Failures[0].Message)
+	text := fmt.Sprintf("Yumdrake backup check failed (exit %d): %s", code, slackSummary(report.Failures[0].Message))
 	if err := postBackupFailure(postCtx, nil, webhook, text); err != nil {
 		_, _ = fmt.Fprintln(stderr, "backup-check: slack:", err)
 	}
 	return code
+}
+
+// slackMessageLimit caps the failure text sent to Slack.
+const slackMessageLimit = 300
+
+// slackSummary is the first line of message, cut to slackMessageLimit
+// characters: pg_restore's later stderr lines can carry row data.
+func slackSummary(message string) string {
+	first, _, _ := strings.Cut(message, "\n")
+	first = strings.TrimRight(first, "\r")
+	if runes := []rune(first); len(runes) > slackMessageLimit {
+		return string(runes[:slackMessageLimit]) + "…"
+	}
+	return first
 }
