@@ -133,6 +133,14 @@ func (t Timing) Next(after time.Time) (time.Time, bool) {
 	return time.Time{}, false
 }
 
+// Between returns the times the timing fires in [from, to), soonest first,
+// at most limit of them. It is empty when from is not before to, limit is
+// below 1, or the timing cannot fire (a bad time zone, a one-off outside the
+// range). Task B1 implements it.
+func (t Timing) Between(from, to time.Time, limit int) []time.Time {
+	return nil
+}
+
 // resolveLocal turns a wall-clock time in loc into an instant: the earliest
 // instant that shows that wall-clock time, or, when none does, the first
 // instant after the gap.

@@ -2535,3 +2535,61 @@ export interface AssistantActivityView {
   items: AssistantActivityItem[];
   next: string;
 }
+
+/** A freeze as a calendar band: from when it was made to when it ended or will expire. */
+export interface CalendarFreeze {
+  id: number;
+  environment: string;
+  /** The environment's label in the active inventory; "" when the environment left it. */
+  label: string;
+  /** Job ids the freeze covers; empty means every job. */
+  jobs: string[];
+  reason: string;
+  created_by_name: string;
+  starts_at: string;
+  ends_at: string;
+  active: boolean;
+}
+
+/** One future firing of an active schedule. */
+export interface CalendarOccurrence {
+  schedule_id: number;
+  name: string;
+  job_id: string;
+  job_title: string;
+  environment: string;
+  label: string;
+  at: string;
+  /** The schedule's timing in words, as the schedules list says it. */
+  when: string;
+}
+
+/** One run created in the range. */
+export interface CalendarRun {
+  id: number;
+  kind: "deploy" | "restore";
+  job_id: string;
+  job_title: string;
+  environment: string;
+  label: string;
+  state: RunState;
+  via: string;
+  schedule_id: number | null;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+}
+
+/** GET /api/v1/calendar?from=&to=&environment=&label= */
+export interface CalendarResponse {
+  from: string;
+  to: string;
+  /** Overlap [from, to), oldest start first. */
+  freezes: CalendarFreeze[];
+  /** In [max(from, now), to), soonest first. */
+  occurrences: CalendarOccurrence[];
+  /** Created in [from, to), oldest first. */
+  runs: CalendarRun[];
+  runs_truncated: boolean;
+  occurrences_truncated: boolean;
+}

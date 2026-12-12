@@ -3,6 +3,7 @@ import { Navigate, Route, Routes } from 'react-router-dom'
 import { Loading } from './ui'
 import { AdminPage } from './features/admin/AdminPage'
 import { ApprovalsPage } from './features/approvals/ApprovalsPage'
+import { CalendarPage } from './features/calendar/CalendarPage'
 import { FreezesPage } from './features/freezes/FreezesPage'
 import { SchedulePage } from './features/schedules/SchedulePage'
 import { ScheduleFormPage } from './features/schedules/ScheduleForm'
@@ -43,6 +44,7 @@ export function AppRoutes() {
         <Route path="/schedules/:id" element={<SchedulePage />} />
         <Route path="/schedules/:id/edit" element={<ScheduleFormPage />} />
         <Route path="/freezes" element={<FreezesPage />} />
+        <Route path="/calendar" element={<CalendarPage />} />
         <Route path="/versions" element={<Navigate to="/" replace />} />
         <Route path="/services/:name" element={<ServicePage />} />
         <Route path="/inventory" element={<InventoryPage />} />

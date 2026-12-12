@@ -120,6 +120,14 @@ func ListFreezes(ctx context.Context, db DBTX, limit int) ([]Freeze, error) {
 	return queryFreezes(ctx, db, "SELECT "+freezeColumns+" FROM freezes ORDER BY id DESC LIMIT $1", limit)
 }
 
+// FreezesBetween returns the freezes that applied at some moment in
+// [from, to): made before to, and ended (lifted or expired, whichever came
+// first) after from. Oldest made first, then by id; at most limit (below 1
+// means 50, at most 500). Task B2 implements it.
+func FreezesBetween(ctx context.Context, db DBTX, from, to time.Time, limit int) ([]Freeze, error) {
+	return nil, fmt.Errorf("freezes between: not implemented")
+}
+
 func queryFreezes(ctx context.Context, db DBTX, query string, args ...any) ([]Freeze, error) {
 	rows, err := db.Query(ctx, query, args...)
 	if err != nil {

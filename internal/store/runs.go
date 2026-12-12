@@ -165,6 +165,8 @@ type RunFilter struct {
 	Service string
 	// Since keeps the runs created at or after it; zero for any.
 	Since time.Time
+	// Until keeps the runs created before it; zero for any. Task B2 applies it.
+	Until time.Time
 }
 
 const (
