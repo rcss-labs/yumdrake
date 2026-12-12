@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -32,6 +33,8 @@ var (
 	eventBusNamePattern = regexp.MustCompile(`^[/.A-Za-z0-9_-]{1,256}$`)
 	awsRegionPattern    = regexp.MustCompile(`^[a-z]{2}(-[a-z]+)+-\d$`)
 	yamlLinePattern     = regexp.MustCompile(`line (\d+)`)
+	// grafanaDashboardUIDPattern is a Grafana dashboard UID, at most MaxGrafanaDashboardUIDLength long.
+	grafanaDashboardUIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,40}$`)
 )
 
 // Accepted keys per mapping. The parser and KnownFields both read these, so
@@ -280,8 +283,8 @@ func (p *parser) notify(node *yaml.Node, job *Job) {
 	if notify == nil {
 		return
 	}
-	if notify["slack"] == nil && notify["webhook"] == nil && notify["coralogix"] == nil {
-		p.add(node.Line, "notify needs slack, webhook or coralogix")
+	if notify["slack"] == nil && notify["webhook"] == nil && notify["coralogix"] == nil && notify["grafana"] == nil && notify["datadog"] == nil {
+		p.add(node.Line, "notify needs slack, webhook, coralogix, grafana or datadog")
 	}
 	if slack := notify["slack"]; slack != nil {
 		channel := p.singleLine(slack, "notify.slack")
@@ -314,6 +317,79 @@ func (p *parser) notify(node *yaml.Node, job *Job) {
 	if coralogix := notify["coralogix"]; coralogix != nil {
 		job.Coralogix = p.coralogix(coralogix)
 	}
+	if grafana := notify["grafana"]; grafana != nil {
+		job.Grafana = p.grafana(grafana)
+	}
+	if datadog := notify["datadog"]; datadog != nil {
+		job.Datadog = p.datadog(datadog)
+	}
+}
+
+// grafana reads notify.grafana: the address of the Grafana instance (the rules
+// of a webhook address, without a query or fragment), the stored secret that
+// holds a service account token, and the dashboard the annotations go on.
+func (p *parser) grafana(node *yaml.Node) *Grafana {
+	block := &Grafana{Line: node.Line}
+	fields := p.fields(node, "notify.grafana", grafanaFields...)
+	if fields == nil {
+		return block
+	}
+	if urlNode := p.require(fields, node, "url"); urlNode != nil {
+		block.URL = p.singleLine(urlNode, "notify.grafana.url")
+		switch problem := WebhookURLProblem(block.URL); {
+		case block.URL == "":
+		case problem != "":
+			p.add(urlNode.Line, "notify.grafana.url %s", problem)
+		case hasQueryOrFragment(block.URL):
+			p.add(urlNode.Line, "notify.grafana.url cannot have a query or fragment")
+		}
+	}
+	if secret := p.require(fields, node, "secret"); secret != nil {
+		block.Secret = p.plainString(secret, "notify.grafana.secret")
+		if !secretNamePattern.MatchString(block.Secret) {
+			p.add(secret.Line, "notify.grafana.secret %s is invalid: use lower-case letters, digits and underscores, starting with a letter", excerpt(block.Secret))
+		}
+	}
+	if uid := fields["dashboard_uid"]; uid != nil {
+		block.DashboardUID = p.plainString(uid, "notify.grafana.dashboard_uid")
+		if block.DashboardUID != "" && !grafanaDashboardUIDPattern.MatchString(block.DashboardUID) {
+			p.add(uid.Line, "notify.grafana.dashboard_uid %s is not a dashboard UID (letters, digits, - and _, at most %d characters)", excerpt(block.DashboardUID), MaxGrafanaDashboardUIDLength)
+		}
+	}
+	return block
+}
+
+// hasQueryOrFragment says whether a webhook-rule address carries a query or a
+// fragment, including an empty one ("?" or "#" alone).
+func hasQueryOrFragment(raw string) bool {
+	if strings.ContainsAny(raw, "?#") {
+		return true
+	}
+	u, err := url.Parse(raw)
+	return err == nil && (u.RawQuery != "" || u.Fragment != "")
+}
+
+// datadog reads notify.datadog: the Datadog site of the account and the stored
+// secret that holds its API key.
+func (p *parser) datadog(node *yaml.Node) *Datadog {
+	block := &Datadog{Line: node.Line}
+	fields := p.fields(node, "notify.datadog", datadogFields...)
+	if fields == nil {
+		return block
+	}
+	if siteNode := p.require(fields, node, "site"); siteNode != nil {
+		block.Site = p.singleLine(siteNode, "notify.datadog.site")
+		if block.Site != "" && !contains(DatadogSites, block.Site) {
+			p.add(siteNode.Line, "notify.datadog.site %q is not a Datadog site; the sites are %s", block.Site, strings.Join(DatadogSites, ", "))
+		}
+	}
+	if secret := p.require(fields, node, "secret"); secret != nil {
+		block.Secret = p.plainString(secret, "notify.datadog.secret")
+		if !secretNamePattern.MatchString(block.Secret) {
+			p.add(secret.Line, "notify.datadog.secret %s is invalid: use lower-case letters, digits and underscores, starting with a letter", excerpt(block.Secret))
+		}
+	}
+	return block
 }
 
 // coralogix reads notify.coralogix: the region of the Coralogix account, the
