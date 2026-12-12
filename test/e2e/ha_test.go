@@ -16,6 +16,7 @@ package e2e
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -62,35 +63,21 @@ type haProc struct {
 	logPath string
 }
 
-var (
-	haBuildOnce sync.Once
-	haBuildDir  string
-	haBuildErr  error
-)
-
-// haBinaries builds the orchestrator and runner once per test binary.
+// haBinaries builds the orchestrator and runner into a directory of the test. The Go build
+// cache makes the repeat builds of the later tests cheap, and no directory outlives its test.
 func haBinaries(t *testing.T) (orchestrator, runner string) {
 	t.Helper()
-	haBuildOnce.Do(func() {
-		_, here, _, _ := runtime.Caller(0)
-		root := filepath.Join(filepath.Dir(here), "..", "..")
-		haBuildDir = filepath.Join(os.TempDir(), fmt.Sprintf("yumdrake-ha-e2e-%d", os.Getuid()))
-		if haBuildErr = os.MkdirAll(haBuildDir, 0o750); haBuildErr != nil {
-			return
+	_, here, _, _ := runtime.Caller(0)
+	root := filepath.Join(filepath.Dir(here), "..", "..")
+	dir := t.TempDir()
+	for _, name := range []string{"orchestrator", "runner"} {
+		build := exec.Command("go", "build", "-o", filepath.Join(dir, name), "./cmd/"+name) //nolint:gosec // fixed arguments
+		build.Dir = root
+		if out, err := build.CombinedOutput(); err != nil {
+			t.Fatalf("build %s: %v\n%s", name, err, out)
 		}
-		for _, name := range []string{"orchestrator", "runner"} {
-			build := exec.Command("go", "build", "-o", filepath.Join(haBuildDir, name), "./cmd/"+name) //nolint:gosec // fixed arguments
-			build.Dir = root
-			if out, err := build.CombinedOutput(); err != nil {
-				haBuildErr = fmt.Errorf("build %s: %w\n%s", name, err, out)
-				return
-			}
-		}
-	})
-	if haBuildErr != nil {
-		t.Fatalf("%v", haBuildErr)
 	}
-	return filepath.Join(haBuildDir, "orchestrator"), filepath.Join(haBuildDir, "runner")
+	return filepath.Join(dir, "orchestrator"), filepath.Join(dir, "runner")
 }
 
 // startProc runs binary with exactly env (plus PATH and HOME), its output in a file.
@@ -297,6 +284,11 @@ func (lb *haLB) RoundTrip(req *http.Request) (*http.Response, error) {
 			return resp, nil
 		}
 		lastErr = err
+		// Resend only when the connection was never made: a backend that took the request may have acted on it.
+		var opErr *net.OpError
+		if !errors.As(err, &opErr) || opErr.Op != "dial" {
+			return nil, err
+		}
 	}
 	return nil, lastErr
 }
@@ -332,15 +324,6 @@ func startHAStack(t *testing.T) *haStack {
 			t.Logf("---- last lines of %s ----\n%s", p.name, tail(p.logPath, 40))
 		}
 	})
-	t.Cleanup(func() {
-		var wg sync.WaitGroup
-		for _, p := range procs {
-			wg.Add(1)
-			go func() { defer wg.Done(); p.stop() }()
-		}
-		wg.Wait()
-	})
-
 	gh := fakegithub.New(githubToken)
 	t.Cleanup(gh.Close)
 	if err := gh.LoadDir(repo, engineCommit, writeEngineFixture(t, "service", false)); err != nil {
@@ -354,6 +337,17 @@ func startHAStack(t *testing.T) *haStack {
 	if err != nil {
 		t.Fatalf("open the fake world: %v", err)
 	}
+
+	// Registered after the database, the fake GitHub and the world exist, so it runs before they go:
+	// the processes stop while the database is still there.
+	t.Cleanup(func() {
+		var wg sync.WaitGroup
+		for _, p := range procs {
+			wg.Add(1)
+			go func() { defer wg.Done(); p.stop() }()
+		}
+		wg.Wait()
+	})
 
 	orchA := &haBackend{name: "orch-a", addr: freeAddr(t), metricsAddr: freeAddr(t)}
 	orchB := &haBackend{name: "orch-b", addr: freeAddr(t), metricsAddr: freeAddr(t)}
@@ -388,6 +382,8 @@ func startHAStack(t *testing.T) *haStack {
 	waitFor(t, "orchestrator A to be ready", orchA.waitReady)
 	startOrchestrator(orchB, false)
 	waitFor(t, "orchestrator B to be ready", orchB.waitReady)
+	waitForMetricsListener(t, orchA.metricsAddr)
+	waitForMetricsListener(t, orchB.metricsAddr)
 	waitFor(t, "the load balancer to see both orchestrators ready", func() bool { return orchA.isReady() && orchB.isReady() })
 
 	api := signIn(t, lb.base, databaseURL)
@@ -471,13 +467,21 @@ func (s *haStack) storedLeg(id int64) store.Leg {
 }
 
 // waitLegInWait waits for the step's leg of the service to be running with its change
-// already counted in the world (a "-wait" version) and returns it.
+// already counted in the world and recorded done (a "-wait" version) and returns it.
 func (s *haStack) waitLegInWait(runID int64, step, service, key string) legInfo {
 	s.t.Helper()
 	var leg legInfo
 	eventually(s.t, runWait, fmt.Sprintf("%s of run %d to run with %s counted", step, runID, key), func() bool {
 		l, ok := haLegByStep(s.run(runID), step, service)
-		if ok && l.State == "running" && s.world.Count(key) == 1 {
+		if !ok || l.State != "running" || s.world.Count(key) != 1 {
+			return false
+		}
+		// The change is counted before Env.Do records it done; the takeover must find it recorded.
+		ops, err := store.OpsOfLeg(context.Background(), s.pool, l.ID)
+		if err != nil {
+			s.t.Fatalf("read ops: %v", err)
+		}
+		if len(ops) == 1 && ops[0].State == "done" {
 			leg = l
 			return true
 		}
@@ -507,6 +511,16 @@ func (s *haStack) waitTakeover(legID int64, victim string, killedAt time.Time) t
 		return false
 	})
 	return took
+}
+
+// wantNoAmbiguity fails when the leg's log says the takeover found its change only intended: the
+// change was recorded done, so the new runner must not need to check the system.
+func (s *haStack) wantNoAmbiguity(runID, legID int64) {
+	s.t.Helper()
+	const line = "an earlier attempt may have made this change"
+	if n := countLines(s.fullLog(runID), legID, line); n != 0 {
+		s.t.Errorf("leg %d's log has %d lines saying %q, want none: its change was recorded done", legID, n, line)
+	}
 }
 
 func (s *haStack) wantChangedOnce(keys ...string) {
@@ -544,6 +558,9 @@ func TestHARunnerKilledWhileWaitingIsResumedAndChangesOnce(t *testing.T) {
 	const version = "v1.0.0-wait"
 	configKey, rollKey := "copy-config/m1/"+version, "ecs-deploy/m1/"+version
 	beforeA, beforeB := leaseExpirations(t, s.orchA.metricsAddr), leaseExpirations(t, s.orchB.metricsAddr)
+	if beforeA < 0 || beforeB < 0 {
+		t.Fatalf("a metrics listener did not answer before the run: A %v, B %v", beforeA, beforeB)
+	}
 
 	id := s.createRun("env-a", selection("v1.0.0", "m1="+version), true)
 	leg := s.waitLegInWait(id, "roll-micro", "m1", rollKey)
@@ -565,6 +582,7 @@ func TestHARunnerKilledWhileWaitingIsResumedAndChangesOnce(t *testing.T) {
 		t.Errorf("the leg finished on %q after %d lease expiries, want another runner after 1", l.RunnerID, l.LeaseExpiries)
 	}
 	s.wantChangedOnce(configKey, rollKey)
+	s.wantNoAmbiguity(id, leg.ID)
 
 	for name, addr := range map[string]string{"A": s.orchA.metricsAddr, "B": s.orchB.metricsAddr} {
 		before := beforeA
@@ -717,6 +735,7 @@ func TestHAOrchestratorAndRunnerKilledTogether(t *testing.T) {
 		t.Errorf("the run still holds locks %v", done.Locks)
 	}
 	s.wantChangedOnce(configKey, rollKey)
+	s.wantNoAmbiguity(id, leg.ID)
 	if !s.orchB.isReady() || s.orchA.isReady() {
 		t.Errorf("load balancer view: A ready=%v, B ready=%v, want A down and B ready", s.orchA.isReady(), s.orchB.isReady())
 	}
