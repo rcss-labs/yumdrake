@@ -448,6 +448,9 @@ type templateField struct {
 	name     string
 	value    *string
 	jsonText bool
+	// copied: value points at a copy of a map entry, so writing through it
+	// changes nothing; Expand fills such fields itself.
+	copied bool
 }
 
 // names lists the placeholder names the field uses.
@@ -472,6 +475,9 @@ func (f templateField) fill(values map[string]string) (string, error) {
 func (s *Step) templateFields() []templateField {
 	var fields []templateField
 	add := func(name string, value *string) { fields = append(fields, templateField{name: name, value: value}) }
+	addCopy := func(name, value string) {
+		fields = append(fields, templateField{name: name, value: &value, copied: true})
+	}
 	switch s.Use {
 	case "s3-action":
 		switch s.Do {
@@ -502,17 +508,14 @@ func (s *Step) templateFields() []templateField {
 	case "git-checkout", "github-workflow":
 		add("ref", &s.Ref)
 		for name := range s.Inputs {
-			value := s.Inputs[name]
-			add("inputs "+name, &value) // a copy: Expand fills the inputs itself
+			addCopy("inputs "+name, s.Inputs[name])
 		}
 	case "run-job":
 		for name := range s.Inputs {
-			value := s.Inputs[name]
-			add("inputs "+name, &value) // a copy: Expand fills the inputs itself
+			addCopy("inputs "+name, s.Inputs[name])
 		}
 		for name := range s.GroupVersions {
-			value := s.GroupVersions[name]
-			add("versions "+name, &value) // a copy, as above
+			addCopy("versions "+name, s.GroupVersions[name])
 		}
 	case "ecr-promote":
 		add("from", &s.From)
@@ -528,14 +531,12 @@ func (s *Step) templateFields() []templateField {
 	case ActionHTTPRequest:
 		add("url", &s.URL)
 		for _, name := range sortedStringKeys(s.Headers) {
-			value := s.Headers[name]
-			add(httpRequestHeaderField+name, &value) // a copy: Expand fills the headers itself
+			addCopy(httpRequestHeaderField+name, s.Headers[name])
 		}
 		fields = append(fields, templateField{name: "body", value: &s.Body, jsonText: true})
 	case "run-code", "ssm-command":
 		for _, name := range sortedStringKeys(s.Env) {
-			value := s.Env[name]
-			add("env "+name, &value)
+			addCopy("env "+name, s.Env[name])
 		}
 	case "s3-publish":
 		add("to", &s.To)
@@ -554,8 +555,7 @@ func (s *Step) templateFields() []templateField {
 		add("zone_account", &s.ZoneAccount)
 		add("record", &s.Record)
 		for _, set := range sortedStringKeys(s.Weights) {
-			value := s.Weights[set]
-			add("weights "+set, &value) // a copy: expandRoute53Record writes the map
+			addCopy("weights "+set, s.Weights[set])
 		}
 		if s.AliasTarget != nil {
 			add("alias_target name", &s.AliasTarget.Name)
@@ -694,6 +694,10 @@ func (s Step) Expand(values map[string]string) (Step, error) {
 				out.Headers[header] = filled
 				continue
 			}
+			if field.copied {
+				problems = append(problems, fmt.Sprintf("%s: Expand does not fill this field", field.name))
+				continue
+			}
 			*field.value = filled
 		}
 	default:
@@ -701,6 +705,10 @@ func (s Step) Expand(values map[string]string) (Step, error) {
 			filled, err := field.fill(values)
 			if err != nil {
 				problems = append(problems, fmt.Sprintf("%s: %v", field.name, err))
+				continue
+			}
+			if field.copied {
+				problems = append(problems, fmt.Sprintf("%s: Expand does not fill this field", field.name))
 				continue
 			}
 			*field.value = filled
