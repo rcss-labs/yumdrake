@@ -61,6 +61,7 @@ export const guides: GuideEntry[] = [
   { file: 'deploy-a-frontend.md', group: 'deploy', summary: 'Build, publish to S3 and clear or switch the CDN.', added: '2026-12-01' },
   { file: 'deploy-a-lambda-function.md', group: 'deploy', summary: 'Publish a version, move the alias, call it.', added: '2026-12-03' },
   { file: 'promote-an-image.md', group: 'deploy', summary: 'Copy an image between repositories, then deploy.', added: '2026-12-03' },
+  { file: 'deploy-an-ecs-service-blue-green.md', group: 'deploy', summary: 'Let ECS shift traffic and roll back; Yumdrake waits on its verdict.', added: '2026-12-12' },
   { file: 'build-a-release-from-several-jobs.md', group: 'deploy', summary: 'One job starts others and waits for each.', added: '2026-12-04' },
   { file: 'stop-and-start-services.md', group: 'deploy', summary: 'Shut an environment down and bring it back.', added: '2026-11-30' },
   { file: 'pass-a-value-from-one-step-to-the-next.md', group: 'jobs', summary: 'Outputs, and where a later step may read them.', added: '2026-12-04' },
