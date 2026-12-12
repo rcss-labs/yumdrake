@@ -269,12 +269,18 @@ func (w *Webhooks) Send(ctx context.Context, address, secretName string, body []
 // transport is how a call connects: through the checked dialer only, never
 // through a proxy from the environment, and without reusing connections.
 func (w *Webhooks) transport(timeout time.Duration) *http.Transport {
-	network := w.Network
+	return checkedTransport(w.Network, w.tlsConfig, timeout)
+}
+
+// checkedTransport is the transport of every call to an address people wrote
+// (a webhook, a Grafana): private networks only by network.PrivateAllow, never
+// the environment's proxy, no reused connections, and bounded header waits.
+func checkedTransport(network safenet.Network, tlsConfig *tls.Config, timeout time.Duration) *http.Transport {
 	network.RefusePrivate = true // private networks only by the operator's PrivateAllow
 	return &http.Transport{
 		Proxy:                  nil, // never the environment's proxy
 		DialContext:            network.DialContext,
-		TLSClientConfig:        w.tlsConfig,
+		TLSClientConfig:        tlsConfig,
 		DisableKeepAlives:      true,
 		TLSHandshakeTimeout:    timeout,
 		ResponseHeaderTimeout:  timeout,
@@ -283,16 +289,22 @@ func (w *Webhooks) transport(timeout time.Duration) *http.Transport {
 }
 
 func classifyWebhookError(ctx context.Context, err error) error {
+	detail, permanent := classifyCallError(ctx, err)
+	return &WebhookError{Code: codeUnreachable, Detail: detail, Permanent: permanent}
+}
+
+// classifyCallError says why a call failed to get an answer, for the log, and
+// whether retrying cannot help: the dial was refused by the address rules.
+func classifyCallError(ctx context.Context, err error) (detail string, permanent bool) {
 	var forbidden *safenet.ForbiddenError
 	var policy *safenet.PolicyError
-	failure := &WebhookError{Code: codeUnreachable, Detail: "could not connect: " + err.Error()}
 	switch {
 	case errors.As(err, &forbidden), errors.As(err, &policy):
-		failure.Detail, failure.Permanent = "address refused: "+err.Error(), true
+		return "address refused: " + err.Error(), true
 	case errors.Is(err, context.DeadlineExceeded), ctx.Err() != nil, isTimeout(err):
-		failure.Detail = "timeout: " + err.Error()
+		return "timeout: " + err.Error(), false
 	}
-	return failure
+	return "could not connect: " + err.Error(), false
 }
 
 func isTimeout(err error) bool {

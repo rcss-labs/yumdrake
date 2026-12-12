@@ -26,6 +26,10 @@ const (
 	MarkerTargetDashboard = "dashboard"
 	// MarkerTargetCoralogix is a Coralogix version tag.
 	MarkerTargetCoralogix = "coralogix"
+	// MarkerTargetGrafana is a Grafana annotation.
+	MarkerTargetGrafana = "grafana"
+	// MarkerTargetDatadog is a Datadog change event.
+	MarkerTargetDatadog = "datadog"
 )
 
 // Marker is one deploy or restore of one service in one environment.
@@ -71,6 +75,10 @@ type MarkerRow struct {
 	Dashboard string `json:"dashboard,omitempty"`
 	// Coralogix is set for MarkerTargetCoralogix.
 	Coralogix *spec.Coralogix `json:"coralogix,omitempty"`
+	// Grafana is set for MarkerTargetGrafana.
+	Grafana *spec.Grafana `json:"grafana,omitempty"`
+	// Datadog is set for MarkerTargetDatadog.
+	Datadog *spec.Datadog `json:"datadog,omitempty"`
 }
 
 // MarkerKind is the outbox kind of a row: marker:<target>:<service>, and for a

@@ -35,7 +35,7 @@ func TestNotifyCoralogixAloneIsEnough(t *testing.T) {
 
 func TestNotifyNeedsATarget(t *testing.T) {
 	_, problems := ParseJob("jobs/frontend.yaml", notifyJob("  on: [failed]\n"))
-	expectProblem(t, problems, "notify needs slack, webhook or coralogix")
+	expectProblem(t, problems, "notify needs slack, webhook, coralogix, grafana or datadog")
 }
 
 func TestNotifyCoralogixProblems(t *testing.T) {

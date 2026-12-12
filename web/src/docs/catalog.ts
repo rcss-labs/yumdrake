@@ -71,6 +71,7 @@ export const guides: GuideEntry[] = [
   { file: 'set-up-slack-notifications.md', group: 'auto', summary: 'Who hears about which run events.', added: '2026-11-28' },
   { file: 'send-run-events-to-your-own-system.md', group: 'auto', summary: 'A signed request for each event you choose.', added: '2026-12-04' },
   { file: 'mark-deploys-in-cloudwatch-and-coralogix.md', group: 'auto', summary: 'A marker on your graphs for each deploy and restore.', added: '2026-12-12' },
+  { file: 'mark-deploys-in-grafana-and-datadog.md', group: 'auto', summary: 'An annotation or change event for each deploy and restore.', added: '2026-12-12' },
   { file: 'handle-a-failed-or-unknown-run.md', group: 'recover', summary: 'What each end state means and what to do next.', added: '2026-11-28' },
   { file: 'clean-up-after-a-failed-run.md', group: 'recover', summary: 'Steps that run only after a failure, or always.', added: '2026-12-04' },
   { file: 'restore-a-previous-version.md', group: 'recover', summary: 'Put the services of a run back to what ran before.', added: '2026-11-28' },
@@ -163,7 +164,7 @@ export const reference: ReferenceEntry[] = [
   block('on_failure', 'job block', 'Blocks on a job', 'Steps that run only after a run has failed, and whether Yumdrake then restores what the run changed.', '2026-12-04', inReference('on_failure')),
   block('on_success', 'job block', 'Blocks on a job', 'Steps that run only after a run whose ordinary steps all succeeded.', '2026-12-04', inReference('on_success and always')),
   block('always', 'job block', 'Blocks on a job', 'Steps that run whatever the outcome.', '2026-12-01', inReference('on_success and always')),
-  block('notify', 'job block', 'Blocks on a job', "Where this job's runs are announced: Slack, a webhook and Coralogix.", '2026-11-28', { doc: YAML_GUIDE, heading: 'Optional block: notify' }),
+  block('notify', 'job block', 'Blocks on a job', "Where this job's runs are announced and marked: Slack, a webhook, Coralogix, Grafana and Datadog.", '2026-11-28', { doc: YAML_GUIDE, heading: 'Optional block: notify' }),
   block('triggers', 'job block', 'Blocks on a job', 'A trigger starts a run without a person pressing Run.', '2026-12-04', inReference('triggers')),
   block('approval', 'job block', 'Blocks on a job', 'A run in an environment with one of these labels waits until a second person approves it.', '2026-11-28', {
     doc: YAML_GUIDE,
