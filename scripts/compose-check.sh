@@ -314,7 +314,7 @@ compose_plain down >/dev/null 2>&1 || abort "TLS mode: stopping the plain stack 
 # Networks in use on the host, one NAME CIDR line per subnet. This project's own network is not one of them.
 taken_file="$work_dir/taken-networks.txt"
 for network_id in $(docker network ls -q); do
-	docker network inspect --format '{{range $c := .IPAM.Config}}{{$.Name}} {{$c.Subnet}}{{"\n"}}{{end}}' "$network_id"
+	docker network inspect --format '{{range $c := .IPAM.Config}}{{$.Name}} {{$c.Subnet}}{{"\n"}}{{end}}' "$network_id" 2>/dev/null || true # removed since the listing
 done | awk -v skip="${project}_default" '$1 != skip' >"$taken_file"
 
 pick_status=0
