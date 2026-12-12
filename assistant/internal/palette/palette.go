@@ -99,7 +99,8 @@ type Runner struct {
 func (r *Runner) Palette(ctx context.Context, req wire.PaletteRequest) (wire.PaletteResult, error) {
 	redactor := redact.New(nil)
 	guard := tools.Guard{Policy: req.Policy, Provider: req.Provider, Redactor: redactor}
-	for _, label := range req.Labels {
+	labels := requestLabels(req)
+	for _, label := range labels {
 		if !guard.Allows(label) {
 			return wire.PaletteResult{}, ErrDataPolicy
 		}
@@ -107,10 +108,32 @@ func (r *Runner) Palette(ctx context.Context, req wire.PaletteRequest) (wire.Pal
 	ctx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
 
-	res := r.call(ctx, req, redactor, guard.Text(render(req), req.Labels...))
+	res := r.call(ctx, req, redactor, guard.Text(render(req), labels...))
 	r.log().Info("palette finished", "request_id", req.RequestID, "provider", req.Provider, "model", req.Model,
 		"outcome", res.Outcome, "units", res.UnitsIn+res.UnitsOut)
 	return res, nil
+}
+
+// requestLabels is every label render sends: the request's own plus each candidate environment's, without repeats,
+// so a caller that leaves one out of Labels cannot get it past the policy.
+func requestLabels(req wire.PaletteRequest) []string {
+	seen := map[string]bool{}
+	var labels []string
+	add := func(label string) {
+		if !seen[label] {
+			seen[label] = true
+			labels = append(labels, label)
+		}
+	}
+	for _, label := range req.Labels {
+		add(label)
+	}
+	for _, job := range req.Jobs {
+		for _, env := range job.Environments {
+			add(env.Label)
+		}
+	}
+	return labels
 }
 
 func (r *Runner) log() *slog.Logger {

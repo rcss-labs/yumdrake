@@ -32,8 +32,9 @@ type paletteAskRequest struct {
 	Text string `json:"text"`
 }
 
-// paletteAskResponse is always 200 once the request was booked: a refusal,
-// a failed provider or no valid match is outcome "none" with a message.
+// paletteAskResponse is the 200 answer once the request was booked: a refusal,
+// an in-band provider error or no valid match is outcome "none" with a message.
+// A transport or service failure is not here: it is 503 assistant_unavailable.
 type paletteAskResponse struct {
 	Outcome string         `json:"outcome"`
 	Message string         `json:"message"`

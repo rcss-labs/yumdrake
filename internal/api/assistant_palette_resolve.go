@@ -47,11 +47,14 @@ func resolvePalette(candidates []assistantproxy.PaletteJob, jobs map[string]spec
 	switch {
 	case len(valid) == 0:
 		return paletteAskResponse{Outcome: paletteNone, Message: paletteNoMatchMessage, Matches: []paletteMatch{}}
-	case valid[0].Confidence >= paletteFillConfidence && (len(valid) == 1 || valid[0].Confidence-valid[1].Confidence >= paletteFillMargin):
+	case valid[0].Confidence >= paletteFillConfidence-confidenceTolerance && (len(valid) == 1 || valid[0].Confidence-valid[1].Confidence >= paletteFillMargin-confidenceTolerance):
 		return paletteAskResponse{Outcome: paletteFill, Matches: valid[:1]}
 	}
 	return paletteAskResponse{Outcome: paletteChoose, Matches: valid[:min(len(valid), 2)]}
 }
+
+// confidenceTolerance absorbs float error in the threshold compares (1.0 - 0.8 is just under 0.2).
+const confidenceTolerance = 1e-9
 
 func hasEnvironment(candidate assistantproxy.PaletteJob, name string) bool {
 	for _, environment := range candidate.Environments {

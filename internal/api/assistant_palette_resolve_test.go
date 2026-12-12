@@ -150,6 +150,14 @@ func TestResolveFillsAConfidentChoice(t *testing.T) {
 	}
 }
 
+func TestResolveFillsWhenTheMarginIsExactlyTheThresholdDespiteFloatError(t *testing.T) {
+	candidates, jobs := paletteTestWorld()
+	got := resolvePalette(candidates, jobs, []assistantproxy.PaletteChoice{choiceOf("release", "staging", 1.0), choiceOf("hotfix", "staging", 0.8)})
+	if got.Outcome != paletteFill {
+		t.Fatalf("got %+v", got)
+	}
+}
+
 func TestResolveOffersTwoWhenTheTopTwoAreClose(t *testing.T) {
 	candidates, jobs := paletteTestWorld()
 	got := resolvePalette(candidates, jobs, []assistantproxy.PaletteChoice{choiceOf("release", "staging", 0.85), choiceOf("hotfix", "staging", 0.8)})

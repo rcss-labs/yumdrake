@@ -142,9 +142,20 @@ func TestPaletteRefusesALabelThePolicyKeepsFromTheProvider(t *testing.T) {
 	}
 }
 
+func TestPaletteRefusesAnEnvironmentLabelMissingFromLabels(t *testing.T) {
+	f := script(toolCall(`{"choices":[]}`)...)
+	req := request(nil, "x")
+	req.Policy.Labels["secret"] = wire.LabelPolicy{Send: "none"}
+	req.Jobs[0].Environments[0].Label = "secret"
+	_, err := (&Runner{Providers: providers{prov: f}}).Palette(context.Background(), req)
+	if !errors.Is(err, ErrDataPolicy) || len(f.Requests()) != 0 {
+		t.Fatalf("err %v, provider calls %d", err, len(f.Requests()))
+	}
+}
+
 func TestPaletteRedactsTheWordsAndRestoresTheAnswer(t *testing.T) {
 	f := script(toolCall(`{"choices":[{"job_id":"deploy","environment":"staging","inputs":[{"name":"account","value":"acct-1"}],` +
-		`"selection":[],"confidence":0.8}]}`)...)
+		`"selection":[{"group":"api","version":"acct-1","services":["acct-1"]}],"confidence":0.8}]}`)...)
 	res := run(t, f, request([]string{"prod"}, "deploy for account "+realAccount))
 	sent := f.Requests()[0].Messages[0].Parts[0].Text
 	if strings.Contains(sent, realAccount) || !strings.Contains(sent, "acct-1") {
@@ -152,6 +163,10 @@ func TestPaletteRedactsTheWordsAndRestoresTheAnswer(t *testing.T) {
 	}
 	if len(res.Choices) != 1 || res.Choices[0].Inputs[0].Value != realAccount {
 		t.Fatalf("result %+v, want the real id restored", res)
+	}
+	sel := res.Choices[0].Selection
+	if len(sel) != 1 || sel[0].Version != realAccount || len(sel[0].Services) != 1 || sel[0].Services[0] != realAccount {
+		t.Fatalf("selection %+v, want the real id restored in the version and service", sel)
 	}
 }
 
