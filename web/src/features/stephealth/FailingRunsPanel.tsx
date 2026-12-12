@@ -16,7 +16,7 @@ export interface FailingRunsPanelProps {
 
 /** The text before the run link of each retry outcome. Outcomes without a next run have no link. */
 const retryText: Record<StepRetryOutcome, string> = {
-  '': 'Not retried',
+  '': 'No re-run yet',
   passed_in_run: 'Passed in the same run',
   passed: 'Passed on re-run ',
   failed_again: 'Failed again in ',
@@ -72,7 +72,7 @@ export function FailingRunsPanel({ scope, use, service, onClose }: FailingRunsPa
             label="Recent failing runs"
             columns={columns}
             rows={query.data.runs}
-            rowKey={(run) => `${run.run_id}-${run.at}`}
+            rowKey={(run) => `${run.run_id}-${run.step}-${run.at}`}
             empty={<p>No failures of this step in the period</p>}
           />
         )}

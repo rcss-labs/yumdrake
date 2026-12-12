@@ -32,7 +32,7 @@ describe('the failing runs panel', () => {
     expect(within(retryCell(790)).getByRole('link', { name: '#791' })).toHaveAttribute('href', '/runs/791')
     expect(retryCell(770).textContent).toBe('Re-run after a change: #772')
     expect(within(retryCell(770)).getByRole('link', { name: '#772' })).toHaveAttribute('href', '/runs/772')
-    expect(retryCell(760).textContent).toBe('Not retried')
+    expect(retryCell(760).textContent).toBe('No re-run yet')
   })
 
   it('shows that a run passed on a later try', async () => {

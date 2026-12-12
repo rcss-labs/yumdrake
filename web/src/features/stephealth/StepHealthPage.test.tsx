@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { renderApp } from '../../test/render'
 import { requests, server } from '../../test/server'
 import { stepHealthFixture } from '../../test/stepHealthFixtures'
-import { chooseOption } from '../../test/select'
+import { chooseOption, optionLabels } from '../../test/select'
 import { formatDuration } from '../../ui'
 import { StepHealthPage } from './StepHealthPage'
 
@@ -53,13 +53,33 @@ describe('the step health table', () => {
     renderPage()
     const steps = await table()
     const header = within(steps)
-    await user.click(header.getByRole('button', { name: 'Sort by Failure rate' }))
+    await user.click(header.getByRole('button', { name: /^Failure rate/ }))
     expect(stepNames(steps)).toEqual(['verify', 'ecs-deploy', 'run-code'])
-    await user.click(header.getByRole('button', { name: 'Sort by Failure rate' }))
+    await user.click(header.getByRole('button', { name: /^Failure rate/ }))
     expect(stepNames(steps)).toEqual(['run-code', 'ecs-deploy', 'verify'])
-    await user.click(header.getByRole('button', { name: 'Sort by Service' }))
+    await user.click(header.getByRole('button', { name: /^Service/ }))
     expect(stepNames(steps)).toEqual(['run-code', 'verify', 'ecs-deploy'])
-    expect(header.getByRole('button', { name: 'Sort by Service' })).toHaveTextContent('▲')
+    expect(header.getByRole('button', { name: /^Service/ })).toHaveTextContent('▲')
+  })
+
+  it('sorts empty values last both ways', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    const steps = await table()
+    const header = within(steps)
+    await user.click(header.getByRole('button', { name: /^Median/ }))
+    expect(stepNames(steps)).toEqual(['ecs-deploy', 'verify', 'run-code'])
+    await user.click(header.getByRole('button', { name: /^Median/ }))
+    expect(stepNames(steps)).toEqual(['verify', 'ecs-deploy', 'run-code'])
+  })
+
+  it('marks the open row', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    const open = await screen.findByRole('button', { name: 'verify' })
+    expect(open).toHaveAttribute('aria-expanded', 'false')
+    await user.click(open)
+    expect(screen.getByRole('button', { name: 'verify' })).toHaveAttribute('aria-expanded', 'true')
   })
 
   it('shows an empty state with no rows', async () => {
@@ -88,6 +108,27 @@ describe('the filters', () => {
     expect(location().search).toContain('label=prod')
     expect(location().search).toContain('environment=prod-01')
     expect(location().search).toContain('days=7')
+  })
+
+  it('drops the environment when the label changes', async () => {
+    const user = userEvent.setup()
+    const { location } = renderApp(<StepHealthPage />, { route: '/step-health?label=prod&environment=prod-01' })
+    const group = await screen.findByRole('group', { name: 'Environment label' })
+    await waitFor(() => expect(within(group).getAllByRole('button')).toHaveLength(4))
+    await user.click(within(group).getByRole('button', { name: 'dev' }))
+    await waitFor(() => {
+      const last = requests.filter((request) => request.path === path).at(-1)
+      expect(new URLSearchParams(last?.search).has('environment')).toBe(false)
+    })
+    expect(location().search).not.toContain('environment=')
+  })
+
+  it('offers only the environments of the chosen label', async () => {
+    const user = userEvent.setup()
+    renderApp(<StepHealthPage />, { route: '/step-health?label=prod' })
+    const group = await screen.findByRole('group', { name: 'Environment label' })
+    await waitFor(() => expect(within(group).getAllByRole('button')).toHaveLength(4))
+    expect(await optionLabels(user, await screen.findByLabelText('Environment'))).toEqual(['All environments', 'prod-01'])
   })
 })
 
