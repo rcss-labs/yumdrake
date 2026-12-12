@@ -21,12 +21,12 @@ import (
 
 	"github.com/rcss-labs/yumdrake/internal/api"
 	"github.com/rcss-labs/yumdrake/internal/assistantproxy"
-	"github.com/rcss-labs/yumdrake/internal/digest"
 	"github.com/rcss-labs/yumdrake/internal/auth"
 	"github.com/rcss-labs/yumdrake/internal/awsx"
 	"github.com/rcss-labs/yumdrake/internal/awsx/discovery"
 	"github.com/rcss-labs/yumdrake/internal/config"
 	"github.com/rcss-labs/yumdrake/internal/db"
+	"github.com/rcss-labs/yumdrake/internal/digest"
 	"github.com/rcss-labs/yumdrake/internal/engine"
 	"github.com/rcss-labs/yumdrake/internal/health"
 	"github.com/rcss-labs/yumdrake/internal/logs"
