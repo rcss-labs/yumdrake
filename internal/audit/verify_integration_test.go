@@ -211,3 +211,27 @@ func TestVerifyFindsUnchainedEvents(t *testing.T) {
 		t.Errorf("Checked = %d, want the 3 chained links", report.Checked)
 	}
 }
+
+// Deleting a chained event needs DDL (the link's foreign key protects it), so
+// the test drops the key on its own database to play an attacker who can.
+func TestVerifyFindsAMissingEvent(t *testing.T) {
+	t.Parallel()
+	pool := newPool(t)
+	events := appendVerifyEvents(t, pool, time.Now().UTC(), 4)
+	sealVerifyChain(t, pool, events)
+	for _, sql := range []string{`ALTER TABLE audit_chain DROP CONSTRAINT audit_chain_audit_id_fkey`,
+		`ALTER TABLE audit_unsealed DROP CONSTRAINT audit_unsealed_audit_id_fkey`} {
+		if _, err := pool.Exec(context.Background(), sql); err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+	}
+	tamperAuditLog(t, pool, `DELETE FROM audit_log WHERE id = $1`, events[2].ID)
+
+	report := verifyChain(t, pool, 2)
+	if report.Break == nil || report.Break.Problem != ProblemEventMissing || report.Break.Seq != 3 || report.Break.AuditID != events[2].ID {
+		t.Fatalf("Break = %+v, want the event of seq 3 (id %d) missing", report.Break, events[2].ID)
+	}
+	if report.Checked != 2 {
+		t.Errorf("Checked = %d, want 2", report.Checked)
+	}
+}

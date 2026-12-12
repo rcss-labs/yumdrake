@@ -9,11 +9,6 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// errNotImplemented marks the contract stubs of the audit stream; every one is
-// replaced by its task before the feature merges. T1 no longer uses it, but
-// the stubs of other tasks (auditoutbox.go, auditverify.go) still do.
-var errNotImplemented = errors.New("not implemented")
-
 // auditSealLockKey is the transaction-level advisory lock that lets only one
 // sealer extend the audit chain at a time ("ydaudit").
 const auditSealLockKey int64 = 0x79646175646974
