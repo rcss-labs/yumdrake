@@ -2,7 +2,9 @@ package spec
 
 import (
 	"fmt"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -244,9 +246,10 @@ func evaluateStep(step Step, values map[string]string, foreign map[string]*forei
 // placeholders the step's fields write, so legs that agree on both share one
 // evaluation. A step whose placeholders cannot be listed is never remembered.
 type stepMemo struct {
-	names    []string
-	listable bool
-	done     map[string]stepEvaluation
+	names      []string
+	listable   bool
+	perService bool
+	done       map[string]stepEvaluation
 }
 
 func newStepMemo(step Step) *stepMemo {
@@ -266,18 +269,22 @@ func newStepMemo(step Step) *stepMemo {
 		}
 	}
 	sort.Strings(memo.names)
+	memo.perService = slices.Contains(memo.names, "service")
 	return memo
 }
 
 func (m *stepMemo) get(environment Environment, values map[string]string, compute func() stepEvaluation) stepEvaluation {
-	if !m.listable {
+	if !m.listable || m.perService {
 		return compute()
 	}
 	var key strings.Builder
 	key.WriteString(environment.Name)
 	for _, name := range m.names {
 		value := values[name]
-		fmt.Fprintf(&key, "\x00%d:%s", len(value), value)
+		key.WriteByte(0)
+		key.WriteString(strconv.Itoa(len(value)))
+		key.WriteByte(':')
+		key.WriteString(value)
 	}
 	if found, ok := m.done[key.String()]; ok {
 		return found

@@ -297,6 +297,9 @@ func SubstituteKeepingOutputs(s string, values map[string]string) (string, error
 		if err != nil {
 			return "", err
 		}
+		if strings.IndexByte(out, '{') < 0 {
+			return out, nil
+		}
 		// A value must not make the text read as an output placeholder, alone or
 		// with the text around it: the field would be marked and filled in.
 		if names, err := TemplateNames(out); err == nil && namesHoldOutput(names) {
