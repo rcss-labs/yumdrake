@@ -74,10 +74,10 @@ steps:
 
 ## What the plan says
 
-The plan shows the check `deployment strategy` for every ECS service the run deploys. It says what the service has, for example:
+The plan shows the check `deployment strategy` for every ECS service the run deploys with the ECS deployment controller. It says what the service has, for example:
 
 - `rolling, with the deployment circuit breaker and rollback: the leg waits for ECS's verdict and fails when ECS rolls back`
-- `blue/green, bake time 10 minutes, lifecycle hooks at PRE_SCALE_UP, POST_TEST_TRAFFIC_SHIFT (pause); ...`
+- `blue/green, bake time 10 minutes, lifecycle hooks at POST_TEST_TRAFFIC_SHIFT; the leg waits for ECS's service deployment to finish, bake time included. ecs-deploy follows the service's deployment configuration and does not change it`
 
 When the step asks for a strategy the service does not have, the check fails and nothing is deployed:
 
@@ -101,6 +101,9 @@ The leg shows, while it runs:
 A blue/green leg (and a linear or canary one) waits for ECS's service deployment. It ends:
 
 - **succeeded** when ECS's deployment is `SUCCESSFUL`. The bake time is part of ECS's deployment, so the leg does not wait for a stable window of its own.
+- **failed** with `another revision replaced this one` when ECS's deployment is `SUCCESSFUL` but the service now runs another revision (a later deploy took over).
+- **failed** with `the ECS deployment was stopped` when the deployment's status is `STOPPED`.
+- **failed** with `timed out after ...` at the timeout, or **unknown** when ECS is still rolling back or stopping the deployment at that moment.
 - **failed** with `ECS rolled back` when ECS rolls back. While ECS is rolling back, the leg keeps waiting and shows the rollback reason.
 - **unknown** with `ECS could not roll back` when ECS's rollback itself fails (`ROLLBACK_FAILED`). Check the service in ECS before you deploy again.
 
@@ -113,11 +116,13 @@ A lifecycle hook of type `PAUSE` stops the deployment until someone continues it
 A service that deploys `ROLLING` with the deployment circuit breaker and rollback needs no `strategy` field. The leg then no longer applies its own rule for stopped tasks. It waits for ECS's verdict, and still stops at the timeout.
 
 - When ECS rolls back, the leg fails with `ECS rolled back`. The detail names the circuit breaker, for example `circuit breaker TRIGGERED (3 of 3 failed tasks)`, the alarms that fired, and ECS's reason.
-- Without a circuit breaker, the leg judges the rollout as it did before.
+- When ECS's rollback itself fails (`ROLLBACK_FAILED`), the leg ends **unknown** with `ECS could not roll back`, as a blue/green leg does. Check the service in ECS before you deploy again.
+- When the deployment is stopped without a rollback (`STOPPED`), the leg fails with `the ECS deployment was stopped`.
+- Without a circuit breaker, or with one that does not roll back, the leg judges the rollout itself: three stopped tasks of the new revision fail it.
 
 ## Restore
 
-A restore puts the previous task definition back. If ECS is still deploying the service at that moment (for example a deploy leg that timed out or ended unknown), and rolling that deployment back lands on the previous task definition, the restore has ECS roll it back. The restore waits until ECS reports `ROLLBACK_SUCCESSFUL`. The leg shows `ECS rolled back the deployment in progress`.
+A restore puts the previous task definition back. If ECS is still deploying the service at that moment (for example a deploy leg that timed out or ended unknown), and rolling that deployment back lands on the previous task definition, the restore has ECS roll it back. The restore waits until ECS reports `ROLLBACK_SUCCESSFUL`. The leg shows `ECS is rolling back the deployment in progress`, then `ECS rolled back the deployment in progress` once ECS reports `ROLLBACK_SUCCESSFUL`. If ECS's deployment ends without a rollback, the leg fails with `ECS did not roll the deployment back`; if ECS rolls back to a revision other than the previous one, it fails with `ECS rolled back to another revision`; if the rollback fails, it ends unknown with `ECS could not roll back`.
 
 In any other case the restore updates the service as before. ECS then deploys the previous revision with the service's own strategy, hooks and bake time. See [Restore a previous version](restore-a-previous-version.md).
 
@@ -136,4 +141,4 @@ Without the read actions, a rolling deploy still works: the leg judges from the 
 
 ## Testing
 
-Floci, the local AWS emulator, does not emulate the circuit breaker, blue/green deployments or the ECS service deployment API. So this behaviour is not run against Floci. It is covered by unit tests on recorded ECS answers.
+Floci, the local AWS emulator, answers the ECS service deployment reads, so a rolling deploy and a restore that updates the service run against it. It has no circuit breaker, blue/green or other native strategy, lifecycle hooks or `StopServiceDeployment`, so that behaviour is covered by unit tests on recorded ECS answers.
