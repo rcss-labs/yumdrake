@@ -224,7 +224,7 @@ func problemMentioning(problems Problems, fragments ...string) (Problem, bool) {
 
 func TestSameECSServiceUnderTwoEnvironmentsIsAProblem(t *testing.T) {
 	envs, services := validModel(t)
-	shared := "arn:aws:ecs:eu-central-1:111111111111:service/hetzner-01/shared"
+	shared := "arn:aws:ecs:eu-central-1:111111111111:service/shared"
 	for _, name := range []string{"hetzner-01", "dev-02"} {
 		e := services[1].Environments[name]
 		e.ECSService = shared
@@ -345,5 +345,16 @@ func TestRDSSelectorSharedByTwoServicesIsRefused(t *testing.T) {
 	_, problems := BuildInventory(testAccountsFile, envs, services)
 	if _, ok := problemMentioning(problems, `services "backend-api" and "orders" select the same RDS databases in environment "dev-02"`); !ok {
 		t.Errorf("no RDS problem: %v", problems)
+	}
+}
+
+func TestBuildInventoryBoundsItsMessages(t *testing.T) {
+	envs, services := validModel(t)
+	services[1].Name = strings.Repeat("x", 500)
+
+	_, problems := BuildInventory(testAccountsFile, envs, services)
+	message := problemMessageContaining(problems, "must equal the file name")
+	if !strings.Contains(message, `"`+strings.Repeat("x", 60)+`..."`) || strings.Contains(message, strings.Repeat("x", 61)) {
+		t.Errorf("message is not bounded to 60 runes: %q", message)
 	}
 }
