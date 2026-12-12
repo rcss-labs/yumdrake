@@ -280,6 +280,9 @@ var adminOnlyRoutes = map[string]bool{
 	"PUT /api/v1/admin/sso":                        true,
 	"POST /api/v1/admin/users/{id}/tokens":         true,
 	"POST /api/v1/admin/users/{id}/password-reset": true, // session only: a token gets 403
+	"POST /api/v1/admin/change-windows":            true,
+	"PUT /api/v1/admin/change-windows/{id}":        true,
+	"DELETE /api/v1/admin/change-windows/{id}":     true,
 }
 
 // sessionOnlyRoutes answer 403 to any request made with a token.
@@ -374,6 +377,12 @@ func TestEveryRouteEnforcesItsAction(t *testing.T) {
 		"POST /api/v1/runs/{id}/legs/{leg}/check-again":  auth.View,
 		"POST /api/v1/admin/runs/{id}/release-locks":     auth.ManageAccess,
 		"GET /api/v1/calendar":                           auth.View,
+		"GET /api/v1/change-windows":                     auth.View,
+		"POST /api/v1/admin/change-windows":              auth.ManageConnections,
+		"PUT /api/v1/admin/change-windows/{id}":          auth.ManageConnections,
+		"DELETE /api/v1/admin/change-windows/{id}":       auth.ManageConnections,
+		"POST /api/v1/runs/{id}/emergency-start":         auth.View,
+		"POST /api/v1/runs/{id}/emergency-start/confirm": auth.View,
 		"GET /api/v1/freezes":                            auth.View,
 		"POST /api/v1/admin/freezes":                     auth.Freeze,
 		"DELETE /api/v1/admin/freezes/{id}":              auth.LiftFreeze,

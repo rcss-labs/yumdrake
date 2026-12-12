@@ -31,6 +31,9 @@ type planView struct {
 	Children []planChildView `json:"children"`
 	// RequiresMet is the run that satisfied each requires entry; always a list.
 	RequiresMet []store.RequiresMet `json:"requires_met"`
+	// ChangeWindow says whether change windows hold the run back and when the
+	// next one opens; null for a restore.
+	ChangeWindow *changeWindowStatusView `json:"change_window"`
 }
 
 type planServiceView struct {
@@ -138,6 +141,12 @@ func (s *server) getRunPlan(w http.ResponseWriter, r *http.Request) {
 		view.Children = planChildren(principal, run, tree, m)
 	}
 	view.ID = run.ManifestID // the identity the engine stored, whatever the manifest's own id field says
+	window, err := s.runChangeWindow(r.Context(), run, s.Now())
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	view.ChangeWindow = window
 	writeJSON(w, http.StatusOK, view)
 }
 

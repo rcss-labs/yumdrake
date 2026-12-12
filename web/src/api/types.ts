@@ -1203,6 +1203,10 @@ export interface RunDetail extends RunBase {
   skipped_steps?: SkippedStep[];
   /** The runs that satisfied the job's requires entries; always sent, optional for older fixtures. */
   requires_met?: RequiresMet[];
+  /** Whether change windows hold the run back now; null for a restore. Always sent; optional for older fixtures. */
+  change_window?: ChangeWindowStatus | null;
+  /** The run's request to start outside its change windows; null when none. Always sent; optional for older fixtures. */
+  emergency_start?: EmergencyStart | null;
   /** The answers the run was planned with, in the job's order. Always sent; optional for older fixtures. */
   inputs?: RunInput[];
   aws_account: string;
@@ -1816,6 +1820,8 @@ export interface Plan {
   children?: PlanChild[];
   /** The runs that satisfied the job's requires entries; always sent, optional for older fixtures. */
   requires_met?: RequiresMet[];
+  /** Whether change windows hold the run back and when the next one opens; null for a restore. Always sent; optional for older fixtures. */
+  change_window?: ChangeWindowStatus | null;
 }
 
 export interface PlanChild {
@@ -2661,4 +2667,89 @@ export interface CalendarResponse {
   runs: CalendarRun[];
   runs_truncated: boolean;
   occurrences_truncated: boolean;
+  /** Open spans of enabled change windows overlapping [from, to), clipped, earliest first. Always sent; optional for older fixtures. */
+  change_windows?: CalendarChangeWindow[];
+  change_windows_truncated?: boolean;
+}
+
+/** One open span of a change window, as a calendar band. */
+export interface CalendarChangeWindow {
+  window_id: number;
+  name: string;
+  /** "" when the window names a label. */
+  environment: string;
+  /** "" when the window names an environment. */
+  label: string;
+  /** The timing in words, such as "Tue-Thu 09:00-16:00 Europe/Berlin". */
+  description: string;
+  starts_at: string;
+  ends_at: string;
+}
+
+/** A recurring change window. Exactly one of environment and label is set. */
+export interface ChangeWindow {
+  id: number;
+  name: string;
+  environment: string;
+  label: string;
+  /** 0 (Sunday) to 6 (Saturday). */
+  weekdays: number[];
+  /** HH:MM */
+  start: string;
+  /** HH:MM, or 24:00 */
+  end: string;
+  timezone: string;
+  enabled: boolean;
+  description: string;
+  open_now: boolean;
+  /** Null when open now or disabled. */
+  next_opens_at: string | null;
+  created_by_name: string;
+  created_at: string;
+  updated_at: string;
+}
+
+/** GET /api/v1/change-windows */
+export interface ChangeWindowList {
+  windows: ChangeWindow[];
+}
+
+/** Body of POST /api/v1/admin/change-windows and PUT /api/v1/admin/change-windows/{id}. */
+export interface ChangeWindowRequest {
+  name: string;
+  environment: string;
+  label: string;
+  weekdays: number[];
+  start: string;
+  end: string;
+  timezone: string;
+  enabled: boolean;
+}
+
+/** A window named where a status lists it. */
+export interface ChangeWindowRef {
+  id: number;
+  name: string;
+  description: string;
+}
+
+/** How the change windows stand for one run now. */
+export interface ChangeWindowStatus {
+  /** At least one enabled window applies to the run's environment or label. */
+  governed: boolean;
+  /** The run may start now as far as windows go (a window is open, or a confirmed emergency start). */
+  open: boolean;
+  /** Soonest opening; null when open or when none opens within eight days. */
+  next_opens_at: string | null;
+  windows: ChangeWindowRef[];
+}
+
+/** A run's request to start outside its change windows: one person asks, a second confirms. */
+export interface EmergencyStart {
+  reason: string;
+  requested_by_name: string;
+  requested_at: string;
+  /** "" until confirmed. */
+  confirmed_by_name: string;
+  confirmed_at: string | null;
 }

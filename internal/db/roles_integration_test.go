@@ -112,6 +112,7 @@ var neverRunner = []string{
 	"audit_log", "instance_settings", "freezes", "notifications", "job_sources", "folders",
 	"password_resets", "schedules", "schedule_firings", "triggers", "trigger_firings", "trigger_webhook_seen",
 	"assistant_requests", "assistant_cards", "metric_totals", "audit_chain", "audit_unsealed",
+	"change_windows", "emergency_starts",
 }
 
 var tablePrivileges = []string{"SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"}
@@ -164,6 +165,8 @@ var expectedPrivileges = map[string]struct{ orchestrator, runner string }{
 	// The chain is append-only for the orchestrator too; the queue is emptied as events are sealed.
 	"audit_chain":          {"SELECT INSERT", ""},
 	"audit_unsealed":       {"SELECT INSERT DELETE", ""},
+	"change_windows":       {"SELECT INSERT UPDATE DELETE", ""},
+	"emergency_starts":     {"SELECT INSERT UPDATE DELETE", ""},
 	"api_token_grants":     {"SELECT INSERT UPDATE DELETE", ""},
 	"approvals":            {"SELECT INSERT UPDATE DELETE", ""},
 	"audit_log":            {"SELECT INSERT", ""},
