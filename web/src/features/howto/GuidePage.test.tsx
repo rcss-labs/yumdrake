@@ -73,7 +73,7 @@ describe('the guide reader', () => {
     expect(pager.queryByRole('link', { name: /Previous/ })).not.toBeInTheDocument()
     first.unmount()
     // The last guide in catalog order, so a guide added at the end does not break this test.
-    const last = guides[guides.length - 1].file.replace(/\.md$/, '')
+    const last = (guides[guides.length - 1]?.file ?? '').replace(/\.md$/, '')
     renderApp(<App />, { route: `/how-to/${last}` })
     expect(within(await screen.findByRole('navigation', { name: 'Previous and next guide' })).queryByRole('link', { name: /Next/ })).not.toBeInTheDocument()
   })
