@@ -443,12 +443,21 @@ func (s *server) buildProgress(ctx context.Context, run store.Run, steps []store
 	}
 	for _, l := range legs {
 		name := ""
-		var ssmResult json.RawMessage
+		var ssmResult, ecsRollout json.RawMessage
 		if l.StepID != nil {
 			name = stepName[*l.StepID]
 			// Only a leg of an ssm-command step shows its result; no other leg's result is exposed.
 			if stepUse[*l.StepID] == "ssm-command" && len(l.Result) > 0 && string(l.Result) != "null" {
 				ssmResult = l.Result
+			}
+			// Only an ecs-deploy leg shows the rollout block of its result; a result that does not decode leaves it absent.
+			if stepUse[*l.StepID] == "ecs-deploy" && len(l.Result) > 0 && string(l.Result) != "null" {
+				var recorded struct {
+					Rollout json.RawMessage `json:"rollout"`
+				}
+				if json.Unmarshal(l.Result, &recorded) == nil && len(recorded.Rollout) > 0 && string(recorded.Rollout) != "null" {
+					ecsRollout = recorded.Rollout
+				}
 			}
 		}
 		view.Legs = append(view.Legs, legView{
@@ -456,7 +465,7 @@ func (s *server) buildProgress(ctx context.Context, run store.Run, steps []store
 			Allowed: l.Kind == "step" && l.State == "failed" && l.StepID != nil && allowed[*l.StepID],
 			Attempt: l.Attempt, Try: l.Try, RetryAt: l.RetryAt, Batch: l.Batch, CancelRequested: l.CancelRequested, FailureShort: l.FailureShort, FailureDetail: l.FailureDetail,
 			QueuedAt: l.QueuedAt, StartedAt: l.StartedAt, FinishedAt: l.FinishedAt, Outputs: l.Outputs,
-			SSMCommand: ssmResult,
+			SSMCommand: ssmResult, ECSRollout: ecsRollout,
 		})
 	}
 	return view, nil
