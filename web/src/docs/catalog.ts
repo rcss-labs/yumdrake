@@ -164,7 +164,7 @@ export const reference: ReferenceEntry[] = [
   block('on_failure', 'job block', 'Blocks on a job', 'Steps that run only after a run has failed, and whether Yumdrake then restores what the run changed.', '2026-12-04', inReference('on_failure')),
   block('on_success', 'job block', 'Blocks on a job', 'Steps that run only after a run whose ordinary steps all succeeded.', '2026-12-04', inReference('on_success and always')),
   block('always', 'job block', 'Blocks on a job', 'Steps that run whatever the outcome.', '2026-12-01', inReference('on_success and always')),
-  block('notify', 'job block', 'Blocks on a job', "Where this job's runs are announced: Slack, a webhook and Coralogix.", '2026-11-28', { doc: YAML_GUIDE, heading: 'Optional block: notify' }),
+  block('notify', 'job block', 'Blocks on a job', "Where this job's runs are announced and marked: Slack, a webhook, Coralogix, Grafana and Datadog.", '2026-11-28', { doc: YAML_GUIDE, heading: 'Optional block: notify' }),
   block('triggers', 'job block', 'Blocks on a job', 'A trigger starts a run without a person pressing Run.', '2026-12-04', inReference('triggers')),
   block('approval', 'job block', 'Blocks on a job', 'A run in an environment with one of these labels waits until a second person approves it.', '2026-11-28', {
     doc: YAML_GUIDE,
