@@ -48,7 +48,7 @@ type View struct {
 	// leg counts against its run's account and against every account its step
 	// changes.
 	RunningInOtherAccounts map[string]int
-	Limits                         Limits
+	Limits                 Limits
 	// Now is the time a leg waiting for its next try is compared against.
 	Now time.Time
 	// DBNow is the database's time, the clock that stamps the finish of a leg a
