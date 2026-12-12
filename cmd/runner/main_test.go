@@ -6,10 +6,31 @@ import (
 	"encoding/base64"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rcss-labs/yumdrake/internal/app"
+	"github.com/rcss-labs/yumdrake/internal/config"
 	"github.com/rcss-labs/yumdrake/internal/secrets"
 )
+
+func TestFakeOptionsTakeTheConfiguredTimes(t *testing.T) {
+	opts, err := fakeOptions(config.Runner{FakeStepTime: 300 * time.Millisecond, FakeSlowFor: 8 * time.Second})
+	if err != nil {
+		t.Fatalf("fakeOptions() error = %v", err)
+	}
+	if opts.StepTime != 300*time.Millisecond || opts.SlowFor != 8*time.Second {
+		t.Errorf("times = %v, %v; want 300ms, 8s", opts.StepTime, opts.SlowFor)
+	}
+	if opts.World == nil {
+		t.Error("World is nil without a world dir")
+	}
+}
+
+func TestFakeOptionsReportAWorldError(t *testing.T) {
+	if _, err := fakeOptions(config.Runner{FakeWorldDir: "rel", FakeStepTime: time.Second, FakeSlowFor: time.Second}); err == nil {
+		t.Error("a relative world dir gave no error")
+	}
+}
 
 func TestLocalDeployPublicKeyPrintsThePublicKeyOfTheRunnerKey(t *testing.T) {
 	runnerKey := bytes.Repeat([]byte{9}, 32)
