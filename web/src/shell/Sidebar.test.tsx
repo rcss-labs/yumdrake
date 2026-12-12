@@ -69,6 +69,16 @@ describe('the Queue item in the sidebar', () => {
   })
 })
 
+describe('the calendar link in the sidebar', () => {
+  it('sits after Freezes and opens the calendar', async () => {
+    renderApp(<App />, { me: viewerMe })
+    const nav = await screen.findByRole('navigation', { name: 'Main' })
+    const links = Array.from(nav.querySelectorAll('a')).map((link) => link.getAttribute('href'))
+    expect(links.indexOf('/calendar')).toBe(links.indexOf('/freezes') + 1)
+    expect(nav.querySelector('a[href="/calendar"]')).toHaveAccessibleName('Calendar')
+  })
+})
+
 describe('the Ask Yumdrake button in the sidebar', () => {
   it('is not drawn without the assistant', async () => {
     renderApp(<App />, { me: adminMe })
