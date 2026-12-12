@@ -1039,6 +1039,19 @@ export interface RunLeg {
   ssm_command?: SSMCommandResult;
 }
 
+/** What a run waited for. approval, lock, freeze and capacity are run-level (step_id null, batch 0); wave is the pause before wave `batch` of step `step_id`. */
+export type WaitKind = "approval" | "lock" | "freeze" | "capacity" | "wave";
+
+/** One wait of a run, oldest first in RunDetail.waits. ended_at is null while the run still waits. */
+export interface RunWait {
+  kind: WaitKind;
+  reason: string;
+  step_id: number | null;
+  batch: number;
+  started_at: string;
+  ended_at: string | null;
+}
+
 export interface RunFailure {
   leg_id: number;
   service: string;
@@ -1223,6 +1236,8 @@ export interface RunDetail extends RunBase {
   /** Names of the locks the run holds. */
   locks: string[];
   summary: RunSummaryCounts;
+  /** What the run waited for, oldest first. Always sent; optional for older fixtures. */
+  waits?: RunWait[];
   /** Assumed, not sent by Go: what was chosen. The screens rebuild it from the legs when absent. */
   selection?: Selection;
   /** null when the run never asked for approval. */
@@ -1259,6 +1274,8 @@ export interface RunStateEvent {
   legs: RunLeg[];
   locks: string[];
   summary: RunSummaryCounts;
+  /** Always sent; optional for older fixtures. */
+  waits?: RunWait[];
 }
 
 export type LogLevel = "info" | "ok" | "warn" | "error";

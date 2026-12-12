@@ -193,6 +193,7 @@ var expectedPrivileges = map[string]struct{ orchestrator, runner string }{
 	"password_resets":      {"SELECT INSERT UPDATE DELETE", ""},
 	"run_locks":            {"SELECT INSERT UPDATE DELETE", ""},
 	"run_steps":            {"SELECT INSERT UPDATE DELETE", "SELECT"},
+	"run_waits":            {"SELECT INSERT UPDATE", ""},
 	"runners":              {"SELECT INSERT UPDATE DELETE", "SELECT INSERT UPDATE"},
 	"runs":                 {"SELECT INSERT UPDATE DELETE", "SELECT"},
 	"schedule_firings":     {"SELECT INSERT UPDATE DELETE", ""},

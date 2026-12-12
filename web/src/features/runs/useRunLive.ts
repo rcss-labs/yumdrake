@@ -86,10 +86,10 @@ function reducer(state: State, action: Action): State {
       return { ...state, run: action.run }
     case 'detail': {
       if (!action.detailOnly || !state.run) return { ...state, run: action.run }
-      const { id, state: runState, wait_reason, end_reason, state_changed_at, started_at, finished_at, cancel_requested, legs, locks, summary } = state.run
+      const { id, state: runState, wait_reason, end_reason, state_changed_at, started_at, finished_at, cancel_requested, legs, locks, summary, waits } = state.run
       return {
         ...state,
-        run: { ...action.run, id, state: runState, wait_reason, end_reason, state_changed_at, started_at, finished_at, cancel_requested, legs, locks, summary },
+        run: { ...action.run, id, state: runState, wait_reason, end_reason, state_changed_at, started_at, finished_at, cancel_requested, legs, locks, summary, waits },
       }
     }
     case 'state':

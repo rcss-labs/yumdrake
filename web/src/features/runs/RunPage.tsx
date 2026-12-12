@@ -18,6 +18,7 @@ import { RunFacts } from './RunFacts'
 import { RunRefText } from './RunRefText'
 import { RunStatusPill } from './RunStatusPill'
 import { defaultStep, RunProgress } from './RunProgress'
+import { RunTimeline } from './RunTimeline'
 import { WhatFailed } from './WhatFailed'
 import { planningStep } from './consoleModel'
 import { plural, serviceProgress, updatedCount, withWarnings } from './runModel'
@@ -217,6 +218,7 @@ function RunView({ id }: { id: number }) {
       {(failedStates.includes(run.state) || run.state === 'cancelled' || withWarnings(run)) && <WhatFailed run={run} onShowLog={setScope} />}
       <PlanPanel run={run} />
       <RunProgress run={run} scope={scope} onSelect={setScope} />
+      <RunTimeline run={run} />
       <Console run={run} live={live} scope={scope} focusLine={focusLine} />
     </div>
   )

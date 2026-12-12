@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { ApiLogLine, LogPage, RunStateEvent } from '../../api/types'
+import type { ApiLogLine, LogPage, RunStateEvent, RunWait } from '../../api/types'
 import { runIds } from '../../test/fixtures'
 import { delayNext, eventSources, failNext, mockState, requests } from '../../test/server'
 import { REOPEN_DELAY_MS, useRunLive, WATCHDOG_MS } from './useRunLive'
@@ -322,6 +322,23 @@ describe('useRunLive on an active run', () => {
       await new Promise((resolve) => setTimeout(resolve, 20))
     })
     expect(result.current.run?.wait_reason).toBe('Newer than the reload')
+  })
+
+  it('keeps the newer waits when an older detail reload arrives', async () => {
+    const { result } = await watchActiveRun(runIds.running)
+    const stored = mockState().runs.find((candidate) => candidate.id === runIds.running)!
+    stored.waits = []
+    delayNext('GET', `/api/v1/runs/${runIds.running}`, 300)
+    act(() => result.current.reload())
+    await waitFor(() => expect(requests.filter((request) => request.path === `/api/v1/runs/${runIds.running}`)).toHaveLength(2))
+    const newerWaits: RunWait[] = [{ kind: 'lock', reason: 'waiting for run #7', step_id: null, batch: 0, started_at: '2026-11-27T11:56:00Z', ended_at: null }]
+    act(() => eventSources.last()!.emit('state', stateEventOf(runIds.running, { waits: newerWaits })))
+    expect(result.current.run?.waits).toEqual(newerWaits)
+    await waitFor(() => expect(requests.filter((request) => request.path === `/api/v1/runs/${runIds.running}` && request.status === 200)).toHaveLength(2))
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    })
+    expect(result.current.run?.waits).toEqual(newerWaits)
   })
 
   describe('the silence watchdog', () => {
