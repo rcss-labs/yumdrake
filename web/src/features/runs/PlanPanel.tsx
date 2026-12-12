@@ -13,6 +13,7 @@ import type {
 } from "../../api/types";
 import { Card, DataTable, Loading, Note, Tag, type DataColumn } from "../../ui";
 import { useAssistant } from "../assistant/context";
+import { ChangeWindowNote } from "./ChangeWindowNote";
 import { PlanSummaryCard } from "./PlanSummaryCard";
 import { RequiredRuns } from "./RequiredRuns";
 import { batchPlanText, describeStep, failedChecks, fallbackItems, taskNotes } from "./planModel";
@@ -392,6 +393,7 @@ export function PlanPanel({ run }: { run: RunDetail }) {
         </Note>
       )}
       <RequiredRuns met={plan.requires_met} />
+      <ChangeWindowNote status={plan.change_window} />
       <PlanSummaryCard runId={run.id} label={run.label} environment={run.environment} page="run" />
       <details open={OPEN_STATES.includes(run.state)}>
         <summary>

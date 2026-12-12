@@ -9,6 +9,7 @@ import { isFinalRunState } from '../../api/types'
 import { Button, Card, ErrorState, Loading, Note, PageHeader, Time } from '../../ui'
 import { FreezeBanner } from '../freezes/FreezeBanner'
 import { useAssistant, useAssistantPage } from '../assistant/context'
+import { EmergencyStart } from './EmergencyStart'
 import { Console, type FocusLine } from './Console'
 import { PlanPanel } from './PlanPanel'
 import { Reconcile } from './Reconcile'
@@ -209,6 +210,7 @@ function RunView({ id }: { id: number }) {
         </Note>
       )}
       <RunActions run={run} reload={live.reload} />
+      <EmergencyStart run={run} reload={live.reload} />
       <RunFacts run={run} />
       {planningStates.includes(run.state) && <FreezeBanner environment={run.environment} job={run.job_id} />}
       {run.state === 'needs_reconciliation' && <Reconcile run={run} onShowLog={setScope} />}
