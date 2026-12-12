@@ -756,6 +756,8 @@ func (s *server) respondRun(w http.ResponseWriter, r *http.Request, id int64, st
 		var detail runDetailView
 		if detail, err = s.buildDetail(r.Context(), run); err == nil {
 			p, _ := PrincipalFrom(r.Context())
+			refusals := s.Runs.ForeignRefusalsFor(r.Context(), p, run)
+			detail.ForeignRefusals = foreignRefusalsView{Start: refusals.Start, Rerun: refusals.Rerun, RunAgain: refusals.RunAgain, Restore: refusals.Restore}
 			if detail.StartedRuns, err = s.startedRuns(r.Context(), p, run); err == nil {
 				if err = s.hideStartedRuns(r.Context(), p, run, &detail); err == nil {
 					writeJSON(w, status, detail)

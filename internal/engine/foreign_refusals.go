@@ -2,8 +2,11 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 
 	"github.com/rcss-labs/yumdrake/internal/auth"
+	"github.com/rcss-labs/yumdrake/internal/spec"
 	"github.com/rcss-labs/yumdrake/internal/store"
 )
 
@@ -28,12 +31,105 @@ type ForeignRefusals struct {
 // checks the actions apply. It writes nothing. Data that cannot be read leaves
 // the field "": the action itself then answers with the reason.
 func (e *Engine) ForeignRefusalsFor(ctx context.Context, p auth.Principal, run store.Run) ForeignRefusals {
-	return ForeignRefusals{}
+	var refusals ForeignRefusals
+	switch run.State {
+	case "planned":
+		refusals.Start = e.startForeignRefusal(ctx, p, run)
+	case "succeeded", "partially_succeeded", "failed", "cancelled":
+		refusals.Restore = e.RestoreForeignRefusal(ctx, p, run, nil)
+	}
+	if run.Kind != "deploy" {
+		return refusals
+	}
+	switch run.State {
+	case "partially_succeeded", "failed", "cancelled":
+		if _, _, sel, err := e.RerunSelection(ctx, p, run.ID); err == nil {
+			refusals.Rerun = e.currentJobForeignRefusal(ctx, p, run, sel)
+		}
+	case "invalidated", "rejected", "expired":
+		var sel Selection
+		if err := json.Unmarshal(run.Selection, &sel); err == nil {
+			refusals.RunAgain = e.currentJobForeignRefusal(ctx, p, run, sel)
+		}
+	}
+	return refusals
+}
+
+// startForeignRefusal is the refusal Start gives for the foreign accounts the
+// run pinned and the jobs it starts; "" when Start would not refuse for them.
+func (e *Engine) startForeignRefusal(ctx context.Context, p auth.Principal, run store.Run) string {
+	needed := runAction(run)
+	if !p.Can(needed, targetOf(run)) {
+		return "" // Start refuses without naming an account
+	}
+	foreign, _, err := RunForeignChanges(ctx, e.db, run)
+	if err != nil {
+		var unreadable *pinnedDataError
+		if errors.As(err, &unreadable) {
+			return "could not work out which AWS accounts the run changes: " + err.Error()
+		}
+		return ""
+	}
+	if c, missing, refused := MissingForeignRun(p, needed, run.FolderID, foreign); refused {
+		return foreignRunRefusal(needed, c, missing).Message
+	}
+	if checkTreeAuthority(p, needed, run) != nil {
+		return ""
+	}
+	treeJobs, err := TreeJobs(ctx, e.db, run)
+	if err != nil {
+		var unreadable *pinnedDataError
+		if errors.As(err, &unreadable) {
+			return "could not work out which AWS accounts the jobs the run starts change: " + err.Error()
+		}
+		return ""
+	}
+	var refusal *ForeignChangeError
+	if errors.As(treeForeignRun(treeJobs, p, needed), &refusal) {
+		return refusal.Message
+	}
+	return ""
+}
+
+// currentJobForeignRefusal is the refusal a new run of the run's job (its last
+// good version, against the active inventory) with sel would meet, as
+// prepareRun checks it; "" when none, or when the job cannot be run at all.
+func (e *Engine) currentJobForeignRefusal(ctx context.Context, p auth.Principal, run store.Run, sel Selection) string {
+	source, err := store.GetJobSource(ctx, e.db, run.JobSourceID)
+	if err != nil || !source.Runnable || len(source.LastGood) == 0 {
+		return ""
+	}
+	snapshot, ok, err := store.ActiveSnapshot(ctx, e.db)
+	if err != nil || !ok {
+		return ""
+	}
+	var job spec.Job
+	var inventory spec.Inventory
+	if json.Unmarshal(source.LastGood, &job) != nil || json.Unmarshal(snapshot.Inventory, &inventory) != nil {
+		return ""
+	}
+	inputs, err := DecodeInputs(run.Inputs)
+	if err != nil {
+		return ""
+	}
+	foreign, err := ForeignChangesOfWithInputs(job, inventory, run.Environment, sel, inputs)
+	if err != nil {
+		return ""
+	}
+	if c, missing, refused := MissingForeignRun(p, auth.Run, source.FolderID, foreign); refused {
+		return foreignRunRefusal(auth.Run, c, missing).Message
+	}
+	return ""
 }
 
 // RestoreForeignRefusal is the cross-account refusal a restore of the named
 // services of run would meet for p ("" when none); no services means every
 // service the run changed.
 func (e *Engine) RestoreForeignRefusal(ctx context.Context, p auth.Principal, run store.Run, services []string) string {
+	_, err := e.planRestore(ctx, e.db, p, run.ID, services, "web", false)
+	var refusal *ForeignChangeError
+	if errors.As(err, &refusal) {
+		return refusal.Message
+	}
 	return ""
 }
