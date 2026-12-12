@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { api, errorMessage } from '../../api/client'
 import { ApiError } from '../../api/error'
@@ -12,7 +12,8 @@ import { useInventory } from '../inventory/queries'
 import { runsKey, useJobVersions } from '../runs/queries'
 import { RunRefText } from '../runs/RunRefText'
 import { InputsEditor } from './InputsEditor'
-import { answersOf, defaultValues, inputProblems, missingRequired, type InputValues } from './inputsModel'
+import { answersOf, defaultValues, inputProblems, missingRequired, valuesFromStored, type InputValues } from './inputsModel'
+import { choicesFromPrefill, readRunPrefill, type RunPrefill } from './runPrefill'
 import { SelectionEditor } from './SelectionEditor'
 import { buildSelection, emptyChoices, plural, type Choices, type ScheduleDraft } from './runSelection'
 import './run-tab.css'
@@ -60,19 +61,21 @@ interface RunFormProps {
   environments: EnvironmentSummary[]
   onEnvironment(name: string): void
   assistantCard: string | null
+  /** What the command palette filled the form in with, read once when the form first appears. */
+  prefill: RunPrefill | null
 }
 
-function RunForm({ job, groups, environment, environments, onEnvironment, assistantCard }: RunFormProps) {
+function RunForm({ job, groups, environment, environments, onEnvironment, assistantCard, prefill }: RunFormProps) {
   const canDo = useCan()
   const navigate = useNavigate()
   // Choices outlive a change of environment, and the previous environment's lists stay on screen until the
   // new ones arrive; a choice the new environment does not have falls back to the default.
   const versionsQuery = useJobVersions(job.job_id, environment.name, { keepPrevious: true })
   const create = useStartRun(job.job_id, assistantCard)
-  const [choices, setChoices] = useState<Choices>(emptyChoices)
-  const [confirming, setConfirming] = useState(false)
   const inputs = job.definition?.inputs ?? []
-  const [values, setValues] = useState<InputValues>(() => defaultValues(inputs))
+  const [choices, setChoices] = useState<Choices>(() => (prefill ? choicesFromPrefill(groups, prefill) : emptyChoices))
+  const [confirming, setConfirming] = useState(false)
+  const [values, setValues] = useState<InputValues>(() => (prefill ? valuesFromStored(inputs, prefill.inputs) : defaultValues(inputs)))
 
   const allowed = canDo('run', { label: environment.label, environment: environment.name, folderId: job.folder_id })
   const canSchedule = canDo('manage_schedules', { label: environment.label, environment: environment.name, folderId: job.folder_id })
@@ -90,8 +93,38 @@ function RunForm({ job, groups, environment, environments, onEnvironment, assist
   const sorted = inputProblems(inputs, failedProblems)
   const missing = missingRequired(inputs, values)
 
+  // The versions the prefill names that this environment does not offer; known only once the versions have loaded.
+  const loadedVersions = versionsQuery.isSuccess && !versionsQuery.isPlaceholderData ? versionsQuery.data : undefined
+  const notOffered = (prefill && loadedVersions
+    ? prefill.selection.filter((entry) => {
+        const group = groups.find((candidate) => candidate.id === entry.group)
+        return group !== undefined && entry.version !== '' && !(loadedVersions.groups[group.id]?.common ?? []).includes(entry.version)
+      })
+    : []
+  ).map((entry) => ({ label: groups.find((candidate) => candidate.id === entry.group)?.label ?? entry.group, version: entry.version }))
+
+  const banner = prefill && (
+    <>
+      <Note>{`Filled in from "${prefill.text}". Check everything, then press Run.`}</Note>
+      {prefill.unresolved.length > 0 && (
+        <Note tone="warning">
+          <p>Not filled in:</p>
+          <ul>
+            {prefill.unresolved.map((item) => (
+              <li key={`${item.field}/${item.value}`}>{`${item.field}: ${item.value} — ${item.reason}`}</li>
+            ))}
+          </ul>
+        </Note>
+      )}
+      {notOffered.map((item) => (
+        <Note key={`${item.label}/${item.version}`} tone="warning">{`Version ${item.version} of ${item.label} is not available in ${environment.name}.`}</Note>
+      ))}
+    </>
+  )
+
   const editor = (
     <>
+      {banner}
       <SelectionEditor
         groups={groups}
         environment={environment}
@@ -234,6 +267,7 @@ function RunForm({ job, groups, environment, environments, onEnvironment, assist
 
 export function RunTab({ job }: { job: JobDetail }) {
   const [searchParams, setSearchParams] = useSearchParams()
+  const location = useLocation()
   const inventory = useInventory()
   const definition = job.definition
 
@@ -277,6 +311,7 @@ export function RunTab({ job }: { job: JobDetail }) {
       environments={environments}
       onEnvironment={chooseEnvironment}
       assistantCard={assistantCard}
+      prefill={readRunPrefill(location.state)}
     />
   )
 }
