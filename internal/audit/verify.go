@@ -2,7 +2,7 @@ package audit
 
 import (
 	"context"
-	"errors"
+	"fmt"
 	"time"
 
 	"github.com/rcss-labs/yumdrake/internal/store"
@@ -40,5 +40,73 @@ type Report struct {
 // from the same moment. An error means the check could not be done, not that
 // the chain is broken.
 func Verify(ctx context.Context, db store.DBTX, pageSize int) (Report, error) {
-	return Report{}, errors.New("not implemented")
+	if pageSize < 1 {
+		pageSize = 1000
+	}
+	var report Report
+	var brk *Break
+	expected := int64(1)
+	prev := GenesisHash
+	afterSeq := int64(0)
+walk:
+	for {
+		rows, err := store.ListAuditChain(ctx, db, afterSeq, pageSize)
+		if err != nil {
+			return Report{}, fmt.Errorf("verify audit chain: %w", err)
+		}
+		for _, row := range rows {
+			link := row.Link
+			switch {
+			case link.Seq != expected:
+				brk = &Break{Seq: expected, Problem: ProblemGap,
+					Message: fmt.Sprintf("the chain skips from seq %d to %d: links were removed", expected-1, link.Seq)}
+			case row.Entry == nil:
+				brk = &Break{Seq: link.Seq, AuditID: link.AuditID, Problem: ProblemEventMissing,
+					Message: fmt.Sprintf("seq %d: audit event %d is gone", link.Seq, link.AuditID)}
+			case link.PrevHash != prev:
+				brk = &Break{Seq: link.Seq, AuditID: link.AuditID, Problem: ProblemPrevHash,
+					Message: fmt.Sprintf("seq %d (audit event %d) does not follow seq %d", link.Seq, link.AuditID, expected-1)}
+			default:
+				chained, err := NewChainedEvent(link.Seq, link.PrevHash, *row.Entry)
+				if err != nil {
+					return Report{}, fmt.Errorf("verify audit chain: %w", err)
+				}
+				if chained.Hash != link.Hash {
+					brk = &Break{Seq: link.Seq, AuditID: link.AuditID, Problem: ProblemHash,
+						Message: fmt.Sprintf("seq %d: audit event %d or its link was changed", link.Seq, link.AuditID)}
+				}
+			}
+			if brk != nil {
+				break walk
+			}
+			report.Checked++
+			report.HeadSeq = link.Seq
+			report.HeadHash = link.Hash
+			prev = link.Hash
+			expected++
+		}
+		if len(rows) < pageSize {
+			break
+		}
+		afterSeq = rows[len(rows)-1].Link.Seq
+	}
+	report.Break = brk
+
+	unsealed, oldest, err := store.UnsealedAuditStats(ctx, db)
+	if err != nil {
+		return Report{}, fmt.Errorf("verify audit chain: %w", err)
+	}
+	report.Unsealed = unsealed
+	report.OldestUnsealed = oldest
+	if report.Break == nil {
+		firstID, unchained, err := store.UnchainedAudit(ctx, db)
+		if err != nil {
+			return Report{}, fmt.Errorf("verify audit chain: %w", err)
+		}
+		if unchained > 0 {
+			report.Break = &Break{AuditID: firstID, Problem: ProblemUnchained,
+				Message: fmt.Sprintf("%d audit events are neither chained nor waiting to be; the first is %d", unchained, firstID)}
+		}
+	}
+	return report, nil
 }
