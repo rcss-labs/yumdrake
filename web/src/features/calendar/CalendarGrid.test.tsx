@@ -111,7 +111,7 @@ describe('CalendarGrid', () => {
     renderGrid({ view: 'month', weeks: [week(new Date(2026, 10, 23), [], [{ entries }])] })
     const dayCell = screen.getByRole('cell', { name: 'Mon 23 Nov' })
     expect(within(dayCell).getAllByRole('link', { name: /^Run #/ })).toHaveLength(3)
-    const more = within(dayCell).getByRole('link', { name: '+2 more' })
+    const more = within(dayCell).getByRole('link', { name: '2 more on Mon 23 Nov' })
     expect(more).toHaveAttribute('href', weekHref('2026-11-23'))
   })
 

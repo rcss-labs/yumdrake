@@ -89,4 +89,21 @@ describe('the Calendar page', () => {
     await open()
     expect(screen.getByText(/Only part of this range is shown/)).toBeInTheDocument()
   })
+
+  it("the +N more link opens that day's week and keeps the filters", async () => {
+    const occurrences = mockState().calendar.occurrences
+    const template = occurrences[0]
+    if (!template) throw new Error('the fixture has no occurrence to copy')
+    // Four entries on Mon 23 Nov: the month cell shows three and links to the one more.
+    for (const [index, hour] of [8, 9, 10, 11].entries()) {
+      occurrences.push({ ...template, schedule_id: 100 + index, at: new Date(2026, 10, 23, hour).toISOString() })
+    }
+    const view = await open('/calendar?environment=hetzner-01')
+    const dayCell = screen.getByRole('cell', { name: 'Mon 23 Nov' })
+    await userEvent.click(within(dayCell).getByRole('link', { name: '1 more on Mon 23 Nov' }))
+    const params = new URLSearchParams(view.location().search)
+    expect(params.get('view')).toBe('week')
+    expect(params.get('date')).toBe('2026-11-23')
+    expect(params.get('environment')).toBe('hetzner-01')
+  })
 })

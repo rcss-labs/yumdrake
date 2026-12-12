@@ -6,7 +6,7 @@ Before you plan a release, check the **Calendar**. It shows, for a month or a we
 
 - A **band** across the days is a freeze. It starts when the freeze was made and ends when it was lifted, or when it expires if it was not lifted. A band names the reason and the environment. Click it to open **Freezes**.
 - An **entry** on a day is a run that was created that day. Click it to open the run.
-- A **scheduled** entry is the next time an active schedule will fire. Click it to open the schedule.
+- A **scheduled** entry is every time an active schedule will fire in the range shown. Click it to open the schedule.
 
 Only active schedules appear as scheduled entries, and only from now onward. A paused schedule does not show, because it will not fire. A firing that already happened shows as the run it started, so the calendar has no separate entry for it.
 

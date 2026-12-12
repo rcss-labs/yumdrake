@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { calendarFixture } from '../../test/fixtures'
 import type { CalendarResponse } from '../../api/types'
 import {
@@ -10,6 +10,16 @@ import {
   startOfWeek,
   visibleRange,
 } from './calendarModel'
+
+// The suite runs in a zone with a DST change, so a day that adds milliseconds instead of calendar days fails here.
+const savedTZ = process.env.TZ
+beforeAll(() => {
+  process.env.TZ = 'Europe/Berlin'
+})
+afterAll(() => {
+  if (savedTZ === undefined) delete process.env.TZ
+  else process.env.TZ = savedTZ
+})
 
 // Dates are built with local constructors so the expectations hold in any time zone.
 const pad = (n: number) => String(n).padStart(2, '0')
@@ -211,5 +221,25 @@ describe('buildWeeks', () => {
     expect(week?.days).toHaveLength(7)
     expect(week?.days.every((d) => d.inMonth)).toBe(true)
     expect(buildWeeks('week', new Date(2026, 10, 27), fixture(), now)).toHaveLength(1)
+  })
+
+  it('a freeze ending exactly at local midnight does not spill into the next day', () => {
+    const data = fixture()
+    data.freezes = [
+      {
+        id: 3,
+        environment: 'prod-01',
+        label: 'prod',
+        jobs: [],
+        reason: 'Midnight cutoff',
+        created_by_name: 'Dana Levi',
+        active: true,
+        starts_at: new Date(2026, 10, 24, 10).toISOString(),
+        ends_at: new Date(2026, 10, 26, 0).toISOString(),
+      },
+    ]
+    const [week] = buildWeeks('week', new Date(2026, 10, 23), data, now)
+    expect(week?.bands).toHaveLength(1)
+    expect(week?.bands[0]).toMatchObject({ startCol: 1, span: 2 })
   })
 })
