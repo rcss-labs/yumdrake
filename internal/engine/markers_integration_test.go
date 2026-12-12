@@ -326,3 +326,142 @@ func TestRunWithUndefinedCoralogixSecretIsRefused(t *testing.T) {
 		t.Fatalf("after defining the secret: Create = %v", err)
 	}
 }
+
+var (
+	testGrafana = &spec.Grafana{URL: "https://grafana.example.com", Secret: "grafana_token", DashboardUID: "api-prod"}
+	testDatadog = &spec.Datadog{Site: "datadoghq.eu", Secret: "dd_key"}
+)
+
+// withGrafanaAndDatadog gives the harness's job a Grafana and a Datadog block
+// and defines their secrets, all before any run is created.
+func (h *harness) withGrafanaAndDatadog() {
+	h.t.Helper()
+	ctx := context.Background()
+	h.job.Grafana = testGrafana
+	h.job.Datadog = testDatadog
+	raw, err := json.Marshal(h.job)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	if _, err := store.CreateSecret(ctx, h.pool, store.Secret{Name: testGrafana.Secret, Label: "grafana", ARN: "arn:aws:secretsmanager:eu-west-1:111122223333:secret:yumdrake-jobs/grafana-AbCdEf"}, 0, time.Now()); err != nil {
+		h.t.Fatal(err)
+	}
+	if _, err := store.CreateSecret(ctx, h.pool, store.Secret{Name: testDatadog.Secret, Label: "datadog", ARN: "arn:aws:secretsmanager:eu-west-1:111122223333:secret:yumdrake-jobs/dd-AbCdEf"}, 0, time.Now()); err != nil {
+		h.t.Fatal(err)
+	}
+	if err := store.SaveJobGood(ctx, h.pool, h.sourceID, raw, "", h.job.ID, h.job.Title, "jobcommit2", h.clock.Now()); err != nil {
+		h.t.Fatalf("SaveJobGood: %v", err)
+	}
+}
+
+func TestFinishedDeployQueuesGrafanaAndDatadogMarkers(t *testing.T) {
+	h := newHarness(t, harnessOptions{})
+	h.withGrafanaAndDatadog()
+	h.withMarkerSetup(nil, nil, true)
+	run := h.runningWithPlan("s1")
+	h.settleToTheEnd(run.ID)
+	h.expectState(run.ID, "succeeded")
+
+	rows := h.markerRows(run.ID)
+	want := []string{"marker:metric:s1", "marker:grafana:s1", "marker:datadog:s1"}
+	if len(rows) != len(want) {
+		t.Fatalf("marker kinds = %v, want %v", markerKinds(rows), want)
+	}
+	for _, kind := range want {
+		if _, ok := rows[kind]; !ok {
+			t.Fatalf("marker kinds = %v, lacks %s", markerKinds(rows), kind)
+		}
+	}
+	if g := rows["marker:grafana:s1"]; g.Grafana == nil || !reflect.DeepEqual(*g.Grafana, *testGrafana) {
+		t.Errorf("grafana row = %+v", g)
+	}
+	if d := rows["marker:datadog:s1"]; d.Datadog == nil || !reflect.DeepEqual(*d.Datadog, *testDatadog) {
+		t.Errorf("datadog row = %+v", d)
+	}
+}
+
+func TestFinishedRestoreQueuesGrafanaAndDatadogRestoreMarkers(t *testing.T) {
+	h := newHarness(t, harnessOptions{})
+	h.withGrafanaAndDatadog()
+	h.withMarkerSetup(nil, nil, true)
+	source := h.finishedRun("succeeded", []manifest.Service{restoreService("s1")}, map[string]string{"s1": "update-service"})
+	restore, err := h.eng.CreateRestore(context.Background(), h.starter, source.ID, nil, "cli", false)
+	if err != nil {
+		t.Fatalf("CreateRestore: %v", err)
+	}
+	h.advance(restore.ID)
+	m := manifest.Manifest{
+		RunID: restore.ID, Environment: testEnvironment, Label: testLabel, AWSAccount: testAWSAccount,
+		InventoryCommit: "inv-commit", JobCommit: "job-commit", Services: []manifest.Service{restoreService("s1")}, Checks: []manifest.Check{},
+	}
+	m.ID = manifest.Identity(m)
+	h.settleResolve(restore.ID, "succeeded", m)
+	h.advance(restore.ID)
+	if err := h.eng.Start(context.Background(), h.starter, restore.ID); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	h.expectState(restore.ID, "running")
+	h.pastRevalidation(restore.ID)
+	h.settleToTheEnd(restore.ID)
+	h.expectState(restore.ID, "succeeded")
+
+	rows := h.markerRows(restore.ID)
+	want := []string{"marker:metric:s1", "marker:grafana:s1", "marker:datadog:s1"}
+	if len(rows) != len(want) {
+		t.Fatalf("marker kinds = %v, want %v", markerKinds(rows), want)
+	}
+	for _, kind := range want {
+		row, ok := rows[kind]
+		if !ok || !row.Marker.Restore {
+			t.Errorf("%s = %+v, want a restore marker", kind, row)
+		}
+	}
+}
+
+func TestRunWithUndefinedGrafanaSecretIsRefused(t *testing.T) {
+	ctx := context.Background()
+	h := newHarness(t, harnessOptions{})
+	h.job.Grafana = testGrafana
+	raw, err := json.Marshal(h.job)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveJobGood(ctx, h.pool, h.sourceID, raw, "", h.job.ID, h.job.Title, "jobcommit2", h.clock.Now()); err != nil {
+		t.Fatal(err)
+	}
+	_, err = h.eng.Create(ctx, h.starter, h.sourceID, testEnvironment, selection("s1"), "web", false)
+	var refused *SelectionError
+	if !errors.As(err, &refused) || !strings.Contains(err.Error(), `notify.grafana.secret "grafana_token" is not defined (Admin, Secrets)`) {
+		t.Fatalf("Create = %v, want a refusal naming the secret", err)
+	}
+	if _, err := store.CreateSecret(ctx, h.pool, store.Secret{Name: "grafana_token", Label: "grafana", ARN: "arn:aws:secretsmanager:eu-west-1:111122223333:secret:yumdrake-jobs/grafana-AbCdEf"}, 0, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.eng.Create(ctx, h.starter, h.sourceID, testEnvironment, selection("s1"), "web", false); err != nil {
+		t.Fatalf("after defining the secret: Create = %v", err)
+	}
+}
+
+func TestRunWithUndefinedDatadogSecretIsRefused(t *testing.T) {
+	ctx := context.Background()
+	h := newHarness(t, harnessOptions{})
+	h.job.Datadog = testDatadog
+	raw, err := json.Marshal(h.job)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveJobGood(ctx, h.pool, h.sourceID, raw, "", h.job.ID, h.job.Title, "jobcommit2", h.clock.Now()); err != nil {
+		t.Fatal(err)
+	}
+	_, err = h.eng.Create(ctx, h.starter, h.sourceID, testEnvironment, selection("s1"), "web", false)
+	var refused *SelectionError
+	if !errors.As(err, &refused) || !strings.Contains(err.Error(), `notify.datadog.secret "dd_key" is not defined (Admin, Secrets)`) {
+		t.Fatalf("Create = %v, want a refusal naming the secret", err)
+	}
+	if _, err := store.CreateSecret(ctx, h.pool, store.Secret{Name: "dd_key", Label: "datadog", ARN: "arn:aws:secretsmanager:eu-west-1:111122223333:secret:yumdrake-jobs/dd-AbCdEf"}, 0, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.eng.Create(ctx, h.starter, h.sourceID, testEnvironment, selection("s1"), "web", false); err != nil {
+		t.Fatalf("after defining the secret: Create = %v", err)
+	}
+}
