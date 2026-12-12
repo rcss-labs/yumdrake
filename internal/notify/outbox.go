@@ -107,5 +107,33 @@ const KindSecretRotation = "secret_rotation"
 // to the Secrets page. Never the ARN or a value. Label and name are escaped
 // for Slack.
 func EnqueueSecretReminder(ctx context.Context, db store.DBTX, r store.SecretReminder, publicURL string, now time.Time) error {
-	return nil
+	payload, err := json.Marshal(Message{Text: secretReminderText(r, publicURL, now)})
+	if err != nil {
+		return fmt.Errorf("render notification: %w", err)
+	}
+	return store.EnqueueNotification(ctx, db, store.Notification{
+		Kind: KindSecretRotation, Channel: r.Owner, Payload: payload, NextAttemptAt: now, CreatedAt: now,
+	})
+}
+
+// secretReminderText is the message for r at now: days are counted between
+// UTC dates, so the wording does not depend on the hour.
+func secretReminderText(r store.SecretReminder, publicURL string, now time.Time) string {
+	n := now.UTC()
+	today := time.Date(n.Year(), n.Month(), n.Day(), 0, 0, 0, 0, time.UTC)
+	due := time.Date(r.RotateBy.Year(), r.RotateBy.Month(), r.RotateBy.Day(), 0, 0, 0, 0, time.UTC)
+	date := due.Format("2006-01-02")
+	link := strings.TrimRight(publicURL, "/") + "/secrets"
+	who := fmt.Sprintf("Secret %s (%s)", slackEscape(r.Label), slackEscape(r.Name))
+	days := int(due.Sub(today).Hours() / 24)
+	switch {
+	case days < 0:
+		return fmt.Sprintf("%s is overdue for rotation: it was due on %s. %s", who, date, link)
+	case days == 0:
+		return fmt.Sprintf("%s should be rotated by %s, today. %s", who, date, link)
+	case days == 1:
+		return fmt.Sprintf("%s should be rotated by %s, in 1 day. %s", who, date, link)
+	default:
+		return fmt.Sprintf("%s should be rotated by %s, in %d days. %s", who, date, days, link)
+	}
 }

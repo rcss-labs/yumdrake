@@ -157,3 +157,32 @@ func TestEnqueueScheduleRefusedStoresTheSpecsTextWithoutARun(t *testing.T) {
 		t.Fatalf("empty channel: %v", err)
 	}
 }
+
+func TestEnqueueSecretReminderQueuesAMessageForTheOwnerWithoutARun(t *testing.T) {
+	ctx := context.Background()
+	pool, _ := runInDatabase(t)
+	now := time.Date(2027, 1, 17, 9, 0, 0, 0, time.UTC)
+	r := store.SecretReminder{ID: 7, Name: "db_password", Label: "Database", Owner: "#ops", RotateBy: time.Date(2027, 1, 31, 0, 0, 0, 0, time.UTC), Days: 14}
+	if err := EnqueueSecretReminder(ctx, pool, r, "https://yum.example/", now); err != nil {
+		t.Fatalf("EnqueueSecretReminder: %v", err)
+	}
+
+	var channel, kind, state string
+	var runID *int64
+	var payload []byte
+	if err := pool.QueryRow(ctx,
+		`SELECT channel, kind, state, run_id, payload FROM notifications WHERE kind = $1`, KindSecretRotation).
+		Scan(&channel, &kind, &state, &runID, &payload); err != nil {
+		t.Fatalf("read notification: %v", err)
+	}
+	if channel != "#ops" || state != "pending" || runID != nil {
+		t.Errorf("notification = channel %q state %q run_id %v, want #ops, pending, NULL", channel, state, runID)
+	}
+	var body struct{ Text string }
+	if err := json.Unmarshal(payload, &body); err != nil {
+		t.Fatalf("payload %q is not JSON: %v", payload, err)
+	}
+	if want := "Secret Database (db_password) should be rotated by 2027-01-31, in 14 days. https://yum.example/secrets"; body.Text != want {
+		t.Errorf("text = %q, want %q", body.Text, want)
+	}
+}
