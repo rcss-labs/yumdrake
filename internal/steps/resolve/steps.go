@@ -29,6 +29,7 @@ const (
 	checkWorkspace            = "workspace configured"
 	checkRunCode              = "run-code is configured"
 	checkSecrets              = "secrets defined"
+	checkSecretRotation       = "secrets rotated"
 	checkPlaceholders         = "placeholders"
 	checkSourceReadable       = "source readable"
 	checkDestinationReachable = "destination reachable"

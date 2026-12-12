@@ -772,7 +772,9 @@ type KeyDiff struct {
 	Hidden  int      `json:"hidden,omitempty"`
 }
 
-// Check is one preflight result. Status: "passed" | "failed" | "not_verified".
+// Check is one preflight result. Status: "passed" | "failed" | "not_verified" |
+// "warning". Only "failed" stops a run; "warning" is shown and does not block
+// (for example a secret past its rotate-by date).
 type Check struct {
 	Name    string `json:"name"`
 	Service string `json:"service"`

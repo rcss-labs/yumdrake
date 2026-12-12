@@ -2556,6 +2556,10 @@ export const handlers: HttpHandler[] = [
       updated_by: me?.id ?? null,
       updated_by_name: me?.name ?? '',
       updated_at: now(),
+      value_changed_at: now(),
+      rotate_by: null,
+      owner: '',
+      overdue: false,
     }
     state.secrets.push(created)
     recordAudit('secret.create', 'secret', created.id, { name, label, arn })

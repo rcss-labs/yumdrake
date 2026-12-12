@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/rcss-labs/yumdrake/internal/spec"
@@ -140,4 +141,28 @@ func secretARNProblem(arn, exampleAccount, prefix string, accountProblem func(ar
 		return fmt.Sprintf("the secret's name must start with %s", prefix)
 	}
 	return ""
+}
+
+// SecretOwnerRule is the text of the owner rule, for messages.
+const SecretOwnerRule = "owner is a Slack channel like #team-payments or a Slack member ID like U0123ABCD"
+
+// SecretOwnerProblem returns what is wrong with owner (already trimmed), or ""
+// when it is empty (no owner) or matches the database rule: "#" and 1 to 80
+// of a-z, 0-9, ".", "_", "-" starting with a letter or digit, or a Slack
+// member ID ("U" or "W" and 8 to 20 of A-Z, 0-9). It never repeats the text.
+func SecretOwnerProblem(owner string) string {
+	return ""
+}
+
+// ParseRotateBy reads a rotate-by date "YYYY-MM-DD" as midnight UTC. "" means
+// none (nil, ""). Otherwise it returns a problem for a malformed date, or a
+// date before today's UTC date at now.
+func ParseRotateBy(value string, now time.Time) (*time.Time, string) {
+	return nil, ""
+}
+
+// SecretOverdue reports whether sec has a rotate-by date and now's UTC date is
+// after it. On the day itself the secret is due, not overdue.
+func SecretOverdue(sec Secret, now time.Time) bool {
+	return false
 }

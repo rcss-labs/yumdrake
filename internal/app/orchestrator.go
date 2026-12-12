@@ -253,6 +253,11 @@ func OrchestratorExtension(cfg config.Orchestrator) func(context.Context, *slog.
 		background = append(background, func(ctx context.Context) {
 			auditStreamService(cfg, awsConfig, pool, log).Run(ctx, cfg.AuditStream.Interval)
 		})
+		background = append(background, func(ctx context.Context) {
+			log.Info("secret reminders started", "interval", secretRemindersEvery.String())
+			secretRemindersLoop(ctx, pool, cfg.PublicURL, log)
+			log.Info("secret reminders stopped")
+		})
 		if archiver != nil {
 			background = append(background, func(ctx context.Context) {
 				log.Info("log archive loop started", "interval", cfg.LogArchiveInterval.String(), "after", cfg.LogArchiveAfter.String())

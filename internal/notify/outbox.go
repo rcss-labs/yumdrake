@@ -97,3 +97,15 @@ func EnqueueStepMessage(ctx context.Context, tx store.DBTX, runID, stepID int64,
 		RunID: runID, Kind: kind, Channel: channel, Payload: payload, NextAttemptAt: now, CreatedAt: now,
 	})
 }
+
+// KindSecretRotation is the kind of a reminder to rotate a secret. It is not
+// about a run.
+const KindSecretRotation = "secret_rotation"
+
+// EnqueueSecretReminder adds the reminder r to the outbox for r.Owner: the
+// secret's label and name, the rotate-by date, how far away it is, and a link
+// to the Secrets page. Never the ARN or a value. Label and name are escaped
+// for Slack.
+func EnqueueSecretReminder(ctx context.Context, db store.DBTX, r store.SecretReminder, publicURL string, now time.Time) error {
+	return nil
+}

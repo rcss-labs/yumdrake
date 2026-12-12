@@ -39,6 +39,15 @@ type secretResponse struct {
 	UpdatedBy     *int64    `json:"updated_by"`
 	UpdatedByName string    `json:"updated_by_name"`
 	UpdatedAt     time.Time `json:"updated_at"`
+	// ValueChangedAt is when the value last changed as far as Yumdrake knows;
+	// null means unknown (made before this was recorded).
+	ValueChangedAt *time.Time `json:"value_changed_at"`
+	// RotateBy is "YYYY-MM-DD" or null.
+	RotateBy *string `json:"rotate_by"`
+	// Owner is the Slack channel or member ID reminded, or "".
+	Owner string `json:"owner"`
+	// Overdue is true when the rotate-by date has passed (UTC).
+	Overdue bool `json:"overdue"`
 }
 
 // secretsResponse also says which account and prefix a reference must be in, so
@@ -99,6 +108,9 @@ type createSecretRequest struct {
 	Name  string `json:"name"`
 	Label string `json:"label"`
 	ARN   string `json:"arn"`
+	// RotateBy is "YYYY-MM-DD" or "" for none; Owner a Slack channel or member ID, or "".
+	RotateBy string `json:"rotate_by"`
+	Owner    string `json:"owner"`
 }
 
 func (s *server) createSecret(w http.ResponseWriter, r *http.Request) {
@@ -180,6 +192,11 @@ func (s *server) writeSecret(w http.ResponseWriter, r *http.Request, status int,
 type updateSecretRequest struct {
 	Label *string `json:"label"`
 	ARN   *string `json:"arn"`
+	// RotateBy "YYYY-MM-DD" sets the date and "" clears it; Owner "" clears it.
+	RotateBy *string `json:"rotate_by"`
+	Owner    *string `json:"owner"`
+	// Rotated true records now as the time the value last changed.
+	Rotated bool `json:"rotated"`
 }
 
 func (s *server) updateSecret(w http.ResponseWriter, r *http.Request) {
@@ -223,7 +240,7 @@ func (s *server) updateSecret(w http.ResponseWriter, r *http.Request) {
 				return audit.Event{}, errInvalidSecret(problem)
 			}
 		}
-		updated, err = store.UpdateSecret(ctx, tx, id, label, arn, principal.UserID, s.Now())
+		updated, err = store.UpdateSecret(ctx, tx, id, store.SecretUpdate{Label: label, ARN: arn, RotateBy: current.RotateBy, Owner: current.Owner}, principal.UserID, s.Now())
 		return secretEvent("secret.update", updated), err
 	})
 	var problem errInvalidSecret
