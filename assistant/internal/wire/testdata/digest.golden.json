@@ -1,0 +1,26 @@
+{
+  "request_id": "11111111-2222-4333-8444-000000000001",
+  "provider": "bedrock",
+  "model": "fast-model",
+  "provider_config": {
+    "region": "eu-west-1"
+  },
+  "policy": {
+    "default": {
+      "send": "bedrock_only",
+      "redact": true
+    },
+    "labels": {
+      "dev": {
+        "send": "any",
+        "redact": false
+      }
+    }
+  },
+  "labels": [
+    "dev",
+    "prod"
+  ],
+  "facts": "Team #payments, 2026-12-05 to 2026-12-12.\nShipped: run 42, Payments API to prod-eu, api 1.4.2.\n",
+  "max_units": 60000
+}

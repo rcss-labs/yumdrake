@@ -301,6 +301,27 @@ func TestListAssistantActivityNamesDeletedUsersAndCarriesEmail(t *testing.T) {
 	}
 }
 
+func TestAssistantActivityNamesDigests(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := newPool(t)
+	day := time.Date(2033, 9, 1, 0, 0, 0, 0, time.UTC)
+	digest := activityRequest("5a000000-0000-4000-8000-0000000000d1", 0, day.Add(time.Hour), OutcomeDone)
+	digest.Task = "weekly_digest"
+	insertActivityRequest(t, pool, digest)
+
+	rows, err := ListAssistantActivity(ctx, pool, AssistantActivityFilter{From: day, To: day.Add(24 * time.Hour), Limit: 10})
+	if err != nil {
+		t.Fatalf("ListAssistantActivity: %v", err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("rows = %+v; want the digest request", rows)
+	}
+	if rows[0].UserID != 0 || rows[0].Name != "Weekly digests" || rows[0].Email != "" {
+		t.Fatalf("digest row = %+v; want user 0 named \"Weekly digests\" with no email", rows[0])
+	}
+}
+
 func TestEachAssistantActivityStreamsEveryRowAndStopsOnError(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

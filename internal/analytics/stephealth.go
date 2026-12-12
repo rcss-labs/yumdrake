@@ -22,7 +22,7 @@ const maxFailingRuns = 50
 // countedLegs is the shared CTE of both queries: the counted legs of the
 // period, each with the leg of its next attempt. Parameters: $1 label (” for
 // any), $2 period start, $3 now, $4 environment (” for any), $5 step type and
-// $6 service (NULL for any). The next attempt is the next counted leg of the
+// $6 service (NULL for any) and $7 channel (” for any). The next attempt is the next counted leg of the
 // same (job, environment, step name, use, service) in run order; it has no
 // change when the two runs share job commit, inventory commit and inputs, and
 // the legs share version.
@@ -34,6 +34,7 @@ const countedLegs = `WITH r AS (
 			AND coalesce(started_at, created_at) >= $2 AND coalesce(started_at, created_at) <= $3
 			AND ($1::text = '' OR label = $1)
 			AND ($4::text = '' OR environment = $4)
+			AND ($7::text = '' OR job_snapshot->>'slack_channel' = $7)
 	), c AS (
 		SELECT l.id AS leg_id, r.id AS run_id, r.job_id, r.environment, r.label, s.name AS step, s.use, l.service,
 			l.state, l.try, l.failure_short, l.finished_at, l.failed_tries_ns, s.retry_wait_ns,
@@ -94,7 +95,7 @@ func LoadStepHealth(ctx context.Context, db store.DBTX, _ auth.Principal, f Step
 	FROM g
 	ORDER BY lost_ns DESC, failed_attempts DESC, use, service
 	LIMIT 200`
-	rows, err := db.Query(ctx, query, f.Label, from, now, f.Environment, nil, nil)
+	rows, err := db.Query(ctx, query, f.Label, from, now, f.Environment, nil, nil, f.Channel)
 	if err != nil {
 		return StepHealth{}, fmt.Errorf("step health: %w", err)
 	}
@@ -117,6 +118,40 @@ func LoadStepHealth(ctx context.Context, db store.DBTX, _ auth.Principal, f Step
 		return StepHealth{}, fmt.Errorf("step health: %w", err)
 	}
 	return out, nil
+}
+
+// LoadStepHealthLabels lists the distinct labels, sorted, of the runs
+// LoadStepHealth counts for f and now: the same kinds, window, label,
+// environment and channel, whatever the state of the run.
+func LoadStepHealthLabels(ctx context.Context, db store.DBTX, f StepHealthFilter, now time.Time) ([]string, error) {
+	if f.Days < 1 {
+		return nil, errors.New("step health labels: days must be at least 1")
+	}
+	now = now.UTC()
+	from := periodStart(now, f.Days)
+	rows, err := db.Query(ctx, `SELECT DISTINCT label FROM runs
+		WHERE kind IN ('deploy', 'restore')
+			AND coalesce(started_at, created_at) >= $2 AND coalesce(started_at, created_at) <= $3
+			AND ($1::text = '' OR label = $1)
+			AND ($4::text = '' OR environment = $4)
+			AND ($5::text = '' OR job_snapshot->>'slack_channel' = $5)
+		ORDER BY label`, f.Label, from, now, f.Environment, f.Channel)
+	if err != nil {
+		return nil, fmt.Errorf("step health labels: %w", err)
+	}
+	defer rows.Close()
+	var labels []string
+	for rows.Next() {
+		var label string
+		if err := rows.Scan(&label); err != nil {
+			return nil, fmt.Errorf("step health labels: %w", err)
+		}
+		labels = append(labels, label)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("step health labels: %w", err)
+	}
+	return labels, nil
 }
 
 // LoadFailingRuns lists the newest runs, at most f.Limit, in which the step
@@ -147,8 +182,8 @@ func LoadFailingRuns(ctx context.Context, db store.DBTX, _ auth.Principal, f Fai
 		CASE WHEN outcome IN ('passed', 'failed_again', 'changed') THEN next_run_id END
 	FROM o
 	ORDER BY finished_at DESC NULLS LAST, leg_id DESC
-	LIMIT $7`
-	rows, err := db.Query(ctx, query, f.Label, from, now, f.Environment, f.Use, f.Service, f.Limit)
+	LIMIT $8`
+	rows, err := db.Query(ctx, query, f.Label, from, now, f.Environment, f.Use, f.Service, f.Channel, f.Limit)
 	if err != nil {
 		return nil, fmt.Errorf("failing runs: %w", err)
 	}

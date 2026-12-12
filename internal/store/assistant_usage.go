@@ -19,7 +19,7 @@ func AssistantUsageTotalsFor(ctx context.Context, db DBTX, p AssistantPeriod) (A
        COALESCE(SUM(units_in), 0)::bigint,
        COALESCE(SUM(units_out), 0)::bigint,
        COALESCE(SUM(cost_micros), 0)::bigint,
-       COUNT(DISTINCT user_id),
+       COUNT(DISTINCT user_id) FILTER (WHERE user_id <> 0),
        COALESCE(percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch from ended_at - started_at))
                 FILTER (WHERE ended_at IS NOT NULL), 0)::float8,
        COALESCE(percentile_cont(0.9) WITHIN GROUP (ORDER BY extract(epoch from ended_at - started_at))

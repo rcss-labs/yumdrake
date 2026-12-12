@@ -69,7 +69,9 @@ func queryAssistantActivity(ctx context.Context, db DBTX, f AssistantActivityFil
     WHERE ` + strings.Join(where, " AND ") + `
     ORDER BY r.started_at DESC, r.id DESC` + limitClause + `
 )
-SELECT r.id, r.user_id, COALESCE(NULLIF(u.name, ''), u.email, 'Deleted user #' || r.user_id), COALESCE(u.email, ''),
+SELECT r.id, r.user_id,
+       CASE WHEN r.user_id = 0 THEN 'Weekly digests'
+            ELSE COALESCE(NULLIF(u.name, ''), u.email, 'Deleted user #' || r.user_id) END, COALESCE(u.email, ''),
        r.started_at, r.ended_at, r.task, r.provider, r.model, r.context, COALESCE(reads.n, 0),
        r.units_in, r.units_out, r.cost_micros, r.outcome, COALESCE(card.kind, '')
 FROM page r
