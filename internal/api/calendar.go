@@ -36,9 +36,9 @@ const (
 )
 
 func (s *server) calendarRoutes() []routeDef {
-	return []routeDef{
+	return append([]routeDef{
 		{"GET /api/v1/calendar", auth.View, s.getCalendar},
-	}
+	}, s.calendarFeedRoutes()...)
 }
 
 // calendarFreezeView is a freeze as a band: from when it was made to when it

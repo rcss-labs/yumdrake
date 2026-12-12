@@ -2678,3 +2678,19 @@ export interface CalendarResponse {
   runs_truncated: boolean;
   occurrences_truncated: boolean;
 }
+
+/** GET /api/v1/calendar/feed: whether the person has a calendar feed link (its token is never shown again). */
+export interface CalendarFeedStatus {
+  exists: boolean;
+  /** Null when there is no link. */
+  created_at: string | null;
+  /** Null when there is no link or it was never fetched. */
+  last_used_at: string | null;
+}
+
+/** POST /api/v1/calendar/feed: a new link; the old one, if any, stops working. `url` holds the token and is shown only this once. */
+export interface CalendarFeedCreated {
+  /** <public URL>/api/v1/ical/<token>.ics, without filters. */
+  url: string;
+  created_at: string;
+}

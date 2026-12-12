@@ -175,7 +175,7 @@ func OrchestratorExtension(cfg config.Orchestrator) func(context.Context, *slog.
 			archiver = logs.NewArchiver(pool, archive, cfg.LogArchiveAfter, nil, log).WithRetention(cfg.LogArchiveRetention)
 		}
 		slack := notify.NewSlack(cfg.SlackAPIURL, nil)
-		// Yumdrake's own identity reads the secrets that sign a webhook and hold a Coralogix key.
+		// Yumdrake's own identity reads the secrets that sign a webhook and hold a Coralogix, Grafana or Datadog key.
 		jobSecret := notify.NewSecretSource(func(ctx context.Context, name string) (store.Secret, error) {
 			return store.SecretByName(ctx, pool, name)
 		}, secretsmanager.NewFromConfig(awsConfig), cfg.JobSecretsAccount, cfg.JobSecretsPrefix)
@@ -423,7 +423,7 @@ const markerSessionName = "yumdrake-orchestrator-markers"
 // markerSinks are the targets deploy markers are sent to: the metric only
 // when the EMF output is on; dashboards through the discovery credentials of
 // the environment's account (dashboards are global, so us-east-1 serves
-// them); Coralogix with the key a job's stored secret holds.
+// them); Coralogix, Grafana and Datadog with the key a job's stored secret holds.
 func markerSinks(cfg config.Orchestrator, accounts *discovery.Provider, secret func(context.Context, string) (string, error)) map[string]notify.MarkerSink {
 	sinks := map[string]notify.MarkerSink{
 		notify.MarkerTargetDashboard: notify.DashboardSink{Clients: func(ctx context.Context, account string) (notify.DashboardAPI, error) {
@@ -434,6 +434,9 @@ func markerSinks(cfg config.Orchestrator, accounts *discovery.Provider, secret f
 			return cloudwatch.NewFromConfig(awsConfig), nil
 		}},
 		notify.MarkerTargetCoralogix: notify.CoralogixSink{Secret: secret},
+		// A Grafana address is written by people: the webhook address rules apply.
+		notify.MarkerTargetGrafana: notify.GrafanaSink{Secret: secret, Network: safenet.Network{RefusePrivate: true, PrivateAllow: cfg.WebhookAllow}},
+		notify.MarkerTargetDatadog: notify.DatadogSink{Secret: secret},
 	}
 	if cfg.Metrics.EMF {
 		sinks[notify.MarkerTargetMetric] = notify.MetricSink{Out: metricsOutput, Namespace: metrics.Namespace, Dims: cfg.MetricsDimensions}

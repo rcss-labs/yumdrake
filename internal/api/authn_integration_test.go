@@ -287,6 +287,7 @@ var sessionOnlyRoutes = map[string]bool{
 	"POST /api/v1/cli/login/confirm":   true,
 	"GET /api/v1/cli/login/request":    true,
 	"POST /api/v1/tokens":              true,
+	"POST /api/v1/calendar/feed":       true, // TestCalendarFeedNeedsABrowserSessionToCreate
 	"PATCH /api/v1/tokens/{id}":        true,
 	"DELETE /api/v1/tokens/{id}":       true,
 	"POST /api/v1/me/password":         true,
@@ -374,6 +375,9 @@ func TestEveryRouteEnforcesItsAction(t *testing.T) {
 		"POST /api/v1/runs/{id}/legs/{leg}/check-again":  auth.View,
 		"POST /api/v1/admin/runs/{id}/release-locks":     auth.ManageAccess,
 		"GET /api/v1/calendar":                           auth.View,
+		"GET /api/v1/calendar/feed":                      auth.View,
+		"POST /api/v1/calendar/feed":                     auth.View,
+		"DELETE /api/v1/calendar/feed":                   auth.View,
 		"GET /api/v1/freezes":                            auth.View,
 		"POST /api/v1/admin/freezes":                     auth.Freeze,
 		"DELETE /api/v1/admin/freezes/{id}":              auth.LiftFreeze,

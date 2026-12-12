@@ -55,7 +55,7 @@ import type {
   Selection,
   TokenPermissions,
 } from '../api/types'
-import { buildJobDefinition, createMockState, knownPassword, mePresets } from './fixtures'
+import { buildJobDefinition, calendarFeedCreatedAt, calendarFeedFixture, calendarFeedUrl, createMockState, knownPassword, mePresets } from './fixtures'
 import type { MockState, StoredJob } from './fixtures'
 import { buildPlan, buildRun, fakeHash, runRow, standardLegs, summarizeLegs } from './runFixtures'
 import type { RunJob } from './runFixtures'
@@ -2394,6 +2394,21 @@ export const handlers: HttpHandler[] = [
       occurrences: calendar.occurrences.filter((item) => matches(item) && within(item.at)),
       runs: calendar.runs.filter((run) => matches(run) && within(run.created_at)),
     })
+  }),
+
+  route('GET', '/api/v1/calendar/feed', view, () => json(state.calendarFeed)),
+
+  route('POST', '/api/v1/calendar/feed', view, () => {
+    state.calendarFeed = { exists: true, created_at: calendarFeedCreatedAt, last_used_at: null }
+    return json({ url: calendarFeedUrl, created_at: calendarFeedCreatedAt }, 201)
+  }),
+
+  route('DELETE', '/api/v1/calendar/feed', view, () => {
+    if (!state.calendarFeed.exists) {
+      return notFound('calendar feed')
+    }
+    state.calendarFeed = structuredClone(calendarFeedFixture)
+    return noContent()
   }),
 
   // ---- Schedules ----
