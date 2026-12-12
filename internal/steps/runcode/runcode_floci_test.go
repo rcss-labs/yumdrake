@@ -256,3 +256,29 @@ func TestFlociATakeoverFindsTheStoppedTaskByItsTag(t *testing.T) {
 		t.Errorf("tasks in the cluster = %v (%v), want exactly the first", listed, err)
 	}
 }
+
+func TestFlociAKeptFolderWithALinkInsideIsPublishable(t *testing.T) {
+	f := newFlociRun(t)
+	ctx := context.Background()
+	step := spec.Step{
+		Image: flociImage, Keep: []string{"dist"},
+		Code: "mkdir dist\necho page > dist/index.html\nln -s index.html dist/latest.html\n",
+	}
+	out, env := f.run(step, manifest.StepPlan{})
+	t.Logf("log:\n%s", linesOf(env))
+	if out.State != "succeeded" {
+		t.Fatalf("state %s: %s / %s", out.State, out.FailureShort, out.FailureDetail)
+	}
+	got := map[string]string{}
+	err := f.workspace().ReadFolder(ctx, "dist", func(name string, _ int64, r io.Reader) error {
+		b, _ := io.ReadAll(r)
+		got[name] = string(b)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("the kept folder cannot be read back: %v", err)
+	}
+	if len(got) != 2 || got["index.html"] != "page\n" || got["latest.html"] != "page\n" {
+		t.Errorf("kept folder = %v", got)
+	}
+}
