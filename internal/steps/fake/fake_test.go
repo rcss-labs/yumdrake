@@ -277,3 +277,88 @@ func TestRevalidateFailsForStaleEnvironment(t *testing.T) {
 		t.Errorf("stale environment: outcome = %+v, want failed with a reason", stale)
 	}
 }
+
+func TestFileWorldIsSharedBetweenInstances(t *testing.T) {
+	dir := t.TempDir()
+	first, err := NewFileWorld(dir)
+	if err != nil {
+		t.Fatalf("NewFileWorld: %v", err)
+	}
+	second, err := NewFileWorld(dir)
+	if err != nil {
+		t.Fatalf("NewFileWorld on the same directory: %v", err)
+	}
+	first.Apply("a")
+	second.Apply("a")
+	second.Apply("b")
+	for name, w := range map[string]*World{"first": first, "second": second} {
+		if got := w.Count("a"); got != 2 {
+			t.Errorf("%s: Count(a) = %d, want 2", name, got)
+		}
+		if got := w.Count("b"); got != 1 {
+			t.Errorf("%s: Count(b) = %d, want 1", name, got)
+		}
+		if got := w.Keys(); !slices.Equal(got, []string{"a", "b"}) {
+			t.Errorf("%s: Keys() = %v, want [a b]", name, got)
+		}
+	}
+}
+
+func TestNewFileWorldRefusesARelativeOrEmptyDir(t *testing.T) {
+	for _, dir := range []string{"", "rel/dir"} {
+		if w, err := NewFileWorld(dir); err == nil {
+			t.Errorf("NewFileWorld(%q) = %v, want an error", dir, w)
+		}
+	}
+}
+
+func TestWaitVersionMakesTheChangeBeforeTheWait(t *testing.T) {
+	world := NewWorld()
+	exec := registered(t, Options{StepTime: 0, SlowFor: 5 * time.Second, World: world})["ecs-deploy"]
+	key := "ecs-deploy/billing/v1-wait"
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	outcome := make(chan queue.Outcome, 1)
+	go func() {
+		outcome <- exec.Execute(ctx, newRecordingEnv(), stepClaim("ecs-deploy", "v1-wait"))
+	}()
+	deadline := time.Now().Add(3 * time.Second)
+	for world.Count(key) != 1 {
+		if time.Now().After(deadline) {
+			t.Fatalf("the change was not made within 3s; keys %v", world.Keys())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	cancel()
+	select {
+	case out := <-outcome:
+		if out.State != "unknown" || out.FailureShort != "runner stopped" {
+			t.Errorf("outcome = %+v, want unknown with runner stopped", out)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the step did not stop within 2s of cancel; it should be waiting for the settle")
+	}
+	if got := world.Count(key); got != 1 {
+		t.Errorf("world count = %d after cancel, want 1", got)
+	}
+}
+
+func TestWaitVersionTakenOverDoesNotChangeAgain(t *testing.T) {
+	world := NewWorld()
+	exec := registered(t, Options{SlowFor: 10 * time.Millisecond, World: world})["ecs-deploy"]
+	key := "ecs-deploy/billing/v1-wait"
+	env := newRecordingEnv()
+	env.ops[key] = store.Op{Name: "ecs-deploy", Key: key, State: "done"}
+	start := time.Now()
+	out := exec.Execute(context.Background(), env, stepClaim("ecs-deploy", "v1-wait"))
+	elapsed := time.Since(start)
+	if out.State != "succeeded" {
+		t.Fatalf("outcome = %+v, want succeeded", out)
+	}
+	if got := world.Count(key); got != 0 {
+		t.Errorf("world count = %d, want 0: the change was already done", got)
+	}
+	if elapsed < 10*time.Millisecond {
+		t.Errorf("took %v, want the settle wait of SlowFor (10ms) even when the change is skipped", elapsed)
+	}
+}
