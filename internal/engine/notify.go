@@ -32,6 +32,13 @@ func (e *Engine) enqueueNotification(ctx context.Context, tx pgx.Tx, runID int64
 	if err := json.Unmarshal(run.JobSnapshot, &job); err != nil {
 		return nil
 	}
+	if kind == notify.KindFinished || kind == notify.KindFinishedFinal {
+		// Markers do not depend on notify, so they are queued before the early
+		// return below for a job with nowhere to send a message.
+		if err := e.enqueueMarkers(ctx, tx, run, job, now); err != nil {
+			return err
+		}
+	}
 	name := notify.EventName(kind, run.State)
 	channel := slackChannelFor(job, kind, name)
 	toWebhook := webhookWanted(job, kind, name)
@@ -211,11 +218,13 @@ func (e *Engine) describeOutcome(ctx context.Context, tx pgx.Tx, event *notify.E
 	}
 
 	event.Total = len(allSucceeded)
-	for _, ok := range allSucceeded {
+	for service, ok := range allSucceeded {
 		if ok {
 			event.Updated++
+			event.UpdatedServices = append(event.UpdatedServices, service)
 		}
 	}
+	sort.Strings(event.UpdatedServices)
 	for _, f := range firstFailure {
 		event.Failures = append(event.Failures, f)
 	}
@@ -272,6 +281,21 @@ func checkWebhookSecret(ctx context.Context, db store.DBTX, job spec.Job) error 
 	if _, err := store.SecretByName(ctx, db, job.Webhook.Secret); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return &SelectionError{Problems: spec.Problems{{File: job.File, Message: fmt.Sprintf("notify.webhook.secret %q is not defined (Admin, Secrets)", job.Webhook.Secret)}}}
+		}
+		return fmt.Errorf("create run: %w", err)
+	}
+	return nil
+}
+
+// checkCoralogixSecret refuses a run whose job tags Coralogix with a secret
+// that is not defined (Admin, Secrets): the API key could never be read.
+func checkCoralogixSecret(ctx context.Context, db store.DBTX, job spec.Job) error {
+	if job.Coralogix == nil || job.Coralogix.Secret == "" {
+		return nil
+	}
+	if _, err := store.SecretByName(ctx, db, job.Coralogix.Secret); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return &SelectionError{Problems: spec.Problems{{File: job.File, Message: fmt.Sprintf("notify.coralogix.secret %q is not defined (Admin, Secrets)", job.Coralogix.Secret)}}}
 		}
 		return fmt.Errorf("create run: %w", err)
 	}
