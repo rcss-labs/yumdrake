@@ -56,7 +56,7 @@ import type {
   TeamDigest,
   TokenPermissions,
 } from '../api/types'
-import { buildJobDefinition, calendarFeedCreatedAt, calendarFeedFixture, calendarFeedUrl, createMockState, knownPassword, mePresets } from './fixtures'
+import { buildJobDefinition, calendarFeedCreatedAt, calendarFeedFixture, calendarFeedUrl, createMockState, knownPassword, mePresets, paletteFillFixture } from './fixtures'
 import type { MockState, StoredJob } from './fixtures'
 import { buildPlan, buildRun, fakeHash, runRow, standardLegs, summarizeLegs } from './runFixtures'
 import type { RunJob } from './runFixtures'
@@ -2599,6 +2599,8 @@ export const handlers: HttpHandler[] = [
   // ---- Assistant ----
 
   route('GET', '/api/v1/assistant/status', view, () => json(state.assistantStatus)),
+
+  route('POST', '/api/v1/assistant/palette', 'session', () => json(paletteFillFixture)),
 
   // ---- General settings ----
 
