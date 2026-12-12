@@ -44,6 +44,9 @@ jobs:
     env:
       YUMDRAKE_TEST_DATABASE_URL: postgres://yumdrake:yumdrake@localhost:5432/yumdrake?sslmode=disable
       YUMDRAKE_TEST_VALKEY_ADDR: localhost:6379
+      # Floci starts the run-code task containers on its own Compose network, where it is http://floci:4566; the
+      # test's default (host.docker.internal) exists only on Docker Desktop.
+      YUMDRAKE_TEST_TASK_S3_ENDPOINT: http://floci:4566
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

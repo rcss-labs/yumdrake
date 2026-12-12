@@ -58,6 +58,9 @@ type seedConfig struct {
 	// Features adds the feature-test material (jobs, services, AWS resources, the sample app repository). It is off in
 	// the ordinary demo.
 	Features bool
+	// Assistant says the orchestrator has the assistant service (the demo always does). Without it the assistant is
+	// not set up at all: finding that out through the API would take a sign-in, which a repeat seed must not leave.
+	Assistant bool
 	// OnAWS, when set, is called once the local AWS is seeded, with what the platform files need to name (the
 	// distribution ids the emulator chose). It runs before the inventory source is registered.
 	OnAWS func(*frontendStack) error
@@ -365,9 +368,17 @@ func (s *seeder) ensureGrants(ctx context.Context) error {
 }
 
 // ensureAssistant turns the assistant on with the fake provider, whose answers are scripted (deploy/compose/demo).
-// It leaves a settings document that is already on alone, so a repeat seed writes no audit entry. An orchestrator
-// without the assistant answers 404 and the demo runs without it.
+// It leaves a settings document that is already on alone, read straight from the database, so a repeat seed neither
+// signs in nor writes an audit entry. An orchestrator without the assistant answers 404 and the demo runs without it.
 func (s *seeder) ensureAssistant(ctx context.Context) error {
+	if !s.cfg.Assistant {
+		return nil
+	}
+	if stored, err := store.LoadAssistantSettings(ctx, s.pool); err != nil {
+		return err
+	} else if stored.Enabled && stored.Provider == store.ProviderFake {
+		return nil
+	}
 	var view struct {
 		Settings store.AssistantSettings `json:"settings"`
 	}

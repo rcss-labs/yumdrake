@@ -187,7 +187,7 @@ func serve(getenv func(string) string, listen string, stdout, stderr io.Writer) 
 	go func() {
 		seedDone <- seed(ctx, seedConfig{
 			OrchestratorURL: orchestratorURL, PublicURL: publicURL, DatabaseURL: databaseURL, Log: log,
-			AWSEndpoint: awsEndpoint, AWS: demoAWS, BinaryImages: true, Features: features,
+			AWSEndpoint: awsEndpoint, AWS: demoAWS, BinaryImages: true, Features: features, Assistant: true,
 			OnAWS: func(frontend *frontendStack) error {
 				if err := publishPlatform(gh, dataDir, frontend, features); err != nil {
 					return err
