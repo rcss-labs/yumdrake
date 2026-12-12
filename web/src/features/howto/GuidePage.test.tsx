@@ -60,9 +60,9 @@ describe('the guide reader', () => {
   })
 
   it('links to the previous and the next guide in catalog order, across groups', async () => {
-    renderApp(<App />, { route: '/how-to/deploy-from-the-cli-or-a-pipeline' })
+    renderApp(<App />, { route: '/how-to/find-anything-with-the-keyboard' })
     const pager = within(await screen.findByRole('navigation', { name: 'Previous and next guide' }))
-    expect(pager.getByRole('link', { name: /Previous.*Deploy from the web/ })).toHaveAttribute('href', '/how-to/deploy-from-the-web')
+    expect(pager.getByRole('link', { name: /Previous.*Deploy from the CLI or a pipeline/ })).toHaveAttribute('href', '/how-to/deploy-from-the-cli-or-a-pipeline')
     expect(pager.getByRole('link', { name: /Next.*Deploy a frontend/ })).toHaveAttribute('href', '/how-to/deploy-a-frontend')
   })
 
