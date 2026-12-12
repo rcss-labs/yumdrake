@@ -80,6 +80,9 @@ type changeWindowStatusView struct {
 	// Open is true when the run may start now as far as windows go: not
 	// governed, a window is open, or a confirmed emergency start lets it through.
 	Open bool `json:"open"`
+	// OpenByEmergencyStart is true when the windows are closed and only a
+	// confirmed emergency start lets the run through.
+	OpenByEmergencyStart bool `json:"open_by_emergency_start"`
 	// NextOpensAt is the soonest opening of an applying window; null when open
 	// (by a window) or when none opens within eight days.
 	NextOpensAt *time.Time `json:"next_opens_at"`

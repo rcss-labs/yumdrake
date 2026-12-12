@@ -2739,6 +2739,8 @@ export interface ChangeWindowStatus {
   governed: boolean;
   /** The run may start now as far as windows go (a window is open, or a confirmed emergency start). */
   open: boolean;
+  /** True when the windows are closed and only a confirmed emergency start lets the run through. Always sent; optional for older fixtures. */
+  open_by_emergency_start?: boolean;
   /** Soonest opening; null when open or when none opens within eight days. */
   next_opens_at: string | null;
   windows: ChangeWindowRef[];
