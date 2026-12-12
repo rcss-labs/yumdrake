@@ -6,8 +6,10 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 const fakePgRestoreScript = `#!/bin/sh
@@ -147,5 +149,75 @@ func TestPgRestoreMissingProgram(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "fake-pw-123") {
 		t.Fatalf("error %q contains the password", err)
+	}
+}
+
+func TestPgRestoreCancelledIsNotRestoreFailed(t *testing.T) {
+	skipOnWindows(t)
+	path := filepath.Join(t.TempDir(), "pg_restore")
+	// exec, so the kill reaches the sleep and not only its shell.
+	if err := os.WriteFile(path, []byte("#!/bin/sh\nexec sleep 5\n"), 0o755); err != nil { //nolint:gosec // the fake must be executable
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+
+	err := PgRestore{Path: path}.Restore(ctx, "/tmp/x.dump",
+		"postgres://checker@db.example.test:5432/yumdrake_backup_check_abc")
+	if err == nil {
+		t.Fatal("Restore: want error, got nil")
+	}
+	if errors.Is(err, ErrRestoreFailed) {
+		t.Fatalf("error %v wraps ErrRestoreFailed; a timeout is not a failed restore", err)
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("error %v does not wrap context.DeadlineExceeded", err)
+	}
+}
+
+func TestPgRestoreKeepsOnlyLibpqParams(t *testing.T) {
+	skipOnWindows(t)
+	path, argsFile, _ := writeFakePgRestore(t)
+	targetURL := "postgres://checker@db.example.test:5432/yumdrake_backup_check_abc" +
+		"?sslmode=require&pool_max_conns=4&search_path=public&application_name=x&sslpassword=fake-key-pw&default_query_exec_mode=simple_protocol"
+
+	if err := (PgRestore{Path: path}).Restore(context.Background(), "/tmp/x.dump", targetURL); err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+
+	want := "--dbname=postgres://checker@db.example.test:5432/yumdrake_backup_check_abc?application_name=x&sslmode=require"
+	gotArgs := readFileLines(t, argsFile)
+	if !slices.Contains(gotArgs, want) {
+		t.Fatalf("args = %q, want one to be %q", gotArgs, want)
+	}
+}
+
+func TestPgRestorePasswordQueryParamMovesToEnv(t *testing.T) {
+	skipOnWindows(t)
+	path, argsFile, pwFile := writeFakePgRestore(t)
+	const password = "fake-query-pw"
+
+	err := PgRestore{Path: path}.Restore(context.Background(), "/tmp/x.dump",
+		"postgres://checker@db.example.test:5432/yumdrake_backup_check_abc?sslmode=disable&password="+password)
+	if err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+	for _, arg := range readFileLines(t, argsFile) {
+		if strings.Contains(arg, password) {
+			t.Fatalf("password found in argv element %q", arg)
+		}
+	}
+	if got := readFileString(t, pwFile); got != password {
+		t.Fatalf("PGPASSWORD in child = %q, want %q", got, password)
+	}
+
+	// The userinfo password wins over the query parameter.
+	err = PgRestore{Path: path}.Restore(context.Background(), "/tmp/x.dump",
+		"postgres://checker:fake-user-pw@db.example.test:5432/yumdrake_backup_check_abc?password="+password)
+	if err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+	if got := readFileString(t, pwFile); got != "fake-user-pw" {
+		t.Fatalf("PGPASSWORD in child = %q, want the userinfo password", got)
 	}
 }

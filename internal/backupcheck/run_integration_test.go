@@ -446,3 +446,65 @@ func TestRunDropsOnCancel(t *testing.T) {
 		t.Errorf("Dropped = false: %+v", r)
 	}
 }
+
+func TestRunScrubsURLFromFailure(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	parsed, err := url.Parse(f.serverURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	password, _ := parsed.User.Password()
+	if password == "" {
+		t.Fatal("the test server URL has no password to scrub")
+	}
+	restorer := &leakyRestorer{}
+
+	r := Run(context.Background(), f.options(restorer))
+
+	if r.Code() != ExitRestoreFailed || len(r.Failures) == 0 {
+		t.Fatalf("report = %+v", r)
+	}
+	for _, failure := range r.Failures {
+		// Scrub keeps the scheme and host but redacts the user, password and database.
+		if strings.Contains(failure.Message, password) || strings.Contains(failure.Message, parsed.User.String()+"@") {
+			t.Errorf("failure message leaks the URL or password: %q", failure.Message)
+		}
+	}
+}
+
+// leakyRestorer fails with the target URL in its error, as a careless
+// restorer could.
+type leakyRestorer struct{}
+
+func (leakyRestorer) Restore(_ context.Context, _, targetURL string) error {
+	return fmt.Errorf("%w: %s", ErrRestoreFailed, targetURL)
+}
+
+func TestRunCreatesPlainDatabase(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	var isTemplate, exists bool
+	restorer := &fakeRestorer{
+		seed: seedAll(1),
+		onRestore: func() {
+			conn, err := pgx.Connect(context.Background(), f.serverURL)
+			if err != nil {
+				t.Errorf("connect: %v", err)
+				return
+			}
+			defer func() { _ = conn.Close(context.Background()) }()
+			err = conn.QueryRow(context.Background(),
+				`SELECT true, datistemplate FROM pg_database WHERE datname = $1`, f.scratch).Scan(&exists, &isTemplate)
+			if err != nil {
+				t.Errorf("pg_database: %v", err)
+			}
+		},
+	}
+
+	requireCode(t, Run(context.Background(), f.options(restorer)), ExitPassed)
+
+	if !exists || isTemplate {
+		t.Errorf("scratch database exists=%v datistemplate=%v, want true and false", exists, isTemplate)
+	}
+}

@@ -251,3 +251,53 @@ func TestBackupCheckOptions(t *testing.T) {
 		t.Fatalf("DumpPath = %q, want the --dump path", opts.DumpPath)
 	}
 }
+
+func TestBackupCheckSlackTextIsFirstLineOnly(t *testing.T) {
+	long := strings.Repeat("x", 400)
+	report := backupcheck.Report{Failures: []backupcheck.Failure{{
+		Code:    3,
+		Message: "restore failed: " + long + "\nCONTEXT: COPY users, line 1: \"fake-row-data\"",
+	}}}
+	stubs := stubBackupCheck(t, report, nil)
+	var stdout bytes.Buffer
+
+	backupCheck(context.Background(), []string{"--dump", "dump.fc"},
+		mapEnv(checkEnv(fakeWebhook)), &stdout, &bytes.Buffer{})
+
+	if strings.Contains(stubs.postText, "fake-row-data") || strings.Contains(stubs.postText, "\n") {
+		t.Fatalf("Slack text carries more than the first line: %q", stubs.postText)
+	}
+	prefix := "Yumdrake backup check failed (exit 3): "
+	message := strings.TrimPrefix(stubs.postText, prefix)
+	if !strings.HasSuffix(message, "…") || len([]rune(message)) != 301 {
+		t.Fatalf("message = %q (%d runes), want 300 characters and an ellipsis", message, len([]rune(message)))
+	}
+	if !strings.Contains(stdout.String(), "fake-row-data") {
+		t.Fatalf("stdout lost the full message:\n%s", stdout.String())
+	}
+}
+
+func TestBackupCheckSlackPostsAfterTimeout(t *testing.T) {
+	report := backupcheck.Report{Failures: []backupcheck.Failure{{Code: 1, Message: "timed out"}}}
+	stubs := stubBackupCheck(t, report, nil)
+	runBackupCheck = func(ctx context.Context, _ backupcheck.Options) backupcheck.Report {
+		<-ctx.Done()
+		return report
+	}
+	var postErr error
+	postBackupFailure = func(ctx context.Context, _ *http.Client, _, _ string) error {
+		stubs.postCalls++
+		postErr = ctx.Err()
+		return nil
+	}
+
+	backupCheck(context.Background(), []string{"--dump", "dump.fc", "--timeout", "1ms"},
+		mapEnv(checkEnv(fakeWebhook)), &bytes.Buffer{}, &bytes.Buffer{})
+
+	if stubs.postCalls != 1 {
+		t.Fatalf("Slack posted %d times, want 1", stubs.postCalls)
+	}
+	if postErr != nil {
+		t.Fatalf("the Slack post context is already done: %v", postErr)
+	}
+}

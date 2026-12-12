@@ -38,6 +38,11 @@ func (p PgRestore) Restore(ctx context.Context, dumpPath, targetURL string) erro
 		password, hasPassword = u.User.Password()
 		u.User = url.User(u.User.Username())
 	}
+	query := u.Query()
+	if !hasPassword && query.Get("password") != "" {
+		password, hasPassword = query.Get("password"), true
+	}
+	u.RawQuery = libpqQuery(query).Encode()
 
 	cmd := exec.CommandContext(ctx, program, //nolint:gosec // the operator's configured pg_restore; arguments are not shell-interpreted
 		"--no-owner",
@@ -57,6 +62,10 @@ func (p PgRestore) Restore(ctx context.Context, dumpPath, targetURL string) erro
 	if err == nil {
 		return nil
 	}
+	if ctx.Err() != nil {
+		// The context killed pg_restore: the restore was stopped, not judged bad.
+		return fmt.Errorf("pg_restore stopped: %w", ctx.Err())
+	}
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) {
 		text := strings.TrimSpace(string(tail.Bytes()))
@@ -66,6 +75,26 @@ func (p PgRestore) Restore(ctx context.Context, dumpPath, targetURL string) erro
 		return fmt.Errorf("%w: pg_restore exit %d: %s", ErrRestoreFailed, exitErr.ExitCode(), text)
 	}
 	return fmt.Errorf("pg_restore: %w", err)
+}
+
+// libpqQueryParams are the URL query parameters libpq accepts and that carry
+// no secret. pgx-only parameters (pool_max_conns, search_path, ...) make
+// pg_restore reject the URL; password and sslpassword must not reach argv.
+var libpqQueryParams = map[string]bool{
+	"sslmode": true, "sslrootcert": true, "sslcert": true, "sslkey": true,
+	"connect_timeout": true, "application_name": true, "target_session_attrs": true,
+	"options": true, "host": true, "port": true, "sslnegotiation": true, "channel_binding": true,
+}
+
+// libpqQuery returns the allowed parameters of query.
+func libpqQuery(query url.Values) url.Values {
+	kept := url.Values{}
+	for key, values := range query {
+		if libpqQueryParams[key] {
+			kept[key] = values
+		}
+	}
+	return kept
 }
 
 // withPgPassword returns env without any PGPASSWORD entry, plus PGPASSWORD set

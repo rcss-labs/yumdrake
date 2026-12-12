@@ -212,12 +212,12 @@ func (s *runState) checkTables(ctx context.Context, pool *pgxpool.Pool, allowEmp
 	for _, table := range KeyTables {
 		quoted := pgx.Identifier{table}.Sanitize()
 		count := TableCount{Name: table}
-		if err := pool.QueryRow(ctx, `SELECT to_regclass($1) IS NOT NULL`, quoted).Scan(&count.Exists); err != nil {
+		if err := pool.QueryRow(ctx, `SELECT to_regclass($1) IS NOT NULL`, "public."+quoted).Scan(&count.Exists); err != nil {
 			s.fail(ExitCouldNotCheck, "look for table %s: %v", table, err)
 			continue
 		}
 		if count.Exists {
-			if err := pool.QueryRow(ctx, `SELECT count(*) FROM `+quoted).Scan(&count.Rows); err != nil {
+			if err := pool.QueryRow(ctx, `SELECT count(*) FROM public.`+quoted).Scan(&count.Rows); err != nil {
 				s.fail(ExitCouldNotCheck, "count the rows of table %s: %v", table, err)
 				continue
 			}
@@ -266,7 +266,7 @@ func createDatabase(ctx context.Context, serverURL, name string) error {
 		return fmt.Errorf("connect to the server: %w", err)
 	}
 	defer func() { _ = conn.Close(context.WithoutCancel(ctx)) }()
-	_, err = conn.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{name}.Sanitize())
+	_, err = conn.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{name}.Sanitize()+" TEMPLATE template0")
 	return err
 }
 
