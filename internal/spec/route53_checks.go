@@ -216,10 +216,10 @@ func recordTargetKey(step Step) string {
 
 // expandRoute53Record fills the placeholders of a route53-record step's fields
 // in place. The weights map and the alias target are copies made by Expand.
-func (s *Step) expandRoute53Record(values map[string]string) []string {
+func (s *Step) expandRoute53Record(cache *templateCache, values map[string]string) []string {
 	var problems []string
 	fill := func(field string, value *string) {
-		filled, err := SubstituteKeepingOutputs(*value, values)
+		filled, err := cache.substituteKeepingOutputs(*value, values)
 		if err != nil {
 			problems = append(problems, fmt.Sprintf("%s: %v", field, err))
 			return
