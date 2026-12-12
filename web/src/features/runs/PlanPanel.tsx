@@ -378,6 +378,7 @@ export function PlanPanel({ run }: { run: RunDetail }) {
   const unverified = plan.checks.filter(
     (check) => check.status === "not_verified",
   );
+  const warnings = plan.checks.filter((check) => check.status === "warning");
 
   return (
     <Card className="plan-panel">
@@ -389,6 +390,13 @@ export function PlanPanel({ run }: { run: RunDetail }) {
             {plural(failed.length, "check failed", "checks failed")}.
           </p>
           <CheckList checks={failed} />
+        </Note>
+      )}
+      {/* Outside the details too, so a warning shows while the plan card is closed. Warnings never stop a run. */}
+      {warnings.length > 0 && (
+        <Note tone="warning" className="plan-warnings">
+          <p>Warnings that do not stop the run:</p>
+          <CheckList checks={warnings} />
         </Note>
       )}
       <RequiredRuns met={plan.requires_met} />
