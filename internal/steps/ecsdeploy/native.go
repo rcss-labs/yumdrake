@@ -138,6 +138,11 @@ func judgeECSRollback(o Observation, ourTaskDef string, timeout time.Duration) V
 			if aws.ToString(o.Service.TaskDefinition) == ourTaskDef {
 				return Verdict{State: "succeeded"}
 			}
+			detail := "ECS finished the rollback, but the service runs " + aws.ToString(o.Service.TaskDefinition) + ", not " + ourTaskDef
+			if dep.Rollback != nil && aws.ToString(dep.Rollback.ServiceRevisionArn) != "" {
+				detail += "; ECS rolled back to " + aws.ToString(dep.Rollback.ServiceRevisionArn)
+			}
+			return Verdict{"failed", "ECS rolled back to another revision", detail}
 		case ecstypes.ServiceDeploymentStatusRollbackFailed:
 			return Verdict{"unknown", "ECS could not roll back", withECSWords("the deployment's status is ROLLBACK_FAILED; the service may be on either revision", dep)}
 		case ecstypes.ServiceDeploymentStatusSuccessful, ecstypes.ServiceDeploymentStatusStopped:
@@ -176,18 +181,32 @@ func waitOrTimeout(o Observation, timeout time.Duration) Verdict {
 	return Verdict{state, "timed out after " + timeout.String(), detail}
 }
 
+// judgeUnsettledDeployment reads a rolling service's deployment that ECS
+// could not roll back or that was stopped; these decide whatever the primary
+// deployment says.
+func judgeUnsettledDeployment(dep *ecstypes.ServiceDeployment) (Verdict, bool) {
+	if dep == nil {
+		return Verdict{}, false
+	}
+	switch dep.Status {
+	case ecstypes.ServiceDeploymentStatusRollbackFailed:
+		return Verdict{"unknown", "ECS could not roll back", withECSWords("the deployment's status is ROLLBACK_FAILED; the service may be on either revision", dep)}, true
+	case ecstypes.ServiceDeploymentStatusStopped:
+		return Verdict{"failed", "the ECS deployment was stopped", withECSWords("the deployment's status is STOPPED", dep)}, true
+	}
+	return Verdict{}, false
+}
+
 // judgeEndedDeployment reads a rolling service's deployment that ECS rolled
-// back or stopped before the primary deployment flipped.
+// back before the primary deployment flipped.
 func judgeEndedDeployment(dep *ecstypes.ServiceDeployment) (Verdict, bool) {
 	if dep == nil {
 		return Verdict{}, false
 	}
 	switch dep.Status {
 	case ecstypes.ServiceDeploymentStatusRollbackRequested, ecstypes.ServiceDeploymentStatusRollbackInProgress,
-		ecstypes.ServiceDeploymentStatusRollbackSuccessful, ecstypes.ServiceDeploymentStatusStopped:
+		ecstypes.ServiceDeploymentStatusRollbackSuccessful:
 		return Verdict{"failed", "ECS rolled back", withECSWords("the ECS deployment's status is "+string(dep.Status), dep)}, true
-	case ecstypes.ServiceDeploymentStatusRollbackFailed:
-		return Verdict{"unknown", "ECS could not roll back", withECSWords("the deployment's status is ROLLBACK_FAILED; the service may be on either revision", dep)}, true
 	}
 	return Verdict{}, false
 }
@@ -571,9 +590,13 @@ func (r *leg) recordRollout(svc ecstypes.Service, dep *ecstypes.ServiceDeploymen
 		return
 	}
 	if err := r.env.Checkpoint(r.ctx, r.res); err != nil {
-		r.env.Log("warn", "Progress could not be saved; trying again.")
+		if !r.saveFailing {
+			r.saveFailing = true
+			r.env.Log("warn", "Progress could not be saved; trying again.")
+		}
 		return
 	}
+	r.saveFailing = false
 	r.savedRollout = raw
 }
 
@@ -727,12 +750,14 @@ func (r *leg) findRollbackTarget(target string) (arn string, ok bool) {
 		fallback(err)
 		return "", false
 	}
+	// The rollback lands on the deployment's sources: take it only when every
+	// one of them is the revision the restore asks for.
 	for _, source := range sources {
-		if taskDefs[source] == target {
-			return newest, true
+		if taskDefs[source] != target {
+			return "", false
 		}
 	}
-	return "", false
+	return newest, len(sources) > 0
 }
 
 func (r *leg) rollbackOnce(arn, key string) attempt {

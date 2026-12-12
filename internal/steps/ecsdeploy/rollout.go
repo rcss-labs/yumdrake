@@ -71,6 +71,11 @@ func Judge(o Observation, ourTaskDef string, timeout time.Duration) Verdict {
 	if isNative(o.Strategy) {
 		return judgeNative(o, ourTaskDef, timeout)
 	}
+	// 3a. ECS could not roll back, or the deployment was stopped: that decides
+	// whatever the primary deployment says.
+	if v, ended := judgeUnsettledDeployment(o.Deployment); ended {
+		return v
+	}
 	// 3. ECS put another revision in charge (circuit breaker rollback).
 	if primary != nil && aws.ToString(primary.TaskDefinition) != ourTaskDef {
 		now := aws.ToString(primary.TaskDefinition)

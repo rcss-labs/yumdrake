@@ -635,3 +635,189 @@ func TestUpdateServiceNeverSetsDeploymentConfiguration(t *testing.T) {
 		})
 	}
 }
+
+// --- review fixes ---------------------------------------------------------------------
+
+func TestRollingDeployIgnoresDeploymentReadFailures(t *testing.T) {
+	for name, err := range map[string]error{
+		"server error":    refusal(503, "ServiceUnavailable"),
+		"connection":      errors.New("connection reset"),
+		"throttled":       refusal(400, "ThrottlingException"),
+		"gateway timeout": refusal(504, "GatewayTimeout"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.withStrategy(ecstypes.DeploymentStrategyRolling, 0, true)
+			f.ecs.completeAfter = 45 // more than three minutes of polls
+			f.scriptDeploy(dep(ecstypes.ServiceDeploymentStatusInProgress, ""))
+			f.ecs.sd.err = func(string) error { return err }
+			out := f.run()
+			f.want(out, "succeeded")
+			if f.clock.Now().Sub(t0) < 3*time.Minute {
+				t.Errorf("only %s passed", f.clock.Now().Sub(t0))
+			}
+			if got := f.countLogged("ecs:ListServiceDeployments"); got != 1 {
+				t.Errorf("the failed read is logged once per streak, got %d:\n%s", got, f.logText())
+			}
+			if f.countLogged("The service could not be read") != 0 {
+				t.Errorf("the service was readable:\n%s", f.logText())
+			}
+		})
+	}
+}
+
+func TestRestoreRollbackNeedsEverySourceToBeTheTarget(t *testing.T) {
+	f := newFixture(t)
+	f.scriptRestore(revOld, "arn:rev/other")
+	f.want(f.run(), "succeeded")
+	if len(f.ecs.sd.stops) != 0 || len(f.ecs.updates) != 1 {
+		t.Errorf("stops %d, updates %d: a deployment with another source is not rolled back to the target", len(f.ecs.sd.stops), len(f.ecs.updates))
+	}
+}
+
+func TestRestoreRollbackNoAnswerIsUnknown(t *testing.T) {
+	for name, err := range map[string]error{
+		"connection reset": errors.New("connection reset"),
+		"server error":     refusal(503, "ServiceUnavailable"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.scriptRestore(revOld)
+			f.ecs.sd.err = func(op string) error {
+				if op == "stop" {
+					return err
+				}
+				return nil
+			}
+			out := f.run()
+			f.want(out, "unknown")
+			if len(f.ecs.updates) != 0 {
+				t.Errorf("the service was updated after an unanswered rollback: %+v", f.ecs.updates)
+			}
+		})
+	}
+}
+
+func TestRestoreAmbiguousRollbackWithUnreadableDeploymentIsUnknown(t *testing.T) {
+	f := newFixture(t)
+	f.scriptRestore(revOld)
+	f.ecs.sd.err = func(op string) error {
+		if op == "describe" {
+			return errors.New("connection reset")
+		}
+		return nil
+	}
+	f.env.PresetOps = []store.Op{{
+		ID: 1, Seq: 1, Name: "rollback-service-deployment", Key: "rollback-service-deployment:" + sdARN, State: "intended", At: t0,
+		Intent: json.RawMessage(`{"cluster":"c","service":"web","service_deployment":"` + sdARN + `"}`),
+	}}
+	out := f.run()
+	f.want(out, "unknown")
+	if out.FailureShort != "could not check an interrupted rollback" || len(f.ecs.updates) != 0 || len(f.ecs.sd.stops) != 0 {
+		t.Errorf("outcome %q, updates %d, stops %d", out.FailureShort, len(f.ecs.updates), len(f.ecs.sd.stops))
+	}
+}
+
+func TestRestoreByECSRollbackHasNoStableWindow(t *testing.T) {
+	f := newFixture(t)
+	f.scriptRestore(revOld)
+	f.want(f.run(), "succeeded")
+	if got := f.clock.Now().Sub(t0); got >= 15*time.Second {
+		t.Errorf("waited %s: ECS already finished the rollback", got)
+	}
+	if f.countLogged("confirming it stays stable") != 0 {
+		t.Errorf("log:\n%s", f.logText())
+	}
+}
+
+func TestTakeoverWithCheckpointOfAnotherRevisionLooksTheDeploymentUpAgain(t *testing.T) {
+	f := newFixture(t)
+	f.withStrategy(ecstypes.DeploymentStrategyBlueGreen, 5, false)
+	f.ecs.addTD(8, stamp(runID, legID))
+	f.ecs.applyUpdate(tdARN(8))
+	f.scriptDeploy(dep(ecstypes.ServiceDeploymentStatusSuccessful, ecstypes.ServiceDeploymentLifecycleStageCleanUp))
+	f.env.PresetOps = []store.Op{
+		{ID: 1, Seq: 1, Name: "register-task-definition", Key: "register-task-definition:77", State: "done"},
+		{ID: 2, Seq: 2, Name: "update-service", Key: "update-service:" + tdARN(8), State: "done", At: t0},
+	}
+	saved, _ := json.Marshal(ecsdeploy.Result{TaskDefinition: tdARN(9), Rollout: &ecsdeploy.Rollout{ServiceDeployment: "arn:another-deployment", Via: ecsdeploy.ViaUpdate}})
+	f.env.Resumed = saved
+	f.want(f.run(), "succeeded")
+	if len(f.ecs.sd.lists) == 0 || f.ecs.sd.describes["arn:another-deployment"] != 0 {
+		t.Errorf("lists %d, describes of the stale ARN %d", len(f.ecs.sd.lists), f.ecs.sd.describes["arn:another-deployment"])
+	}
+}
+
+func TestRestoreAfterAnUpdateWasRecordedDoesNotAskForARollback(t *testing.T) {
+	f := newFixture(t)
+	f.scriptRestore(revOld)
+	f.ecs.applyUpdate(tdARN(6))
+	f.env.PresetOps = []store.Op{{ID: 1, Seq: 1, Name: "update-service", Key: "update-service:" + tdARN(6), State: "done", At: t0}}
+	f.want(f.run(), "succeeded")
+	if len(f.ecs.sd.stops) != 0 || slices.Contains(f.env.DoKeys(), "rollback-service-deployment:"+sdARN) {
+		t.Errorf("stops %d, keys %v", len(f.ecs.sd.stops), f.env.DoKeys())
+	}
+}
+
+func TestRestoreRollsBackTheNewestInProgressDeployment(t *testing.T) {
+	// d1 is the newest and d0 older; which of them comes from the target decides.
+	for name, tc := range map[string]struct {
+		newestFromTarget bool
+		wantStops        int
+	}{
+		"newest comes from the target":    {true, 1},
+		"only an older one comes from it": {false, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.scriptRestore(revOld)
+			inner := f.ecs.sd.state
+			f.ecs.sd.briefs = []ecstypes.ServiceDeploymentBrief{ // oldest first on purpose
+				{ServiceDeploymentArn: aws.String(sdOld), TargetServiceRevisionArn: aws.String(revNew), CreatedAt: aws.Time(t0.Add(-2 * time.Minute))},
+				{ServiceDeploymentArn: aws.String(sdARN), TargetServiceRevisionArn: aws.String(revNew), CreatedAt: aws.Time(t0.Add(-time.Minute))},
+			}
+			f.ecs.sd.state = func(e *fakeECS, arn string, n int) *ecstypes.ServiceDeployment {
+				d := inner(e, arn, n)
+				fromTarget := (arn == sdARN) == tc.newestFromTarget
+				if !fromTarget {
+					d.SourceServiceRevisions = []ecstypes.ServiceRevisionSummary{{Arn: aws.String("arn:rev/other")}}
+				}
+				return d
+			}
+			f.want(f.run(), "succeeded")
+			if len(f.ecs.sd.stops) != tc.wantStops {
+				t.Fatalf("stops = %d, want %d", len(f.ecs.sd.stops), tc.wantStops)
+			}
+			if tc.wantStops == 1 && aws.ToString(f.ecs.sd.stops[0].ServiceDeploymentArn) != sdARN {
+				t.Errorf("stopped %s", aws.ToString(f.ecs.sd.stops[0].ServiceDeploymentArn))
+			}
+		})
+	}
+}
+
+func TestRefusedReadsNeverLogAnAWSMessage(t *testing.T) {
+	t.Run("restore lookup refused", func(t *testing.T) {
+		f := newFixture(t)
+		f.scriptRestore(revOld)
+		f.ecs.sd.err = func(op string) error {
+			if op == "list" {
+				return refusal(403, "AccessDeniedException")
+			}
+			return nil
+		}
+		f.want(f.run(), "succeeded")
+		if strings.Contains(f.logText(), "secret detail") || f.countLogged("AccessDeniedException") == 0 {
+			t.Errorf("log:\n%s", f.logText())
+		}
+	})
+	t.Run("native without the API", func(t *testing.T) {
+		f := newFixture(t)
+		f.withStrategy(ecstypes.DeploymentStrategyBlueGreen, 5, false)
+		f.scriptDeploy(dep(ecstypes.ServiceDeploymentStatusInProgress, ""))
+		f.ecs.sd.err = func(string) error { return refusal(403, "AccessDeniedException") }
+		f.want(f.run(), "unknown")
+		if strings.Contains(f.logText(), "secret detail") || f.countLogged("AccessDeniedException") == 0 {
+			t.Errorf("log:\n%s", f.logText())
+		}
+	})
+}
