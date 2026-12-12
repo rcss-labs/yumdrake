@@ -175,7 +175,7 @@ The AWS targets use the orchestrator's own AWS identity. The variables are liste
 2. Set `YUMDRAKE_AUDIT_CLOUDWATCH_LOG_GROUP`. The stream is `yumdrake-audit` unless you set `YUMDRAKE_AUDIT_CLOUDWATCH_LOG_STREAM`. Yumdrake creates the stream when it is missing.
 3. Give the orchestrator's AWS identity `logs:PutLogEvents` and `logs:CreateLogStream`.
 
-Each audit event is one log event. Its message is the event JSON.
+Each audit event is one log event. Its message is the event JSON. CloudWatch takes at most 256 KiB per log event: a larger event is sent without its `detail`, with `"detail_omitted":true` and `"detail_bytes"` (its size) instead. Its `seq`, `prev_hash` and `hash` are kept, so the chain still links, but its own hash can only be checked against the full event from S3, a webhook or `verify-audit`.
 
 ## Set up a webhook
 
@@ -191,7 +191,7 @@ Each request is a `POST` with:
 - `User-Agent: yumdrake-audit-stream`
 - `X-Yumdrake-Signature: sha256=<hex>`, the HMAC-SHA256 of the exact body bytes, keyed with the secret
 
-The body is `{"version":1,"events":[...]}`, with up to 20 events of the shape above. Parse the body; do not hash parts of the raw text. A `2xx` answer means the batch was delivered. Any other answer, or no answer within 10 seconds, means it is tried again. Redirects are not followed, so a redirect counts as a failure.
+The body is `{"version":1,"events":[...]}`, with up to 20 events of the shape above. Parse the body; do not hash parts of the raw text. A `2xx` answer means the batch was delivered. Any other answer, or no answer within 10 seconds, means it is tried again. Redirects are not followed, so a redirect counts as a failure. If your receiver answers `413` to a batch, each of its events is sent again on its own; accept bodies of at least 1 MiB so a single event always fits.
 
 To check the signature, compute it over the raw body before you parse it, and compare in constant time. Use the secret you set in `YUMDRAKE_AUDIT_WEBHOOK_SECRET` in place of the placeholder:
 
