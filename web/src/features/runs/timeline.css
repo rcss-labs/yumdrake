@@ -1,0 +1,225 @@
+/* The run timeline: legs and waits on one time axis, or the same bars as a table. */
+.tl {
+  --tl-approval: #7c4dc9;
+  --tl-lock: #0b8a8f;
+  --tl-freeze: #c2358f;
+  --tl-capacity: #8a6a2f;
+  --tl-wave: #5c7a1f;
+  background: Canvas;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  min-width: 0;
+}
+.tl-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+  padding: 12px 16px;
+}
+.tl-head h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 500;
+}
+.tl [id]:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 0 16px 16px;
+}
+.tl-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+  color: var(--ink3);
+}
+.tl-swatch {
+  display: inline-block;
+  width: 12px;
+  height: 9px;
+  margin-right: 5px;
+  border-radius: 2px;
+  vertical-align: -1px;
+}
+.tl-empty {
+  margin: 0;
+  font-size: 13px;
+  color: var(--ink3);
+}
+
+/* Colours: the four tones, and one per kind of wait with a diagonal hatch on top so colour is not the only cue. */
+.tl [data-tone='ok'] {
+  --tl-color: var(--ok);
+}
+.tl [data-tone='bad'] {
+  --tl-color: var(--bad);
+}
+.tl [data-tone='run'] {
+  --tl-color: var(--run);
+}
+.tl [data-tone='wait'] {
+  --tl-color: var(--wait);
+}
+.tl [data-tone='neutral'] {
+  --tl-color: var(--mute);
+}
+.tl [data-tone] {
+  background: var(--tl-color, var(--mute));
+}
+.tl [data-wait='approval'] {
+  --tl-color: var(--tl-approval);
+}
+.tl [data-wait='lock'] {
+  --tl-color: var(--tl-lock);
+}
+.tl [data-wait='freeze'] {
+  --tl-color: var(--tl-freeze);
+}
+.tl [data-wait='capacity'] {
+  --tl-color: var(--tl-capacity);
+}
+.tl [data-wait='wave'] {
+  --tl-color: var(--tl-wave);
+}
+.tl [data-wait] {
+  background: repeating-linear-gradient(135deg, var(--tl-color) 0 3px, transparent 3px 6px), color-mix(in srgb, var(--tl-color) 28%, Canvas);
+}
+
+/* chart */
+.tl-chart {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.tl-axis {
+  display: grid;
+  grid-template-columns: 180px 1fr auto;
+  font-size: 12px;
+  color: var(--ink3);
+  font-variant-numeric: tabular-nums;
+}
+.tl-axis > :first-child {
+  grid-column: 2;
+  grid-row: 1;
+}
+.tl-axis-total {
+  grid-column: 2;
+  grid-row: 1;
+  text-align: center;
+}
+.tl-axis > :last-child {
+  grid-column: 3;
+  grid-row: 1;
+}
+.tl-row {
+  display: grid;
+  grid-template-columns: 180px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0 12px;
+  padding: 4px 0;
+  border-top: 1px solid var(--line);
+}
+.tl-label {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.tl-detail {
+  font-size: 12px;
+  color: var(--ink3);
+}
+.tl-track {
+  position: relative;
+  grid-column: 2 / 4;
+  height: 22px;
+  background: var(--raised);
+  border-radius: 3px;
+}
+.tl-bar {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  min-width: 3px;
+  border-radius: 3px;
+}
+.tl-bar[data-kind='queued'] {
+  opacity: 0.35;
+}
+.tl-bar[data-open] {
+  border-right: 3px dashed var(--ink);
+  animation: tl-pulse 1.6s ease-in-out infinite;
+}
+@keyframes tl-pulse {
+  50% {
+    opacity: 0.75;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tl-bar[data-open] {
+    animation: none;
+  }
+}
+.tl-bar:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+  z-index: 1;
+}
+.tl-tip {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  z-index: 2;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: min(360px, 80vw);
+  padding: 6px 10px;
+  border-radius: var(--r);
+  background: var(--ink);
+  color: var(--surface);
+  font-size: 12px;
+  pointer-events: none;
+}
+
+/* table */
+.tl-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.tl-table th,
+.tl-table td {
+  padding: 6px 10px;
+  text-align: left;
+  border-top: 1px solid var(--line);
+  font-variant-numeric: tabular-nums;
+}
+.tl-table th {
+  font-weight: 500;
+  color: var(--ink3);
+}
+.tl-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+@media (max-width: 720px) {
+  .tl-axis {
+    grid-template-columns: 1fr 1fr auto;
+  }
+  .tl-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .tl-track {
+    grid-column: 1;
+  }
+}
