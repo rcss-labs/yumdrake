@@ -43,12 +43,13 @@ export function CalendarPage() {
   }
 
   const truncated = calendar.data?.runs_truncated || calendar.data?.occurrences_truncated
+  const windowsTruncated = calendar.data?.change_windows_truncated === true
 
   return (
     <>
       <PageHeader
         title="Calendar"
-        lead="Freezes, schedules and runs in one place: check before you plan a release."
+        lead="Freezes, change windows, schedules and runs in one place: check before you plan a release."
       />
       <div className="cal-toolbar">
         <div className="cal-nav">
@@ -88,6 +89,9 @@ export function CalendarPage() {
           <span className="cal-swatch cal-swatch-freeze" aria-hidden="true" /> Freeze
         </span>
         <span className="cal-legend-item">
+          <span className="cal-swatch cal-swatch-window" aria-hidden="true" /> Change window
+        </span>
+        <span className="cal-legend-item">
           <span className="cal-dot" data-tone="ok" aria-hidden="true" /> Run
         </span>
         <span className="cal-legend-item">
@@ -95,6 +99,7 @@ export function CalendarPage() {
         </span>
       </p>
       {truncated && <Note>Only part of this range is shown: narrow it with the filters or the week view.</Note>}
+      {windowsTruncated && <Note>Only the first 1000 change window spans are shown.</Note>}
       {calendar.isPending && <Loading />}
       {calendar.isError && <ErrorState error={calendar.error} onRetry={() => void calendar.refetch()} />}
       {calendar.data && <CalendarGrid view={view} weeks={buildWeeks(view, anchor, calendar.data, now)} weekHref={weekHref} />}

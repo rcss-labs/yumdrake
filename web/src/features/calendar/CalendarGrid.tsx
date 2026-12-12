@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom'
 import { Icon, runStatusLabels, statusTone, type RunStatus, type StatusTone } from '../../ui'
 import { cx } from '../../ui/classnames'
-import type { CalendarBand, CalendarDay, CalendarEntry, CalendarView, CalendarWeek } from './calendarModel'
+import type { CalendarBand, CalendarDay, CalendarEntry, CalendarView, CalendarWeek, WindowBand } from './calendarModel'
 import './calendar.css'
 
 export interface CalendarGridProps {
@@ -15,7 +15,7 @@ const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 /** A month cell shows this many entries before its "+N more" link. */
 const MONTH_ENTRY_LIMIT = 3
 
-/** The month or week table: a freeze band row above each week's day row. */
+/** The month or week table: the freeze and change window band rows above each week's day row. */
 export function CalendarGrid({ view, weeks, weekHref }: CalendarGridProps) {
   return (
     <div className="cal-scroll">
@@ -34,6 +34,9 @@ export function CalendarGrid({ view, weeks, weekHref }: CalendarGridProps) {
             {week.bands.map((band) => (
               <BandRow key={band.key} band={band} />
             ))}
+            {week.windowBands.map((band) => (
+              <BandRow key={band.key} band={band} />
+            ))}
             <tr className="cal-days">
               {week.days.map((day) => (
                 <DayCell key={day.key} day={day} view={view} weekHref={weekHref} />
@@ -46,8 +49,9 @@ export function CalendarGrid({ view, weeks, weekHref }: CalendarGridProps) {
   )
 }
 
-function BandRow({ band }: { band: CalendarBand }) {
+function BandRow({ band }: { band: CalendarBand | WindowBand }) {
   const afterSpan = 7 - band.startCol - band.span
+  const isWindow = 'windowId' in band
   return (
     <tr className="cal-band-row">
       {band.startCol > 0 && <td colSpan={band.startCol} />}
@@ -55,14 +59,15 @@ function BandRow({ band }: { band: CalendarBand }) {
         <Link
           className={cx(
             'cal-band',
-            !band.active && 'cal-band-ended',
+            isWindow ? 'cal-band-window' : !band.active && 'cal-band-ended',
             band.continuesBefore && 'cal-band-before',
             band.continuesAfter && 'cal-band-after',
           )}
           to={band.href}
           aria-label={band.label}
+          title={isWindow ? `${band.description}, ${band.time}` : undefined}
         >
-          <Icon name="freeze" /> {band.title} · {band.detail}
+          <Icon name={isWindow ? 'calendar' : 'freeze'} /> {band.title} · {band.detail}
         </Link>
       </td>
       {afterSpan > 0 && <td colSpan={afterSpan} />}

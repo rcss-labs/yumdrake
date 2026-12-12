@@ -90,6 +90,12 @@
   border-bottom-right-radius: 0;
 }
 
+/* Change window bands: calm blue, so they read apart from the amber freezes */
+.cal-band-window {
+  background: var(--run-b);
+  color: var(--run-t);
+}
+
 /* Entries */
 .cal-entries {
   list-style: none;
@@ -201,6 +207,13 @@
   border-radius: var(--r-sm);
   background: var(--wait-b);
   border-left: 3px solid var(--mute);
+}
+.cal-swatch-window {
+  width: 14px;
+  height: 8px;
+  border-radius: var(--r-sm);
+  background: var(--run-b);
+  border-left: 3px solid var(--run);
 }
 
 @media (max-width: 720px) {
