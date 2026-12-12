@@ -262,10 +262,12 @@ func (e *Engine) advanceLocked(ctx context.Context, tx pgx.Tx, run store.Run, o 
 	if run.State == "running" || run.State == "needs_reconciliation" {
 		// A run leaving needs_reconciliation may queue its failure legs: they count
 		// against the same capacity.
-		view.RunningInEnv, view.RunningInAccount, err = store.ActiveLegsOfOtherRuns(ctx, tx, run.ID, run.Environment, run.AWSAccount)
+		var byAccount map[string]int
+		view.RunningInEnv, byAccount, err = store.ActiveLegsOfOtherRuns(ctx, tx, run.ID, run.Environment, []string{run.AWSAccount})
 		if err != nil {
 			return err
 		}
+		view.RunningInAccount = byAccount[run.AWSAccount]
 	}
 	if run.State == "resolving" && run.AutoStart {
 		if view.ForeignApprovalRequired, err = foreignApprovalRequired(ctx, tx, run); err != nil {

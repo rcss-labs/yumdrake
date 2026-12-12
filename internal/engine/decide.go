@@ -43,6 +43,11 @@ type View struct {
 	// RunningInEnv and RunningInAccount count legs of OTHER runs that are
 	// queued, claimed or running.
 	RunningInEnv, RunningInAccount int
+	// RunningInOtherAccounts counts the same legs per AWS account other than the
+	// run's own, for the accounts its steps change (RunStep.ChangedAccounts): a
+	// leg counts against its run's account and against every account its step
+	// changes.
+	RunningInOtherAccounts map[string]int
 	Limits                         Limits
 	// Now is the time a leg waiting for its next try is compared against.
 	Now time.Time

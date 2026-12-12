@@ -201,22 +201,40 @@ func FlagLegCancel(ctx context.Context, tx DBTX, legID int64) error {
 }
 
 // ActiveLegsOfOtherRuns counts the queued, claimed and running legs of runs
-// other than runID: in the same environment and in the same AWS account (an
-// empty account never matches). The scheduler uses it to stay under the
-// concurrency limits.
-func ActiveLegsOfOtherRuns(ctx context.Context, db DBTX, runID int64, environment, awsAccount string) (inEnvironment, inAccount int, err error) {
-	err = db.QueryRow(ctx,
-		`SELECT count(*) FILTER (WHERE r.environment = $2),
-		        count(*) FILTER (WHERE $3 <> '' AND r.aws_account = $3)
-		 FROM legs l JOIN runs r ON r.id = l.run_id
-		 WHERE l.run_id <> $1 AND l.state IN ('queued', 'claimed', 'running')
-		   AND (r.environment = $2 OR ($3 <> '' AND r.aws_account = $3))
-		   AND NOT EXISTS (SELECT 1 FROM run_steps st WHERE st.id = l.step_id AND st.use = 'run-job')`,
-		runID, environment, awsAccount).Scan(&inEnvironment, &inAccount)
-	if err != nil {
-		return 0, 0, fmt.Errorf("active legs of other runs: %w", mapError(err))
+// other than runID: in the same environment, and per AWS account of accounts
+// (an empty account never matches). The scheduler uses it to stay under the
+// concurrency limits. byAccount has an entry for every account asked about.
+func ActiveLegsOfOtherRuns(ctx context.Context, db DBTX, runID int64, environment string, accounts []string) (inEnvironment int, byAccount map[string]int, err error) {
+	byAccount = map[string]int{}
+	for _, account := range accounts {
+		byAccount[account] = 0
 	}
-	return inEnvironment, inAccount, nil
+	err = db.QueryRow(ctx,
+		`SELECT count(*)
+		 FROM legs l JOIN runs r ON r.id = l.run_id
+		 WHERE l.run_id <> $1 AND l.state IN ('queued', 'claimed', 'running') AND r.environment = $2
+		   AND NOT EXISTS (SELECT 1 FROM run_steps st WHERE st.id = l.step_id AND st.use = 'run-job')`,
+		runID, environment).Scan(&inEnvironment)
+	if err != nil {
+		return 0, nil, fmt.Errorf("active legs of other runs: %w", mapError(err))
+	}
+	for _, account := range accounts {
+		if account == "" {
+			continue
+		}
+		var n int
+		err = db.QueryRow(ctx,
+			`SELECT count(*)
+			 FROM legs l JOIN runs r ON r.id = l.run_id
+			 WHERE l.run_id <> $1 AND l.state IN ('queued', 'claimed', 'running') AND r.aws_account = $2
+			   AND NOT EXISTS (SELECT 1 FROM run_steps st WHERE st.id = l.step_id AND st.use = 'run-job')`,
+			runID, account).Scan(&n)
+		if err != nil {
+			return 0, nil, fmt.Errorf("active legs of other runs: %w", mapError(err))
+		}
+		byAccount[account] = n
+	}
+	return inEnvironment, byAccount, nil
 }
 
 // GetLeg returns ErrNotFound for an unknown id.
