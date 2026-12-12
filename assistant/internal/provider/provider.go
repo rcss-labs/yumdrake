@@ -29,11 +29,13 @@ const (
 
 // Request is one model call.
 type Request struct {
-	Model     string
-	System    string
-	Messages  []Message
-	Tools     []ToolDef
-	MaxOutput int
+	Model    string
+	System   string
+	Messages []Message
+	Tools    []ToolDef
+	// ToolChoice, when set, is the name of a tool in Tools that the model must call; "" lets the model choose.
+	ToolChoice string
+	MaxOutput  int
 }
 
 // Message is one turn of the conversation.

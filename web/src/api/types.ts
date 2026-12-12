@@ -2461,6 +2461,43 @@ export interface AssistantStatus {
   month_exhausted: boolean;
 }
 
+/** POST /api/v1/assistant/palette: the person's words from the command palette. */
+export interface PaletteAskRequest {
+  text: string;
+}
+
+/** A part of the reading the server did not accept; it is shown, never filled in. field: "input <name>", "group <id>" or "service <group>/<name>". */
+export interface PaletteUnresolved {
+  field: string;
+  value: string;
+  reason: string;
+}
+
+/** A version for one group and, when not empty, the only services of it to deploy. */
+export interface PaletteGroupChoice {
+  group: string;
+  version: string;
+  services: string[];
+}
+
+/** A validated reading: a job and environment the person may start, input values the job's rules accept. */
+export interface PaletteMatch {
+  job_id: string;
+  job_title: string;
+  environment: string;
+  inputs: Record<string, string>;
+  selection: PaletteGroupChoice[];
+  unresolved: PaletteUnresolved[];
+  confidence: number;
+}
+
+/** fill: one match, open its run form filled in. choose: one or two matches to pick from. none: message says why. */
+export interface PaletteAskResponse {
+  outcome: "fill" | "choose" | "none";
+  message: string;
+  matches: PaletteMatch[];
+}
+
 export interface AssistantChatRequest {
   task: AssistantTask;
   message: string;

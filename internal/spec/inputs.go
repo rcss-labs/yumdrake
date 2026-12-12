@@ -130,6 +130,10 @@ func textValueProblem(value string) string {
 	return ""
 }
 
+// CheckValue checks one given value against the declaration, as a run's
+// inputs are checked: "" when it is allowed, else the problem, naming the input.
+func (i Input) CheckValue(value string) string { return i.checkValue(value) }
+
 // checkValue checks one given, non-absent value against the declaration.
 func (i Input) checkValue(value string) string {
 	switch i.Type {
