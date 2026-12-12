@@ -43,18 +43,19 @@ test('a person sees a freeze on the calendar, switches to the week view and open
 
   try {
     await page.reload()
+    // Started on a Sunday evening, the freeze crosses Monday: the month view draws two bands with this name.
     const band = page.getByRole('link', { name: bandName })
-    await expect(band).toBeVisible()
+    await expect(band.first()).toBeVisible()
 
     await page.getByRole('group', { name: 'View' }).getByRole('button', { name: 'Week' }).click()
-    await expect(band).toBeVisible()
+    await expect(band.first()).toBeVisible()
 
     await chooseOption(page, page.getByLabel('Environment', { exact: true }), 'prod-01')
     await expect(band).toHaveCount(0)
     await chooseOption(page, page.getByLabel('Environment', { exact: true }), '')
-    await expect(band).toBeVisible()
+    await expect(band.first()).toBeVisible()
 
-    await band.click()
+    await band.first().click()
     await expect(page).toHaveURL(/\/freezes$/)
   } finally {
     // Lift the freeze whatever happened, so later files see no active freeze.

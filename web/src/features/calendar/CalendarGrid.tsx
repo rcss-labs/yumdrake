@@ -74,11 +74,9 @@ function DayCell({ day, view, weekHref }: { day: CalendarDay; view: CalendarView
   const monthView = view === 'month'
   const shown = monthView ? day.entries.slice(0, MONTH_ENTRY_LIMIT) : day.entries
   const hidden = day.entries.length - shown.length
+  const dayLabel = day.date.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })
   return (
-    <td
-      className={cx('cal-day', !day.inMonth && 'cal-out', day.isToday && 'cal-today')}
-      aria-label={day.date.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}
-    >
+    <td className={cx('cal-day', !day.inMonth && 'cal-out', day.isToday && 'cal-today')} aria-label={dayLabel}>
       <div className="cal-daynum">{day.date.getDate()}</div>
       <ul className="cal-entries">
         {shown.map((entry) => (
@@ -88,7 +86,7 @@ function DayCell({ day, view, weekHref }: { day: CalendarDay; view: CalendarView
         ))}
       </ul>
       {hidden > 0 && (
-        <Link className="cal-more" to={weekHref(day.key)}>
+        <Link className="cal-more" to={weekHref(day.key)} aria-label={`${hidden} more on ${dayLabel}`}>
           +{hidden} more
         </Link>
       )}
