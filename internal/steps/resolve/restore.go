@@ -127,6 +127,11 @@ func (s *serviceRun) restore(ctx context.Context) {
 		s.svc.TargetTaskDefinition = source.PreviousTaskDefinition
 
 		s.checkService(ctx) // the current task definition and version, and the region
+		if s.serviceOK && s.ecsService != nil {
+			if status, detail := DeploymentStrategyCheck(*s.ecsService, "", 0); status != "" {
+				s.add(&s.core, checkDeploymentStrategy, status, detail+"; a restore has ECS roll back a deployment of the service that is still in progress when that lands on the previous task definition, otherwise it updates the service and ECS deploys it with this strategy")
+			}
+		}
 		s.checkTargetTaskDefinition(ctx, source.PreviousTaskDefinition)
 		for _, item := range source.Config {
 			s.restoreItem(ctx, item)

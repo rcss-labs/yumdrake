@@ -13,6 +13,8 @@ import (
 	"sync"
 	"testing"
 
+	"google.golang.org/genai"
+
 	"github.com/rcss-labs/yumdrake/assistant/internal/provider"
 )
 
@@ -418,5 +420,31 @@ func TestRequestTimeoutIs100Seconds(t *testing.T) {
 	}
 	if got := rp.requests[0].header.Get("x-server-timeout"); got != "100" {
 		t.Fatalf("x-server-timeout = %q", got)
+	}
+}
+
+func TestBuildConfigForcesTheNamedTool(t *testing.T) {
+	req := baseRequest()
+	req.ToolChoice = "get_run"
+	cfg, err := buildConfig(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.ToolConfig == nil {
+		t.Fatal("tool config is unset, want the named tool forced")
+	}
+	calling := cfg.ToolConfig.FunctionCallingConfig
+	if calling == nil || calling.Mode != genai.FunctionCallingConfigModeAny || len(calling.AllowedFunctionNames) != 1 || calling.AllowedFunctionNames[0] != "get_run" {
+		t.Errorf("tool config = %+v, want mode ANY allowing only get_run", cfg.ToolConfig)
+	}
+}
+
+func TestBuildConfigLeavesToolConfigUnsetByDefault(t *testing.T) {
+	cfg, err := buildConfig(baseRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.ToolConfig != nil {
+		t.Errorf("tool config is set without a named tool: %+v", cfg.ToolConfig)
 	}
 }

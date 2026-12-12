@@ -99,3 +99,9 @@
   padding: 16px;
   color: var(--ink2);
 }
+.palette-note {
+  margin: 0;
+  padding: 8px 16px;
+  color: var(--ink3);
+  font-size: 12px;
+}

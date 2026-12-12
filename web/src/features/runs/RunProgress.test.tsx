@@ -134,6 +134,37 @@ describe('the result of an ssm-command leg', () => {
   })
 })
 
+describe('the ECS rollout of an ecs-deploy leg', () => {
+  it('renders the ECS rollout inside the row of its leg', () => {
+    const legs = standardLegs(['billing', 'web'], { revalidate: 'succeeded' }, ['deploy'])
+    const built = buildRun({
+      id: 903,
+      job: 3,
+      environment: 'hetzner-01',
+      state: 'running',
+      services: {},
+      steps: [{ name: 'deploy', use: 'ecs-deploy' }],
+      legs,
+      requestedBy: { id: 3, name: 'Omer Katz' },
+      createdAt: '2026-11-27T11:48:00Z',
+      startedAt: '2026-11-27T11:50:00Z',
+    })
+    const run: RunDetail = {
+      ...built,
+      legs: built.legs.map((leg) =>
+        leg.service === 'billing' && leg.step === 'deploy'
+          ? { ...leg, ecs_rollout: { strategy: 'BLUE_GREEN', bake_time_minutes: 5, status: 'IN_PROGRESS', stage: 'BAKE_TIME' } }
+          : leg,
+      ),
+    }
+    render(<RunProgress run={run} scope={{ kind: 'step', step: 'deploy' }} onSelect={() => {}} />)
+    const table = screen.getByRole('table', { name: 'deploy legs' })
+    expect(within(table).getByText('blue/green, bake time 5 min')).toBeInTheDocument()
+    expect(within(table).getByText('IN_PROGRESS · stage BAKE_TIME')).toBeInTheDocument()
+    expect(within(table).getByText('web').closest('tr')).not.toHaveTextContent('bake time')
+  })
+})
+
 describe('the outputs of a step', () => {
   it.each([
     ['lists what each leg wrote, and nothing for a leg that wrote none', 901, 'build', 'run-code', { bundle: '3fa9c1', number: '42' }, 'Outputs: bundle=3fa9c1, number=42'],

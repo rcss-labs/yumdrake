@@ -1,0 +1,71 @@
+{
+  "request_id": "11111111-2222-4333-8444-000000000002",
+  "provider": "anthropic",
+  "model": "claude-haiku-5-5",
+  "provider_config": {
+    "key_secret": "yumdrake/assistant/anthropic"
+  },
+  "policy": {
+    "default": {
+      "send": "bedrock_only",
+      "redact": true
+    },
+    "labels": {
+      "qa": {
+        "send": "any",
+        "redact": false
+      }
+    }
+  },
+  "labels": [
+    "qa"
+  ],
+  "text": "deploy web 1.4.2 to qa",
+  "jobs": [
+    {
+      "id": "deploy-web",
+      "title": "Deploy web",
+      "environments": [
+        {
+          "name": "qa",
+          "label": "qa"
+        }
+      ],
+      "inputs": [
+        {
+          "name": "ticket",
+          "title": "Ticket",
+          "type": "text"
+        },
+        {
+          "name": "replicas",
+          "title": "Replicas",
+          "type": "integer",
+          "min": 1,
+          "max": 10
+        },
+        {
+          "name": "mode",
+          "title": "Mode",
+          "type": "choice",
+          "options": [
+            "fast",
+            "safe"
+          ]
+        }
+      ],
+      "groups": [
+        {
+          "id": "apps",
+          "label": "Apps",
+          "services": [
+            "web",
+            "worker"
+          ],
+          "needs_version": true
+        }
+      ]
+    }
+  ],
+  "max_units": 20000
+}

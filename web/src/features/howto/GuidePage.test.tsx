@@ -1,6 +1,7 @@
 import { screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from '../../App'
+import { guides } from '../../docs/catalog'
 import { renderApp } from '../../test/render'
 
 afterEach(() => {
@@ -71,7 +72,9 @@ describe('the guide reader', () => {
     const pager = within(await screen.findByRole('navigation', { name: 'Previous and next guide' }))
     expect(pager.queryByRole('link', { name: /Previous/ })).not.toBeInTheDocument()
     first.unmount()
-    renderApp(<App />, { route: '/how-to/install-on-eks-with-helm' })
+    // The last guide in catalog order, so a guide added at the end does not break this test.
+    const last = (guides[guides.length - 1]?.file ?? '').replace(/\.md$/, '')
+    renderApp(<App />, { route: `/how-to/${last}` })
     expect(within(await screen.findByRole('navigation', { name: 'Previous and next guide' })).queryByRole('link', { name: /Next/ })).not.toBeInTheDocument()
   })
 

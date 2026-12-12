@@ -128,6 +128,11 @@ func TestIdentityChangesWhenAnApprovedFieldChanges(t *testing.T) {
 		m.Services[0].TargetTaskDefinition = task
 		return m
 	}
+	withDeployStrategy := func(strategy string) Manifest {
+		m := sampleManifest()
+		m.Services[0].DeployStrategy = strategy
+		return m
+	}
 	withNotRestored := sampleManifest()
 	withNotRestored.Services[0].Config[0].NotRestored = "file changed since the source run"
 	allowFailure := func(allow bool) Manifest {
@@ -146,6 +151,7 @@ func TestIdentityChangesWhenAnApprovedFieldChanges(t *testing.T) {
 		{"target task definition set", sampleManifest(), withTarget(task3)},
 		{"target task definition set to another version", sampleManifest(), withTarget(task2)},
 		{"target task definition changed between versions", withTarget(task3), withTarget(task2)},
+		{"deploy strategy set", sampleManifest(), withDeployStrategy("blue-green")},
 		{"not_restored set", sampleManifest(), withNotRestored},
 		{"allow failure of a step", allowFailure(false), allowFailure(true)},
 		{"HTTP method", httpStep(func(*StepPlan) {}), httpStep(func(s *StepPlan) { s.Method = "PUT" })},

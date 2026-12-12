@@ -381,6 +381,12 @@ type Step struct {
 	// out in the job file and takes no placeholders.
 	Entrypoint []string `json:"entrypoint,omitempty"`
 
+	// ecs-deploy: Strategy is the deployment strategy the step expects the
+	// service to be configured with: "" (follow whatever the service has),
+	// StrategyRolling or StrategyBlueGreen. Written out, no placeholders. The
+	// step never sets the strategy; Terraform (or whoever owns the service) does.
+	Strategy string `json:"strategy,omitempty"`
+
 	// run-code
 	// RunIn names the run location (accounts.yaml) the task starts in; ""
 	// means the runner's own account. Written out, no placeholders.
@@ -602,6 +608,12 @@ const MaxStepsPerBlock = 10
 
 // MaxOnFailureSteps is how many steps on_failure may hold.
 const MaxOnFailureSteps = MaxStepsPerBlock
+
+// The values of an ecs-deploy step's strategy.
+const (
+	StrategyRolling   = "rolling"
+	StrategyBlueGreen = "blue-green"
+)
 
 // OnFailureForbiddenActions are the actions the blocks after the run refuse
 // (on_failure, on_success and always): the ones that deploy a version. Undoing

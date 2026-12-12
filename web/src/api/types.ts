@@ -1037,6 +1037,8 @@ export interface RunLeg {
   outputs?: Record<string, string>;
   /** Only for a leg of an ssm-command step that sent its command. */
   ssm_command?: SSMCommandResult;
+  /** Only for a leg of an ecs-deploy step (or a restore's deploy) once it has read the service after updating it: what ECS said about the deployment. */
+  ecs_rollout?: ECSRollout;
 }
 
 /** What a run waited for. approval, lock, freeze and capacity are run-level (step_id null, batch 0); wave is the pause before wave `batch` of step `step_id`. */
@@ -1717,6 +1719,26 @@ export interface PlanInstance {
   platform?: string;
   /** ssm-command: the instance's Systems Manager ping status ("Online", "ConnectionLost", ...). */
   ping_status?: string;
+}
+
+/** What ECS said about an ecs-deploy leg's deployment (ecsdeploy.Rollout). Every status, stage and strategy value is ECS's own text. */
+export interface ECSRollout {
+  /** ROLLING, BLUE_GREEN, LINEAR or CANARY; "" when the service reports none (ECS treats that as ROLLING). */
+  strategy: string;
+  bake_time_minutes?: number;
+  /** The ECS service deployment ARN; absent until the leg found it. */
+  service_deployment?: string;
+  /** PENDING, IN_PROGRESS, SUCCESSFUL, STOPPED, STOP_REQUESTED, ROLLBACK_REQUESTED, ROLLBACK_IN_PROGRESS, ROLLBACK_SUCCESSFUL or ROLLBACK_FAILED. */
+  status?: string;
+  status_reason?: string;
+  /** The lifecycle stage, e.g. SCALE_UP, TEST_TRAFFIC_SHIFT, PRODUCTION_TRAFFIC_SHIFT, BAKE_TIME, CLEAN_UP. */
+  stage?: string;
+  circuit_breaker?: { status: string; failures: number; threshold: number };
+  alarms?: { status: string; triggered?: string[] };
+  rollback?: { reason: string; service_revision?: string; started_at?: string };
+  hooks?: { id: string; target?: string; target_type?: string; status: string; expires_at?: string }[];
+  /** How the leg changed the service: "update", or "ecs-rollback" for a restore that had ECS roll back a deployment in progress. */
+  via?: 'update' | 'ecs-rollback';
 }
 
 /** The result of an ssm-command leg: the command sent and how it went on each pinned instance. */
@@ -2442,6 +2464,9 @@ export interface TriggerDetail extends Trigger {
 
 export type AssistantTask = "explain_failure" | "plan_summary" | "ask" | "explain_job" | "explain_sync";
 
+/** A task as the usage ledger records it: a chat task, or one that is asked outside the chat (the weekly digest, the command palette). */
+export type AssistantLedgerTask = AssistantTask | "weekly_digest" | "palette_ask";
+
 export interface AssistantPageContext {
   page: "run" | "approval" | "job" | "inventory" | "overview" | "queue" | "other";
   run_id?: number;
@@ -2459,6 +2484,43 @@ export interface AssistantStatus {
   day_used: number;
   day_cap: number;
   month_exhausted: boolean;
+}
+
+/** POST /api/v1/assistant/palette: the person's words from the command palette. */
+export interface PaletteAskRequest {
+  text: string;
+}
+
+/** A part of the reading the server did not accept; it is shown, never filled in. field: "input <name>", "group <id>" or "service <group>/<name>". */
+export interface PaletteUnresolved {
+  field: string;
+  value: string;
+  reason: string;
+}
+
+/** A version for one group and, when not empty, the only services of it to deploy. */
+export interface PaletteGroupChoice {
+  group: string;
+  version: string;
+  services: string[];
+}
+
+/** A validated reading: a job and environment the person may start, input values the job's rules accept. */
+export interface PaletteMatch {
+  job_id: string;
+  job_title: string;
+  environment: string;
+  inputs: Record<string, string>;
+  selection: PaletteGroupChoice[];
+  unresolved: PaletteUnresolved[];
+  confidence: number;
+}
+
+/** fill: one match, open its run form filled in. choose: one or two matches to pick from. none: message says why. */
+export interface PaletteAskResponse {
+  outcome: "fill" | "choose" | "none";
+  message: string;
+  matches: PaletteMatch[];
 }
 
 export interface AssistantChatRequest {
@@ -2585,7 +2647,7 @@ export interface AssistantUsageDay {
 }
 
 export interface AssistantTaskRow {
-  task: AssistantTask;
+  task: AssistantLedgerTask;
   answers: number;
   cost_usd: number;
 }
@@ -2616,7 +2678,7 @@ export interface AssistantGroupRow {
   answers: number;
   cost_usd: number;
   limit_hits: number;
-  top_task: AssistantTask | "";
+  top_task: AssistantLedgerTask | "";
 }
 
 export interface AssistantAlert {
@@ -2675,7 +2737,7 @@ export interface AssistantActivityItem {
   name: string;
   started_at: string;
   ended_at: string | null;
-  task: AssistantTask;
+  task: AssistantLedgerTask;
   provider: string;
   model: string;
   run_id?: number;

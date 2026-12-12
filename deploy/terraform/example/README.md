@@ -43,7 +43,10 @@ default are required.
   users.
 - An ECS cluster on Fargate with an orchestrator service behind an internal HTTPS
   load balancer, and a runner service that scales on the `RunnerUtilization` metric
-  (the runners above `runner_on_demand_count` on Fargate Spot).
+  (the runners above `runner_on_demand_count` on Fargate Spot). The scale-out and
+  scale-in cooldowns and the runner stop timeout are the variables
+  `runner_scale_out_cooldown_seconds`, `runner_scale_in_cooldown_seconds` and
+  `runner_stop_timeout_seconds`.
   The runner's root file system is read-only; its one writable path is `/tmp`, a
   task volume on ephemeral storage (`runner_ephemeral_storage_gib`, 21 to 200 GiB,
   by default `runner_concurrency` x 6 GiB + 1: per publish at once, the 2 GiB

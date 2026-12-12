@@ -19,6 +19,10 @@ The assistant reads your runs, jobs, plans and logs, and explains them in words 
 7. Grant `use_assistant` to one group, on a non-prod label such as `dev`. Administrators can always use it; everyone else needs the grant. The grant works like `run`: it is limited by label, environment and folder, and on a page for a run, approval or job the person needs it on that target. See [Manage users, groups and permissions](manage-users-groups-and-permissions.md).
 8. When the team wants cards, widen the grant, and set the level to **Suggest actions**. Until then the assistant answers and cites, but proposes nothing you can click.
 
+## The command palette
+
+The assistant is also used from the command palette (Cmd+K or Ctrl+K). A person who types plain words, such as `deploy web 1.4.2 to qa`, gets an entry that fills the job's run form. Nothing runs until they press Run. Each such request counts against the same monthly budget and per-person daily allowance as the chat, appears on the usage and activity pages as **Fill the run form (palette)**, and is audited as `assistant.palette` without the words. The palette uses the `fast` model and offers only environments whose label the data policy lets the provider see. See [Find anything with the keyboard](find-anything-with-the-keyboard.md#fill-the-run-form-in-plain-words).
+
 ## Weekly digests
 
 When **Write it with the assistant** is on for a team's [weekly digest](send-a-weekly-digest-to-each-team.md), the assistant writes that team's summary with the fast model, from the facts of the week only and with no tools. Each digest it writes counts toward the monthly budget. When the assistant is off, or a digest cannot use it, the digest uses a plain template, and **Admin, Weekly digests** says why.

@@ -126,6 +126,10 @@ type legView struct {
 	// SSMCommand is the result an ssm-command leg recorded (the command id and
 	// each instance's status); absent for every other leg.
 	SSMCommand json.RawMessage `json:"ssm_command,omitempty"`
+	// ECSRollout is the "rollout" block an ecs-deploy leg recorded (what ECS
+	// said about the deployment: strategy, status, stage, circuit breaker,
+	// rollback); absent for every other leg and before the leg recorded one.
+	ECSRollout json.RawMessage `json:"ecs_rollout,omitempty"`
 }
 
 type failureView struct {
@@ -439,12 +443,16 @@ func (s *server) buildProgress(ctx context.Context, run store.Run, steps []store
 	}
 	for _, l := range legs {
 		name := ""
-		var ssmResult json.RawMessage
+		var ssmResult, ecsRollout json.RawMessage
 		if l.StepID != nil {
 			name = stepName[*l.StepID]
 			// Only a leg of an ssm-command step shows its result; no other leg's result is exposed.
 			if stepUse[*l.StepID] == "ssm-command" && len(l.Result) > 0 && string(l.Result) != "null" {
 				ssmResult = l.Result
+			}
+			// Only an ecs-deploy leg shows its rollout block: the final result's, or while the leg runs, its checkpoint's.
+			if stepUse[*l.StepID] == "ecs-deploy" {
+				ecsRollout = ecsRolloutOf(l.Result, l.Resume)
 			}
 		}
 		view.Legs = append(view.Legs, legView{
@@ -452,10 +460,28 @@ func (s *server) buildProgress(ctx context.Context, run store.Run, steps []store
 			Allowed: l.Kind == "step" && l.State == "failed" && l.StepID != nil && allowed[*l.StepID],
 			Attempt: l.Attempt, Try: l.Try, RetryAt: l.RetryAt, Batch: l.Batch, CancelRequested: l.CancelRequested, FailureShort: l.FailureShort, FailureDetail: l.FailureDetail,
 			QueuedAt: l.QueuedAt, StartedAt: l.StartedAt, FinishedAt: l.FinishedAt, Outputs: l.Outputs,
-			SSMCommand: ssmResult,
+			SSMCommand: ssmResult, ECSRollout: ecsRollout,
 		})
 	}
 	return view, nil
+}
+
+// ecsRolloutOf returns the "rollout" block of an ecs-deploy leg: the one in its
+// final result when it has one, otherwise the one in its live checkpoint (resume)
+// while the leg runs. It is nil when neither holds a usable block.
+func ecsRolloutOf(result, resume []byte) json.RawMessage {
+	for _, doc := range [][]byte{result, resume} {
+		if len(doc) == 0 || string(doc) == "null" {
+			continue
+		}
+		var recorded struct {
+			Rollout json.RawMessage `json:"rollout"`
+		}
+		if json.Unmarshal(doc, &recorded) == nil && len(recorded.Rollout) > 0 && string(recorded.Rollout) != "null" {
+			return recorded.Rollout
+		}
+	}
+	return nil
 }
 
 // summarizeLegs counts a run's legs by state (every state is present, zero included) and lists the failed and unknown ones.

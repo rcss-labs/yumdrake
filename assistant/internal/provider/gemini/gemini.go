@@ -117,6 +117,12 @@ func buildConfig(req provider.Request) (*genai.GenerateContentConfig, error) {
 		}
 		cfg.Tools = []*genai.Tool{{FunctionDeclarations: decls}}
 	}
+	if req.ToolChoice != "" {
+		cfg.ToolConfig = &genai.ToolConfig{FunctionCallingConfig: &genai.FunctionCallingConfig{
+			Mode:                 genai.FunctionCallingConfigModeAny,
+			AllowedFunctionNames: []string{req.ToolChoice},
+		}}
+	}
 	return cfg, nil
 }
 

@@ -16,6 +16,7 @@ Both binaries are the entrypoint of their images, so with Compose you run them t
 | `yumdrake-orchestrator unlock --email E` | Clears every failed sign-in counter of one email (each client address's and the all-addresses one). Prints `unlocked` and writes an `auth.unlock` audit entry. The email is matched ignoring case and spaces. |
 | `yumdrake-orchestrator reset-password --email E` | Makes a one-time reset link for a local, enabled user, valid for 24 hours. Prints `reset link:` and `expires:`. Needs `YUMDRAKE_PUBLIC_URL`. See [Change or reset a password](how-to/change-or-reset-a-password.md#break-glass-from-the-command-line). |
 | `yumdrake-orchestrator verify-audit` | Walks the audit hash chain in the database, read-only, and reports the first break. Prints `audit chain intact:` or `audit chain BROKEN:`. See [Verify the audit chain](#verify-the-audit-chain). |
+| `yumdrake-orchestrator backup-check --dump FILE` | Restores a `pg_dump -Fc` file into a scratch database, checks its schema, data and audit chain, and drops the scratch database; it reads only its own `YUMDRAKE_BACKUP_CHECK_*` variables. See [Check that a backup restores](how-to/check-that-a-backup-restores.md). |
 | `yumdrake-runner` | With no subcommand, starts the service. |
 | `yumdrake-runner version` | Prints the build version. |
 | `yumdrake-runner healthcheck` | Health check against `YUMDRAKE_HEALTH_ADDR`. |
@@ -408,7 +409,7 @@ done
 docker compose up -d
 ```
 
-Test a restore on a spare host before you need it.
+Test a restore on a spare host before you need it. To check every dump automatically, restore it into a scratch database with [Check that a backup restores](how-to/check-that-a-backup-restores.md).
 
 ## Upgrades
 
@@ -502,11 +503,11 @@ All services restart with the host (`restart: unless-stopped`). Data lives on na
 A runner executes up to `YUMDRAKE_RUNNER_CONCURRENCY` legs at once (8 by default). More throughput comes from more runners or higher concurrency.
 
 - **Compose:** set `YUMDRAKE_RUNNER_REPLICAS` in `.env` and run `docker compose up -d`. The default is 2.
-- **ECS:** the runner service scales on `RunnerUtilization` between `runner_min_count` and `runner_max_count`, aiming at `runner_utilization_target` percent of the slots in use. The first `runner_on_demand_count` runners run on Fargate and the rest on Fargate Spot. While a runner has legs in flight it turns on ECS scale-in protection for its own task, so scaling in never stops a deploy part-way; a Spot reclaim still can, and then the leg is released by its lease and another runner resumes it.
+- **ECS:** the runner service scales on `RunnerUtilization` between `runner_min_count` and `runner_max_count`, aiming at `runner_utilization_target` percent of the slots in use. The first `runner_on_demand_count` runners run on Fargate and the rest on Fargate Spot. While a runner has legs in flight it turns on ECS scale-in protection for its own task, so scaling in never stops a deploy part-way; a Spot reclaim still can. On SIGTERM a runner gets `runner_stop_timeout_seconds` minus 30 seconds to finish its legs, then releases the rest (their lease does it if the runner is killed first) and another runner resumes them. See [Scale runners on queue depth](how-to/scale-runners-on-queue-depth.md).
 
 Keep **two or more** runners so that one can take over the work of another that stops. All runners must share one `YUMDRAKE_VALKEY_KEY_PREFIX` with the orchestrator, and the same `artifacts` volume (or the same S3 bucket), because the runner that executes a leg reads the config copies made by the one that planned it.
 
-Cap the load on the targets rather than the runners: `YUMDRAKE_LIMIT_PER_ENVIRONMENT` (10) and `YUMDRAKE_LIMIT_PER_ACCOUNT` (20) limit how many legs are active in one environment or AWS account, and `max_parallel` on a job step limits one step. Running more than one orchestrator is supported; each advances runs under database locks.
+Cap the load on the targets rather than the runners: `YUMDRAKE_LIMIT_PER_ENVIRONMENT` (10) and `YUMDRAKE_LIMIT_PER_ACCOUNT` (20) limit how many legs are active in one environment or AWS account, and `max_parallel` on a job step limits one step. Running more than one orchestrator is supported; each advances runs under database locks. The tested layout, with what happens on each failure, is in [Run Yumdrake highly available](how-to/run-yumdrake-highly-available.md).
 
 ## Valkey users
 
