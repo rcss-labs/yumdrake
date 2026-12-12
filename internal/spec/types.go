@@ -609,15 +609,15 @@ const MaxStepsPerBlock = 10
 // MaxOnFailureSteps is how many steps on_failure may hold.
 const MaxOnFailureSteps = MaxStepsPerBlock
 
-// OnFailureForbiddenActions are the actions the blocks after the run refuse
-// (on_failure, on_success and always): the ones that deploy a version. Undoing
-// a deploy is what restore is for.
 // The values of an ecs-deploy step's strategy.
 const (
 	StrategyRolling   = "rolling"
 	StrategyBlueGreen = "blue-green"
 )
 
+// OnFailureForbiddenActions are the actions the blocks after the run refuse
+// (on_failure, on_success and always): the ones that deploy a version. Undoing
+// a deploy is what restore is for.
 var OnFailureForbiddenActions = []string{"copy-config", "ecs-deploy", "lambda-deploy", "s3-publish", "ecr-promote"}
 
 // AllSteps lists the steps of the job followed by the steps of its on_failure,
