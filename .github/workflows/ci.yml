@@ -160,6 +160,7 @@ jobs:
           - { name: "integration: engine restore and step types", target: test-integration, group: engine-restore }
           - { name: "integration: store, runner and services", target: test-integration, group: services }
           - { name: "end-to-end", target: test-e2e, group: e2e }
+          - { name: "high availability (chaos)", target: test-ha, group: ha }
     # Same image tags as compose.yaml.
     services:
       postgres:
@@ -210,6 +211,7 @@ jobs:
             go-integration-${{ matrix.group }}-${{ runner.os }}-
             go-integration-
       - name: Check that every test belongs to exactly one group
+        if: matrix.target != 'test-ha'
         run: ./scripts/go-test-group.sh check ${{ matrix.target == 'test-e2e' && 'e2e' || 'integration' }}
       - run: make ${{ matrix.target }} GROUP=${{ matrix.group }}
       # Saved from main only: pull requests read main's caches, and saving theirs would evict main's.
