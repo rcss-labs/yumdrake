@@ -47,6 +47,8 @@ type s3World struct {
 	calls   []string                        // "<account> <op> <bucket>/<key>"
 	// unreachable lists "<account> <bucket>" pairs HeadBucket refuses.
 	unreachable map[string]bool
+	// unreadable lists "<account> <bucket>/<key>" objects HeadObject refuses.
+	unreadable map[string]bool
 	// owners maps a bucket to the account that owns it. A request whose
 	// expected owner (what the credential's configuration is bound to) is not
 	// that account gets 403, as S3 answers; a bucket not listed has no owner check.
@@ -61,7 +63,7 @@ type memObject struct {
 }
 
 func newS3World() *s3World {
-	return &s3World{objects: map[string]map[string]memObject{}, unreachable: map[string]bool{}, owners: map[string]string{}, distributions: map[string]bool{}}
+	return &s3World{objects: map[string]map[string]memObject{}, unreachable: map[string]bool{}, unreadable: map[string]bool{}, owners: map[string]string{}, distributions: map[string]bool{}}
 }
 
 func (w *s3World) put(account, bucketKey string, data []byte) {
@@ -137,6 +139,9 @@ func (c accountS3) HeadObject(_ context.Context, in *s3.HeadObjectInput, _ ...fu
 	c.w.record(c.account, "HeadObject", aws.ToString(in.Bucket)+"/"+aws.ToString(in.Key))
 	if err := c.ownerRefusal(aws.ToString(in.Bucket)); err != nil {
 		return nil, err
+	}
+	if c.w.unreadable[c.account+" "+aws.ToString(in.Bucket)+"/"+aws.ToString(in.Key)] {
+		return nil, &smithy.GenericAPIError{Code: "AccessDenied", Message: "denied"}
 	}
 	obj, ok := c.lookup(aws.ToString(in.Bucket), aws.ToString(in.Key))
 	if !ok {

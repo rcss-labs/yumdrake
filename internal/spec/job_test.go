@@ -261,3 +261,25 @@ func TestServicesInOmitsServicesMissingFromEnvironment(t *testing.T) {
 		t.Errorf(`ServicesIn("dev-03")["microservices"] = %v (present %v), want present and empty`, services, present)
 	}
 }
+
+func TestValidateJobBoundsItsMessages(t *testing.T) {
+	job, inv := validJobAndInventory(t)
+	longName := strings.Repeat("x", 500)
+	job.Groups[0].Services = append(job.Groups[0].Services, longName)
+
+	problems := ValidateJob(job, inv)
+	message := problemMessageContaining(problems, "is not in the inventory")
+	if !strings.Contains(message, `"`+strings.Repeat("x", 60)+`..."`) || strings.Contains(message, strings.Repeat("x", 61)) {
+		t.Errorf("message is not bounded to 60 runes: %q", message)
+	}
+}
+
+// problemMessageContaining returns the message of the first problem that contains fragment, or "" if none does.
+func problemMessageContaining(problems Problems, fragment string) string {
+	for _, problem := range problems {
+		if strings.Contains(problem.Message, fragment) {
+			return problem.Message
+		}
+	}
+	return ""
+}

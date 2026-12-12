@@ -447,7 +447,7 @@ func TestAFolderThatShrinksBelowHalfIsRefusedUnlessAllowed(t *testing.T) {
 	f.folder(map[string]string{"a": "1"})
 	out := f.run()
 	f.want(out, "failed")
-	if out.FailureShort != "refusing to publish 1 files over 4: the new tree is less than half the live one; set allow_shrink: true if that is intended" {
+	if out.FailureShort != "refusing to publish 1 file over 4: the new tree is less than half the live one; set allow_shrink: true if that is intended" {
 		t.Errorf("failure = %q", out.FailureShort)
 	}
 	f.noChange()

@@ -67,7 +67,7 @@ func (inv Inventory) ServiceNames() []string {
 func BuildInventory(accountsFile string, envs []Environment, services []Service, readOnlyAccounts ...string) (Inventory, Problems) {
 	var problems Problems
 	add := func(file string, line int, format string, args ...any) {
-		problems = append(problems, Problem{File: file, Line: line, Message: fmt.Sprintf(format, args...)})
+		problems = append(problems, Problem{File: file, Line: line, Message: boundMessage(fmt.Sprintf(format, args...))})
 	}
 
 	inv := Inventory{Services: map[string]Service{}, ReadOnlyAccounts: readOnlyAccounts}

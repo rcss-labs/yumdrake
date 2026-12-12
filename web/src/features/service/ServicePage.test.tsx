@@ -184,6 +184,17 @@ describe('Restore', () => {
     expect(within(card('prod-01')).getByRole('button', { name: 'Restore' })).toBeInTheDocument()
   })
 
+  it('hides Restore and says why when the cross-account rule refuses it', async () => {
+    const refusal = 'this job changes AWS account 222222222222 (step "publish"), and you may not run jobs in prod-b there'
+    answer((page) => {
+      page.environments[0]!.restore_refusal = refusal
+    })
+    show(restorer())
+    const region = await screen.findByRole('region', { name: 'Running in hetzner-01' })
+    expect(await within(region).findByText(refusal)).toBeInTheDocument()
+    expect(within(region).queryByRole('button', { name: 'Restore' })).not.toBeInTheDocument()
+  })
+
   it('asks first, then plans a restore of this service from the source run and opens the new run', async () => {
     const user = userEvent.setup()
     const posted: unknown[] = []

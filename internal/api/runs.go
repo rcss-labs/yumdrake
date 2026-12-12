@@ -222,6 +222,9 @@ type runDetailView struct {
 	// ForeignChanges are the AWS accounts other than the run's own that its
 	// selected steps change; empty for most runs.
 	ForeignChanges []foreignChangeView `json:"foreign_changes"`
+	// ForeignRefusals says, for the person asking, why the cross-account rule
+	// refuses each action the run page offers; "" when it does not.
+	ForeignRefusals foreignRefusalsView `json:"foreign_refusals"`
 	// FailureStepsStartedAt is when the run released the steps of its on_failure
 	// block; null when it did not. RestoreNote says why the automatic restore of
 	// a failed run was not made; "" otherwise.
@@ -248,6 +251,14 @@ type runDetailView struct {
 	// declares them; always a list.
 	Inputs []inputView `json:"inputs"`
 	runProgress
+}
+
+// foreignRefusalsView is engine.ForeignRefusals for the person asking.
+type foreignRefusalsView struct {
+	Start    string `json:"start"`
+	Rerun    string `json:"rerun"`
+	RunAgain string `json:"run_again"`
+	Restore  string `json:"restore"`
 }
 
 // skippedStepView is a step left out for some services. Reason is the text
@@ -745,6 +756,8 @@ func (s *server) respondRun(w http.ResponseWriter, r *http.Request, id int64, st
 		var detail runDetailView
 		if detail, err = s.buildDetail(r.Context(), run); err == nil {
 			p, _ := PrincipalFrom(r.Context())
+			refusals := s.Runs.ForeignRefusalsFor(r.Context(), p, run)
+			detail.ForeignRefusals = foreignRefusalsView{Start: refusals.Start, Rerun: refusals.Rerun, RunAgain: refusals.RunAgain, Restore: refusals.Restore}
 			if detail.StartedRuns, err = s.startedRuns(r.Context(), p, run); err == nil {
 				if err = s.hideStartedRuns(r.Context(), p, run, &detail); err == nil {
 					writeJSON(w, status, detail)

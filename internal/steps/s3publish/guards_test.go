@@ -79,7 +79,8 @@ func TestARestoreLeavesAMultipartStyleObjectWithOtherBytesAlone(t *testing.T) {
 // The same object with the bytes the publish wrote is the publish's own and is put back.
 func TestARestorePutsBackAMultipartStyleObjectWithTheBytesThePublishWrote(t *testing.T) {
 	f, r := aSite(t)
-	f.world.putObject(dstAccount, siteBucket+"/live/a.html", object{data: []byte("A1"), etag: `"0123456789abcdef0123456789abcdef-3"`})
+	// the headers the publish wrote for a.html: a restore leaves a file whose headers changed
+	f.world.putObject(dstAccount, siteBucket+"/live/a.html", object{data: []byte("A1"), etag: `"0123456789abcdef0123456789abcdef-3"`, contentType: "text/html; charset=utf-8"})
 	f.wantRestored(f.restore(r), "succeeded", r)
 	if got := f.object("a.html"); string(got.data) != "A0" {
 		t.Errorf("a.html = %q, want the archived bytes back", got.data)
