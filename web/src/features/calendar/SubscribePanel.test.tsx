@@ -91,6 +91,14 @@ describe('the Subscribe panel', () => {
     expect(linkInput()).not.toBeInTheDocument()
   })
 
+  it('still shows the new link when reading the link status fails afterwards', async () => {
+    renderApp(<SubscribePanel environment="" label="" />)
+    await screen.findByText('You have no calendar link yet.')
+    failNext('GET', '/api/v1/calendar/feed', 500, 'internal', 'The status is unavailable')
+    await userEvent.click(screen.getByRole('button', { name: 'Make a link' }))
+    expect(await screen.findByRole('textbox', { name: 'Calendar link' })).toHaveValue(calendarFeedUrl)
+  })
+
   it('shows the error when making a link fails', async () => {
     failNext('POST', '/api/v1/calendar/feed', 500, 'internal', 'The database is busy')
     renderApp(<SubscribePanel environment="" label="" />)

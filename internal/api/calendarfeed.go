@@ -254,7 +254,8 @@ func (s *server) allowFeedFetch(w http.ResponseWriter, r *http.Request, userID i
 	defer cancel()
 	reply, err := confirmCountScript.Exec(ctx, s.Valkey, []string{key}, []string{strconv.FormatInt(feedFetchWindow.Milliseconds(), 10)}).AsIntSlice()
 	if err != nil || len(reply) != 2 {
-		s.valkeyFailed(w, "count calendar feed fetch", errors.Join(err, errors.New("feed counter")))
+		s.Log.Error("calendar feed failed", "user", userID, "error", errors.Join(err, errors.New("feed counter")).Error())
+		writeError(w, http.StatusServiceUnavailable, codeUnavailable, "The calendar feed is temporarily unavailable")
 		return false
 	}
 	if reply[0] > feedFetchLimit {

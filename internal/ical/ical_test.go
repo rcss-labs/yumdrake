@@ -55,7 +55,7 @@ func TestWriteTimedEvent(t *testing.T) {
 	event := Event{
 		UID:         "freeze-1@yumdrake",
 		Summary:     "Freeze: prod",
-		Description: "Reason: release",
+		Description: "Jobs: a,b; c\\d\nReason: release",
 		URL:         "https://y.example/freezes",
 		Start:       mustParseTime(t, "2026-12-12T09:30:00+02:00"),
 		End:         mustParseTime(t, "2026-12-12T12:00:00Z"),
@@ -71,7 +71,7 @@ func TestWriteTimedEvent(t *testing.T) {
 		"DTSTART:20261212T073000Z",
 		"DTEND:20261212T120000Z",
 		"SUMMARY:Freeze: prod",
-		"DESCRIPTION:Reason: release",
+		"DESCRIPTION:Jobs: a\\,b\\; c\\\\d\\nReason: release",
 		"URL:https://y.example/freezes",
 		"END:VEVENT",
 	}, "\r\n") + "\r\n"

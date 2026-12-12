@@ -200,11 +200,16 @@ func TestCalendarFeedStopsForADisabledOrDeletedPerson(t *testing.T) {
 	_, userID := f.userWithID("dina")
 	_, path := f.makeFeed(f.newSession(userID))
 	f.expect(f.fetchFeed(path), http.StatusOK, "")
+	unknownBody := f.unknownFeedBody()
 
 	if err := store.SetDisabled(ctx, f.pool, userID, true); err != nil {
 		t.Fatal(err)
 	}
-	f.expect(f.fetchFeed(path), http.StatusNotFound, "not_found")
+	rec := f.fetchFeed(path)
+	f.expect(rec, http.StatusNotFound, "not_found")
+	if rec.Body.String() != unknownBody {
+		t.Errorf("disabled person: body %q differs from an unknown link's %q", rec.Body.String(), unknownBody)
+	}
 	if err := store.SetDisabled(ctx, f.pool, userID, false); err != nil {
 		t.Fatal(err)
 	}
@@ -225,7 +230,23 @@ func TestCalendarFeedStopsForADisabledOrDeletedPerson(t *testing.T) {
 	if err := store.DeleteUser(ctx, f.pool, goneID); err != nil {
 		t.Fatal(err)
 	}
-	f.expect(f.fetchFeed(gonePath), http.StatusNotFound, "not_found")
+	rec = f.fetchFeed(gonePath)
+	f.expect(rec, http.StatusNotFound, "not_found")
+	if rec.Body.String() != unknownBody {
+		t.Errorf("deleted person: body %q differs from an unknown link's %q", rec.Body.String(), unknownBody)
+	}
+}
+
+// unknownFeedBody is the 404 body of a well-formed token nobody holds.
+func (f *runFixture) unknownFeedBody() string {
+	f.t.Helper()
+	unknown, _, err := auth.NewFeedToken()
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	rec := f.fetchFeed("/api/v1/ical/" + unknown + ".ics")
+	f.expect(rec, http.StatusNotFound, "not_found")
+	return rec.Body.String()
 }
 
 func TestCalendarFeedStopsForStaleSSO(t *testing.T) {
@@ -239,8 +260,13 @@ func TestCalendarFeedStopsForStaleSSO(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	never, err := store.UpsertSAMLUser(ctx, f.pool, uniqueEmail(t, "samlnever"), "Never", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.exec("UPDATE users SET last_login_at = NULL WHERE id = $1", never.ID)
 	paths := map[int64]string{}
-	for _, user := range []store.User{fresh, stale} {
+	for _, user := range []store.User{fresh, stale, never} {
 		plain, hash, err := auth.NewFeedToken()
 		if err != nil {
 			t.Fatal(err)
@@ -251,7 +277,14 @@ func TestCalendarFeedStopsForStaleSSO(t *testing.T) {
 		paths[user.ID] = "/api/v1/ical/" + plain + ".ics"
 	}
 	f.expect(f.fetchFeed(paths[fresh.ID]), http.StatusOK, "")
-	f.expect(f.fetchFeed(paths[stale.ID]), http.StatusNotFound, "not_found")
+	unknownBody := f.unknownFeedBody()
+	for name, user := range map[string]store.User{"stale sign-in": stale, "no sign-in recorded": never} {
+		rec := f.fetchFeed(paths[user.ID])
+		f.expect(rec, http.StatusNotFound, "not_found")
+		if rec.Body.String() != unknownBody {
+			t.Errorf("%s: body %q differs from an unknown link's %q", name, rec.Body.String(), unknownBody)
+		}
+	}
 }
 
 func TestCalendarFeedIsRateLimited(t *testing.T) {
@@ -327,5 +360,27 @@ func TestCalendarFeedNeverLogsTheToken(t *testing.T) {
 	}
 	if strings.Contains(rec.Body.String(), tokenText) {
 		t.Error("the error body holds the token")
+	}
+}
+
+func TestCalendarFeedWhenValkeyIsDownIs503WithItsOwnMessage(t *testing.T) {
+	f := newRunFixture(t)
+	_, userID := f.userWithID("val")
+	_, path := f.makeFeed(f.newSession(userID))
+	shortenValkeyTimeout(t)
+	dead := openValkey(t, "127.0.0.1:1")
+	f.rebuild(func(d *Deps) { d.Valkey = dead })
+
+	rec := f.fetchFeed(path)
+	f.expect(rec, http.StatusServiceUnavailable, "unavailable")
+	if msg := messageOf(rec); msg != "The calendar feed is temporarily unavailable" {
+		t.Errorf("message = %q", msg)
+	}
+	logged := f.logs.String()
+	if !strings.Contains(logged, "calendar feed") {
+		t.Errorf("the failure was not logged:\n%s", logged)
+	}
+	if strings.Contains(logged, "ycal_") || strings.Contains(logged, "/api/v1/ical") {
+		t.Errorf("the log holds the link:\n%s", logged)
 	}
 }
