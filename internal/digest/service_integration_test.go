@@ -421,3 +421,135 @@ func TestTickTwoServicesBuildOneDigest(t *testing.T) {
 		t.Errorf("weekly_digest rows = %d, want 1", n)
 	}
 }
+
+func TestTickFallsBackForALabelOnlyInStepHealth(t *testing.T) {
+	f := newServiceFixture(t)
+	f.shipRun()
+	// A cancelled prod run is in no list, but step health counts its legs.
+	f.add(seedRun{state: "cancelled", channel: payments, label: "prod", finished: serviceDue.Add(-2 * time.Hour), legs: []seedLeg{
+		{use: "deploy", service: "api", state: "succeeded", dur: time.Second},
+	}})
+	// The listed run is staging, so only step health shows prod.
+	if _, err := f.pool.Exec(context.Background(), `UPDATE runs SET label = 'staging' WHERE state = 'succeeded'`); err != nil {
+		t.Fatal(err)
+	}
+	f.digest(store.TeamDigest{Enabled: true, UseAssistant: true})
+	f.assistant(store.AssistantSettings{Provider: store.ProviderAnthropic, Policy: store.AssistantPolicy{
+		Default: store.LabelPolicy{Send: store.SendAny},
+		Labels:  map[string]store.LabelPolicy{"prod": {Send: store.SendBedrockOnly}},
+	}})
+	f.fake.answer = answering("never")
+
+	f.tick(f.service())
+
+	send := f.onlySend()
+	if send.SummaryBy != store.SummaryByTemplate || !strings.Contains(send.FallbackReason, "prod") {
+		t.Errorf("send = %+v, want the template and a policy reason naming prod", send)
+	}
+	if f.fake.calls() != 0 {
+		t.Errorf("assistant called %d times, want 0: prod step names must not reach the provider", f.fake.calls())
+	}
+}
+
+func TestTickAFailedBuildEndsFailedWithAFixedReason(t *testing.T) {
+	f := newServiceFixture(t)
+	f.shipRun()
+	f.digest(store.TeamDigest{Enabled: true})
+	if _, err := f.pool.Exec(context.Background(), `ALTER TABLE legs RENAME TO legs_gone`); err != nil {
+		t.Fatal(err)
+	}
+
+	f.tick(f.service())
+
+	send := f.onlySend()
+	if send.State != store.DigestFailed || send.FinishedAt == nil ||
+		send.FallbackReason != "the digest could not be built; see the orchestrator log" {
+		t.Errorf("send = %+v, want failed with the fixed reason and no database error", send)
+	}
+	if n := f.count(`SELECT count(*) FROM notifications WHERE kind = 'weekly_digest'`); n != 0 {
+		t.Errorf("weekly_digest rows = %d, want 0", n)
+	}
+}
+
+func TestTickReleasesTheClaimWhenShutDownDuringTheAssistantCall(t *testing.T) {
+	f := newServiceFixture(t)
+	f.shipRun()
+	f.digest(store.TeamDigest{Enabled: true, UseAssistant: true})
+	f.assistant(store.AssistantSettings{})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	f.fake.answer = func(assistantproxy.DigestRequest) assistantproxy.DigestResult {
+		cancel() // the orchestrator is shut down while the model answers
+		return assistantproxy.DigestResult{Outcome: assistantproxy.DigestDone, Text: "late"}
+	}
+
+	if err := f.service().Tick(ctx); err != nil {
+		t.Fatalf("Tick: %v", err)
+	}
+
+	send := f.onlySend()
+	if send.State != store.DigestBuilding {
+		t.Fatalf("send = %+v, want still building", send)
+	}
+	if n := f.count(`SELECT count(*) FROM notifications WHERE kind = 'weekly_digest'`); n != 0 {
+		t.Errorf("weekly_digest rows = %d, want 0", n)
+	}
+	due, ok := DueAt(store.TeamDigest{Channel: payments, Enabled: true, Weekday: time.Monday, LocalTime: "09:00", Timezone: "UTC",
+		UpdatedAt: serviceNow.Add(-30 * 24 * time.Hour)}, serviceNow)
+	if !ok {
+		t.Fatal("the digest is not due")
+	}
+	_, claimed, err := store.ClaimDigestSend(context.Background(), f.pool, payments, due, due.Add(-Period), due, serviceNow.Add(time.Second), claimLease)
+	if err != nil || !claimed {
+		t.Errorf("the next orchestrator's claim = %v, %v; want it to take the send over", claimed, err)
+	}
+}
+
+func TestTickBooksARefusalAsAFinishedCallWithItsUnits(t *testing.T) {
+	f := newServiceFixture(t)
+	f.shipRun()
+	f.digest(store.TeamDigest{Enabled: true, UseAssistant: true})
+	f.assistant(store.AssistantSettings{Prices: store.AssistantPrices{
+		Fast: store.AssistantPrice{In: 1, Out: 5}, Deep: store.AssistantPrice{In: 3, Out: 15}}})
+	f.fake.answer = func(assistantproxy.DigestRequest) assistantproxy.DigestResult {
+		return assistantproxy.DigestResult{Outcome: assistantproxy.DigestRefusal, UnitsIn: 1000, UnitsOut: 10}
+	}
+
+	f.tick(f.service())
+
+	send := f.onlySend()
+	if send.SummaryBy != store.SummaryByTemplate || send.FallbackReason != "the assistant declined to write it" || send.AssistantRequestID == nil {
+		t.Fatalf("send = %+v, want the template, the reason and the request id", send)
+	}
+	row, err := store.AssistantRequestByID(context.Background(), f.pool, *send.AssistantRequestID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.Outcome != store.OutcomeDone || row.UnitsIn != 1000 || row.UnitsOut != 10 {
+		t.Errorf("ledger row = %+v, want outcome done with the units booked", row)
+	}
+}
+
+func TestQueueLeavesNoOutboxRowWhenTheSendIsAlreadyQueued(t *testing.T) {
+	f := newServiceFixture(t)
+	f.shipRun()
+	d := store.TeamDigest{Channel: payments, Enabled: true, WebhookURL: "https://hooks.example.com/digest"}
+	f.digest(d)
+	send, ok, err := store.ClaimDigestSend(context.Background(), f.pool, payments, serviceDue, serviceDue.Add(-Period), serviceDue, serviceNow, claimLease)
+	if err != nil || !ok {
+		t.Fatalf("claim = %v, %v", ok, err)
+	}
+	// Another orchestrator finished the same send first.
+	if err := store.FinishDigestSend(context.Background(), f.pool, send.ID, store.DigestQueued, store.SummaryByTemplate, "", "", serviceNow); err != nil {
+		t.Fatal(err)
+	}
+
+	err = f.service().queue(context.Background(), d, send, built{text: "late", summaryBy: store.SummaryByTemplate}, serviceNow)
+
+	if !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("queue error = %v, want ErrNotFound", err)
+	}
+	if n := f.count(`SELECT count(*) FROM notifications`); n != 0 {
+		t.Errorf("outbox rows = %d, want 0: enqueue and finish are one transaction", n)
+	}
+}

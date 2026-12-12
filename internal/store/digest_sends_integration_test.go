@@ -167,3 +167,40 @@ func TestDigestSendsAreSeparatePerChannel(t *testing.T) {
 		}
 	}
 }
+
+func TestReleaseDigestSendMakesABuildingSendClaimable(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := newPool(t)
+	dueAt, from, to, now := digestTimes()
+
+	send, ok, err := ClaimDigestSend(ctx, pool, "#release", dueAt, from, to, now, 10*time.Minute)
+	if err != nil || !ok {
+		t.Fatalf("claim = ok %v, err %v", ok, err)
+	}
+	if err := ReleaseDigestSend(ctx, pool, send.ID, now.Add(time.Minute)); err != nil {
+		t.Fatalf("ReleaseDigestSend: %v", err)
+	}
+	again, ok, err := ClaimDigestSend(ctx, pool, "#release", dueAt, from, to, now.Add(2*time.Minute), 10*time.Minute)
+	if err != nil || !ok || again.ID != send.ID {
+		t.Errorf("claim after release = %+v, ok %v, err %v; want the same send", again, ok, err)
+	}
+}
+
+func TestReleaseDigestSendLeavesAFinishedSendAlone(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := newPool(t)
+	dueAt, from, to, now := digestTimes()
+
+	send, _, err := ClaimDigestSend(ctx, pool, "#release-done", dueAt, from, to, now, 10*time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := FinishDigestSend(ctx, pool, send.ID, DigestQueued, SummaryByTemplate, "", "", now); err != nil {
+		t.Fatal(err)
+	}
+	if err := ReleaseDigestSend(ctx, pool, send.ID, now); !errors.Is(err, ErrNotFound) {
+		t.Errorf("ReleaseDigestSend of a queued send = %v, want ErrNotFound", err)
+	}
+}

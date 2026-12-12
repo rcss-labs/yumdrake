@@ -85,3 +85,17 @@ func FinishDigestSend(ctx context.Context, db DBTX, id int64, state, summaryBy, 
 	}
 	return nil
 }
+
+// ReleaseDigestSend gives up the claim on a building send at at, so the next
+// caller can take it over at once. A send that is not building is ErrNotFound.
+func ReleaseDigestSend(ctx context.Context, db DBTX, id int64, at time.Time) error {
+	tag, err := db.Exec(ctx, `UPDATE team_digest_sends SET claimed_until = $2 WHERE id = $1 AND state = 'building'`,
+		id, dbTime(at))
+	if err != nil {
+		return fmt.Errorf("release digest send: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
