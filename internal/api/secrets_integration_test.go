@@ -82,6 +82,7 @@ func TestViewSecretsListsButCannotWrite(t *testing.T) {
 	for _, req := range []sent{
 		{method: "POST", path: "/api/v1/admin/secrets", body: map[string]any{"name": "a", "label": "A", "arn": apiSecretARN}},
 		{method: "PATCH", path: "/api/v1/admin/secrets/1", body: map[string]any{"label": "B"}},
+		{method: "PATCH", path: "/api/v1/admin/secrets/1", body: map[string]any{"rotated": true}},
 		{method: "DELETE", path: "/api/v1/admin/secrets/1"},
 	} {
 		req.bearer = viewerToken
@@ -313,5 +314,175 @@ func TestSecretInAnInventoryAccountIsAcceptedOnCreateAndUpdate(t *testing.T) {
 	h.mustDo("PATCH", path, map[string]any{"arn": envJobARN}, http.StatusOK)
 	if code, got = h.do("PATCH", path, map[string]any{"arn": readOnlyARN}); code != http.StatusBadRequest {
 		t.Errorf("update to a read-only account: %d %v, want 400", code, got)
+	}
+}
+
+// listedSecret returns the row of name in the secrets list.
+func (h *harness) listedSecret(name string) map[string]any {
+	h.t.Helper()
+	list := h.mustDo("GET", "/api/v1/admin/secrets", nil, http.StatusOK)
+	for _, item := range list["secrets"].([]any) {
+		if row, _ := item.(map[string]any); row["name"] == name {
+			return row
+		}
+	}
+	h.t.Fatalf("secret %s is not in the list %v", name, list)
+	return nil
+}
+
+// latestAuditDetail returns the detail of the newest audit entry for action.
+func (h *harness) latestAuditDetail(action string) map[string]any {
+	h.t.Helper()
+	for _, entry := range h.auditEntries() {
+		if entry.Action != action {
+			continue
+		}
+		var detail map[string]any
+		if err := json.Unmarshal(entry.Detail, &detail); err != nil {
+			h.t.Fatalf("%s detail: %v", action, err)
+		}
+		return detail
+	}
+	h.t.Fatalf("no %s audit entry", action)
+	return nil
+}
+
+// setSecretColumns sets columns of the secret named name with direct SQL, for
+// states the API cannot reach, such as a past rotate-by date.
+func (h *harness) setSecretColumns(query string, args ...any) {
+	h.t.Helper()
+	if _, err := h.pool.Exec(context.Background(), query, args...); err != nil {
+		h.t.Fatalf("exec %s: %v", query, err)
+	}
+}
+
+func TestCreateSecretWithRotateByAndOwner(t *testing.T) {
+	h := secretsHarness(t)
+	rotateBy := time.Now().UTC().AddDate(0, 0, 30).Format(time.DateOnly)
+	created := h.mustDo("POST", "/api/v1/admin/secrets", map[string]any{"name": "db_password", "label": "Database",
+		"arn": dbSecretARN, "rotate_by": rotateBy, "owner": "#team-payments"}, http.StatusCreated)
+	if created["rotate_by"] != rotateBy || created["owner"] != "#team-payments" || created["overdue"] != false {
+		t.Errorf("created = %v, want rotate_by %s, owner #team-payments and not overdue", created, rotateBy)
+	}
+	if created["value_changed_at"] == nil {
+		t.Errorf("created = %v, want value_changed_at set", created)
+	}
+	if detail := h.latestAuditDetail("secret.create"); detail["rotate_by"] != rotateBy || detail["owner"] != "#team-payments" {
+		t.Errorf("secret.create detail = %v, want rotate_by and owner", detail)
+	}
+
+	listed := h.listedSecret("db_password")
+	if listed["rotate_by"] != rotateBy || listed["owner"] != "#team-payments" || listed["overdue"] != false || listed["value_changed_at"] == nil {
+		t.Errorf("listed = %v, want the same rotate_by, owner and value_changed_at", listed)
+	}
+}
+
+func TestCreateSecretRefusesBadRotateByAndOwner(t *testing.T) {
+	h := secretsHarness(t)
+	past := time.Now().UTC().AddDate(0, 0, -10).Format(time.DateOnly)
+	for name, body := range map[string]map[string]any{
+		"rotate_by in the past": {"name": "a", "label": "L", "arn": dbSecretARN, "rotate_by": past},
+		"rotate_by day first":   {"name": "a", "label": "L", "arn": dbSecretARN, "rotate_by": "31/12/2027"},
+		"owner without a sign":  {"name": "a", "label": "L", "arn": dbSecretARN, "owner": "team-payments"},
+		"owner too short":       {"name": "a", "label": "L", "arn": dbSecretARN, "owner": "U123"},
+	} {
+		code, got := h.do("POST", "/api/v1/admin/secrets", body)
+		if code != http.StatusBadRequest || errorCode(t, got) != "invalid" {
+			t.Errorf("%s: %d %v, want 400 invalid", name, code, got)
+			continue
+		}
+		msg := errorMessage(got)
+		owner, _ := body["owner"].(string)
+		rotate, _ := body["rotate_by"].(string)
+		for _, submitted := range []string{owner, rotate} {
+			if submitted != "" && strings.Contains(msg, submitted) {
+				t.Errorf("%s: message %q repeats the submitted %q", name, msg, submitted)
+			}
+		}
+	}
+	if list := h.mustDo("GET", "/api/v1/admin/secrets", nil, http.StatusOK); len(list["secrets"].([]any)) != 0 {
+		t.Errorf("a refused create stored something: %v", list)
+	}
+	if got := h.auditActions(); len(got) != 0 {
+		t.Errorf("audit = %v, want nothing for refused creates", got)
+	}
+}
+
+func TestUpdateSecretRotationFieldsAreAudited(t *testing.T) {
+	h := secretsHarness(t)
+	created := h.createSecret("db_password", "Database", dbSecretARN)
+	path := "/api/v1/admin/secrets/" + jsonID(created["id"])
+	rotateBy := time.Now().UTC().AddDate(0, 0, 30).Format(time.DateOnly)
+
+	updated := h.mustDo("PATCH", path, map[string]any{"rotate_by": rotateBy, "owner": "#team-payments"}, http.StatusOK)
+	if updated["rotate_by"] != rotateBy || updated["owner"] != "#team-payments" {
+		t.Fatalf("patch = %v, want rotate_by %s and owner #team-payments", updated, rotateBy)
+	}
+	detail := h.latestAuditDetail("secret.update")
+	if detail["rotate_by"] != rotateBy || detail["owner"] != "#team-payments" {
+		t.Errorf("secret.update detail = %v, want rotate_by and owner", detail)
+	}
+	if _, marked := detail["rotated"]; marked {
+		t.Errorf("secret.update detail = %v, want no rotated for a patch without it", detail)
+	}
+
+	cleared := h.mustDo("PATCH", path, map[string]any{"rotate_by": "", "owner": ""}, http.StatusOK)
+	if cleared["rotate_by"] != nil || cleared["owner"] != "" {
+		t.Errorf("cleared = %v, want rotate_by null and owner empty", cleared)
+	}
+	if detail := h.latestAuditDetail("secret.update"); detail["rotate_by"] != "" || detail["owner"] != "" {
+		t.Errorf("secret.update detail = %v, want empty rotate_by and owner", detail)
+	}
+}
+
+func TestMarkSecretRotatedRecordsValueChange(t *testing.T) {
+	h := secretsHarness(t)
+	created := h.createSecret("db_password", "Database", dbSecretARN)
+	path := "/api/v1/admin/secrets/" + jsonID(created["id"])
+	h.setSecretColumns("UPDATE secrets SET value_changed_at = NULL WHERE name = $1", "db_password")
+	if got := h.listedSecret("db_password")["value_changed_at"]; got != nil {
+		t.Fatalf("value_changed_at = %v, want null for an older reference", got)
+	}
+
+	h.mustDo("PATCH", path, map[string]any{"label": "Primary"}, http.StatusOK)
+	if got := h.listedSecret("db_password")["value_changed_at"]; got != nil {
+		t.Errorf("a label-only change set value_changed_at to %v", got)
+	}
+
+	h.mustDo("PATCH", path, map[string]any{"rotated": true}, http.StatusOK)
+	if got := h.listedSecret("db_password")["value_changed_at"]; got == nil {
+		t.Errorf("marking rotated left value_changed_at null")
+	}
+	if detail := h.latestAuditDetail("secret.update"); detail["rotated"] != true {
+		t.Errorf("secret.update detail = %v, want rotated true", detail)
+	}
+
+	// An old time set directly shows which changes move the value-changed time.
+	h.setSecretColumns("UPDATE secrets SET value_changed_at = $1 WHERE name = $2", time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC), "db_password")
+	h.mustDo("PATCH", path, map[string]any{"label": "Again"}, http.StatusOK)
+	if got, _ := h.listedSecret("db_password")["value_changed_at"].(string); !strings.HasPrefix(got, "2020-01-01") {
+		t.Errorf("a label-only change moved value_changed_at to %q", got)
+	}
+	h.mustDo("PATCH", path, map[string]any{"arn": apiSecretARN}, http.StatusOK)
+	if got, _ := h.listedSecret("db_password")["value_changed_at"].(string); got == "" || strings.HasPrefix(got, "2020-01-01") {
+		t.Errorf("an arn change left value_changed_at at %q", got)
+	}
+}
+
+func TestUpdateSecretAcceptsUnchangedPastRotateBy(t *testing.T) {
+	h := secretsHarness(t)
+	created := h.createSecret("db_password", "Database", dbSecretARN)
+	path := "/api/v1/admin/secrets/" + jsonID(created["id"])
+	past := time.Now().UTC().AddDate(0, 0, -10).Format(time.DateOnly)
+	olderPast := time.Now().UTC().AddDate(0, 0, -20).Format(time.DateOnly)
+	h.setSecretColumns("UPDATE secrets SET rotate_by = $1::date WHERE name = $2", past, "db_password")
+	if got := h.listedSecret("db_password"); got["overdue"] != true || got["rotate_by"] != past {
+		t.Fatalf("listed = %v, want overdue with rotate_by %s", got, past)
+	}
+
+	// The page sends back the date it showed, so an unchanged past date is accepted.
+	h.mustDo("PATCH", path, map[string]any{"label": "x", "rotate_by": past}, http.StatusOK)
+	if code, got := h.do("PATCH", path, map[string]any{"rotate_by": olderPast}); code != http.StatusBadRequest {
+		t.Errorf("a different past date: %d %v, want 400", code, got)
 	}
 }

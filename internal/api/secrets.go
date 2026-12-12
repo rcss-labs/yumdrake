@@ -71,6 +71,16 @@ func (s *server) secretsPrefix() string {
 func (s *server) secretView(ctx context.Context, names map[int64]string, sec store.Secret) (secretResponse, error) {
 	out := secretResponse{ID: sec.ID, Name: sec.Name, Label: sec.Label, ARN: sec.ARN,
 		CreatedBy: sec.CreatedBy, CreatedAt: sec.CreatedAt.UTC(), UpdatedBy: sec.UpdatedBy, UpdatedAt: sec.UpdatedAt.UTC()}
+	if sec.ValueChangedAt != nil {
+		at := sec.ValueChangedAt.UTC()
+		out.ValueChangedAt = &at
+	}
+	if sec.RotateBy != nil {
+		day := sec.RotateBy.Format(time.DateOnly)
+		out.RotateBy = &day
+	}
+	out.Owner = sec.Owner
+	out.Overdue = store.SecretOverdue(sec, s.Now())
 	var err error
 	if sec.CreatedBy != nil {
 		if out.CreatedByName, err = s.personName(ctx, names, *sec.CreatedBy); err != nil {
@@ -119,6 +129,7 @@ func (s *server) createSecret(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Label, req.ARN = strings.TrimSpace(req.Label), strings.TrimSpace(req.ARN)
+	req.RotateBy, req.Owner = strings.TrimSpace(req.RotateBy), strings.TrimSpace(req.Owner)
 	if s.SecretsAccount == "" {
 		writeError(w, http.StatusUnprocessableEntity, codeInvalid, secretsAccountUnsetMessage)
 		return
@@ -128,6 +139,7 @@ func (s *server) createSecret(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
+	rotateBy, rotateProblem := store.ParseRotateBy(req.RotateBy, s.Now())
 	switch {
 	case !store.ValidSecretName(req.Name):
 		invalid(w, "name is invalid: "+store.SecretNameRule)
@@ -138,12 +150,19 @@ func (s *server) createSecret(w http.ResponseWriter, r *http.Request) {
 	case store.SecretARNProblemInInventory(req.ARN, s.SecretsAccount, s.secretsPrefix(), inventory) != "":
 		invalid(w, store.SecretARNProblemInInventory(req.ARN, s.SecretsAccount, s.secretsPrefix(), inventory))
 		return
+	case store.SecretOwnerProblem(req.Owner) != "":
+		invalid(w, store.SecretOwnerProblem(req.Owner))
+		return
+	case rotateProblem != "":
+		invalid(w, rotateProblem)
+		return
 	}
 	principal, _ := PrincipalFrom(r.Context())
 	var created store.Secret
 	err = s.auditedWrite(r, func(ctx context.Context, tx pgx.Tx) (audit.Event, error) {
 		var err error
-		created, err = store.CreateSecret(ctx, tx, store.Secret{Name: req.Name, Label: req.Label, ARN: req.ARN}, principal.UserID, s.Now())
+		created, err = store.CreateSecret(ctx, tx, store.Secret{Name: req.Name, Label: req.Label, ARN: req.ARN,
+			RotateBy: rotateBy, Owner: req.Owner}, principal.UserID, s.Now())
 		return secretEvent("secret.create", created), err
 	})
 	switch {
@@ -158,10 +177,14 @@ func (s *server) createSecret(w http.ResponseWriter, r *http.Request) {
 }
 
 // secretEvent is the audit entry of a change to sec. An ARN names a secret and
-// is not its value, so it is recorded.
+// is not its value, so it is recorded; a value is never in the entry.
 func secretEvent(action string, sec store.Secret) audit.Event {
+	rotateBy := ""
+	if sec.RotateBy != nil {
+		rotateBy = sec.RotateBy.Format(time.DateOnly)
+	}
 	return audit.Event{Action: action, TargetType: "secret", TargetID: idString(sec.ID),
-		Detail: map[string]any{"name": sec.Name, "label": sec.Label, "arn": sec.ARN}}
+		Detail: map[string]any{"name": sec.Name, "label": sec.Label, "arn": sec.ARN, "rotate_by": rotateBy, "owner": sec.Owner}}
 }
 
 // activeInventory is the inventory a secret's account is checked against. With
@@ -209,8 +232,8 @@ func (s *server) updateSecret(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, &req) {
 		return
 	}
-	if req.Label == nil && req.ARN == nil {
-		invalid(w, "send a label or an arn to change; the name cannot be changed")
+	if req.Label == nil && req.ARN == nil && req.RotateBy == nil && req.Owner == nil && !req.Rotated {
+		invalid(w, "send a label, an arn, rotate_by, owner or rotated to change; the name cannot be changed")
 		return
 	}
 	principal, _ := PrincipalFrom(r.Context())
@@ -240,8 +263,36 @@ func (s *server) updateSecret(w http.ResponseWriter, r *http.Request) {
 				return audit.Event{}, errInvalidSecret(problem)
 			}
 		}
-		updated, err = store.UpdateSecret(ctx, tx, id, store.SecretUpdate{Label: label, ARN: arn, RotateBy: current.RotateBy, Owner: current.Owner}, principal.UserID, s.Now())
-		return secretEvent("secret.update", updated), err
+		rotateBy, owner := current.RotateBy, current.Owner
+		if req.Owner != nil {
+			owner = strings.TrimSpace(*req.Owner)
+			if problem := store.SecretOwnerProblem(owner); problem != "" {
+				return audit.Event{}, errInvalidSecret(problem)
+			}
+		}
+		if req.RotateBy != nil {
+			// The page sends back the date it showed, so an unchanged date (even a past one) is kept.
+			value := strings.TrimSpace(*req.RotateBy)
+			currentValue := ""
+			if current.RotateBy != nil {
+				currentValue = current.RotateBy.Format(time.DateOnly)
+			}
+			if value != currentValue {
+				parsed, problem := store.ParseRotateBy(value, s.Now())
+				if problem != "" {
+					return audit.Event{}, errInvalidSecret(problem)
+				}
+				rotateBy = parsed
+			}
+		}
+		valueChanged := req.Rotated || arn != current.ARN
+		updated, err = store.UpdateSecret(ctx, tx, id, store.SecretUpdate{Label: label, ARN: arn,
+			RotateBy: rotateBy, Owner: owner, ValueChanged: valueChanged}, principal.UserID, s.Now())
+		event := secretEvent("secret.update", updated)
+		if req.Rotated {
+			event.Detail["rotated"] = true
+		}
+		return event, err
 	})
 	var problem errInvalidSecret
 	switch {
