@@ -53,6 +53,7 @@ import type {
   ScheduleDetail,
   ScheduleFiring,
   Selection,
+  TeamDigest,
   TokenPermissions,
 } from '../api/types'
 import { buildJobDefinition, calendarFeedCreatedAt, calendarFeedFixture, calendarFeedUrl, createMockState, knownPassword, mePresets } from './fixtures'
@@ -64,6 +65,13 @@ import { stepFailingRuns, stepHealthFixture } from './stepHealthFixtures'
 // ---- State, request log, injected failures and delays ------------------------------
 
 let state: MockState = createMockState()
+
+/** Whether the server would accept a time zone: UTC, or a name the runtime knows. */
+function isKnownTimeZone(zone: string): boolean {
+  if (zone === 'UTC') return true
+  if (typeof Intl.supportedValuesOf !== 'function') return true
+  return Intl.supportedValuesOf('timeZone').includes(zone)
+}
 
 export interface SeenRequest {
   method: string
@@ -2497,6 +2505,82 @@ export const handlers: HttpHandler[] = [
       return json({ ok: false, code: 'not_configured' })
     }
     return json(channel.includes('missing') ? { ok: false, code: 'channel_not_found' } : { ok: true, code: '' })
+  }),
+
+  // ---- Weekly digests ----
+
+  route('GET', '/api/v1/admin/digests', manageConnections, () => json(state.digests)),
+
+  route('PUT', '/api/v1/admin/digests/:name', manageConnections, ({ me, params, body }) => {
+    const input = fields(body)
+    if (typeof input.weekday !== 'number' || !Number.isInteger(input.weekday) || input.weekday < 0 || input.weekday > 6) {
+      return invalid('weekday must be 0 (Sunday) to 6 (Saturday)')
+    }
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(text(input.local_time))) {
+      return invalid('the time must be written HH:MM, for example 20:00')
+    }
+    const timeZone = text(input.timezone).trim()
+    if (!isKnownTimeZone(timeZone)) {
+      return invalid(`"${timeZone}" is not a known time zone; use a name such as Europe/Berlin`)
+    }
+    const webhookURL = text(input.webhook_url)
+    if (webhookURL !== '' && !webhookURL.startsWith('https://')) {
+      return invalid('webhook_url: must be an https address')
+    }
+    const secret = text(input.webhook_secret)
+    if (secret !== '' && webhookURL === '') {
+      return invalid('webhook_secret needs a webhook_url')
+    }
+    if (secret !== '' && !/^[a-z][a-z0-9_]*$/.test(secret)) {
+      return invalid('webhook_secret must use lower-case letters, digits and underscores, starting with a letter')
+    }
+    const channel = `#${params.name}`
+    const team: TeamDigest = {
+      channel,
+      configured: true,
+      enabled: input.enabled === true,
+      weekday: input.weekday,
+      local_time: text(input.local_time),
+      timezone: timeZone,
+      use_assistant: input.use_assistant === true,
+      webhook_url: webhookURL,
+      webhook_secret: secret,
+      updated_by_name: me?.name ?? '',
+      updated_at: now(),
+      next_at: input.enabled === true ? '2026-12-14T08:00:00Z' : null,
+      last_send: state.digests.teams.find((candidate) => candidate.channel === channel)?.last_send ?? null,
+    }
+    const index = state.digests.teams.findIndex((candidate) => candidate.channel === channel)
+    if (index < 0) {
+      state.digests.teams.push(team)
+    } else {
+      state.digests.teams[index] = team
+    }
+    recordAudit('digest.set', 'digest', params.name)
+    return json(team)
+  }),
+
+  route('DELETE', '/api/v1/admin/digests/:name', manageConnections, ({ params }) => {
+    const team = state.digests.teams.find((candidate) => candidate.channel === `#${params.name}`)
+    if (!team?.configured) {
+      return notFound('digest')
+    }
+    // The backend keeps past sends; only the setting goes back to its defaults.
+    Object.assign(team, {
+      configured: false,
+      enabled: false,
+      weekday: 1,
+      local_time: '09:00',
+      timezone: state.general.default_timezone || 'UTC',
+      use_assistant: true,
+      webhook_url: '',
+      webhook_secret: '',
+      updated_by_name: '',
+      updated_at: null,
+      next_at: null,
+    })
+    recordAudit('digest.delete', 'digest', params.name)
+    return noContent()
   }),
 
   // ---- Assistant ----

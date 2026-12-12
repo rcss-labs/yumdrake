@@ -205,3 +205,33 @@ type Info struct {
 	EnvKeys       []string `json:"env_keys"`
 	AllowFake     bool     `json:"allow_fake"`
 }
+
+// DigestRequest is the body of POST /v1/digest: one model call with no tools and no conversation, for a team's
+// weekly digest. It mirrors the root module's assistantproxy.DigestRequest.
+type DigestRequest struct {
+	RequestID      string            `json:"request_id"`
+	Provider       string            `json:"provider"`
+	Model          string            `json:"model"`
+	ProviderConfig map[string]string `json:"provider_config"`
+	Policy         Policy            `json:"policy"`
+	Labels         []string          `json:"labels"`
+	Facts          string            `json:"facts"`
+	MaxUnits       int64             `json:"max_units"`
+}
+
+// Outcomes of a digest call.
+const (
+	DigestDone       = "done"
+	DigestRefusal    = "refusal"
+	DigestLimitUnits = "limit_units"
+	DigestError      = "error"
+)
+
+// DigestResult is the answer of POST /v1/digest. Text has the real values restored.
+type DigestResult struct {
+	Outcome  string `json:"outcome"`
+	Text     string `json:"text"`
+	UnitsIn  int64  `json:"units_in"`
+	UnitsOut int64  `json:"units_out"`
+	Error    string `json:"error"`
+}

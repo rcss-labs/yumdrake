@@ -70,6 +70,7 @@ export const guides: GuideEntry[] = [
   { file: 'start-a-run-from-a-trigger.md', group: 'auto', summary: 'A new version or a signed request starts a run.', added: '2026-12-04' },
   { file: 'set-up-slack-notifications.md', group: 'auto', summary: 'Who hears about which run events.', added: '2026-11-28' },
   { file: 'send-run-events-to-your-own-system.md', group: 'auto', summary: 'A signed request for each event you choose.', added: '2026-12-04' },
+  { file: 'send-a-weekly-digest-to-each-team.md', group: 'auto', summary: 'Send each team a weekly summary of its runs in its Slack channel.', added: '2026-12-12' },
   { file: 'mark-deploys-in-cloudwatch-and-coralogix.md', group: 'auto', summary: 'A marker on your graphs for each deploy and restore.', added: '2026-12-12' },
   { file: 'mark-deploys-in-grafana-and-datadog.md', group: 'auto', summary: 'An annotation or change event for each deploy and restore.', added: '2026-12-12' },
   { file: 'handle-a-failed-or-unknown-run.md', group: 'recover', summary: 'What each end state means and what to do next.', added: '2026-11-28' },

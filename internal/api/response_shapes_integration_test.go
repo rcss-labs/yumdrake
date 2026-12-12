@@ -160,6 +160,7 @@ func TestNoRouteReturnsNullForAList(t *testing.T) {
 	empty := []listRoute{
 		list("GET /api/v1/me", "/api/v1/me", reflect.TypeFor[principalResponse]()),
 		list("GET /api/v1/inventory", "/api/v1/inventory", reflect.TypeFor[inventoryResponse]()),
+		list("GET /api/v1/admin/digests", "/api/v1/admin/digests", reflect.TypeFor[digestsResponse]()),
 		list("GET /api/v1/folders", "/api/v1/folders", reflect.TypeFor[struct {
 			Folders []folderResponse `json:"folders"`
 		}]()),

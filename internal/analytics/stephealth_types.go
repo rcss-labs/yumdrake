@@ -2,12 +2,14 @@ package analytics
 
 import "time"
 
-// StepHealthFilter scopes the step health report. Label and Environment are
-// "" for any; Days is 7, 14 or 30 and, as on the overview, means that many
-// whole UTC days ending today (to now).
+// StepHealthFilter scopes the step health report. Label, Environment and
+// Channel are "" for any; Channel is the Slack channel the job names in
+// notify.slack (the team), read from the run's job snapshot. Days is 7, 14 or
+// 30 and, as on the overview, means that many whole UTC days ending today (to
+// now).
 type StepHealthFilter struct {
-	Label, Environment string
-	Days               int
+	Label, Environment, Channel string
+	Days                        int
 }
 
 // StepHealth is the step health report: one row per step type (use) and

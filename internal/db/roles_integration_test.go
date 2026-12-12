@@ -112,6 +112,7 @@ var neverRunner = []string{
 	"audit_log", "instance_settings", "freezes", "notifications", "job_sources", "folders",
 	"password_resets", "schedules", "schedule_firings", "triggers", "trigger_firings", "trigger_webhook_seen",
 	"assistant_requests", "assistant_cards", "metric_totals", "audit_chain", "audit_unsealed", "calendar_feeds",
+	"team_digests", "team_digest_sends",
 	"change_windows", "emergency_starts",
 }
 
@@ -200,6 +201,8 @@ var expectedPrivileges = map[string]struct{ orchestrator, runner string }{
 	"schedules":            {"SELECT INSERT UPDATE DELETE", ""},
 	"secrets":              {"SELECT INSERT UPDATE DELETE", "SELECT"}, // the plan pins a secret's ARN
 	"system_events":        {"SELECT INSERT UPDATE DELETE", "INSERT"},
+	"team_digest_sends":    {"SELECT INSERT UPDATE DELETE", ""},
+	"team_digests":         {"SELECT INSERT UPDATE DELETE", ""},
 	"trigger_firings":      {"SELECT INSERT UPDATE DELETE", ""},
 	"trigger_webhook_seen": {"SELECT INSERT UPDATE DELETE", ""},
 	"triggers":             {"SELECT INSERT UPDATE DELETE", ""},

@@ -123,6 +123,37 @@ func TestAssistantUsageByPerson(t *testing.T) {
 	}
 }
 
+// The by-person list keeps user 0's digest cost under the name "Weekly digests".
+func TestAssistantUsageByPersonNamesDigests(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := newPool(t)
+	s := &usageSeed{t: t, pool: pool}
+	p := usagePeriod2032()
+	day := p.From.AddDate(0, 0, 4)
+
+	named := s.user("Bea", false)
+	s.request(named.ID, day, "ask", OutcomeDone, 100, 5000)
+	s.request(0, day.Add(time.Hour), "weekly_digest", OutcomeDone, 10, 300)
+
+	got, err := AssistantUsageByPerson(ctx, pool, p, day)
+	if err != nil {
+		t.Fatalf("AssistantUsageByPerson: %v", err)
+	}
+	var digest *AssistantPersonUsage
+	for i := range got {
+		if got[i].UserID == 0 {
+			digest = &got[i]
+		}
+	}
+	if digest == nil {
+		t.Fatalf("rows = %+v; want a row for user 0", got)
+	}
+	if digest.Name != "Weekly digests" || digest.Email != "" || digest.Answers != 1 || digest.CostMicros != 300 {
+		t.Fatalf("digest row = %+v; want name \"Weekly digests\", no email, 1 answer, cost 300", *digest)
+	}
+}
+
 func TestAssistantUsageByGroup(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

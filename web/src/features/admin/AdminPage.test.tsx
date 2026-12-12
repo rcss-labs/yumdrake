@@ -42,6 +42,7 @@ describe('the admin page', () => {
       'GitHub',
       'Git sources',
       'Slack',
+      'Weekly digests',
       'System health',
       'Audit log',
     ])
@@ -54,7 +55,7 @@ describe('the admin page', () => {
 
   it('shows only the connection sections to a connections manager', async () => {
     const { names } = await tabNames(connectionsManagerMe, '/admin/aws')
-    expect(names).toEqual(['General', 'AWS accounts', 'GitHub', 'Git sources', 'Slack', 'System health'])
+    expect(names).toEqual(['General', 'AWS accounts', 'GitHub', 'Git sources', 'Slack', 'Weekly digests', 'System health'])
   })
 
   it('has no Admin page for a person who only manages secrets: Secrets is its own screen', async () => {
@@ -117,7 +118,7 @@ describe('the assistant section in the admin page', () => {
   it('is not listed to a connections manager, even when the assistant is available', async () => {
     mockState().assistantStatus = { ...assistantStatusFixture, available: true, enabled: true, may_use: true }
     const { names } = await tabNames(connectionsManagerMe, '/admin/aws')
-    expect(names).toEqual(['General', 'AWS accounts', 'GitHub', 'Git sources', 'Slack', 'System health'])
+    expect(names).toEqual(['General', 'AWS accounts', 'GitHub', 'Git sources', 'Slack', 'Weekly digests', 'System health'])
   })
 
   it('shows the loading state, not no-access, at /admin/assistant while the status is pending', async () => {

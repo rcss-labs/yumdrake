@@ -29,3 +29,24 @@ func TestGoldenEnvelopeSurvivesARoundTrip(t *testing.T) {
 		t.Fatalf("the envelope changed on a round trip:\n got: %s\nwant: %s", again, golden)
 	}
 }
+
+func TestGoldenDigestRequestSurvivesARoundTrip(t *testing.T) {
+	golden, err := os.ReadFile("testdata/digest.golden.json")
+	if err != nil {
+		t.Fatalf("read the golden digest request: %v", err)
+	}
+	decoder := json.NewDecoder(bytes.NewReader(golden))
+	decoder.DisallowUnknownFields()
+	var request DigestRequest
+	if err := decoder.Decode(&request); err != nil {
+		t.Fatalf("the golden digest request has a field the assistant does not know: %v", err)
+	}
+	again, err := json.MarshalIndent(request, "", "  ")
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	again = append(again, '\n')
+	if !bytes.Equal(again, golden) {
+		t.Fatalf("the digest request changed on a round trip:\n got: %s\nwant: %s", again, golden)
+	}
+}

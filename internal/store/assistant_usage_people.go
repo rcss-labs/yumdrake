@@ -11,7 +11,8 @@ import (
 func AssistantUsageByPerson(ctx context.Context, db DBTX, p AssistantPeriod, today time.Time) ([]AssistantPersonUsage, error) {
 	rows, err := db.Query(ctx, `
 SELECT s.user_id,
-       coalesce(nullif(u.name, ''), u.email, 'Deleted user #' || s.user_id) AS name,
+       CASE WHEN s.user_id = 0 THEN 'Weekly digests'
+            ELSE coalesce(nullif(u.name, ''), u.email, 'Deleted user #' || s.user_id) END AS name,
        coalesce(u.email, ''),
        coalesce((SELECT array_agg(DISTINCT g.name ORDER BY g.name)
                    FROM group_members gm JOIN groups g ON g.id = gm.group_id
