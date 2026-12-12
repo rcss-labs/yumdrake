@@ -1,0 +1,100 @@
+# Scale runners on queue depth
+
+On ECS, the runner service adds runners when legs wait for one, and removes them when they sit idle. A runner that is running legs is never removed. This guide explains what drives the scaling, which variables set its limits and timing, what happens when a runner stops, and how to check that it works.
+
+You need the Terraform example applied, and access to the AWS account's CloudWatch and ECS. For the metrics and the runner settings, see [Scaling runners](../operations.md#scaling-runners) and [Monitoring and metrics](../operations.md#monitoring-and-metrics). For the variables, see [Installation](../installation.md).
+
+## What scales and on what
+
+The runner service has an Application Auto Scaling target between `runner_min_count` and `runner_max_count`. A target-tracking policy follows the CloudWatch metric `RunnerUtilization` in the namespace `Yumdrake`, with the dimensions in `metric_dimensions`. It aims at `runner_utilization_target` percent (70 by default).
+
+`RunnerUtilization` is the legs that are queued, claimed or running, as a percentage of the slots of the runners seen recently. A slot is one leg a runner executes at once, set by `runner_concurrency` (8 by default). The value is above 100 while legs wait for a runner. With no live runner, it is 100 while any leg waits, so scaling adds one runner, and 0 otherwise.
+
+The metric already counts the queued legs, so no separate policy on queue depth is needed. It also counts the legs in flight and the slots each runner adds. A policy on queued legs alone would ignore both.
+
+The orchestrator writes the metric once a minute, as CloudWatch embedded metric format, when `YUMDRAKE_METRICS` contains `emf` (the `metrics_mode` variable). If you run several orchestrators, only the one that holds the PostgreSQL advisory lock writes the metrics, so the numbers are never doubled.
+
+The first `runner_on_demand_count` runners (2 by default) run on Fargate. Every runner above that runs on Fargate Spot.
+
+## Set the limits
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `runner_min_count` | `2` | The fewest runner tasks. Keep two or more so one runner can resume the legs of another. |
+| `runner_max_count` | `10` | The most runner tasks the scaling may start. Must be at least `runner_min_count`. |
+| `runner_utilization_target` | `70` | The percentage of the slots in use that the policy aims at. Above it, more runners start. |
+| `runner_concurrency` | `8` | Legs one runner executes at once. |
+| `runner_on_demand_count` | `2` | Runners on Fargate. The rest run on Fargate Spot. |
+| `runner_scale_out_cooldown_seconds` | `60` | Seconds after a scale-out before the policy may scale out again. |
+| `runner_scale_in_cooldown_seconds` | `300` | Seconds after a scale-in before the policy may scale in again. |
+| `runner_stop_timeout_seconds` | `120` | How long ECS waits after SIGTERM before it stops the runner task. |
+
+To save money between releases, lower `runner_min_count` to what a quiet week needs. Keep it at 2 or more. Raise `runner_max_count` to what release day needs. Apply the change with your Terraform run.
+
+## Cooldowns
+
+The two cooldowns make scaling fast up and slow down.
+
+- The scale-out cooldown is short, so a burst of queued legs gets runners quickly.
+- The scale-in cooldown is longer, so a pause between the jobs of one release does not remove the runners the next job needs.
+
+Target tracking also scales in more slowly by itself. AWS creates two CloudWatch alarms for the policy. Their names start with `TargetTracking-service/<cluster>/<service>-AlarmHigh-` and `TargetTracking-service/<cluster>/<service>-AlarmLow-`. The low alarm needs about 15 minutes of data below the target before the service scales in. Do not edit or delete these alarms. AWS manages them, and the policy stops working if they are changed.
+
+## What happens at scale-in
+
+Scale-in never stops a runner that is running a leg.
+
+- While a runner has at least one leg in flight, it turns on ECS scale-in protection for its own task. It sets the protection through the ECS agent endpoint (`$ECS_AGENT_URI/task-protection/v1/state`) for 60 minutes, and renews it every 20 minutes. When the runner is idle, it turns the protection off. Scale-in stops only unprotected tasks, so it stops idle runners.
+- The runner task role allows `ecs:GetTaskProtection` and `ecs:UpdateTaskProtection`.
+- A protected task also holds up an ECS deployment of a new runner image until it is idle, or until the 60 minutes run out.
+
+A runner can still be stopped. A Fargate Spot reclaim gives two minutes of warning. A leg can also be claimed in the moment after ECS chooses the task and before the protection is set. In both cases ECS sends SIGTERM to the runner, and then:
+
+1. The runner stops claiming new legs.
+2. It gives the running legs `YUMDRAKE_SHUTDOWN_TIMEOUT` to finish. Terraform sets this to `runner_stop_timeout_seconds` minus 20 seconds, so 100 seconds by default. The 20 seconds cover the stop grace, the release and the runner's last status write.
+3. When the time runs out, it stops the legs still running and releases them to the queue. It logs `shutdown timeout reached; releasing unfinished legs`.
+4. Another runner claims the released legs and resumes them.
+
+Terraform sets the runner container's `stopTimeout` to `runner_stop_timeout_seconds`. The value must be between 30 and 120 seconds. 120 is the Fargate maximum, and it covers a Spot reclaim's two-minute warning.
+
+## Watch it
+
+Use these five views together. Replace the placeholders with the names from the Terraform example, your AWS profile and your region.
+
+1. **RunnerUtilization.** Graph the metric `RunnerUtilization` in the namespace `Yumdrake`, with the dimensions of `metric_dimensions`. Statistic `Maximum`, period 1 minute. Add a horizontal annotation at `runner_utilization_target`. Above the line for long periods, the service is under-provisioned.
+
+2. **Queued legs per runner.** Add two metrics and a math expression:
+   - `m1`: `QueueDepth`, statistic `Maximum`, period 1 minute.
+   - `m2`: `ActiveRunners`, statistic `Maximum`, period 1 minute.
+   - Expression: `IF(m2 > 0, m1 / m2, m1)`.
+
+   This shows how many legs wait for each runner. Hide `m1` and `m2` so only the expression is plotted.
+
+3. **Desired and running tasks.** In the ECS console, open the runner service and check the Events tab. Or use the ECS service metrics in ContainerInsights, if you have Container Insights on.
+
+4. **Scaling activities.** This command lists the scale-outs and scale-ins, with the reason for each:
+
+   ```sh
+   aws application-autoscaling describe-scaling-activities \
+     --service-namespace ecs \
+     --resource-id service/<cluster>/<runner-service> \
+     --profile <profile> --region <region>
+   ```
+
+   Use the cluster and runner service names from the Terraform example.
+
+5. **The two target-tracking alarms.** In CloudWatch, open the alarms whose names start with `TargetTracking-service/<cluster>/<service>-`. The high alarm is in ALARM when the utilization is above the target. The low alarm is in ALARM when it is below. Do not change them.
+
+Runner log lines show what each runner does. On start, the runner logs `scale-in protection follows the busy slots`. If it cannot set the protection, it logs `could not set scale-in protection`. When it releases legs at the end of its shutdown timeout, it logs `shutdown timeout reached; releasing unfinished legs`.
+
+## Troubleshooting
+
+**The service never scales out.** Check two things. First, `metrics_mode` must contain `emf`. Without it the orchestrator writes no `RunnerUtilization`. Second, `metric_dimensions` must match `YUMDRAKE_METRICS_DIMENSIONS`. If they differ, the policy sees no data. The alarms then show `INSUFFICIENT_DATA`.
+
+**The service scales in too slowly.** This is expected. The scale-in cooldown (300 seconds by default) and the low alarm's wait of about 15 minutes both apply. Shorten `runner_scale_in_cooldown_seconds` only if the extra runners cost more than the risk of a slow start for the next job.
+
+**A runner image deploy waits.** This is expected. The deploy waits for the protected tasks, which run legs, to become idle. It stops waiting when they are idle, or after 60 minutes.
+
+**Legs are released when a Spot runner is reclaimed.** This is expected. The legs go back to the queue, and another runner resumes them. Check that `runner_min_count` is 2 or more, so that a runner is free to take them.
+
+**`could not set scale-in protection` appears in the runner log.** The ECS agent refused or did not answer the call. Check that the task role has `ecs:UpdateTaskProtection`. Without protection, scale-in can stop that runner while it has legs in flight. Then the legs are released and resumed, as in a Spot reclaim.
