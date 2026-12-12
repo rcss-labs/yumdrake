@@ -163,6 +163,11 @@ variable "runner_max_count" {
   description = "Most runner tasks the utilization scaling may start."
   type        = number
   default     = 10
+
+  validation {
+    condition     = var.runner_max_count >= var.runner_min_count
+    error_message = "runner_max_count must be at least runner_min_count."
+  }
 }
 
 variable "runner_cpu" {
@@ -198,6 +203,39 @@ variable "runner_utilization_target" {
   description = "Target of the RunnerUtilization metric (legs queued or in flight as a percentage of the runners' slots) for runner scaling. Above it, more runners start."
   type        = number
   default     = 70
+}
+
+variable "runner_scale_out_cooldown_seconds" {
+  description = "Seconds after a scale-out before the runner scaling policy may scale out again. Short, so a burst of queued legs gets runners quickly."
+  type        = number
+  default     = 60
+
+  validation {
+    condition     = var.runner_scale_out_cooldown_seconds >= 0 && var.runner_scale_out_cooldown_seconds <= 3600 && floor(var.runner_scale_out_cooldown_seconds) == var.runner_scale_out_cooldown_seconds
+    error_message = "runner_scale_out_cooldown_seconds must be a whole number from 0 to 3600."
+  }
+}
+
+variable "runner_scale_in_cooldown_seconds" {
+  description = "Seconds after a scale-in before the runner scaling policy may scale in again. Longer than the scale-out cooldown, so a pause between the jobs of one release does not stop runners the next job needs."
+  type        = number
+  default     = 300
+
+  validation {
+    condition     = var.runner_scale_in_cooldown_seconds >= 0 && var.runner_scale_in_cooldown_seconds <= 3600 && floor(var.runner_scale_in_cooldown_seconds) == var.runner_scale_in_cooldown_seconds
+    error_message = "runner_scale_in_cooldown_seconds must be a whole number from 0 to 3600."
+  }
+}
+
+variable "runner_stop_timeout_seconds" {
+  description = "stopTimeout of the runner container: seconds ECS waits after SIGTERM before it kills the task (30 to 120, the Fargate maximum). The runner gets this minus 20 seconds (YUMDRAKE_SHUTDOWN_TIMEOUT) to finish its legs, then releases the rest to the queue. 120 covers a Fargate Spot reclaim's two-minute warning."
+  type        = number
+  default     = 120
+
+  validation {
+    condition     = var.runner_stop_timeout_seconds >= 30 && var.runner_stop_timeout_seconds <= 120 && floor(var.runner_stop_timeout_seconds) == var.runner_stop_timeout_seconds
+    error_message = "runner_stop_timeout_seconds must be a whole number from 30 to 120."
+  }
 }
 
 variable "metric_dimensions" {
