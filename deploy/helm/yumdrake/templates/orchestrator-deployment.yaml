@@ -1,0 +1,116 @@
+{{- $orchestrator := dict "root" $ "component" "orchestrator" -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "yumdrake.componentName" $orchestrator }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "yumdrake.labels" $orchestrator | nindent 4 }}
+spec:
+  replicas: {{ .Values.orchestrator.replicas }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      {{- include "yumdrake.selectorLabels" $orchestrator | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "yumdrake.labels" $orchestrator | nindent 8 }}
+      {{- with .Values.orchestrator.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      serviceAccountName: {{ include "yumdrake.serviceAccountName" $orchestrator }}
+      automountServiceAccountToken: false
+      {{- include "yumdrake.imagePullSecrets" . | nindent 6 }}
+      securityContext:
+        {{- include "yumdrake.podSecurityContext" . | nindent 8 }}
+      terminationGracePeriodSeconds: {{ .Values.orchestrator.terminationGracePeriodSeconds }}
+      containers:
+        - name: orchestrator
+          image: {{ include "yumdrake.image" $orchestrator }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            {{- include "yumdrake.containerSecurityContext" . | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+            {{- if include "yumdrake.prometheusEnabled" . }}
+            - name: metrics
+              containerPort: 9464
+              protocol: TCP
+            {{- end }}
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+            failureThreshold: 24
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            {{- toYaml .Values.orchestrator.resources | nindent 12 }}
+          env:
+            {{- include "yumdrake.commonEnv" . | nindent 12 }}
+            {{- include "yumdrake.orchestratorSettingsEnv" . | nindent 12 }}
+            - name: YUMDRAKE_DATABASE_URL
+              value: {{ include "yumdrake.databaseURL" (dict "root" . "user" "yumdrake_orchestrator") | quote }}
+            - name: YUMDRAKE_VALKEY_USERNAME
+              value: {{ .Values.valkey.orchestratorUser | quote }}
+            - name: YUMDRAKE_MIGRATE_ON_START
+              value: "false"
+            {{- if .Values.trustedProxies }}
+            - name: YUMDRAKE_TRUSTED_PROXIES
+              value: {{ .Values.trustedProxies | quote }}
+            {{- end }}
+            {{- include "yumdrake.secretEnv" (dict "name" "PGPASSWORD" "secret" .Values.orchestrator.existingSecret) | nindent 12 }}
+            {{- include "yumdrake.secretEnv" (dict "name" "YUMDRAKE_VALKEY_PASSWORD" "secret" .Values.orchestrator.existingSecret) | nindent 12 }}
+            {{- include "yumdrake.orchestratorLocalKeysEnv" (dict "root" . "secret" .Values.orchestrator.existingSecret) | nindent 12 }}
+            {{- if .Values.assistant.enabled }}
+            - name: YUMDRAKE_ASSISTANT_URL
+              value: {{ include "yumdrake.assistantURL" . | quote }}
+            {{- include "yumdrake.secretEnv" (dict "name" "YUMDRAKE_ASSISTANT_SHARED_KEY" "secret" .Values.orchestrator.existingSecret) | nindent 12 }}
+            {{- end }}
+            {{- if include "yumdrake.prometheusEnabled" . }}
+            {{- include "yumdrake.secretEnv" (dict "name" "YUMDRAKE_METRICS_TOKEN" "secret" .Values.orchestrator.existingSecret "optional" true) | nindent 12 }}
+            {{- end }}
+            {{- with .Values.orchestrator.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 1Gi
+      {{- with .Values.orchestrator.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.orchestrator.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.orchestrator.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

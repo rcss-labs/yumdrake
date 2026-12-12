@@ -1,0 +1,23 @@
+{{- $orchestrator := dict "root" $ "component" "orchestrator" -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "yumdrake.componentName" $orchestrator }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "yumdrake.labels" $orchestrator | nindent 4 }}
+spec:
+  type: {{ .Values.orchestrator.service.type }}
+  selector:
+    {{- include "yumdrake.selectorLabels" $orchestrator | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.orchestrator.service.port }}
+      targetPort: http
+      protocol: TCP
+    {{- if include "yumdrake.prometheusEnabled" . }}
+    - name: metrics
+      port: 9464
+      targetPort: metrics
+      protocol: TCP
+    {{- end }}
