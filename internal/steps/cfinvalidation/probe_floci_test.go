@@ -32,8 +32,8 @@ func createDistribution(t *testing.T, client *cloudfront.Client, ref string) str
 		}}},
 		DefaultCacheBehavior: &cftypes.DefaultCacheBehavior{
 			TargetOriginId: aws.String("s3"), ViewerProtocolPolicy: cftypes.ViewerProtocolPolicyAllowAll,
-			ForwardedValues: &cftypes.ForwardedValues{QueryString: aws.Bool(false), Cookies: &cftypes.CookiePreference{Forward: cftypes.ItemSelectionNone}},
-			MinTTL:          aws.Int64(0),
+			ForwardedValues: &cftypes.ForwardedValues{QueryString: aws.Bool(false), Cookies: &cftypes.CookiePreference{Forward: cftypes.ItemSelectionNone}}, //nolint:staticcheck // CloudFront still requires the legacy cache fields when no cache policy is set
+			MinTTL:          aws.Int64(0),                                                                                                                   //nolint:staticcheck // CloudFront still requires the legacy cache fields when no cache policy is set
 		},
 	}})
 	if err != nil {

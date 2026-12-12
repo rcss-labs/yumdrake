@@ -230,7 +230,7 @@ func TestWaitOpenSucceedsWhenDatabaseAppearsLate(t *testing.T) {
 	logger := slog.New(slog.NewJSONHandler(&logs, nil))
 	pool, err := WaitOpen(context.Background(), parsed.String(), 10*time.Second, logger)
 	if ln := <-proxyReady; ln != nil {
-		defer ln.Close()
+		defer func() { _ = ln.Close() }()
 	} else {
 		t.Fatal("could not start the late proxy")
 	}
@@ -248,12 +248,12 @@ func TestWaitOpenSucceedsWhenDatabaseAppearsLate(t *testing.T) {
 }
 
 func proxyConnection(client net.Conn, upstreamAddr string) {
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 	upstream, err := net.Dial("tcp", upstreamAddr)
 	if err != nil {
 		return
 	}
-	defer upstream.Close()
+	defer func() { _ = upstream.Close() }()
 	done := make(chan struct{}, 2)
 	go func() { _, _ = io.Copy(upstream, client); done <- struct{}{} }()
 	go func() { _, _ = io.Copy(client, upstream); done <- struct{}{} }()
@@ -281,14 +281,14 @@ func TestWaitOpenBoundsASingleHangingAttempt(t *testing.T) {
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
-	defer ln.Close()
+	defer func() { _ = ln.Close() }()
 	go func() {
 		for {
 			conn, err := ln.Accept()
 			if err != nil {
 				return
 			}
-			defer conn.Close()
+			defer func() { _ = conn.Close() }()
 		}
 	}()
 
