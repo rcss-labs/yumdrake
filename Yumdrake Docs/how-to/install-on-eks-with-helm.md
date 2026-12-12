@@ -199,7 +199,7 @@ Change `image.tag` in the values file to the new release, then run:
 helm upgrade yumdrake deploy/helm/yumdrake -n yumdrake -f values.yaml --wait --timeout 15m
 ```
 
-The migrate Job runs first, as a `pre-upgrade` hook, and the new pods start only after it succeeds. The `--timeout 15m` is the same as for the install: Helm waits for the Job. Back up the database before an upgrade; see [Backup and restore](../operations.md#backup-and-restore). Read the upgrade notes in [Upgrades](../operations.md#upgrades) for the release you move to.
+The migrate Job runs first, as a `pre-upgrade` hook, and the new pods start only after it succeeds. The `--timeout 15m` is the same as for the install: Helm waits for the Job. Back up the database before an upgrade, as the backup section of [Operations](../operations.md) describes. Read the upgrade notes in [Upgrades](../operations.md#upgrades) for the release you move to.
 
 ## 9. Turn on the assistant
 

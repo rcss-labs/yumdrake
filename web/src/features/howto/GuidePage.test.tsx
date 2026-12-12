@@ -71,7 +71,7 @@ describe('the guide reader', () => {
     const pager = within(await screen.findByRole('navigation', { name: 'Previous and next guide' }))
     expect(pager.queryByRole('link', { name: /Previous/ })).not.toBeInTheDocument()
     first.unmount()
-    renderApp(<App />, { route: '/how-to/turn-on-the-assistant' })
+    renderApp(<App />, { route: '/how-to/install-on-eks-with-helm' })
     expect(within(await screen.findByRole('navigation', { name: 'Previous and next guide' })).queryByRole('link', { name: /Next/ })).not.toBeInTheDocument()
   })
 
