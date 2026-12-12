@@ -4,6 +4,7 @@ package notify
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -173,6 +174,89 @@ func TestSlackRoundLeavesMarkersAlone(t *testing.T) {
 		t.Fatalf("a marker was posted to Slack: %v", f.slack.texts())
 	}
 	if rows := rowsOfRun(t, f.pool, runID); rows[0].State != "pending" || rows[0].Attempts != 0 {
+		t.Fatalf("rows = %+v", rows)
+	}
+}
+
+func TestDeliverDueMarkersExpiresOldMarkers(t *testing.T) {
+	t.Parallel()
+	f := newSenderFixture(t)
+	sink := &fakeSink{}
+	f.send.WithMarkers(map[string]MarkerSink{MarkerTargetMetric: sink})
+	runID := f.runs.newRun(t)
+	created := f.clock.now().Add(-25 * time.Hour)
+	row := MarkerRow{Target: MarkerTargetMetric, Marker: Marker{Service: "api", Environment: "prod-eu", JobID: "deploy-api", RunID: runID, At: created}}
+	if err := EnqueueMarker(context.Background(), f.pool, row, created); err != nil {
+		t.Fatalf("EnqueueMarker: %v", err)
+	}
+
+	if sent, retried, failed := f.deliverMarkers(t); sent != 0 || retried != 0 || failed != 1 {
+		t.Fatalf("DeliverDueMarkers = %d, %d, %d", sent, retried, failed)
+	}
+	if sink.count() != 0 {
+		t.Errorf("an expired marker was sent %d times", sink.count())
+	}
+	if rows := rowsOfRun(t, f.pool, runID); len(rows) != 1 || rows[0].State != "failed" || rows[0].LastError != "not delivered in time" {
+		t.Fatalf("rows = %+v", rows)
+	}
+}
+
+// cancellingSink ends the sender's context while it sends, as a shutdown does,
+// and answers with an error.
+type cancellingSink struct{ cancel context.CancelFunc }
+
+func (s cancellingSink) Send(context.Context, MarkerRow) error {
+	s.cancel()
+	return errors.New("connection reset")
+}
+
+func TestDeliverDueMarkersReleasesOnShutdown(t *testing.T) {
+	t.Parallel()
+	f := newSenderFixture(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	f.send.WithMarkers(map[string]MarkerSink{MarkerTargetMetric: cancellingSink{cancel: cancel}})
+	runID := f.runs.newRun(t)
+	f.enqueueMarker(t, runID, MarkerTargetMetric)
+
+	if _, _, _, err := f.send.DeliverDueMarkers(ctx); err == nil {
+		t.Fatal("DeliverDueMarkers returned no error after the context ended")
+	}
+	rows := rowsOfRun(t, f.pool, runID)
+	if len(rows) != 1 || rows[0].State != "pending" || rows[0].Attempts != 0 || rows[0].Claimed {
+		t.Fatalf("rows = %+v, want the marker handed back untouched", rows)
+	}
+}
+
+func TestRunDeliversMarkers(t *testing.T) {
+	t.Parallel()
+	f := newSenderFixture(t)
+	sink := &fakeSink{}
+	f.send.WithMarkers(map[string]MarkerSink{MarkerTargetMetric: sink})
+	runID := f.runs.newRun(t)
+	f.enqueueMarker(t, runID, MarkerTargetMetric)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		f.send.Run(ctx, 10*time.Millisecond)
+	}()
+	deadline := time.Now().Add(10 * time.Second)
+	for sink.count() == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Run did not return after the context ended")
+	}
+	if sink.count() != 1 {
+		t.Fatalf("the marker was sent %d times, want once", sink.count())
+	}
+	if rows := rowsOfRun(t, f.pool, runID); len(rows) != 1 || rows[0].State != "sent" {
 		t.Fatalf("rows = %+v", rows)
 	}
 }

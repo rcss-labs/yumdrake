@@ -215,6 +215,10 @@ func TestCancelledRunQueuesNoMarkers(t *testing.T) {
 	h := newHarness(t, harnessOptions{})
 	h.withMarkerSetup(testCoralogix, nil, true)
 	run := h.runningWithPlan("s1")
+	// s1 deployed before the cancel: only the run's state keeps the markers away.
+	h.setLeg(h.stepLeg(run.ID, "config", "s1").ID, "succeeded")
+	h.advance(run.ID)
+	h.setLeg(h.stepLeg(run.ID, "deploy", "s1").ID, "succeeded")
 	if err := h.eng.Cancel(context.Background(), h.starter, run.ID); err != nil {
 		t.Fatalf("Cancel: %v", err)
 	}
@@ -223,6 +227,79 @@ func TestCancelledRunQueuesNoMarkers(t *testing.T) {
 	h.expectState(run.ID, "cancelled")
 	if rows := h.markerRows(run.ID); len(rows) != 0 {
 		t.Fatalf("markers = %v, want none", markerKinds(rows))
+	}
+}
+
+func TestJobWithoutDeployStepsQueuesNoMarkers(t *testing.T) {
+	h := newHarness(t, harnessOptions{steps: []spec.Step{{Name: "restart", Use: "ecs-restart", Group: "g"}}})
+	h.withMarkerSetup(testCoralogix, map[string][]string{"s1": {"ops"}}, true)
+	// The job deploys no version, so the group takes none.
+	run, err := h.eng.Create(context.Background(), h.starter, h.sourceID, testEnvironment, Selection{"g": {Services: map[string]string{"s1": ""}}}, "web", false)
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	h.advance(run.ID)
+	m := manifest.Manifest{
+		RunID: run.ID, Environment: testEnvironment, Label: testLabel, AWSAccount: testAWSAccount,
+		InventoryCommit: "inv-commit", JobCommit: "job-commit", Services: []manifest.Service{restoreService("s1")}, Checks: []manifest.Check{},
+	}
+	m.ID = manifest.Identity(m)
+	h.settleResolve(run.ID, "succeeded", m)
+	h.advance(run.ID)
+	if err := h.eng.Start(context.Background(), h.starter, run.ID); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	h.expectState(run.ID, "running")
+	h.pastRevalidation(run.ID)
+	h.settleToTheEnd(run.ID)
+	h.expectState(run.ID, "succeeded")
+	if rows := h.markerRows(run.ID); len(rows) != 0 {
+		t.Fatalf("markers = %v, want none for a job that deploys nothing", markerKinds(rows))
+	}
+}
+
+func TestFinishingTwiceQueuesMarkersOnce(t *testing.T) {
+	ctx := context.Background()
+	h := newHarness(t, harnessOptions{})
+	h.withMarkerSetup(testCoralogix, nil, true)
+	run := h.runningWithPlan("s1")
+	h.settleToTheEnd(run.ID)
+	finished := h.expectState(run.ID, "succeeded")
+	before := len(h.markerRows(run.ID))
+	if before == 0 {
+		t.Fatal("the finished run queued no markers")
+	}
+	tx, err := h.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if err := h.eng.enqueueMarkers(ctx, tx, finished, h.job, h.clock.Now()); err != nil {
+		t.Fatalf("enqueueMarkers again: %v", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if after := len(h.markerRows(run.ID)); after != before {
+		t.Fatalf("markers after finishing twice = %d, want %d", after, before)
+	}
+}
+
+func TestChildRunWithUndefinedCoralogixSecretIsRefused(t *testing.T) {
+	ctx := context.Background()
+	h := newHarness(t, harnessOptions{steps: runJobParentSteps()})
+	child := childJob("child", "s5", "s6")
+	child.Coralogix = testCoralogix
+	h.addJob(child, h.folderID)
+	_, err := h.eng.Create(ctx, h.starter, h.sourceID, testEnvironment, selection("s1"), "web", false)
+	if err == nil || !strings.Contains(err.Error(), `notify.coralogix.secret "cx_key" is not defined (Admin, Secrets)`) || !strings.Contains(err.Error(), `started by step "child"`) {
+		t.Fatalf("Create = %v, want a refusal naming the secret and the step that starts the child", err)
+	}
+	if _, err := store.CreateSecret(ctx, h.pool, store.Secret{Name: "cx_key", Label: "cx", ARN: "arn:aws:secretsmanager:eu-west-1:111122223333:secret:yumdrake-jobs/cx-AbCdEf"}, 0, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.eng.Create(ctx, h.starter, h.sourceID, testEnvironment, selection("s1"), "web", false); err != nil {
+		t.Fatalf("after defining the secret: Create = %v", err)
 	}
 }
 
