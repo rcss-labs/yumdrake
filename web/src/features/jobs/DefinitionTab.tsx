@@ -156,15 +156,29 @@ export function DefinitionTab({ job, routeId, canSync }: DefinitionTabProps) {
       )}
       {job.pending_folder !== "" && (
         <Note tone="warning" className="job-pending-folder">
-          The file names folder {job.pending_folder}; the job stays in{" "}
-          {job.folder || "no folder"} until someone who may manage jobs in both
-          folders accepts the move. Pressing Re-read from GitHub does that for a
-          person who may.
+          {job.folder ? (
+            <>
+              The file names folder {job.pending_folder}; the job stays in{" "}
+              {job.folder} until someone who may manage jobs in both folders
+              accepts the move. Pressing Re-read from GitHub does that for a
+              person who may.
+            </>
+          ) : (
+            <>
+              The file names folder {job.pending_folder}; the job has no folder
+              until someone who may manage jobs in every folder and in{" "}
+              {job.pending_folder} accepts the move. Pressing Re-read from
+              GitHub does that for a person who may.
+            </>
+          )}
           {sync.data?.folder_move?.status === "pending" && (
             <>
               {" "}
-              You pressed it, but you may not manage jobs in both folders, so
-              the job did not move.
+              You pressed it, but you may not manage jobs in
+              {job.folder
+                ? " both folders"
+                : ` every folder and in ${job.pending_folder}`}
+              , so the job did not move.
             </>
           )}
         </Note>
