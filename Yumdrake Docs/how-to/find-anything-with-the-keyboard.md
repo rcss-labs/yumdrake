@@ -24,6 +24,8 @@ The palette shows an action only when you may use it: a run action needs `run` f
 
 Type what you want to deploy in plain words, two or more, such as `deploy web 1.4.2 to qa`. The palette then offers an entry, `Fill the run form: "deploy web 1.4.2 to qa"`. Pick it and the job's **Run** tab opens already filled in, with a banner: `Filled in from "deploy web 1.4.2 to qa". Check everything, then press Run.`
 
+The fill entry is the last entry in the list. When your words also match pages or jobs, press End or the arrow keys to reach it before Enter.
+
 - The assistant reads the words into a job, an environment, input values and versions.
 - Nothing runs until you press **Run**. Plans, approvals, change windows, freezes and every check apply as they always do.
 - Only jobs you may start (`run`) and may use the assistant on (`use_assistant`) are offered to it, with only the environments you may start them in. It also sees only environments whose label the data policy lets the provider see.

@@ -736,14 +736,14 @@ The server accepts the card only when it belongs to the caller, has not been use
 
 The server drops any job or environment the person may not start or the data policy does not allow, and never fills a value the job's rules refuse. It counts against the same budget and per-person limits as the chat, is shown as task `palette_ask` in the usage screens, and is audited as `assistant.palette` without the text.
 
-Errors, before any answer:
+Errors, before any answer. The checks run in this order, and the first that fails answers: `404` (not set up or switched off), `403` (no browser session), `400` (the text), `403` (no assistant access), `429` (budget, then answers in progress).
 
 | Status | When |
 | --- | --- |
-| 400 | `text` is empty, longer than 300 characters or not a string. |
+| 404 | The assistant is not set up or is switched off. Checked first. |
 | 403 | No browser session, or the person has no assistant access. |
-| 404 | The assistant is not set up or is switched off. |
-| 429 | The monthly budget or the person's daily allowance is used up, or two answers are already in progress. |
+| 400 | `text` is empty, longer than 300 characters or not a string. |
+| 429 | The monthly budget or the person's daily allowance is used up, or answers are already in progress: two for the person, or the installation-wide cap. |
 | 503 | The assistant service cannot be reached. |
 
 ### GET /api/v1/assistant/conversations
