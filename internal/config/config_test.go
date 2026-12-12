@@ -589,6 +589,62 @@ func TestAWSEndpointURLRules(t *testing.T) {
 	}
 }
 
+func TestLoadRunnerFakeTimingsDefault(t *testing.T) {
+	cfg, err := LoadRunner(runnerEnvFrom(requiredEnv()))
+	if err != nil {
+		t.Fatalf("LoadRunner() error = %v", err)
+	}
+	if cfg.FakeWorldDir != "" || cfg.FakeStepTime != 2*time.Second || cfg.FakeSlowFor != 30*time.Second {
+		t.Errorf("defaults = %q, %v, %v; want \"\", 2s, 30s", cfg.FakeWorldDir, cfg.FakeStepTime, cfg.FakeSlowFor)
+	}
+}
+
+func TestLoadRunnerReadsFakeWorldAndTimings(t *testing.T) {
+	world := t.TempDir()
+	env := requiredEnv()
+	env["YUMDRAKE_ENV"] = "dev"
+	env["YUMDRAKE_FAKE_STEPS"] = "true"
+	env["YUMDRAKE_FAKE_WORLD_DIR"] = world
+	env["YUMDRAKE_FAKE_STEP_TIME"] = "300ms"
+	env["YUMDRAKE_FAKE_SLOW_FOR"] = "8s"
+	cfg, err := LoadRunner(runnerEnvFrom(env))
+	if err != nil {
+		t.Fatalf("LoadRunner() error = %v", err)
+	}
+	if cfg.FakeWorldDir != world || cfg.FakeStepTime != 300*time.Millisecond || cfg.FakeSlowFor != 8*time.Second {
+		t.Errorf("read %q, %v, %v; want %q, 300ms, 8s", cfg.FakeWorldDir, cfg.FakeStepTime, cfg.FakeSlowFor, world)
+	}
+}
+
+func TestLoadRunnerRefusesFakeSettingsWithoutFakeSteps(t *testing.T) {
+	cases := []struct {
+		variable, value string
+	}{
+		{"YUMDRAKE_FAKE_WORLD_DIR", "/var/yumdrake/world"},
+		{"YUMDRAKE_FAKE_STEP_TIME", "300ms"},
+		{"YUMDRAKE_FAKE_SLOW_FOR", "8s"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.variable, func(t *testing.T) {
+			env := requiredEnv()
+			env[tc.variable] = tc.value
+			if _, err := LoadRunner(runnerEnvFrom(env)); err == nil || !strings.Contains(err.Error(), tc.variable) || !strings.Contains(err.Error(), "is allowed only with YUMDRAKE_FAKE_STEPS=true") {
+				t.Errorf("err = %v; want one naming %s and the fake steps rule", err, tc.variable)
+			}
+		})
+	}
+}
+
+func TestLoadRunnerRefusesARelativeFakeWorldDir(t *testing.T) {
+	env := requiredEnv()
+	env["YUMDRAKE_ENV"] = "dev"
+	env["YUMDRAKE_FAKE_STEPS"] = "true"
+	env["YUMDRAKE_FAKE_WORLD_DIR"] = "relative/world"
+	if _, err := LoadRunner(runnerEnvFrom(env)); err == nil || !strings.Contains(err.Error(), "YUMDRAKE_FAKE_WORLD_DIR") {
+		t.Errorf("err = %v; want one naming YUMDRAKE_FAKE_WORLD_DIR", err)
+	}
+}
+
 func TestFakeStepsRefusedOutsideDev(t *testing.T) {
 	cases := []struct {
 		name            string
