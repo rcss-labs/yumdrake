@@ -51,10 +51,12 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdin i
 		return migrate(ctx, rest, getenv, stdout, stderr)
 	case "verify-audit":
 		return verifyAudit(ctx, rest, getenv, stdout, stderr)
+	case "backup-check":
+		return backupCheck(ctx, rest, getenv, stdout, stderr)
 	case "healthcheck":
 		return app.Healthcheck(ctx, getenv, httpAddrVar, defaultHTTPAddr, stderr)
 	default:
-		_, _ = fmt.Fprintf(stderr, "usage: %s [version|healthcheck|migrate|create-admin|unlock|reset-password|verify-audit]\n\nWith no subcommand the service starts and is configured through YUMDRAKE_* environment variables.\n", serviceName)
+		_, _ = fmt.Fprintf(stderr, "usage: %s [version|healthcheck|migrate|create-admin|unlock|reset-password|verify-audit|backup-check]\n\nWith no subcommand the service starts and is configured through YUMDRAKE_* environment variables.\n", serviceName)
 		return app.ExitUsage
 	}
 }
