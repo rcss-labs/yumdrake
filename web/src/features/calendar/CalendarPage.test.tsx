@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from '../../App'
 import { renderApp } from '../../test/render'
 import { failNext, mockState, requests } from '../../test/server'
+import { signInAs } from '../../test/handlers'
 import { chooseOption } from '../../test/select'
 
 // The fixtures sit around Fri 27 Nov 2026 08:00Z; only the clock's date is faked, so timers and the network behave.
@@ -93,6 +94,31 @@ describe('the Calendar page', () => {
   it('explains the change window colour in the legend', async () => {
     await open()
     expect(screen.getByText('Change window')).toBeInTheDocument()
+  })
+
+  it('links a change window to its page for an admin only', async () => {
+    const session = mockState().session
+    if (!session) throw new Error('the fixture has no signed-in person')
+    mockState().calendar.change_windows = [
+      {
+        window_id: 9,
+        name: 'Patch window',
+        environment: 'prod-01',
+        label: '',
+        description: 'Tue 09:00-16:00 Europe/Berlin',
+        starts_at: new Date(2026, 10, 24, 9).toISOString(),
+        ends_at: new Date(2026, 10, 24, 16).toISOString(),
+      },
+    ]
+    const name = 'Change window: Patch window, prod-01, Tue 24 Nov 09:00-16:00'
+    const first = await open()
+    expect(screen.getByRole('link', { name })).toHaveAttribute('href', '/admin/change-windows')
+    first.unmount()
+
+    signInAs({ ...session, admin: false })
+    await open()
+    expect(screen.queryByRole('link', { name })).not.toBeInTheDocument()
+    expect(screen.getByRole('note', { name })).toBeInTheDocument()
   })
 
   it('says when the change windows are truncated', async () => {
