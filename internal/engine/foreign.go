@@ -329,3 +329,23 @@ func (e *Engine) checkForeignBeforeWriting(ctx context.Context, tx store.DBTX, p
 	}
 	return nil
 }
+
+// withChangedAccounts records on each step the foreign change accounts that
+// name it, so the scheduler counts a leg of the step against those accounts too.
+// The changes come from what the run pinned, as ForeignChangesOfWithInputs and
+// RestoreForeignChanges work them out; the step names are those of the plan.
+func withChangedAccounts(steps []store.RunStep, changes []spec.ForeignChange) []store.RunStep {
+	if len(changes) == 0 {
+		return steps
+	}
+	byStep := map[string][]string{}
+	for _, change := range changes {
+		for _, name := range change.Steps {
+			byStep[name] = append(byStep[name], change.Account)
+		}
+	}
+	for i := range steps {
+		steps[i].ChangedAccounts = byStep[steps[i].Name]
+	}
+	return steps
+}

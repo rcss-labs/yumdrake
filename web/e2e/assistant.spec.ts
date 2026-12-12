@@ -75,10 +75,16 @@ async function signedIn(page: Page, email: string): Promise<Watch> {
 
 const panelOf = (page: Page): Locator => page.getByRole('complementary', { name: 'Assistant' })
 
-/** The shortcut the page itself advertises on its button, so the test does not depend on the browser's platform. */
+/**
+ * Cmd+K / Ctrl+K opens the command palette, whose Ask Yumdrake entry opens the assistant. The key comes from the hint the
+ * palette's own button shows, so the test does not depend on the browser's platform.
+ */
 async function pressAskShortcut(page: Page) {
-  const hint = await page.getByRole('button', { name: /^Ask Yumdrake/ }).locator('kbd').innerText()
+  const hint = await page.getByRole('button', { name: /^Search/ }).locator('kbd').innerText()
   await page.keyboard.press(hint.includes('⌘') ? 'Meta+K' : 'Control+K')
+  await page.getByRole('combobox', { name: 'Search pages, jobs, services, runs and actions' }).fill('Ask Yumdrake')
+  await expect(page.getByRole('option', { name: /^Ask Yumdrake/ })).toBeVisible()
+  await page.keyboard.press('Enter')
 }
 
 async function ask(page: Page, question: string) {
@@ -180,10 +186,11 @@ test('a person without use_assistant sees no assistant', async ({ page }) => {
   await expect(page.getByRole('button', { name: /^Ask Yumdrake/ })).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Explain failure' })).toHaveCount(0)
 
+  // The shortcut opens the command palette, which offers no Ask Yumdrake entry to this person.
   await page.keyboard.press('Control+K')
-  await page.keyboard.press('Meta+K')
-  // Give a panel that would open a moment to do so.
-  await page.waitForTimeout(500)
+  await page.getByRole('combobox', { name: 'Search pages, jobs, services, runs and actions' }).fill('Ask Yumdrake')
+  await expect(page.getByRole('option', { name: /^Ask Yumdrake/ })).toHaveCount(0)
+  await page.keyboard.press('Escape')
   await expect(panelOf(page)).toHaveCount(0)
   await watch.assertClean(page)
 })
