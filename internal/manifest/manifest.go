@@ -56,6 +56,12 @@ type Service struct {
 	PreviousTaskDefinition string       `json:"previous_task_definition"`         // full ARN with revision
 	PreviousVersion        string       `json:"previous_version"`                 // "" if unknown
 	TargetTaskDefinition   string       `json:"target_task_definition,omitempty"` // restore only: exact task definition ARN to put the service on; "" for a deploy
+	// DeployStrategy is the strategy the group's ecs-deploy steps ask for
+	// (spec.StrategyRolling or spec.StrategyBlueGreen); "" when they ask for
+	// none and the leg follows whatever the service is configured with. The
+	// plan has checked that the service is configured with it, and the leg
+	// checks again before it updates the service.
+	DeployStrategy string `json:"deploy_strategy,omitempty"`
 	Config                 []ConfigItem `json:"config"`                           // env files then TOMLs, in inventory order
 
 	// What the plan saw of a service that an ecs-shutdown or ecs-resume step
@@ -826,6 +832,8 @@ func identityOf(m Manifest) string {
 		PreviousTaskDefinition string        `json:"previous_task_definition"`
 		Config                 []configInput `json:"config"`
 		TargetTaskDefinition   string        `json:"target_task_definition,omitempty"`
+		// DeployStrategy is omitted when empty, so plans without it keep their identity.
+		DeployStrategy string `json:"deploy_strategy,omitempty"`
 		// Steps are only present for services a generic-action step covers.
 		Steps []StepPlan `json:"steps,omitempty"`
 	}
@@ -853,7 +861,7 @@ func identityOf(m Manifest) string {
 		si := serviceInput{
 			Name: s.Name, Version: s.Version, ImageDigest: s.ImageDigest,
 			ECSService: s.ECSService, PreviousTaskDefinition: s.PreviousTaskDefinition,
-			Config: make([]configInput, 0, len(s.Config)), TargetTaskDefinition: s.TargetTaskDefinition,
+			Config: make([]configInput, 0, len(s.Config)), TargetTaskDefinition: s.TargetTaskDefinition, DeployStrategy: s.DeployStrategy,
 			Steps: identitySteps(s.Steps),
 		}
 		for _, c := range s.Config {

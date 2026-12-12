@@ -33,6 +33,7 @@ var stepFieldUses = map[string][]string{
 	"command":                 {"ecs-run-task", "ssm-command"},
 	"container":               {"ecs-run-task"},
 	"entrypoint":              {"ecs-run-task"},
+	"strategy":                {"ecs-deploy"},
 	"pattern":                 {"log-check"},
 	"watch":                   {"log-check"},
 	"from":                    {"s3-action", "s3-publish", "ecr-promote", "lambda-deploy"},

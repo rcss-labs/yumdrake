@@ -216,6 +216,24 @@ func (f *fakeECS) UpdateService(ctx context.Context, in *ecs.UpdateServiceInput,
 	return &ecs.UpdateServiceOutput{Service: &f.svc}, nil
 }
 
+// The service deployment APIs are not scripted by default: they answer as an
+// endpoint that does not know them, which is what Floci does today.
+func (f *fakeECS) ListServiceDeployments(context.Context, *ecs.ListServiceDeploymentsInput, ...func(*ecs.Options)) (*ecs.ListServiceDeploymentsOutput, error) {
+	return nil, refusal(400, "UnknownOperationException")
+}
+
+func (f *fakeECS) DescribeServiceDeployments(context.Context, *ecs.DescribeServiceDeploymentsInput, ...func(*ecs.Options)) (*ecs.DescribeServiceDeploymentsOutput, error) {
+	return nil, refusal(400, "UnknownOperationException")
+}
+
+func (f *fakeECS) DescribeServiceRevisions(context.Context, *ecs.DescribeServiceRevisionsInput, ...func(*ecs.Options)) (*ecs.DescribeServiceRevisionsOutput, error) {
+	return nil, refusal(400, "UnknownOperationException")
+}
+
+func (f *fakeECS) StopServiceDeployment(context.Context, *ecs.StopServiceDeploymentInput, ...func(*ecs.Options)) (*ecs.StopServiceDeploymentOutput, error) {
+	return nil, refusal(400, "UnknownOperationException")
+}
+
 // applyUpdate is what ECS does: ours becomes PRIMARY, the old one ACTIVE.
 func (f *fakeECS) applyUpdate(arn string) {
 	f.updated, f.updatedARN = true, arn

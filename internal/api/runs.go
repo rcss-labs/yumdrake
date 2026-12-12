@@ -126,6 +126,10 @@ type legView struct {
 	// SSMCommand is the result an ssm-command leg recorded (the command id and
 	// each instance's status); absent for every other leg.
 	SSMCommand json.RawMessage `json:"ssm_command,omitempty"`
+	// ECSRollout is the "rollout" block an ecs-deploy leg recorded (what ECS
+	// said about the deployment: strategy, status, stage, circuit breaker,
+	// rollback); absent for every other leg and before the leg recorded one.
+	ECSRollout json.RawMessage `json:"ecs_rollout,omitempty"`
 }
 
 type failureView struct {
