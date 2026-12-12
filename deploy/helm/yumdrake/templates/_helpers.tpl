@@ -217,4 +217,19 @@ imagePullSecrets:
 {{- if eq $v.runner.artifacts.store "bucket" -}}
 {{- $_ := required "runner.artifacts.bucket is required when runner.artifacts.store is bucket" $v.runner.artifacts.bucket -}}
 {{- end -}}
+{{- /* extraEnv entries are appended after the chart's own, so a repeated name would override the Secret reference; and a secret must never be an inline value. */ -}}
+{{- $reservedEnv := dict
+  "orchestrator" (list "PGPASSWORD" "YUMDRAKE_DATABASE_URL" "YUMDRAKE_VALKEY_PASSWORD" "YUMDRAKE_LOCAL_SECRET_KEY" "YUMDRAKE_LOCAL_SHARED_SECRET_KEY" "YUMDRAKE_LOCAL_DEPLOY_PUBLIC_KEY" "YUMDRAKE_ASSISTANT_SHARED_KEY" "YUMDRAKE_METRICS_TOKEN")
+  "runner" (list "PGPASSWORD" "YUMDRAKE_DATABASE_URL" "YUMDRAKE_VALKEY_PASSWORD" "YUMDRAKE_LOCAL_SHARED_SECRET_KEY" "YUMDRAKE_LOCAL_RUNNER_SECRET_KEY")
+  "assistant" (list "PGPASSWORD" "YUMDRAKE_ASSISTANT_DATABASE_URL" "YUMDRAKE_ASSISTANT_SHARED_KEY" "YUMDRAKE_ASSISTANT_ANTHROPIC_API_KEY" "YUMDRAKE_ASSISTANT_OPENAI_API_KEY" "YUMDRAKE_ASSISTANT_GEMINI_API_KEY") -}}
+{{- range $component, $reserved := $reservedEnv -}}
+{{- range (index $v $component).extraEnv -}}
+{{- if has .name $reserved -}}
+{{- fail (printf "%s.extraEnv sets %s, which the chart already sets from the %s Secret or the database settings; remove it from extraEnv" $component .name $component) -}}
+{{- end -}}
+{{- if and (hasKey . "value") (not (has .name (list "YUMDRAKE_SECRETS_MODE" "YUMDRAKE_SECRETS_ACCOUNT" "YUMDRAKE_SECRETS_PREFIX"))) (regexMatch "PASSWORD|SECRET|TOKEN|SHARED_KEY|API_KEY|PUBLIC_KEY" .name) -}}
+{{- fail (printf "%s.extraEnv sets %s as an inline value; a secret goes through valueFrom.secretKeyRef from a Kubernetes Secret" $component .name) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}

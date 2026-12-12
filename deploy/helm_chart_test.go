@@ -447,7 +447,9 @@ var sensitiveEnvMarkers = []string{"PASSWORD", "SECRET", "TOKEN", "SHARED_KEY", 
 
 // nonSecretEnvNames contain a marker but hold a plain setting.
 var nonSecretEnvNames = map[string]bool{
-	"YUMDRAKE_SECRETS_MODE": true,
+	"YUMDRAKE_SECRETS_MODE":    true,
+	"YUMDRAKE_SECRETS_ACCOUNT": true,
+	"YUMDRAKE_SECRETS_PREFIX":  true,
 }
 
 func isSensitiveEnvName(name string) bool {
@@ -460,6 +462,68 @@ func isSensitiveEnvName(name string) bool {
 		}
 	}
 	return false
+}
+
+func TestHelmRefusesInlineSecretInExtraEnv(t *testing.T) {
+	t.Parallel()
+	setExtraEnv := func(component, entries string) []string {
+		return []string{"json:" + component + ".extraEnv=" + entries}
+	}
+	// The assistant and its keys are only rendered when it is on.
+	base := func(component string) []string {
+		if component == "assistant" {
+			return []string{"assistant.enabled=true"}
+		}
+		return nil
+	}
+	failures := []struct {
+		name, component, entries, wantVariable string
+	}{
+		{"inline password", "orchestrator", `[{"name":"PGPASSWORD","value":"x"}]`, "PGPASSWORD"},
+		{"inline token", "runner", `[{"name":"MY_SERVICE_TOKEN","value":"x"}]`, "MY_SERVICE_TOKEN"},
+		{"inline api key", "assistant", `[{"name":"SOME_API_KEY","value":"x"}]`, "SOME_API_KEY"},
+		{"inline secret", "orchestrator", `[{"name":"DB_SECRET","value":"x"}]`, "DB_SECRET"},
+		{"inline shared key", "runner", `[{"name":"X_SHARED_KEY","value":"x"}]`, "X_SHARED_KEY"},
+		{"inline public key", "orchestrator", `[{"name":"X_PUBLIC_KEY","value":"x"}]`, "X_PUBLIC_KEY"},
+		{"duplicate PGPASSWORD through valueFrom", "orchestrator",
+			`[{"name":"PGPASSWORD","valueFrom":{"secretKeyRef":{"name":"mine","key":"pw"}}}]`, "PGPASSWORD"},
+		{"duplicate runner Valkey password", "runner",
+			`[{"name":"YUMDRAKE_VALKEY_PASSWORD","valueFrom":{"secretKeyRef":{"name":"mine","key":"pw"}}}]`, "YUMDRAKE_VALKEY_PASSWORD"},
+		{"duplicate database URL", "runner", `[{"name":"YUMDRAKE_DATABASE_URL","value":"postgres://x"}]`, "YUMDRAKE_DATABASE_URL"},
+		{"duplicate assistant database URL", "assistant", `[{"name":"YUMDRAKE_ASSISTANT_DATABASE_URL","value":"postgres://x"}]`, "YUMDRAKE_ASSISTANT_DATABASE_URL"},
+		{"duplicate local key", "orchestrator",
+			`[{"name":"YUMDRAKE_LOCAL_SECRET_KEY","valueFrom":{"secretKeyRef":{"name":"mine","key":"k"}}}]`, "YUMDRAKE_LOCAL_SECRET_KEY"},
+		{"duplicate metrics token", "orchestrator",
+			`[{"name":"YUMDRAKE_METRICS_TOKEN","valueFrom":{"secretKeyRef":{"name":"mine","key":"k"}}}]`, "YUMDRAKE_METRICS_TOKEN"},
+		{"duplicate provider key", "assistant",
+			`[{"name":"YUMDRAKE_ASSISTANT_OPENAI_API_KEY","valueFrom":{"secretKeyRef":{"name":"mine","key":"k"}}}]`, "YUMDRAKE_ASSISTANT_OPENAI_API_KEY"},
+	}
+	for _, tc := range failures {
+		set := append(base(tc.component), setExtraEnv(tc.component, tc.entries)...)
+		message := renderChartError(t, []string{helmMinimalFile}, set...)
+		if !messageNamesValue(message, tc.component+".extraEnv") || !strings.Contains(message, tc.wantVariable) {
+			t.Errorf("%s: error does not name %s.extraEnv and %s:\n%s", tc.name, tc.component, tc.wantVariable, message)
+		}
+	}
+
+	allowed := []struct {
+		name, component, entries, wantVariable string
+	}{
+		{"plain setting", "orchestrator", `[{"name":"YUMDRAKE_LIMIT_PER_ACCOUNT","value":"4"}]`, "YUMDRAKE_LIMIT_PER_ACCOUNT"},
+		{"secrets mode is a setting", "runner", `[{"name":"YUMDRAKE_SECRETS_MODE","value":"local"}]`, "YUMDRAKE_SECRETS_MODE"},
+		{"secrets account is a setting", "runner", `[{"name":"YUMDRAKE_SECRETS_ACCOUNT","value":"123456789012"}]`, "YUMDRAKE_SECRETS_ACCOUNT"},
+		{"secrets prefix is a setting", "orchestrator", `[{"name":"YUMDRAKE_SECRETS_PREFIX","value":"jobs/"}]`, "YUMDRAKE_SECRETS_PREFIX"},
+		{"new name from a Secret", "orchestrator",
+			`[{"name":"YUMDRAKE_EXTRA_TOKEN","valueFrom":{"secretKeyRef":{"name":"mine","key":"k"}}}]`, "YUMDRAKE_EXTRA_TOKEN"},
+	}
+	for _, tc := range allowed {
+		set := append(base(tc.component), setExtraEnv(tc.component, tc.entries)...)
+		objects := renderChart(t, []string{helmMinimalFile}, set...)
+		container := mainContainer(t, mustFindObject(t, objects, "Deployment", tc.component))
+		if _, ok := envOf(container)[tc.wantVariable]; !ok {
+			t.Errorf("%s: %s is not in the %s container", tc.name, tc.wantVariable, tc.component)
+		}
+	}
 }
 
 func TestHelmSecretsComeFromExistingSecrets(t *testing.T) {
