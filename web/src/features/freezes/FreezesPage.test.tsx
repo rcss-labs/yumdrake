@@ -1,6 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useNavigate } from "react-router-dom";
 import { App } from "../../App";
 import { renderApp } from "../../test/render";
 import {
@@ -39,6 +40,12 @@ const posts = () =>
   requests.filter(
     (request) => request.method === "POST" && request.path === createPath,
   );
+
+// Stands in for the palette: a button that moves the open page to another address inside the same router.
+function GoTo({ to }: { to: string }) {
+  const navigate = useNavigate();
+  return <button onClick={() => void navigate(to)}>Go to {to}</button>;
+}
 
 async function openAt(route: string, me = freezeManagerMe) {
   const view = renderApp(<App />, { route, me });
@@ -132,6 +139,26 @@ describe("the freezes page", () => {
 
   it("preselects an environment named in the address that the person may freeze", async () => {
     await openAt("/freezes?environment=hetzner-01", devFreezerMe);
+    await waitFor(() =>
+      expect(selectedValue(screen.getByLabelText("Environment"))).toBe(
+        "hetzner-01",
+      ),
+    );
+  });
+
+  it("follows a later ?environment= in the same page", async () => {
+    renderApp(
+      <>
+        <App />
+        <GoTo to="/freezes?environment=hetzner-01" />
+      </>,
+      { route, me: devFreezerMe },
+    );
+    await screen.findByRole("button", { name: "Freeze deployments" });
+    await screen.findByRole("heading", { name: "Recently ended" });
+    await userEvent.click(
+      screen.getByRole("button", { name: "Go to /freezes?environment=hetzner-01" }),
+    );
     await waitFor(() =>
       expect(selectedValue(screen.getByLabelText("Environment"))).toBe(
         "hetzner-01",
