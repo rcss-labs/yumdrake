@@ -1,5 +1,7 @@
 // The run timeline: every leg of a run, and what the run waited for, on one time axis. Pure; RunTimeline renders it.
-import type { LegState, RunDetail, WaitKind } from '../../api/types'
+import { isFinalRunState, type LegKind, type LegState, type RunDetail, type RunLeg, type RunWait, type WaitKind } from '../../api/types'
+import { statusLabel } from '../../ui/status'
+import { duration } from './RunProgress'
 
 /** The names the timeline gives each kind of wait (legend, tooltips, table). */
 export const waitKindLabels: Record<WaitKind, string> = {
@@ -52,21 +54,137 @@ export interface Timeline {
   rows: TimelineRow[]
 }
 
+const LEG_KIND_ORDER: Record<LegKind, number> = { resolve: 0, revalidate: 1, step: 2 }
+const UNKNOWN_RANK = Number.MAX_SAFE_INTEGER
+const pad = (value: number) => String(value).padStart(2, '0')
+
+/** Epoch milliseconds of an ISO time, NaN when it is null or not a time. */
+const time = (iso: string | null | undefined): number => (iso ? Date.parse(iso) : NaN)
+
+/** HH:MM:SS in local time. */
+function clock(at: number): string {
+  const date = new Date(at)
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+}
+
+function waitBar(wait: RunWait, index: number, owner: string, now: number): TimelineBar {
+  const open = wait.ended_at === null
+  return {
+    id: `wait-${index}-${owner}`,
+    kind: 'wait',
+    waitKind: wait.kind,
+    start: time(wait.started_at),
+    end: open ? now : time(wait.ended_at),
+    open,
+    label: `Waiting: ${waitKindLabels[wait.kind]}`,
+    reason: wait.reason,
+  }
+}
+
+function legLabel(leg: RunLeg): string {
+  if (leg.kind === 'resolve') return 'Resolve'
+  if (leg.kind === 'revalidate') return 'Revalidate'
+  return `${leg.step} · ${leg.service}`
+}
+
+function legBars(leg: RunLeg, waits: RunWait[], now: number): TimelineBar[] {
+  const bars: TimelineBar[] = []
+  waits.forEach((wait, index) => {
+    if (leg.step_id !== null && wait.step_id === leg.step_id && wait.batch === leg.batch) {
+      bars.push(waitBar(wait, index, String(leg.id), now))
+    }
+  })
+
+  const queuedAt = time(leg.queued_at)
+  if (!Number.isNaN(queuedAt)) {
+    const startedAt = time(leg.started_at)
+    const finishedAt = time(leg.finished_at)
+    const queuedEnd = !Number.isNaN(startedAt) ? startedAt : !Number.isNaN(finishedAt) ? finishedAt : now
+    bars.push({
+      id: `queued-${leg.id}`,
+      kind: 'queued',
+      state: leg.state,
+      start: queuedAt,
+      end: queuedEnd,
+      open: leg.started_at === null && leg.finished_at === null,
+      label: 'Queued',
+      reason: '',
+    })
+  }
+
+  const startedAt = time(leg.started_at)
+  if (!Number.isNaN(startedAt)) {
+    const finishedAt = time(leg.finished_at)
+    bars.push({
+      id: `leg-${leg.id}`,
+      kind: 'leg',
+      state: leg.state,
+      start: startedAt,
+      end: Number.isNaN(finishedAt) ? now : finishedAt,
+      open: Number.isNaN(finishedAt),
+      label: statusLabel(leg.state),
+      reason: leg.failure_short,
+    })
+  }
+  return bars
+}
+
 /** The timeline of a run at `now` (epoch milliseconds). */
 export function buildTimeline(run: RunDetail, now: number): Timeline {
-  void run
-  return { start: now, end: now + 1000, rows: [] }
+  const waits = run.waits ?? []
+  const rows: TimelineRow[] = []
+
+  const runWaits = waits.flatMap((wait, index) => (wait.step_id === null ? [waitBar(wait, index, 'run', now)] : []))
+  if (runWaits.length > 0) {
+    rows.push({ key: 'run', label: 'Run', detail: '', legId: null, bars: runWaits })
+  }
+
+  const stepPosition = new Map(run.steps.map((step) => [step.id, step.position]))
+  const serviceOrder = new Map<string, number>()
+  for (const leg of run.legs) {
+    if (!serviceOrder.has(leg.service)) serviceOrder.set(leg.service, serviceOrder.size)
+  }
+  const rank = (value: number | undefined) => value ?? UNKNOWN_RANK
+  const positionOf = (leg: RunLeg) => rank(leg.step_id === null ? undefined : stepPosition.get(leg.step_id))
+  const legs = [...run.legs].sort(
+    (a, b) =>
+      LEG_KIND_ORDER[a.kind] - LEG_KIND_ORDER[b.kind] ||
+      positionOf(a) - positionOf(b) ||
+      rank(serviceOrder.get(a.service)) - rank(serviceOrder.get(b.service)) ||
+      a.id - b.id,
+  )
+  for (const leg of legs) {
+    rows.push({
+      key: `leg-${leg.id}`,
+      label: legLabel(leg),
+      detail: statusLabel(leg.state),
+      legId: leg.id,
+      bars: legBars(leg, waits, now),
+    })
+  }
+
+  const bars = rows.flatMap((row) => row.bars)
+  const starts = [time(run.created_at), ...bars.map((bar) => bar.start)].filter((value) => !Number.isNaN(value))
+  const ends = bars.map((bar) => bar.end)
+  const finishedAt = time(run.finished_at)
+  if (!Number.isNaN(finishedAt)) ends.push(finishedAt)
+  if (!isFinalRunState(run.state)) ends.push(now)
+
+  const start = starts.length > 0 ? Math.min(...starts) : now
+  const latest = ends.length > 0 ? Math.max(...ends) : now
+  return { start, end: latest <= start ? start + 1000 : latest, rows }
 }
 
 /** Where `at` sits on the axis, in percent (0 to 100, clamped). */
 export function percentOf(at: number, timeline: Timeline): number {
-  void at
-  void timeline
-  return 0
+  const percent = ((at - timeline.start) / (timeline.end - timeline.start)) * 100
+  return Math.min(100, Math.max(0, percent))
 }
 
 /** One sentence for a bar's tooltip, aria-label and table: "<label>, <start> to <end or 'now'> (<duration>). <reason>." */
 export function barText(bar: TimelineBar): string {
-  void bar
-  return ''
+  const span = `${bar.label}, ${clock(bar.start)} to ${bar.open ? 'now' : clock(bar.end)} (${duration(Math.round((bar.end - bar.start) / 1000))}).`
+  if (bar.reason === '') return span
+  const reason = bar.reason.charAt(0).toUpperCase() + bar.reason.slice(1)
+  return `${span} ${reason}${reason.endsWith('.') ? '' : '.'}`
 }
