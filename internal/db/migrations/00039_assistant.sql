@@ -71,7 +71,12 @@ BEGIN
 END
 $$;
 -- +goose StatementEnd
-CREATE SCHEMA IF NOT EXISTS assistant AUTHORIZATION yumdrake_assistant;
+-- The schema belongs to the migrating role, not to yumdrake_assistant: on a
+-- managed database (RDS) that role is not a superuser and, since PostgreSQL 16,
+-- cannot hand an object to a role it created. USAGE and CREATE are all the
+-- assistant needs to create and use its own tables there.
+CREATE SCHEMA IF NOT EXISTS assistant;
+GRANT USAGE, CREATE ON SCHEMA assistant TO yumdrake_assistant;
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM yumdrake_assistant;
 REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM yumdrake_assistant;
 
