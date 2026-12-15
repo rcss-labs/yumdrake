@@ -180,7 +180,7 @@ type StepRunsFilter struct {
 type RunOutcome string
 
 const (
-	OutcomePassed        RunOutcome = "passed"
+	OutcomePassed        RunOutcome = "passed" //nolint:gosec // G101: an outcome name, not a credential
 	OutcomePassedOnRetry RunOutcome = "passed_on_retry"
 	OutcomeFailed        RunOutcome = "failed"
 )
