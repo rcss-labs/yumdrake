@@ -1,4 +1,6 @@
 .sh-page {
+  display: flex;
+  flex-direction: column;
   gap: 16px;
 }
 .sh-filters {
@@ -8,8 +10,6 @@
   flex-wrap: wrap;
 }
 .sh-body {
-  flex: 1 1 0;
-  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -17,6 +17,57 @@
 .sh-stale {
   opacity: 0.55;
   transition: opacity 0.2s var(--ease);
+}
+.sh-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
+  gap: 16px;
+}
+.sh-charts {
+  display: grid;
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  gap: 16px;
+}
+.sh-charts > :nth-child(1) {
+  grid-column: span 6;
+}
+.sh-charts > :nth-child(2) {
+  grid-column: span 4;
+}
+@media (max-width: 900px) {
+  .sh-charts > * {
+    grid-column: 1 / -1 !important;
+  }
+}
+.sh-panel h2,
+.sh-section-head h2 {
+  margin: 0;
+  font-size: 1rem;
+}
+.sh-panel h2 {
+  margin-bottom: 8px;
+}
+.sh-sub {
+  margin: 0 0 4px;
+  font-size: 13px;
+  color: var(--ink3);
+}
+.sh-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--line);
+}
+.sh-count {
+  font-weight: 400;
+  color: var(--ink3);
+}
+.sh-hint {
+  font-size: 13px;
+  color: var(--ink3);
 }
 .sh-sort,
 .sh-open {
@@ -31,6 +82,9 @@
 .sh-open {
   color: var(--accent);
   font-weight: 600;
+}
+a.sh-open:hover {
+  text-decoration: underline;
 }
 .sh-sr {
   position: absolute;
@@ -50,5 +104,81 @@
   border-color: transparent;
 }
 .sh-empty {
+  margin: 0;
+  padding: 24px 20px;
   color: var(--mute);
+}
+.sh-note {
+  margin: 0;
+  padding: 10px 20px;
+  font-size: 13px;
+  color: var(--ink3);
+  border-top: 1px solid var(--line);
+}
+.sh-crumb-sep {
+  color: var(--mute);
+}
+.sh-right {
+  text-align: right;
+}
+.sh-rate {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.sh-rate-bar {
+  display: inline-block;
+  width: 48px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--raised);
+  overflow: hidden;
+}
+.sh-rate-bar > span {
+  display: block;
+  height: 4px;
+}
+.sh-rate-bad {
+  background: var(--bad);
+}
+.sh-rate-wait {
+  background: var(--wait);
+}
+.sh-rate-ok {
+  background: var(--ok);
+}
+.sh-spark {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 22px;
+}
+.sh-spark > span {
+  display: block;
+  width: 4px;
+  border-radius: 1px;
+}
+.sh-spark-none {
+  background: var(--line2);
+}
+.sh-spark-bad {
+  background: var(--bad);
+}
+.sh-spark-wait {
+  background: var(--wait);
+}
+.sh-pill {
+  border-color: transparent;
+}
+.sh-pill-passed {
+  color: var(--ok-t);
+  background: var(--ok-b);
+}
+.sh-pill-passed_on_retry {
+  color: var(--wait-t);
+  background: var(--wait-b);
+}
+.sh-pill-failed {
+  color: var(--bad-t);
+  background: var(--bad-b);
 }

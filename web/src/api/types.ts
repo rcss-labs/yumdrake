@@ -2190,12 +2190,10 @@ export interface Overview {
   environments: OverviewEnvironment[];
 }
 
-// ---- Step health (GET /api/v1/analytics/step-health) ------------------------------
+// ---- Step health (GET /api/v1/analytics/step-health/...) ---------------------------
 
-/** One step type (use) for one service over the period. service is "" for a step that is not run per service. */
-export interface StepHealthRow {
-  use: string;
-  service: string;
+/** The figures of a group of step runs over the period; the same fields on every level. */
+export interface StepStats {
   /** Tries of the legs: a leg on try 3 made 3 attempts. */
   attempts: number;
   failed_attempts: number;
@@ -2206,6 +2204,7 @@ export interface StepHealthRow {
   passed_on_retry: number;
   /** 0..1, null when nothing was retried. */
   pass_on_retry_rate: number | null;
+  /** Taken across the whole group, not combined from its parts. */
   median_seconds: number | null;
   p90_seconds: number | null;
   /** Failed attempts' run time plus retry waits plus the run time of retries that passed. */
@@ -2214,37 +2213,93 @@ export interface StepHealthRow {
   flaky: boolean;
 }
 
-export interface StepHealth {
+/** Failed attempts of one UTC day: those whose step later passed on a retry, and the rest. */
+export interface StepDay {
+  /** YYYY-MM-DD. */
+  date: string;
+  failed: number;
+  passed_on_retry: number;
+}
+
+/** One step type over all its services and jobs (GET .../step-health/types). */
+export interface StepTypeRow extends StepStats {
+  use: string;
+  /** Distinct services; 0 when the step is not run per service. */
+  services: number;
+  jobs: number;
+  /** One entry per day of the period, oldest first. */
+  daily: StepDay[];
+}
+
+export interface StepTypes {
   from: string;
   to: string;
   /** Sorted by time lost, most first. */
-  steps: StepHealthRow[];
+  types: StepTypeRow[];
+  daily: StepDay[];
+}
+
+export type StepBreakdownBy = "service" | "job";
+
+/** A step type on one service (name "" = not run per service) or one job. */
+export interface StepGroupRow extends StepStats {
+  name: string;
+  last_failure_at: string | null;
+}
+
+/** GET .../step-health/breakdown?use=&by=. */
+export interface StepBreakdown {
+  from: string;
+  to: string;
+  use: string;
+  by: StepBreakdownBy;
+  /** The step type as a whole. */
+  summary: StepTypeRow;
+  /** Sorted by time lost, most first. */
+  groups: StepGroupRow[];
 }
 
 /** What happened after the failure. "" = not retried. */
 export type StepRetryOutcome = "" | "passed_in_run" | "passed" | "failed_again" | "changed";
 
-/** A run in which the step failed at least once (GET /api/v1/analytics/step-health/failures). */
-export interface StepFailingRun {
+export type StepRunOutcome = "passed" | "passed_on_retry" | "failed";
+
+/** One run of a step type for one service (GET .../step-health/runs). */
+export interface StepRun {
   run_id: number;
   job: string;
   environment: string;
   label: string;
   /** The step's name in the job. */
   step: string;
+  service: string;
   try: number;
   /** The leg's final state. */
   state: "failed" | "succeeded";
-  /** "" when it passed on a later try. */
+  outcome: StepRunOutcome;
+  /** "" unless the leg failed. */
   failure: string;
   at: string;
+  /** The last try; null without a start and an end. */
+  duration_seconds: number | null;
   retry: StepRetryOutcome;
   /** The run of the next attempt, for passed, failed_again and changed. */
   retry_run_id: number | null;
 }
 
-export interface StepFailingRuns {
-  runs: StepFailingRun[];
+export interface StepRuns {
+  /** Counts every run of the period, not only the ones listed. */
+  summary: {
+    runs: number;
+    failed: number;
+    passed_on_retry: number;
+    /** The same definition as on the other levels: includes a failure a re-run with nothing changed passed. */
+    flaky: boolean;
+    median_seconds: number | null;
+    p90_seconds: number | null;
+  };
+  /** Newest first. */
+  runs: StepRun[];
 }
 
 // ---- Running versions and the service page (Plan 9) -----------------------------

@@ -274,6 +274,9 @@ Errors: `400` for a missing or unknown environment, `409` when the job or the in
 | `GET /api/v1/analytics/overview` | `view` | The overview page's numbers. |
 | `GET /api/v1/analytics/step-health` | `view` | The step health report. |
 | `GET /api/v1/analytics/step-health/failures` | `view` | The recent failing runs of one step type and service. |
+| `GET /api/v1/analytics/step-health/types` | `view` | One row per step type, with failed attempts per day. |
+| `GET /api/v1/analytics/step-health/breakdown` | `view` | One step type split by service or by job. |
+| `GET /api/v1/analytics/step-health/runs` | `view` | Every run of one step type on one service or job. |
 
 ### POST /api/v1/jobs/{id}/runs
 
@@ -450,6 +453,20 @@ The definitions of a retry, of flaky and of time lost are in [Find flaky steps](
 Query: the same filters as the report (`days`, `label`, `environment`), plus `use` (the step type), `service` (`""` for a step not run per service) and `limit` (1 to 50, default 20). Answers `{"runs": [...]}`, newest first. Each run has `run_id`, `job`, `environment`, `label`, `step`, `try`, `state`, `failure`, `at`, `retry` and `retry_run_id`. `retry` is one of `""`, `passed_in_run`, `passed`, `failed_again` or `changed`; `retry_run_id` is the run of the next attempt for `changed`, `passed` and `failed_again`, and `null` otherwise.
 
 The definitions of each `retry` value are in [Find flaky steps](how-to/find-flaky-steps.md#see-the-runs-behind-a-row).
+
+### GET /api/v1/analytics/step-health/types
+
+Query: `days`, `label` and `environment`, as for the report above. Answers `from`, `to`, `types` and `daily`. `types` has one row per step type, sorted by `time_lost_seconds`, most first. Each row has `use`, `services` (the distinct services; `0` for a step not run per service), `jobs`, `daily`, and the figures of a report row: `attempts`, `failed_attempts`, `failure_rate`, `retried`, `passed_on_retry`, `pass_on_retry_rate`, `median_seconds`, `p90_seconds`, `time_lost_seconds` and `flaky`. The median and p90 are taken over all the step type's runs, not combined from its services. At most 1000 step types are returned.
+
+`daily` has one entry for each UTC day of the period, oldest first, with the failed attempts of that day: `{"date": "2026-11-28", "failed": 2, "passed_on_retry": 1}`. `passed_on_retry` counts the failed attempts of a step that then passed on a retry (in the same run, or in the next run with nothing changed); `failed` counts the rest. The top-level `daily` sums the rows.
+
+### GET /api/v1/analytics/step-health/breakdown
+
+Query: the filters above, plus `use` (the step type; required) and `by` (`service` or `job`; required). Answers `from`, `to`, `use`, `by`, `summary` and `groups`. `summary` is the step type as a whole, in the form of a `types` row. `groups` has one row per service (`name` is `""` for a step not run per service) or per job, sorted by `time_lost_seconds`, most first, at most 500. Each has `name`, the figures of a report row, and `last_failure_at`: when the newest run with a failed attempt finished, or `null`.
+
+### GET /api/v1/analytics/step-health/runs
+
+Query: the filters above, plus `use` (required), exactly one of `service` (`""` for a step not run per service) and `job`, and `limit` (1 to 500, default 100). Answers `summary` and `runs`. `runs` are the runs of that step type on that service or job, passing ones too, newest first. Each has `run_id`, `job`, `environment`, `label`, `step`, `service`, `try`, `state`, `outcome`, `failure`, `at`, `duration_seconds` (the last try; `null` without timings), `retry` and `retry_run_id`. `outcome` is `passed` (the first try passed), `passed_on_retry` (a later try of the same run passed) or `failed`. `retry` and `retry_run_id` are as in `failures`. `summary` counts all the runs of the period, not only the `limit` listed: `runs`, `failed`, `passed_on_retry`, `flaky` (as on the other levels, including a failure that a re-run with nothing changed passed), `median_seconds` and `p90_seconds`.
 
 ## Administration
 

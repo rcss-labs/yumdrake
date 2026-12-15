@@ -60,7 +60,7 @@ import { buildJobDefinition, calendarFeedCreatedAt, calendarFeedFixture, calenda
 import type { MockState, StoredJob } from './fixtures'
 import { buildPlan, buildRun, fakeHash, runRow, standardLegs, summarizeLegs } from './runFixtures'
 import type { RunJob } from './runFixtures'
-import { stepFailingRuns, stepHealthFixture } from './stepHealthFixtures'
+import { stepBreakdownFixture, stepRunsFixture, stepTypesFixture } from './stepHealthFixtures'
 
 // ---- State, request log, injected failures and delays ------------------------------
 
@@ -2782,8 +2782,9 @@ export const handlers: HttpHandler[] = [
   }),
 
   // ---- Step health ----
-  route('GET', '/api/v1/analytics/step-health', view, () => json(stepHealthFixture())),
-  route('GET', '/api/v1/analytics/step-health/failures', view, ({ url }) =>
-    json({ runs: url.searchParams.get('use') === 'verify' ? stepFailingRuns.map((run) => ({ ...run })) : [] }),
+  route('GET', '/api/v1/analytics/step-health/types', view, () => json(stepTypesFixture())),
+  route('GET', '/api/v1/analytics/step-health/breakdown', view, ({ url }) =>
+    json(stepBreakdownFixture(url.searchParams.get('use') ?? '', url.searchParams.get('by') === 'job' ? 'job' : 'service')),
   ),
+  route('GET', '/api/v1/analytics/step-health/runs', view, ({ url }) => json(stepRunsFixture(url.searchParams.get('use') ?? ''))),
 ]
