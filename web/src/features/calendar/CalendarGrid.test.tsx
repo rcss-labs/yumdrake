@@ -45,14 +45,20 @@ function week(
 function renderGrid(props: Partial<Parameters<typeof CalendarGrid>[0]> & { weeks: CalendarWeek[] }) {
   return render(
     <MemoryRouter>
-      <CalendarGrid view="month" weekHref={weekHref} canOpenWindows {...props} />
+      <CalendarGrid view="month" weekHref={weekHref} canOpenWindows weekStart="monday" {...props} />
     </MemoryRouter>,
   )
 }
 
 describe('CalendarGrid', () => {
-  it('heads the columns Monday to Sunday', () => {
-    renderGrid({ weeks: [week(new Date(2026, 10, 23))] })
+  it('heads the columns Sunday to Saturday when weeks start on Sunday', () => {
+    renderGrid({ weeks: [week(new Date(2026, 10, 22))], weekStart: 'sunday' })
+    const headers = screen.getAllByRole('columnheader').map((header) => header.textContent)
+    expect(headers).toEqual(['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'])
+  })
+
+  it('heads the columns Monday to Sunday when weeks start on Monday', () => {
+    renderGrid({ weeks: [week(new Date(2026, 10, 23))], weekStart: 'monday' })
     const headers = screen.getAllByRole('columnheader').map((header) => header.textContent)
     expect(headers).toEqual(['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'])
   })

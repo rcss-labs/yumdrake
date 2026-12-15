@@ -5,6 +5,7 @@ import { Button, ErrorState, Field, Loading, Note, PageHeader, Segmented, Select
 import { CalendarGrid } from './CalendarGrid'
 import { buildWeeks, dayKey, parseAnchor, rangeTitle, shiftAnchor, visibleRange, type CalendarView } from './calendarModel'
 import { SubscribePanel } from './SubscribePanel'
+import { useWeekStart } from '../settings/queries'
 import { useCalendar } from './queries'
 import './calendar.css'
 
@@ -17,12 +18,13 @@ const viewOptions = [
 export function CalendarPage() {
   const [params, setParams] = useSearchParams()
   const me = useMe()
+  const weekStart = useWeekStart()
   const view: CalendarView = params.get('view') === 'week' ? 'week' : 'month'
   const environment = params.get('environment') ?? ''
   const label = params.get('label') ?? ''
   const now = new Date()
   const anchor = parseAnchor(params.get('date'), now)
-  const { from, to } = visibleRange(view, anchor)
+  const { from, to } = visibleRange(view, anchor, weekStart)
   const calendar = useCalendar({ from: from.toISOString(), to: to.toISOString(), environment, label })
   const inventory = useInventory()
   const environments = inventory.data?.environments ?? []
@@ -64,7 +66,7 @@ export function CalendarPage() {
             Next
           </Button>
         </div>
-        <h2 className="cal-title">{rangeTitle(view, anchor)}</h2>
+        <h2 className="cal-title">{rangeTitle(view, anchor, weekStart)}</h2>
         <Segmented label="View" value={view} onChange={(value) => update({ view: value })} options={viewOptions} />
         <Field label="Environment" className="cal-field">
           <Select size="sm" value={environment} onChange={(event) => update({ environment: event.target.value })}>
@@ -107,9 +109,10 @@ export function CalendarPage() {
       {calendar.isError && <ErrorState error={calendar.error} onRetry={() => void calendar.refetch()} />}
       {calendar.data && <CalendarGrid
           view={view}
-          weeks={buildWeeks(view, anchor, calendar.data, now)}
+          weeks={buildWeeks(view, anchor, calendar.data, now, weekStart)}
           weekHref={weekHref}
           canOpenWindows={me.admin}
+          weekStart={weekStart}
         />}
       <SubscribePanel environment={environment} label={label} />
     </>

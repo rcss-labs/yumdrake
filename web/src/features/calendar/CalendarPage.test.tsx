@@ -33,12 +33,31 @@ describe('the Calendar page', () => {
     )
   })
 
-  it('asks the server for the six weeks the month shows, in local time', async () => {
+  it('asks the server for the six Sunday-first weeks the month shows by default, in local time', async () => {
     await open()
     const request = requests.find((seen) => seen.path === '/api/v1/calendar')
     const params = new URLSearchParams(request?.search.slice(1))
-    expect(params.get('from')).toBe(new Date(2026, 9, 26).toISOString())
-    expect(params.get('to')).toBe(new Date(2026, 11, 7).toISOString())
+    expect(params.get('from')).toBe(new Date(2026, 10, 1).toISOString())
+    expect(params.get('to')).toBe(new Date(2026, 11, 13).toISOString())
+  })
+
+  it('heads the grid Sunday first and titles the week Sunday to Saturday when the week starts on Sunday', async () => {
+    await open('/calendar?view=week')
+    expect(await screen.findByRole('heading', { name: '22 Nov – 28 Nov 2026', level: 2 })).toBeInTheDocument()
+    expect(screen.getAllByRole('columnheader').map((header) => header.textContent)).toEqual(['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'])
+  })
+
+  it('asks the server for the six Monday-first weeks and heads the grid Monday first when the week starts on Monday', async () => {
+    mockState().general = { ...mockState().general, week_start: 'monday' }
+    await open()
+    await waitFor(() => expect(screen.getAllByRole('columnheader')[0]).toHaveTextContent('Mon'))
+    expect(screen.getAllByRole('columnheader').map((header) => header.textContent)).toEqual(['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'])
+    await waitFor(() => {
+      const request = requests.filter((seen) => seen.path === '/api/v1/calendar').at(-1)
+      const params = new URLSearchParams(request?.search.slice(1))
+      expect(params.get('from')).toBe(new Date(2026, 9, 26).toISOString())
+      expect(params.get('to')).toBe(new Date(2026, 11, 7).toISOString())
+    })
   })
 
   it('moves a month forward with Next, keeps the month in the URL, and returns with Today', async () => {
@@ -52,6 +71,7 @@ describe('the Calendar page', () => {
   })
 
   it('shows one week, titled with its dates, when Week is chosen', async () => {
+    mockState().general = { ...mockState().general, week_start: 'monday' }
     const view = await open()
     await userEvent.click(within(screen.getByRole('group', { name: 'View' })).getByRole('button', { name: 'Week' }))
     expect(await screen.findByRole('heading', { name: '23 Nov – 29 Nov 2026', level: 2 })).toBeInTheDocument()

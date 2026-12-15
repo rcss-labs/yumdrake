@@ -37,11 +37,11 @@ describe('dayKey', () => {
 describe('startOfWeek', () => {
   it('returns the Monday six days before a Sunday', () => {
     const sunday = new Date(2026, 10, 29, 15)
-    expect(startOfWeek(sunday)).toEqual(new Date(2026, 10, 23))
+    expect(startOfWeek(sunday, 'monday')).toEqual(new Date(2026, 10, 23))
   })
 
   it('returns the same day for a Monday', () => {
-    expect(startOfWeek(new Date(2026, 10, 23, 9))).toEqual(new Date(2026, 10, 23))
+    expect(startOfWeek(new Date(2026, 10, 23, 9), 'monday')).toEqual(new Date(2026, 10, 23))
   })
 })
 
@@ -63,13 +63,13 @@ describe('parseAnchor', () => {
 
 describe('visibleRange', () => {
   it('spans six Monday-first weeks for a month', () => {
-    const { from, to } = visibleRange('month', new Date(2026, 10, 15))
+    const { from, to } = visibleRange('month', new Date(2026, 10, 15), 'monday')
     expect(from).toEqual(new Date(2026, 9, 26))
     expect(to).toEqual(new Date(2026, 11, 7))
   })
 
   it('spans the Monday-first week of the anchor', () => {
-    const { from, to } = visibleRange('week', new Date(2026, 10, 27))
+    const { from, to } = visibleRange('week', new Date(2026, 10, 27), 'monday')
     expect(from).toEqual(new Date(2026, 10, 23))
     expect(to).toEqual(new Date(2026, 10, 30))
   })
@@ -92,15 +92,15 @@ describe('shiftAnchor', () => {
 
 describe('rangeTitle', () => {
   it('names the month', () => {
-    expect(rangeTitle('month', new Date(2026, 10, 27))).toBe('November 2026')
+    expect(rangeTitle('month', new Date(2026, 10, 27), 'monday')).toBe('November 2026')
   })
 
   it('spans the Monday to the Sunday of the week', () => {
-    expect(rangeTitle('week', new Date(2026, 10, 27))).toBe('23 Nov – 29 Nov 2026')
+    expect(rangeTitle('week', new Date(2026, 10, 27), 'monday')).toBe('23 Nov – 29 Nov 2026')
   })
 
   it('names the year of the Sunday when the week crosses a year', () => {
-    expect(rangeTitle('week', new Date(2026, 11, 31))).toBe('28 Dec – 3 Jan 2027')
+    expect(rangeTitle('week', new Date(2026, 11, 31), 'monday')).toBe('28 Dec – 3 Jan 2027')
   })
 })
 
@@ -108,34 +108,34 @@ describe('buildWeeks', () => {
   const now = new Date(2026, 10, 27, 12)
 
   it('returns six weeks of seven days for a month, the first starting on Monday 26 Oct', () => {
-    const weeks = buildWeeks('month', new Date(2026, 10, 27), fixture(), now)
+    const weeks = buildWeeks('month', new Date(2026, 10, 27), fixture(), now, 'monday')
     expect(weeks).toHaveLength(6)
     weeks.forEach((w) => expect(w.days).toHaveLength(7))
     expect(weeks.map((w) => w.days[0]?.key)).toEqual(['2026-10-26', '2026-11-02', '2026-11-09', '2026-11-16', '2026-11-23', '2026-11-30'])
   })
 
   it('marks days outside the anchor month', () => {
-    const weeks = buildWeeks('month', new Date(2026, 10, 27), fixture(), now)
+    const weeks = buildWeeks('month', new Date(2026, 10, 27), fixture(), now, 'monday')
     expect(dayOf(weeks, '2026-10-26')?.inMonth).toBe(false)
     expect(dayOf(weeks, '2026-11-01')?.inMonth).toBe(true)
     expect(dayOf(weeks, '2026-12-01')?.inMonth).toBe(false)
   })
 
   it('marks exactly one day as today', () => {
-    const weeks = buildWeeks('month', new Date(2026, 10, 27), fixture(), now)
+    const weeks = buildWeeks('month', new Date(2026, 10, 27), fixture(), now, 'monday')
     const today = weeks.flatMap((w) => w.days).filter((d) => d.isToday)
     expect(today.map((d) => d.key)).toEqual(['2026-11-27'])
   })
 
   it('keeps every day at local midnight across the October time change', () => {
-    const weeks = buildWeeks('month', new Date(2026, 9, 1), fixture(), now)
+    const weeks = buildWeeks('month', new Date(2026, 9, 1), fixture(), now, 'monday')
     const days = weeks.flatMap((w) => w.days)
     expect(days.map((d) => d.key)).toEqual(days.map((_, i) => dayKey(new Date(2026, 8, 28 + i))))
     days.forEach((d) => expect(d.date.getHours()).toBe(0))
   })
 
   it('places each entry on its local day, sorted by time', () => {
-    const weeks = buildWeeks('month', new Date(2026, 10, 27), fixture(), now)
+    const weeks = buildWeeks('month', new Date(2026, 10, 27), fixture(), now, 'monday')
     const day = dayOf(weeks, '2026-11-26')
     expect(day?.entries.map((e) => e.key)).toEqual(['run-104'])
     const dec3 = dayOf(weeks, '2026-12-03')
@@ -143,7 +143,7 @@ describe('buildWeeks', () => {
   })
 
   it('describes a run entry with its link, label and local time', () => {
-    const weeks = buildWeeks('month', new Date(2026, 10, 27), fixture(), now)
+    const weeks = buildWeeks('month', new Date(2026, 10, 27), fixture(), now, 'monday')
     const run = dayOf(weeks, '2026-11-26')?.entries[0]
     const at = new Date('2026-11-26T19:00:05Z')
     expect(run).toMatchObject({
@@ -158,7 +158,7 @@ describe('buildWeeks', () => {
   })
 
   it('describes an occurrence entry with its schedule link', () => {
-    const weeks = buildWeeks('month', new Date(2026, 10, 27), fixture(), now)
+    const weeks = buildWeeks('month', new Date(2026, 10, 27), fixture(), now, 'monday')
     const occurrence = dayOf(weeks, '2026-11-30')?.entries[0]
     expect(occurrence).toMatchObject({ kind: 'occurrence', href: '/schedules/1', state: 'scheduled' })
   })
@@ -179,7 +179,7 @@ describe('buildWeeks', () => {
       { ...occurrence, schedule_id: 9, at: '2026-11-30T08:00:00Z' },
     ]
     data.runs = []
-    const weeks = buildWeeks('month', new Date(2026, 10, 27), data, now)
+    const weeks = buildWeeks('month', new Date(2026, 10, 27), data, now, 'monday')
     const day = dayOf(weeks, '2026-11-30')
     expect(day?.entries.map((e) => e.key)).toEqual([
       'occurrence-9-2026-11-30T08:00:00Z',
@@ -202,7 +202,7 @@ describe('buildWeeks', () => {
         ends_at: new Date(2026, 10, 30, 18).toISOString(),
       },
     ]
-    const weeks = buildWeeks('month', new Date(2026, 10, 27), data, now)
+    const weeks = buildWeeks('month', new Date(2026, 10, 27), data, now, 'monday')
     const bands = weeks.map((w) => w.bands.filter((b) => b.freezeId === 1)[0])
     const [before, after] = [bands[4], bands[5]]
     expect(before).toMatchObject({ startCol: 3, span: 4, continuesBefore: false, continuesAfter: true })
@@ -210,17 +210,17 @@ describe('buildWeeks', () => {
   })
 
   it('labels an ended freeze band as ended', () => {
-    const weeks = buildWeeks('month', new Date(2026, 10, 27), fixture(), now)
+    const weeks = buildWeeks('month', new Date(2026, 10, 27), fixture(), now, 'monday')
     const band = weeks.flatMap((w) => w.bands).find((b) => b.freezeId === 2)
     expect(band?.label.endsWith(', ended')).toBe(true)
     expect(band?.href).toBe('/freezes')
   })
 
   it('returns one week of seven days in week view, all in the month', () => {
-    const [week] = buildWeeks('week', new Date(2026, 10, 27), fixture(), now)
+    const [week] = buildWeeks('week', new Date(2026, 10, 27), fixture(), now, 'monday')
     expect(week?.days).toHaveLength(7)
     expect(week?.days.every((d) => d.inMonth)).toBe(true)
-    expect(buildWeeks('week', new Date(2026, 10, 27), fixture(), now)).toHaveLength(1)
+    expect(buildWeeks('week', new Date(2026, 10, 27), fixture(), now, 'monday')).toHaveLength(1)
   })
 
   it('a freeze ending exactly at local midnight does not spill into the next day', () => {
@@ -238,7 +238,7 @@ describe('buildWeeks', () => {
         ends_at: new Date(2026, 10, 26, 0).toISOString(),
       },
     ]
-    const [week] = buildWeeks('week', new Date(2026, 10, 23), data, now)
+    const [week] = buildWeeks('week', new Date(2026, 10, 23), data, now, 'monday')
     expect(week?.bands).toHaveLength(1)
     expect(week?.bands[0]).toMatchObject({ startCol: 1, span: 2 })
   })
@@ -257,7 +257,7 @@ describe('buildWeeks', () => {
         ends_at: new Date(2026, 10, 24, 16).toISOString(),
       },
     ]
-    const weeks = buildWeeks('month', new Date(2026, 10, 27), data, now)
+    const weeks = buildWeeks('month', new Date(2026, 10, 27), data, now, 'monday')
     const week = weeks.find((w) => w.key === '2026-11-23')
     expect(week?.windowRows).toEqual([
       [
@@ -293,7 +293,7 @@ describe('buildWeeks', () => {
         ends_at: new Date(2026, 10, 23, 20).toISOString(),
       },
     ]
-    const [week] = buildWeeks('week', new Date(2026, 10, 27), data, now)
+    const [week] = buildWeeks('week', new Date(2026, 10, 27), data, now, 'monday')
     expect(week?.windowRows.flat()[0]).toMatchObject({
       detail: 'label prod',
       label: 'Change window: Prod evenings, label prod, Mon 23 Nov 18:00-20:00',
@@ -313,7 +313,7 @@ describe('buildWeeks', () => {
         ends_at: new Date(2026, 10, 25, 0).toISOString(),
       },
     ]
-    const [week] = buildWeeks('week', new Date(2026, 10, 27), data, now)
+    const [week] = buildWeeks('week', new Date(2026, 10, 27), data, now, 'monday')
     expect(week?.windowRows.flat()[0]).toMatchObject({
       time: '22:00-24:00',
       label: 'Change window: Late window, prod-01, Tue 24 Nov 22:00-24:00',
@@ -331,7 +331,7 @@ describe('buildWeeks', () => {
       starts_at: new Date(2026, 10, 23 + offset, 9).toISOString(),
       ends_at: new Date(2026, 10, 23 + offset, 16).toISOString(),
     }))
-    const [week] = buildWeeks('week', new Date(2026, 10, 27), data, now)
+    const [week] = buildWeeks('week', new Date(2026, 10, 27), data, now, 'monday')
     expect(week?.windowRows).toHaveLength(1)
     expect(week?.windowRows[0]?.map((b) => [b.startCol, b.span])).toEqual([
       [0, 1],
@@ -354,7 +354,7 @@ describe('buildWeeks', () => {
       ends_at: new Date(2026, 10, 24, endHour).toISOString(),
     })
     data.change_windows = [window(1, 9, 16), window(2, 10, 12)]
-    const [week] = buildWeeks('week', new Date(2026, 10, 27), data, now)
+    const [week] = buildWeeks('week', new Date(2026, 10, 27), data, now, 'monday')
     expect(week?.windowRows.map((row) => row.map((b) => b.windowId))).toEqual([[1], [2]])
   })
 
@@ -371,13 +371,13 @@ describe('buildWeeks', () => {
         ends_at: new Date(2026, 10, 25, 1).toISOString(),
       },
     ]
-    const [week] = buildWeeks('week', new Date(2026, 10, 27), data, now)
+    const [week] = buildWeeks('week', new Date(2026, 10, 27), data, now, 'monday')
     expect(week?.windowRows.flat()).toHaveLength(1)
     expect(week?.windowRows.flat()[0]).toMatchObject({ startCol: 1, span: 2, continuesBefore: false, continuesAfter: false })
   })
 
   it('builds no window bands when the response has no change_windows field', () => {
-    const weeks = buildWeeks('month', new Date(2026, 10, 27), fixture(), now)
+    const weeks = buildWeeks('month', new Date(2026, 10, 27), fixture(), now, 'monday')
     expect(weeks.every((w) => w.windowRows.length === 0)).toBe(true)
   })
 
@@ -393,7 +393,36 @@ describe('buildWeeks', () => {
       ends_at: new Date(2026, 10, 25, hour + 1).toISOString(),
     })
     data.change_windows = [span(9, 14), span(7, 14), span(8, 9)]
-    const [week] = buildWeeks('week', new Date(2026, 10, 27), data, now)
+    const [week] = buildWeeks('week', new Date(2026, 10, 27), data, now, 'monday')
     expect(week?.windowRows.flat().map((b) => b.windowId)).toEqual([8, 7, 9])
+  })
+})
+
+describe('a Sunday-first week start', () => {
+  const now = new Date(2026, 10, 27, 12)
+
+  it('startOfWeek returns the Sunday on or before the date', () => {
+    expect(startOfWeek(new Date(2026, 10, 27, 15), 'sunday')).toEqual(new Date(2026, 10, 22))
+    expect(startOfWeek(new Date(2026, 10, 22, 9), 'sunday')).toEqual(new Date(2026, 10, 22))
+  })
+
+  it('visibleRange starts the month grid and the week on a Sunday', () => {
+    const month = visibleRange('month', new Date(2026, 11, 15), 'sunday')
+    expect(month.from).toEqual(new Date(2026, 10, 29))
+    expect(month.to).toEqual(new Date(2027, 0, 10))
+    const week = visibleRange('week', new Date(2026, 10, 27), 'sunday')
+    expect(week.from).toEqual(new Date(2026, 10, 22))
+    expect(week.to).toEqual(new Date(2026, 10, 29))
+  })
+
+  it('rangeTitle spans Sunday to Saturday', () => {
+    expect(rangeTitle('week', new Date(2026, 10, 27), 'sunday')).toBe('22 Nov – 28 Nov 2026')
+  })
+
+  it('buildWeeks puts a Sunday in the first column of every row', () => {
+    const weeks = buildWeeks('month', new Date(2026, 11, 15), fixture(), now, 'sunday')
+    expect(weeks.map((w) => w.days[0]?.key)).toEqual(['2026-11-29', '2026-12-06', '2026-12-13', '2026-12-20', '2026-12-27', '2027-01-03'])
+    expect(weeks.map((w) => w.key)).toEqual(weeks.map((w) => w.days[0]?.key))
+    expect(weeks[0]?.days.map((d) => d.date.getDay())).toEqual([0, 1, 2, 3, 4, 5, 6])
   })
 })
