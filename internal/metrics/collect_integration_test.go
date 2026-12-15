@@ -378,13 +378,14 @@ func TestOnlyOneReplicaEmits(t *testing.T) {
 	waitFor(t, "the first emitter to write", func() bool { return first.out.lines() >= 1 })
 	second := startEmitter(t, pool, nil)
 
-	// Several ticks of both: only the lock holder writes.
-	time.Sleep(300 * time.Millisecond)
+	// Several ticks of both: only the lock holder writes. Counted in the holder's
+	// lines rather than a fixed sleep, since a tick queries the database and a
+	// slow CI runner fits fewer of them in any given time; both emitters share
+	// one tick, so the second has had about as many chances to write.
+	before := first.out.lines()
+	waitFor(t, "the lock holder to write three more lines", func() bool { return first.out.lines() >= before+3 })
 	if n := second.out.lines(); n != 0 {
 		t.Fatalf("the replica without the lock wrote %d lines, want none", n)
-	}
-	if n := first.out.lines(); n < 3 {
-		t.Fatalf("the lock holder wrote %d lines in 300ms with a 30ms tick, want several", n)
 	}
 
 	// When the holder stops, the other takes over.
