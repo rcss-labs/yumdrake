@@ -1,6 +1,6 @@
 // Pure date arithmetic and layout for the Calendar page. Every day boundary is in the browser's own time
-// zone (local Date methods), and weeks start on Monday. Task W1 implements the functions; the types are fixed.
-import type { CalendarResponse } from '../../api/types'
+// zone (local Date methods), and weeks start on the instance's configured first day of the week (Sunday or Monday).
+import type { CalendarResponse, WeekStart } from '../../api/types'
 import { runStatusLabels, type RunStatus } from '../../ui'
 
 export type CalendarView = 'month' | 'week'
@@ -38,7 +38,7 @@ export interface CalendarBand {
   title: string
   /** The environment. */
   detail: string
-  /** 0 (Monday) .. 6 (Sunday): the column of the first day the freeze touches in this week. */
+  /** 0 (the first day of the week) .. 6: the column of the first day the freeze touches in this week. */
   startCol: number
   /** Days covered in this week, 1..7. */
   span: number
@@ -61,7 +61,7 @@ export interface WindowBand {
   title: string
   /** The environment, or `label <label>` when the window names a label. */
   detail: string
-  /** 0 (Monday) .. 6 (Sunday): the column of the first day the span touches in this week. */
+  /** 0 (the first day of the week) .. 6: the column of the first day the span touches in this week. */
   startCol: number
   /** Days covered in this week, 1..7. */
   span: number
@@ -90,9 +90,9 @@ export interface CalendarDay {
 }
 
 export interface CalendarWeek {
-  /** The key of its Monday. */
+  /** The key of its first day. */
   key: string
-  /** Seven days, Monday first. */
+  /** Seven days, the configured first day of the week first. */
   days: CalendarDay[]
   /** Sorted by the freeze's starts_at, then freeze id. */
   bands: CalendarBand[]
@@ -113,10 +113,10 @@ export function dayKey(date: Date): string {
   return `${String(date.getFullYear()).padStart(4, '0')}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`
 }
 
-/** Local midnight of the Monday on or before `date`. */
-export function startOfWeek(date: Date): Date {
-  const mondayOffset = (date.getDay() + 6) % 7
-  return addDays(localMidnight(date), -mondayOffset)
+/** Local midnight of the first day of the week (Sunday or Monday) on or before `date`. */
+export function startOfWeek(date: Date, weekStart: WeekStart): Date {
+  const daysSinceStart = (date.getDay() - (weekStart === 'monday' ? 1 : 0) + 7) % 7
+  return addDays(localMidnight(date), -daysSinceStart)
 }
 
 /** A "YYYY-MM-DD" value as local midnight; local midnight of `now` when the value is missing or not a real date. */
@@ -133,15 +133,15 @@ export function parseAnchor(value: string | null, now: Date): Date {
 }
 
 /**
- * The range the view shows, [from, to). Month: from the Monday on or before the 1st of the anchor's month,
- * 42 days (six weeks). Week: from the Monday on or before the anchor, 7 days.
+ * The range the view shows, [from, to). Month: from the first day of the week on or before the 1st of the
+ * anchor's month, 42 days (six weeks). Week: from the first day of the week on or before the anchor, 7 days.
  */
-export function visibleRange(view: CalendarView, anchor: Date): { from: Date; to: Date } {
+export function visibleRange(view: CalendarView, anchor: Date, weekStart: WeekStart): { from: Date; to: Date } {
   if (view === 'month') {
-    const from = startOfWeek(new Date(anchor.getFullYear(), anchor.getMonth(), 1))
+    const from = startOfWeek(new Date(anchor.getFullYear(), anchor.getMonth(), 1), weekStart)
     return { from, to: addDays(from, 42) }
   }
-  const from = startOfWeek(anchor)
+  const from = startOfWeek(anchor, weekStart)
   return { from, to: addDays(from, 7) }
 }
 
@@ -151,20 +151,25 @@ export function shiftAnchor(view: CalendarView, anchor: Date, step: -1 | 1): Dat
   return addDays(localMidnight(anchor), 7 * step)
 }
 
-/** Month: "December 2026". Week: "7 Dec – 13 Dec 2026" (the year of the Sunday; en-GB short months, en dash). */
-export function rangeTitle(view: CalendarView, anchor: Date): string {
+/** Month: "December 2026". Week: "7 Dec – 13 Dec 2026" (the year of the last day; en-GB short months, en dash). */
+export function rangeTitle(view: CalendarView, anchor: Date, weekStart: WeekStart): string {
   if (view === 'month') {
     return new Intl.DateTimeFormat('en-GB', { month: 'long', year: 'numeric' }).format(anchor)
   }
-  const monday = startOfWeek(anchor)
-  const sunday = addDays(monday, 6)
+  const first = startOfWeek(anchor, weekStart)
+  const last = addDays(first, 6)
   const short = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' })
-  return `${short.format(monday)} – ${short.format(sunday)} ${sunday.getFullYear()}`
+  return `${short.format(first)} – ${short.format(last)} ${last.getFullYear()}`
 }
 
 /** The weeks of the visible range with their days, entries and freeze bands. */
-export function buildWeeks(view: CalendarView, anchor: Date, data: CalendarResponse, now: Date): CalendarWeek[] {
-  const { from } = visibleRange(view, anchor)
+export function buildWeeks(
+  view: CalendarView,
+  anchor: Date, data: CalendarResponse,
+  now: Date,
+  weekStart: WeekStart,
+): CalendarWeek[] {
+  const { from } = visibleRange(view, anchor, weekStart)
   const todayKey = dayKey(now)
   const rows: { week: CalendarWeek; start: Date }[] = []
   const dayByKey = new Map<string, CalendarDay>()

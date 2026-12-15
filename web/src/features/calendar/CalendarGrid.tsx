@@ -1,5 +1,6 @@
 import { Fragment } from 'react'
 import { Link } from 'react-router-dom'
+import type { WeekStart } from '../../api/types'
 import { Icon, runStatusLabels, statusTone, type RunStatus, type StatusTone } from '../../ui'
 import { cx } from '../../ui/classnames'
 import {
@@ -20,20 +21,24 @@ export interface CalendarGridProps {
   weekHref: (dayKey: string) => string
   /** Whether the viewer may open the change windows page; other viewers get the bands without a link. */
   canOpenWindows: boolean
+  /** The first column's weekday; it must match how `weeks` were built. */
+  weekStart: WeekStart
 }
 
-const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+const WEEKDAYS_FROM_SUNDAY = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+const WEEKDAYS_FROM_MONDAY = [...WEEKDAYS_FROM_SUNDAY.slice(1), 'Sun']
 /** A month cell shows this many entries before its "+N more" link. */
 const MONTH_ENTRY_LIMIT = 3
 
 /** The month or week table: the freeze and change window band rows above each week's day row. */
-export function CalendarGrid({ view, weeks, weekHref, canOpenWindows }: CalendarGridProps) {
+export function CalendarGrid({ view, weeks, weekHref, canOpenWindows, weekStart }: CalendarGridProps) {
+  const weekdays = weekStart === 'monday' ? WEEKDAYS_FROM_MONDAY : WEEKDAYS_FROM_SUNDAY
   return (
     <div className="cal-scroll">
       <table aria-label="Calendar" className={cx('cal-grid', 'cal-' + view)}>
         <thead>
           <tr>
-            {WEEKDAYS.map((name) => (
+            {weekdays.map((name) => (
               <th key={name} scope="col">
                 {name}
               </th>
