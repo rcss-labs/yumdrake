@@ -7,6 +7,8 @@ export interface RankItem {
   value: number
   detail?: string
   href?: string
+  /** Colour of the bar (a CSS colour); the default is the failure colour. */
+  color?: string
 }
 
 export interface RankListProps {
@@ -35,7 +37,7 @@ export function RankList({ items, valueLabel, empty }: RankListProps) {
             <span className="num ui-rank-value">{valueLabel(item.value)}</span>
           </div>
           <div className="ui-rank-bar" aria-hidden="true">
-            <span style={{ width: `${(item.value / largest) * 100}%` }} />
+            <span style={{ width: `${(item.value / largest) * 100}%`, background: item.color }} />
           </div>
           {item.detail && <div className="ui-rank-detail">{item.detail}</div>}
         </li>
