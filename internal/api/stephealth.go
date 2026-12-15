@@ -14,6 +14,9 @@ func (s *server) stepHealthRoutes() []routeDef {
 	return []routeDef{
 		{"GET /api/v1/analytics/step-health", auth.View, s.getStepHealth},
 		{"GET /api/v1/analytics/step-health/failures", auth.View, s.getStepFailingRuns},
+		{"GET /api/v1/analytics/step-health/types", auth.View, s.getStepTypes},
+		{"GET /api/v1/analytics/step-health/breakdown", auth.View, s.getStepBreakdown},
+		{"GET /api/v1/analytics/step-health/runs", auth.View, s.getStepRuns},
 	}
 }
 
@@ -180,6 +183,235 @@ func (s *server) getStepFailingRuns(w http.ResponseWriter, r *http.Request) {
 			RunID: run.RunID, Job: run.Job, Environment: run.Environment, Label: run.Label,
 			Step: run.Step, Try: run.Try, State: run.State, Failure: run.FailureShort,
 			At: run.At, Retry: string(run.Retry), RetryRunID: run.RetryRunID,
+		})
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// stepStatsFields are the figures shared by the rows of the drill-down responses.
+type stepStatsFields struct {
+	Attempts        int      `json:"attempts"`
+	FailedAttempts  int      `json:"failed_attempts"`
+	FailureRate     float64  `json:"failure_rate"`
+	Retried         int      `json:"retried"`
+	PassedOnRetry   int      `json:"passed_on_retry"`
+	PassOnRetryRate *float64 `json:"pass_on_retry_rate"`
+	MedianSeconds   *int64   `json:"median_seconds"`
+	P90Seconds      *int64   `json:"p90_seconds"`
+	TimeLostSeconds int64    `json:"time_lost_seconds"`
+	Flaky           bool     `json:"flaky"`
+}
+
+func statsFields(st analytics.StepStats) stepStatsFields {
+	return stepStatsFields{
+		Attempts: st.Attempts, FailedAttempts: st.FailedAttempts, FailureRate: st.FailureRate,
+		Retried: st.Retried, PassedOnRetry: st.PassedOnRetry, PassOnRetryRate: st.PassOnRetryRate,
+		MedianSeconds: roundedSeconds(st.MedianDuration), P90Seconds: roundedSeconds(st.P90Duration),
+		TimeLostSeconds: int64(math.Round(st.TimeLost.Seconds())), Flaky: st.Flaky,
+	}
+}
+
+// stepDay is the failed attempts of one UTC day; Date is YYYY-MM-DD.
+type stepDay struct {
+	Date          string `json:"date"`
+	Failed        int    `json:"failed"`
+	PassedOnRetry int    `json:"passed_on_retry"`
+}
+
+func stepDays(days []analytics.DayCount) []stepDay {
+	out := make([]stepDay, 0, len(days))
+	for _, d := range days {
+		out = append(out, stepDay{Date: d.Date.Format("2006-01-02"), Failed: d.Failed, PassedOnRetry: d.PassedOnRetry})
+	}
+	return out
+}
+
+type stepTypeRow struct {
+	stepStatsFields
+	Use      string    `json:"use"`
+	Services int       `json:"services"`
+	Jobs     int       `json:"jobs"`
+	Daily    []stepDay `json:"daily"`
+}
+
+func typeRowResponse(r analytics.StepTypeRow) stepTypeRow {
+	return stepTypeRow{stepStatsFields: statsFields(r.StepStats), Use: r.Use, Services: r.Services, Jobs: r.Jobs, Daily: stepDays(r.Daily)}
+}
+
+type stepTypesResponse struct {
+	From  time.Time     `json:"from"`
+	To    time.Time     `json:"to"`
+	Types []stepTypeRow `json:"types"`
+	Daily []stepDay     `json:"daily"`
+}
+
+// getStepTypes answers GET /api/v1/analytics/step-health/types?days=&label=&environment=
+// with one row per step type and the failed attempts of each day.
+func (s *server) getStepTypes(w http.ResponseWriter, r *http.Request) {
+	principal, ok := s.principal(w, r)
+	if !ok {
+		return
+	}
+	filter, ok := s.stepHealthScope(w, r)
+	if !ok {
+		return
+	}
+	report, err := analytics.LoadStepTypes(r.Context(), s.Pool, principal, filter, s.Now())
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	out := stepTypesResponse{From: report.From, To: report.To, Types: []stepTypeRow{}, Daily: stepDays(report.Daily)}
+	for _, row := range report.Types {
+		out.Types = append(out.Types, typeRowResponse(row))
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+type stepGroupRow struct {
+	stepStatsFields
+	Name          string     `json:"name"`
+	LastFailureAt *time.Time `json:"last_failure_at"`
+}
+
+type stepBreakdownResponse struct {
+	From    time.Time      `json:"from"`
+	To      time.Time      `json:"to"`
+	Use     string         `json:"use"`
+	By      string         `json:"by"`
+	Summary stepTypeRow    `json:"summary"`
+	Groups  []stepGroupRow `json:"groups"`
+}
+
+// stepUse reads the use parameter of the breakdown and runs routes.
+func stepUse(w http.ResponseWriter, r *http.Request) (string, bool) {
+	use := r.URL.Query().Get("use")
+	if use == "" {
+		invalid(w, "use is required")
+		return "", false
+	}
+	return use, true
+}
+
+// getStepBreakdown answers GET /api/v1/analytics/step-health/breakdown?use=&by=service|job
+// with one step type split by service or by job, and the step type as a whole.
+func (s *server) getStepBreakdown(w http.ResponseWriter, r *http.Request) {
+	principal, ok := s.principal(w, r)
+	if !ok {
+		return
+	}
+	filter, ok := s.stepHealthScope(w, r)
+	if !ok {
+		return
+	}
+	use, ok := stepUse(w, r)
+	if !ok {
+		return
+	}
+	by := analytics.BreakdownBy(r.URL.Query().Get("by"))
+	if by != analytics.ByService && by != analytics.ByJob {
+		invalid(w, "by must be service or job")
+		return
+	}
+	report, err := analytics.LoadStepBreakdown(r.Context(), s.Pool, principal, analytics.StepBreakdownFilter{StepHealthFilter: filter, Use: use, By: by}, s.Now())
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	out := stepBreakdownResponse{From: report.From, To: report.To, Use: report.Use, By: string(report.By), Summary: typeRowResponse(report.Summary), Groups: []stepGroupRow{}}
+	for _, g := range report.Groups {
+		out.Groups = append(out.Groups, stepGroupRow{stepStatsFields: statsFields(g.StepStats), Name: g.Name, LastFailureAt: g.LastFailure})
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+type stepRunRow struct {
+	RunID           int64     `json:"run_id"`
+	Job             string    `json:"job"`
+	Environment     string    `json:"environment"`
+	Label           string    `json:"label"`
+	Step            string    `json:"step"`
+	Service         string    `json:"service"`
+	Try             int       `json:"try"`
+	State           string    `json:"state"`
+	Outcome         string    `json:"outcome"`
+	Failure         string    `json:"failure"`
+	At              time.Time `json:"at"`
+	DurationSeconds *int64    `json:"duration_seconds"`
+	Retry           string    `json:"retry"`
+	RetryRunID      *int64    `json:"retry_run_id"`
+}
+
+type stepRunsSummary struct {
+	Runs          int    `json:"runs"`
+	Failed        int    `json:"failed"`
+	PassedOnRetry int    `json:"passed_on_retry"`
+	MedianSeconds *int64 `json:"median_seconds"`
+	P90Seconds    *int64 `json:"p90_seconds"`
+}
+
+type stepRunsResponse struct {
+	Summary stepRunsSummary `json:"summary"`
+	Runs    []stepRunRow    `json:"runs"`
+}
+
+// getStepRuns answers GET /api/v1/analytics/step-health/runs?use=&service=|job=&limit=
+// with the newest runs of that step type for one service (service= with no
+// value is the step that is not run per service) or one job, passing or not,
+// and the summary of all of them in the period.
+func (s *server) getStepRuns(w http.ResponseWriter, r *http.Request) {
+	principal, ok := s.principal(w, r)
+	if !ok {
+		return
+	}
+	filter, ok := s.stepHealthScope(w, r)
+	if !ok {
+		return
+	}
+	use, ok := stepUse(w, r)
+	if !ok {
+		return
+	}
+	query := r.URL.Query()
+	job := query.Get("job")
+	by, name := analytics.ByService, query.Get("service")
+	switch {
+	case query.Has("service") && job != "":
+		invalid(w, "give service or job, not both")
+		return
+	case job != "":
+		by, name = analytics.ByJob, job
+	case !query.Has("service"):
+		invalid(w, "service or job is required")
+		return
+	}
+	limit := 100
+	if query.Has("limit") {
+		n, err := strconv.Atoi(query.Get("limit"))
+		if err != nil || n < 1 || n > analytics.MaxStepRuns {
+			invalid(w, "limit must be between 1 and "+strconv.Itoa(analytics.MaxStepRuns))
+			return
+		}
+		limit = n
+	}
+	report, err := analytics.LoadStepRuns(r.Context(), s.Pool, principal, analytics.StepRunsFilter{
+		StepHealthFilter: filter, Use: use, By: by, Name: name, Limit: limit,
+	}, s.Now())
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	sum := report.Summary
+	out := stepRunsResponse{
+		Summary: stepRunsSummary{Runs: sum.Runs, Failed: sum.Failed, PassedOnRetry: sum.PassedOnRetry,
+			MedianSeconds: roundedSeconds(sum.MedianDuration), P90Seconds: roundedSeconds(sum.P90Duration)},
+		Runs: []stepRunRow{},
+	}
+	for _, run := range report.Runs {
+		out.Runs = append(out.Runs, stepRunRow{
+			RunID: run.RunID, Job: run.Job, Environment: run.Environment, Label: run.Label, Step: run.Step, Service: run.Service,
+			Try: run.Try, State: run.State, Outcome: string(run.Outcome), Failure: run.FailureShort, At: run.At,
+			DurationSeconds: roundedSeconds(run.Duration), Retry: string(run.Retry), RetryRunID: run.RetryRunID,
 		})
 	}
 	writeJSON(w, http.StatusOK, out)

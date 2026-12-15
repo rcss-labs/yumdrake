@@ -198,6 +198,9 @@ func TestNoRouteReturnsNullForAList(t *testing.T) {
 		list("GET /api/v1/change-windows", "/api/v1/change-windows", reflect.TypeFor[changeWindowListResponse]()),
 		list("GET /api/v1/schedules", "/api/v1/schedules", reflect.TypeFor[scheduleListResponse]()),
 		list("GET /api/v1/approvals", "/api/v1/approvals", reflect.TypeFor[approvalListResponse]()),
+		list("GET /api/v1/analytics/step-health/types", "/api/v1/analytics/step-health/types", reflect.TypeFor[stepTypesResponse]()),
+		list("GET /api/v1/analytics/step-health/breakdown", "/api/v1/analytics/step-health/breakdown?use=verify&by=service", reflect.TypeFor[stepBreakdownResponse]()),
+		list("GET /api/v1/analytics/step-health/runs", "/api/v1/analytics/step-health/runs?use=verify&service=api", reflect.TypeFor[stepRunsResponse]()),
 		list("GET /api/v1/queue", "/api/v1/queue", reflect.TypeFor[queueResponse]()),
 		list("GET /api/v1/system/health", "/api/v1/system/health", reflect.TypeFor[healthResponse]()),
 	}
