@@ -1,9 +1,11 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { http, HttpResponse, delay } from 'msw'
 import { describe, expect, it } from 'vitest'
 import { renderApp } from '../../test/render'
 import { tile } from '../../test/tile'
-import { requests } from '../../test/server'
+import { requests, server } from '../../test/server'
+import { stepBreakdownFixture } from '../../test/stepHealthFixtures'
 import { formatDuration } from '../../ui'
 import { StepHealthPage } from './StepHealthPage'
 
@@ -94,5 +96,22 @@ describe('one step type', () => {
   it('says when the step type did not run in the period', async () => {
     renderType('use=nothing')
     expect(await screen.findByText('This step type did not run in this period')).toBeInTheDocument()
+  })
+
+  it('never shows the old grouping under the new one while the toggle loads', async () => {
+    const user = userEvent.setup()
+    server.use(
+      http.get(breakdownPath, async ({ request }) => {
+        const by = new URL(request.url).searchParams.get('by') === 'job' ? 'job' : 'service'
+        if (by === 'job') await delay(150)
+        return HttpResponse.json(stepBreakdownFixture('verify', by))
+      }),
+    )
+    renderType()
+    await screen.findByRole('table', { name: 'verify by service' })
+    await user.click(within(screen.getByRole('group', { name: 'Group by' })).getByRole('button', { name: 'By job' }))
+    expect(screen.queryByRole('link', { name: 'backend-api' })).not.toBeInTheDocument()
+    expect(await screen.findByRole('table', { name: 'verify by job' })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'backend-api' })).not.toBeInTheDocument()
   })
 })

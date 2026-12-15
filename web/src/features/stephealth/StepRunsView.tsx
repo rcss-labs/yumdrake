@@ -101,7 +101,7 @@ export function StepRunsView({ nav, use, by, group, onlyProblems }: { nav: Navig
       title={
         <>
           {title}
-          {summary.passed_on_retry > 0 && <FlakyTag />}
+          {summary.flaky && <FlakyTag />}
         </>
       }
       lead={`Every run of ${use} for ${by} ${name} in the last ${days} days, newest first.`}
@@ -161,7 +161,8 @@ export function StepRunsView({ nav, use, by, group, onlyProblems }: { nav: Navig
                   const text = run.duration_seconds === null ? 'no duration' : duration(run.duration_seconds)
                   return {
                     label: `#${run.run_id}`,
-                    title: `#${run.run_id} · ${run.step} · ${text} · ${outcomeLabels[run.outcome]}`,
+                    // Several services of one job can run the same step in one run; the title is the chart's key.
+                    title: `#${run.run_id} · ${by === 'job' ? `${run.service || 'no service'} · ` : ''}${run.step} · ${text} · ${outcomeLabels[run.outcome]}`,
                     values: [{ key: run.outcome, value: run.duration_seconds ?? 0 }],
                   }
                 })}
@@ -200,7 +201,7 @@ export function StepRunsView({ nav, use, by, group, onlyProblems }: { nav: Navig
           <DataTable
             columns={columns}
             rows={shown}
-            rowKey={(run) => `${run.run_id}-${run.step}-${run.at}`}
+            rowKey={(run) => `${run.run_id}-${run.service}-${run.step}-${run.at}`}
             label="Runs"
             minWidth={860}
             empty={<p className="sh-empty">No failures or retries in this period</p>}

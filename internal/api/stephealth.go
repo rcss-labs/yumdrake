@@ -346,6 +346,7 @@ type stepRunsSummary struct {
 	Runs          int    `json:"runs"`
 	Failed        int    `json:"failed"`
 	PassedOnRetry int    `json:"passed_on_retry"`
+	Flaky         bool   `json:"flaky"`
 	MedianSeconds *int64 `json:"median_seconds"`
 	P90Seconds    *int64 `json:"p90_seconds"`
 }
@@ -403,7 +404,7 @@ func (s *server) getStepRuns(w http.ResponseWriter, r *http.Request) {
 	}
 	sum := report.Summary
 	out := stepRunsResponse{
-		Summary: stepRunsSummary{Runs: sum.Runs, Failed: sum.Failed, PassedOnRetry: sum.PassedOnRetry,
+		Summary: stepRunsSummary{Runs: sum.Runs, Failed: sum.Failed, PassedOnRetry: sum.PassedOnRetry, Flaky: sum.Flaky,
 			MedianSeconds: roundedSeconds(sum.MedianDuration), P90Seconds: roundedSeconds(sum.P90Duration)},
 		Runs: []stepRunRow{},
 	}

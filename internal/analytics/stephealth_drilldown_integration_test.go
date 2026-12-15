@@ -286,3 +286,27 @@ func TestStepRunsByJobAndNoServiceAndLimit(t *testing.T) {
 		t.Errorf("verify without service = %+v, want an empty list", got)
 	}
 }
+
+func TestStepRunsSummaryIsFlakyWhenARerunWithNoChangePassed(t *testing.T) {
+	f := newFixture(t, prodAndStaging...)
+	f.addHealth(healthRun{job: "a", start: day(15, 9, 0), legs: []healthLeg{leg("verify", "api", "failed", time.Minute)}})
+	f.addHealth(healthRun{job: "a", start: day(15, 10, 0), legs: []healthLeg{leg("verify", "api", "succeeded", time.Minute)}})
+	f.addHealth(healthRun{job: "b", start: day(16, 9, 0), legs: []healthLeg{leg("verify", "web", "failed", time.Minute)}})
+
+	if got := f.runs("verify", ByService, "api", 10); got.Summary.PassedOnRetry != 0 || !got.Summary.Flaky {
+		t.Errorf("api summary = %+v, want flaky through the re-run although no run passed on a later try", got.Summary)
+	}
+	if got := f.runs("verify", ByService, "web", 10); got.Summary.Flaky {
+		t.Errorf("web summary = %+v, want not flaky: it failed and was not run again", got.Summary)
+	}
+}
+
+func TestStepRunsRejectsAnEmptyJobName(t *testing.T) {
+	f := newFixture(t, prodAndStaging...)
+	f.addHealth(healthRun{job: "a", start: day(15, 9, 0), legs: []healthLeg{leg("verify", "api", "succeeded", time.Minute)}})
+	_, err := LoadStepRuns(context.Background(), f.pool, auth.Principal{},
+		StepRunsFilter{StepHealthFilter: StepHealthFilter{Days: 7}, Use: "verify", By: ByJob, Name: "", Limit: 10}, now)
+	if err == nil {
+		t.Error("LoadStepRuns by job with no name: want an error, not every job")
+	}
+}

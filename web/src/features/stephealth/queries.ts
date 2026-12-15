@@ -32,7 +32,8 @@ export function useStepBreakdown(scope: StepHealthScope, use: string, by: StepBr
   query.set("use", use);
   query.set("by", by);
   return useApiGet<StepBreakdown>(["analytics", "step-health", "breakdown", ...key(scope), use, by], `${base}/breakdown?${query.toString()}`, {
-    placeholderData: keepPreviousData,
+    // A new filter keeps the rows on screen; a new step type or grouping must not show the old one's rows.
+    placeholderData: (previous) => (previous?.use === use && previous.by === by ? previous : undefined),
   });
 }
 
@@ -49,6 +50,9 @@ export function useStepRuns(scope: StepHealthScope, use: string, by: StepBreakdo
   query.set(by, group);
   query.set("limit", String(runLimit));
   return useApiGet<StepRuns>(["analytics", "step-health", "runs", ...key(scope), use, by, group], `${base}/runs?${query.toString()}`, {
-    placeholderData: keepPreviousData,
+    placeholderData: (previous, previousQuery) => {
+      const [useBefore, byBefore, groupBefore] = previousQuery?.queryKey.slice(6) ?? [];
+      return useBefore === use && byBefore === by && groupBefore === group ? previous : undefined;
+    },
   });
 }

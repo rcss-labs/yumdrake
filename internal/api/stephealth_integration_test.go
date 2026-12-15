@@ -208,7 +208,7 @@ func TestStepHealthDrillDownServesTheThreeLevels(t *testing.T) {
 		run["duration_seconds"] != float64(60) || run["job"] != "release" || run["environment"] != prodEnvironment || run["service"] != "s1" {
 		t.Errorf("run = %v", run)
 	}
-	if summary := runs["summary"].(map[string]any); summary["runs"] != float64(1) || summary["failed"] != float64(1) {
+	if summary := runs["summary"].(map[string]any); summary["runs"] != float64(1) || summary["failed"] != float64(1) || summary["flaky"] != false {
 		t.Errorf("summary = %v", summary)
 	}
 	_, byJob := f.get(f.adminToken, "/api/v1/analytics/step-health/runs?use=ecs-deploy&job=release")

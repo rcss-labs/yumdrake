@@ -205,6 +205,9 @@ type StepRun struct {
 // StepRunsSummary counts every run of the selection, not only the Limit listed.
 type StepRunsSummary struct {
 	Runs, Failed, PassedOnRetry int
+	// Flaky has the definition of StepHealthRow.Flaky: a try passed on a retry
+	// in the run, or a failure was followed by a pass with nothing changed.
+	Flaky                       bool
 	MedianDuration, P90Duration *time.Duration
 }
 

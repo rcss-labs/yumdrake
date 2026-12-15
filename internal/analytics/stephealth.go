@@ -18,7 +18,7 @@ func periodStart(now time.Time, days int) time.Time {
 	return today.AddDate(0, 0, -(days - 1))
 }
 
-// countedLegs is the shared CTE of both queries: the counted legs of the
+// countedLegs is the shared CTE of every step health query: the counted legs of the
 // period, each with the leg of its next attempt. Parameters: $1 label (” for
 // any), $2 period start, $3 now, $4 environment (” for any), $5 step type and
 // $6 service (NULL for any), $7 channel (” for any) and $8 job (” for any). The next attempt is the next counted leg of the
@@ -357,8 +357,8 @@ func LoadStepHealthLabels(ctx context.Context, db store.DBTX, f StepHealthFilter
 const maxFailingRuns = 50
 
 // legRuns lists the counted legs of the step type use matching service (nil for
-// any) and job ("" for any), newest leg end first, at most limit, with the
-// total. With onlyFailing, only the legs with a failed attempt.
+// any) and job ("" for any), newest leg end first, at most limit. With
+// onlyFailing, only the legs with a failed attempt.
 func legRuns(ctx context.Context, db store.DBTX, f StepHealthFilter, from, now time.Time, use string, service *string, job string, onlyFailing bool, limit int) ([]StepRun, error) {
 	const query = countedLegs + legMetrics + `
 	SELECT run_id, job_id, environment, label, step, service, try, state, failure_short, finished_at, dur_ns, outcome,
@@ -439,6 +439,9 @@ func LoadStepRuns(ctx context.Context, db store.DBTX, _ auth.Principal, f StepRu
 	if _, ok := breakdownKey(f.By); !ok {
 		return StepRuns{}, fmt.Errorf("step runs: unknown grouping %q", f.By)
 	}
+	if f.By == ByJob && f.Name == "" {
+		return StepRuns{}, errors.New("step runs: a job name is required")
+	}
 	now = now.UTC()
 	from := periodStart(now, f.Days)
 	var service *string
@@ -455,13 +458,14 @@ func LoadStepRuns(ctx context.Context, db store.DBTX, _ auth.Principal, f StepRu
 	const summaryQuery = countedLegs + legMetrics + `
 	SELECT count(*)::int, (count(*) FILTER (WHERE state = 'failed'))::int,
 		(count(*) FILTER (WHERE state = 'succeeded' AND try > 1))::int,
+		coalesce(sum((try > 1 AND state = 'succeeded')::int + passed_next::int), 0) > 0,
 		percentile_cont(0.5) WITHIN GROUP (ORDER BY dur_ns / 1e9) FILTER (WHERE dur_ns IS NOT NULL),
 		percentile_cont(0.9) WITHIN GROUP (ORDER BY dur_ns / 1e9) FILTER (WHERE dur_ns IS NOT NULL)
 	FROM m`
 	var s StepRunsSummary
 	var median, p90 *float64
 	if err := db.QueryRow(ctx, summaryQuery, f.Label, from, now, f.Environment, f.Use, service, f.Channel, job).
-		Scan(&s.Runs, &s.Failed, &s.PassedOnRetry, &median, &p90); err != nil {
+		Scan(&s.Runs, &s.Failed, &s.PassedOnRetry, &s.Flaky, &median, &p90); err != nil {
 		return StepRuns{}, fmt.Errorf("step runs: %w", err)
 	}
 	s.MedianDuration, s.P90Duration = seconds(median), seconds(p90)

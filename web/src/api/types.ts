@@ -2293,6 +2293,8 @@ export interface StepRuns {
     runs: number;
     failed: number;
     passed_on_retry: number;
+    /** The same definition as on the other levels: includes a failure a re-run with nothing changed passed. */
+    flaky: boolean;
     median_seconds: number | null;
     p90_seconds: number | null;
   };

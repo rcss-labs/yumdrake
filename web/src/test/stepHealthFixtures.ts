@@ -147,6 +147,7 @@ export function stepRunsFixture(use: string): StepRuns {
       runs: runs.length,
       failed: runs.filter((item) => item.outcome === "failed").length,
       passed_on_retry: runs.filter((item) => item.outcome === "passed_on_retry").length,
+      flaky: runs.some((item) => item.outcome === "passed_on_retry" || item.retry === "passed"),
       median_seconds: runs.length > 0 ? 90 : null,
       p90_seconds: runs.length > 0 ? 150 : null,
     },

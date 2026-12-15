@@ -76,4 +76,4 @@ To decide what to do with a failing step, see [Handle a failed or unknown run](h
 - `GET /api/v1/analytics/step-health/runs` returns every run of one step type on one service or job.
 - `GET /api/v1/analytics/step-health/failures` returns the recent failing runs of one step type and service.
 
-Both are described in the [API reference](../api-reference.md).
+All of them are described in the [API reference](../api-reference.md).

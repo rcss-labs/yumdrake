@@ -1,11 +1,11 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { renderApp } from '../../test/render'
 import { tile } from '../../test/tile'
 import { requests, server } from '../../test/server'
-import { stepRunsFixture } from '../../test/stepHealthFixtures'
+import { stepRuns, stepRunsFixture } from '../../test/stepHealthFixtures'
 import { formatDuration } from '../../ui'
 import { StepHealthPage } from './StepHealthPage'
 
@@ -149,5 +149,38 @@ describe('one step type on one service', () => {
     )
     renderRuns()
     expect(await screen.findByText('Showing the newest 8 of 600 runs')).toBeInTheDocument()
+  })
+
+  it('tells apart two services of one job that ran the same step the same way', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const twin = (service: string) => ({ ...stepRuns[0]!, run_id: 900, service })
+    server.use(
+      http.get(runsPath, () => {
+        const fixture = stepRunsFixture('verify')
+        return HttpResponse.json({ ...fixture, summary: { ...fixture.summary, runs: 2 }, runs: [twin('api'), twin('web')] })
+      }),
+    )
+    renderRuns('use=verify&by=job&group=deploy-backends')
+    const table = await runsTable()
+    expect(within(table).getAllByRole('row')).toHaveLength(3)
+    const chart = screen.getByRole('group', { name: 'Duration of the last 2 runs' })
+    expect(within(chart).getAllByRole('button', { hidden: true })).toHaveLength(2)
+    expect(within(chart).getByRole('button', { name: /^#900 · api · /, hidden: true })).toBeInTheDocument()
+    expect(within(chart).getByRole('button', { name: /^#900 · web · /, hidden: true })).toBeInTheDocument()
+    const keyWarnings = error.mock.calls.filter((call) => String(call[0]).includes('same key'))
+    error.mockRestore()
+    expect(keyWarnings).toEqual([])
+  })
+
+  it('tags the step flaky when the server says so, even if no run passed on a later try', async () => {
+    server.use(
+      http.get(runsPath, () => {
+        const fixture = stepRunsFixture('verify')
+        return HttpResponse.json({ ...fixture, summary: { ...fixture.summary, passed_on_retry: 0, flaky: true } })
+      }),
+    )
+    renderRuns()
+    await runsTable()
+    expect(within(screen.getByRole('heading', { level: 1 })).getByText('Flaky')).toBeInTheDocument()
   })
 })
