@@ -278,13 +278,24 @@ variable "metrics_mode" {
 }
 
 variable "metrics_interval_seconds" {
-  description = "Value of YUMDRAKE_METRICS_INTERVAL in seconds: how often the orchestrator writes the EMF metrics. 60 (the default) is as before. 10, 30 or a multiple of 60 are allowed. Under 60 the metrics are CloudWatch high-resolution metrics, which cost more, and the log volume is 6 times larger at 10. The alarms here keep their 60-second period. Runner scaling does not get faster: Application Auto Scaling target tracking reads one-minute data whatever the interval."
+  description = "Value of YUMDRAKE_METRICS_INTERVAL in seconds: how often the orchestrator writes the EMF metrics. 60 (the default) is as before. 10, 30 or a multiple of 60 are allowed. Under 60 the metrics are CloudWatch high-resolution metrics, which cost more, and the log volume is 6 times larger at 10. The alarms here keep their 60-second period. Target tracking reads one-minute data whatever the interval; for faster runner scale-out set runner_fast_scale_out, which needs 10 or 30."
   type        = number
   default     = 60
 
   validation {
     condition     = var.metrics_interval_seconds == 10 || var.metrics_interval_seconds == 30 || (var.metrics_interval_seconds >= 60 && var.metrics_interval_seconds % 60 == 0)
     error_message = "metrics_interval_seconds must be 10, 30 or a multiple of 60."
+  }
+}
+
+variable "runner_fast_scale_out" {
+  description = "Add a step-scaling policy and a high-resolution alarm that scale the runners out after about three metrics intervals (30 seconds at 10) of legs waiting, instead of the three to five minutes target tracking needs. Steps: +1 runner at utilization 100-200, +2 at 200-400, +4 above 400, with a 60 second cooldown. Target tracking keeps scaling in. Needs metrics_interval_seconds of 10 or 30; costs one high-resolution alarm."
+  type        = bool
+  default     = false
+
+  validation {
+    condition     = !var.runner_fast_scale_out || var.metrics_interval_seconds == 10 || var.metrics_interval_seconds == 30
+    error_message = "runner_fast_scale_out needs metrics_interval_seconds of 10 or 30, because the alarm uses that period and a period of 60 or more is no faster than target tracking."
   }
 }
 

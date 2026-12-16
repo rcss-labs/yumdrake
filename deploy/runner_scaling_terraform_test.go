@@ -123,3 +123,76 @@ func TestRunnerScalingPolicyHasNoPeriod(t *testing.T) {
 		t.Error("the runner_utilization policy must not set a period: Application Auto Scaling target tracking has none")
 	}
 }
+
+func TestRunnerFastScaleOutIsOffByDefaultAndNeedsAShortInterval(t *testing.T) {
+	block := variableBlock(t, "runner_fast_scale_out")
+	if !strings.Contains(block, "type        = bool") || !strings.Contains(block, "default     = false") {
+		t.Error("runner_fast_scale_out must be a bool that defaults to false")
+	}
+	if !strings.Contains(block, "validation {") {
+		t.Fatal("runner_fast_scale_out must have a validation block")
+	}
+	const condition = "!var.runner_fast_scale_out || var.metrics_interval_seconds == 10 || var.metrics_interval_seconds == 30"
+	if !strings.Contains(block, condition) {
+		t.Errorf("runner_fast_scale_out must be validated with %q", condition)
+	}
+	if !strings.Contains(block, "metrics_interval_seconds") || !strings.Contains(block, "error_message") {
+		t.Error("the validation must explain that metrics_interval_seconds of 10 or 30 is required")
+	}
+}
+
+func TestRunnerFastScaleOutPolicyIsAStepPolicyOnTheRunnerTarget(t *testing.T) {
+	policy := ecsResourceBlock(t, `resource "aws_appautoscaling_policy" "runner_fast_scale_out" {`)
+	for _, want := range []string{
+		"count = var.runner_fast_scale_out ? 1 : 0",
+		`policy_type        = "StepScaling"`,
+		"service_namespace  = aws_appautoscaling_target.runner.service_namespace",
+		"scalable_dimension = aws_appautoscaling_target.runner.scalable_dimension",
+		"resource_id        = aws_appautoscaling_target.runner.resource_id",
+		`adjustment_type         = "ChangeInCapacity"`,
+		`metric_aggregation_type = "Maximum"`,
+		"cooldown                = 60",
+	} {
+		if !strings.Contains(policy, want) {
+			t.Errorf("runner_fast_scale_out policy must contain %q", want)
+		}
+	}
+	// Bounds are relative to the alarm threshold of 100: utilization 100-200
+	// adds 1, 200-400 adds 2, above 400 adds 4.
+	steps := []string{
+		"metric_interval_lower_bound = 0\n      metric_interval_upper_bound = 100\n      scaling_adjustment          = 1",
+		"metric_interval_lower_bound = 100\n      metric_interval_upper_bound = 300\n      scaling_adjustment          = 2",
+		"metric_interval_lower_bound = 300\n      scaling_adjustment          = 4",
+	}
+	for _, step := range steps {
+		if !strings.Contains(policy, step) {
+			t.Errorf("runner_fast_scale_out policy must contain the step\n%s", step)
+		}
+	}
+	if n := strings.Count(policy, "step_adjustment {"); n != 3 {
+		t.Errorf("runner_fast_scale_out policy has %d steps, want 3", n)
+	}
+}
+
+func TestRunnerFastScaleOutAlarmWatchesTheMetricAtTheMetricsInterval(t *testing.T) {
+	alarm := ecsResourceBlock(t, `resource "aws_cloudwatch_metric_alarm" "runner_fast_scale_out" {`)
+	for _, want := range []string{
+		"count = var.runner_fast_scale_out ? 1 : 0",
+		`alarm_name          = "${local.name}-runner-fast-scale-out"`,
+		`namespace           = "Yumdrake"`,
+		`metric_name         = "RunnerUtilization"`,
+		"dimensions          = var.metric_dimensions",
+		`statistic           = "Maximum"`,
+		"period              = var.metrics_interval_seconds",
+		"evaluation_periods  = 3",
+		"datapoints_to_alarm = 3",
+		"threshold           = 100",
+		`comparison_operator = "GreaterThanThreshold"`,
+		`treat_missing_data  = "notBreaching"`,
+		"alarm_actions = [aws_appautoscaling_policy.runner_fast_scale_out[0].arn]",
+	} {
+		if !strings.Contains(alarm, want) {
+			t.Errorf("runner_fast_scale_out alarm must contain %q", want)
+		}
+	}
+}

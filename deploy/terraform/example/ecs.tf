@@ -461,3 +461,64 @@ resource "aws_appautoscaling_policy" "runner_utilization" {
     }
   }
 }
+
+# Optional fast scale-out. Target tracking above reads one-minute data and needs three
+# points, so it scales out after about three to five minutes. With runner_fast_scale_out
+# this alarm watches RunnerUtilization at metrics_interval_seconds (10 or 30) and acts
+# after three points above 100 in a row (about 30 s at 10 s), through a step policy. It
+# is a second policy next to the target-tracking one, which keeps scaling in and the
+# alarms AWS manages for it are not touched; when both ask for capacity AWS takes the
+# larger. The steps are relative to the threshold of 100: utilization 100-200 adds 1
+# runner, 200-400 adds 2, above 400 adds 4. The 60 s cooldown lets new runners start and
+# report before the next step.
+resource "aws_appautoscaling_policy" "runner_fast_scale_out" {
+  count = var.runner_fast_scale_out ? 1 : 0
+
+  name               = "${local.name}-runner-fast-scale-out"
+  policy_type        = "StepScaling"
+  service_namespace  = aws_appautoscaling_target.runner.service_namespace
+  scalable_dimension = aws_appautoscaling_target.runner.scalable_dimension
+  resource_id        = aws_appautoscaling_target.runner.resource_id
+
+  step_scaling_policy_configuration {
+    adjustment_type         = "ChangeInCapacity"
+    metric_aggregation_type = "Maximum"
+    cooldown                = 60
+
+    step_adjustment {
+      metric_interval_lower_bound = 0
+      metric_interval_upper_bound = 100
+      scaling_adjustment          = 1
+    }
+
+    step_adjustment {
+      metric_interval_lower_bound = 100
+      metric_interval_upper_bound = 300
+      scaling_adjustment          = 2
+    }
+
+    step_adjustment {
+      metric_interval_lower_bound = 300
+      scaling_adjustment          = 4
+    }
+  }
+}
+
+resource "aws_cloudwatch_metric_alarm" "runner_fast_scale_out" {
+  count = var.runner_fast_scale_out ? 1 : 0
+
+  alarm_name          = "${local.name}-runner-fast-scale-out"
+  alarm_description   = "Legs have waited for a runner slot for three metric intervals in a row: add runners now instead of waiting for target tracking."
+  namespace           = "Yumdrake"
+  metric_name         = "RunnerUtilization"
+  dimensions          = var.metric_dimensions
+  statistic           = "Maximum"
+  period              = var.metrics_interval_seconds
+  evaluation_periods  = 3
+  datapoints_to_alarm = 3
+  threshold           = 100
+  comparison_operator = "GreaterThanThreshold"
+  treat_missing_data  = "notBreaching"
+
+  alarm_actions = [aws_appautoscaling_policy.runner_fast_scale_out[0].arn]
+}

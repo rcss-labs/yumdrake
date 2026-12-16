@@ -197,8 +197,11 @@ on. Plan and apply run in TerraDuckTel, not locally; locally only `make tf-check
 - `metrics_mode` is a list of `emf` and `prometheus`. The default `emf` is unchanged.
   The alarms and runner scaling need `emf`, so keep it in the list.
 - `metrics_interval_seconds` (default 60) becomes `YUMDRAKE_METRICS_INTERVAL`: 10, 30 or a multiple of 60.
-  Under 60 the metrics are high resolution and cost more. It does not speed up runner scaling:
-  Application Auto Scaling target tracking reads one-minute data.
+  Under 60 the metrics are high resolution and cost more. On its own it does not speed up
+  runner scaling: Application Auto Scaling target tracking reads one-minute data.
+- `runner_fast_scale_out` (default false) adds a step-scaling policy and a high-resolution alarm
+  (`<name>-runner-fast-scale-out`) that add 1, 2 or 4 runners after about 30 seconds of legs
+  waiting. It needs `metrics_interval_seconds` of 10 or 30; target tracking keeps scaling in.
 - With `prometheus`, the orchestrator serves `/metrics` on port 9464. Set
   `metrics_scrape_security_group_id` to the scraper's security group and port 9464
   opens to that group only. Without it nothing is opened.
