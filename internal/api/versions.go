@@ -112,9 +112,20 @@ func (s *server) getJobVersions(w http.ResponseWriter, r *http.Request) {
 // getJobConfigBranches answers GET /api/v1/jobs/{id}/config-branches?environment=<name>:
 // for each group with env files, the branches of the repositories they are
 // read from, which a run can choose instead of the branch named like the version.
+// The list exists for people starting a run, so it needs the permission
+// createRun checks: run on the job's folder, in the environment and its label.
 func (s *server) getJobConfigBranches(w http.ResponseWriter, r *http.Request) {
-	_, job, inventory, envName, ok := s.versionsContext(w, r)
+	source, job, inventory, envName, ok := s.versionsContext(w, r)
 	if !ok {
+		return
+	}
+	principal, ok := s.principal(w, r)
+	if !ok {
+		return
+	}
+	environment, _ := inventory.Environment(envName) // versionsContext checked that it exists
+	if !principal.Can(auth.Run, auth.Target{Label: environment.Label, Environment: envName, FolderID: source.FolderID}) {
+		forbidden(w)
 		return
 	}
 	result, err := s.Versions.ConfigBranches(r.Context(), job, inventory, envName)

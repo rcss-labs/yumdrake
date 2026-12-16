@@ -198,7 +198,7 @@ The two `/api/v1/admin/tokens` routes answer `403` "Sign in with your browser to
 | `DELETE /api/v1/jobs/{id}` | `manage_jobs` on the job's folder | Deletes the job with its schedules, its triggers and every run of it. `204`. `409` while a run of the job has not ended. See below. |
 | `POST /api/v1/jobs/{id}/sync` | `manage_jobs` | Reads that job now and answers like the job detail. It is also how a folder move is accepted, see below. |
 | `GET /api/v1/jobs/{id}/versions` | `view` | The image versions each service can be deployed at. |
-| `GET /api/v1/jobs/{id}/config-branches` | `view` | For each group with env files, the branches of the config repositories they are read from. See below. |
+| `GET /api/v1/jobs/{id}/config-branches` | `run` on the target | For each group with env files, the branches of the config repositories they are read from. See below. |
 | `GET /api/v1/services/{name}` | `view` | A service page: what runs where, recent deployments and config changes. Without `view_inventory` the `service` part keeps its name, file and version rule but has no `environments` blocks and an empty `source`. Each entry of `environments` that has a restore source (`restore_from_run_id`) also has `restore_refusal`: the text of the 403 a restore of this service from that run would meet for you because of the cross-account rule, `""` when the rule lets you. |
 | `GET /api/v1/versions/running` | `view` | The version of every service in every environment. |
 
@@ -254,7 +254,7 @@ Errors: `400` for a missing or unknown environment, `409` when the job or the in
   {"repo": "example-org/env-config-repo", "branches": ["v1.4.2", "v1.4.1", "dev", "main"], "unavailable": ""}]}]}
 ```
 
-Branches that read as versions come first, newest first, then the others by name; at most 500 are listed, and a longer list drops only the oldest versions: the other names always stay. A repository that cannot be listed has `branches: []` and a short reason in `unavailable`, such as `GitHub rate limit reached`; the reason never carries an error message. Groups with no env files are not listed. The errors are those of `versions`.
+Branches that read as versions come first, newest first, then the others by name; at most 500 are listed, and a longer list drops only the oldest versions: the other names always stay. A repository that cannot be listed has `branches: []` and a short reason in `unavailable`, such as `GitHub rate limit reached`; the reason never carries an error message. Groups with no env files are not listed. The list exists for people starting a run, so it needs `run` on the job's folder, the environment and its label, as `POST /api/v1/jobs/{id}/runs` does: someone who can only view gets `403`. The assistant cannot read it. The other errors are those of `versions`.
 
 `requires_notes` is always present: the sentences that describe the job's [requires](yaml-reference.md#requires) rule for this environment, such as `Only versions that deploy-backends finished in staging can run here.`, and `[]` when no entry with `same_version: true` applies. When such an entry applies, every version of every service gets `requires: {"ok": true|false, "reason": ...}`. `reason` is the per-service text of the refusal without the service name (such as `no run of deploy-backends in staging has deployed it`), and is `""` when `ok` is true. Without an applying entry, no version has a `requires` field.
 

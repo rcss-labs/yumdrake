@@ -52,7 +52,7 @@ func TestAssistantAllowListNamesOnlyExistingGetRoutes(t *testing.T) {
 		}
 	}
 	for _, pattern := range []string{
-		"GET /api/v1/tokens", "GET /api/v1/runs/{id}/events", "GET /api/v1/system/health", "GET /api/v1/assistant/status", "POST /api/v1/auth/logout",
+		"GET /api/v1/tokens", "GET /api/v1/jobs/{id}/config-branches", "GET /api/v1/runs/{id}/events", "GET /api/v1/system/health", "GET /api/v1/assistant/status", "POST /api/v1/auth/logout",
 	} {
 		if assistantAllowed[pattern] {
 			t.Errorf("%q must not be on assistantAllowed", pattern)

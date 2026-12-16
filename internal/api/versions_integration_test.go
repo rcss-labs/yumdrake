@@ -159,6 +159,17 @@ func TestConfigBranchesEndpoint(t *testing.T) {
 		t.Errorf("repo = %+v", repo)
 	}
 
+	// The list is for people starting a run: view alone is not enough, run in the environment is.
+	viewer := h.newUser("branch-viewer")
+	viewerToken, _ := h.newToken(viewer.ID)
+	h.expect(h.send(sent{method: "GET", path: path + "?environment=hetzner-01", bearer: viewerToken}), http.StatusForbidden, "forbidden")
+	runner := h.newUser("branch-runner")
+	runnerToken, _ := h.newToken(runner.ID)
+	h.grant(runner.ID, "run")
+	if code, raw := h.doRaw("GET", path+"?environment=hetzner-01", runnerToken, nil); code != http.StatusOK {
+		t.Errorf("a user who can run = %d: %s, want 200", code, raw)
+	}
+
 	// An environment without env files has no entries, and the list is not null.
 	code, raw = h.doRaw("GET", path+"?environment=prod-01", h.adminToken, nil)
 	if code != http.StatusOK || !strings.Contains(string(raw), `"groups":[]`) {
