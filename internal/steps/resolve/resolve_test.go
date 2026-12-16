@@ -786,6 +786,82 @@ func TestMissingBranchInProdFailsAndInDevFallsBack(t *testing.T) {
 	})
 }
 
+// A branch the person chose is read as chosen: it replaces the branch named
+// like the version, is marked in the plan and never falls back.
+func TestChosenConfigBranch(t *testing.T) {
+	const hotfixHead = "commit-hotfix"
+	chosen := engine.Selection{"all": {Version: "1.4.2", ConfigBranch: "hotfix/env", Services: map[string]string{"web": ""}}}
+	withHotfix := func() *harness {
+		h := newHarness()
+		h.gh.branches["hotfix/env"] = hotfixHead
+		h.gh.files[hotfixHead+":"+envPath] = envContent
+		return h
+	}
+
+	t.Run("an existing branch is read instead of the version branch", func(t *testing.T) {
+		h := withHotfix()
+		delete(h.gh.branches, "1.4.2") // the version has no branch of its own: the choice must not need one
+		out, m := h.run(t, claimed(t, "prod", chosen))
+		if out.State != "succeeded" {
+			t.Fatalf("outcome = %q %q %q", out.State, out.FailureShort, out.FailureDetail)
+		}
+		env := serviceOf(t, m, "web").Config[0]
+		if env.Branch != "hotfix/env" || env.Commit != hotfixHead || env.Fallback || !env.BranchChosen {
+			t.Errorf("env item = %+v, want the chosen branch hotfix/env at %s, chosen, no fallback", env, hotfixHead)
+		}
+		if c, _ := check(m, "web", "config source web.env"); !strings.Contains(c.Detail, "hotfix/env") {
+			t.Errorf("detail %q should name the branch read", c.Detail)
+		}
+	})
+
+	t.Run("a missing branch fails and never falls back, whatever config_fallback says", func(t *testing.T) {
+		on := true
+		h := newHarness()
+		h.deps.Inventory = func(context.Context, int64) (spec.Inventory, error) {
+			inv := inventory()
+			inv.Environments[0].Label, inv.Environments[0].ConfigFallback = "dev", &on
+			return inv, nil
+		}
+		out, m := h.run(t, claimed(t, "dev", chosen))
+		if out.State != "failed" {
+			t.Fatalf("outcome = %q, want failed", out.State)
+		}
+		c, _ := check(m, "web", "config source web.env")
+		if c.Status != "failed" || !strings.Contains(c.Detail, `branch "hotfix/env" does not exist in `+configRepo) || !strings.Contains(c.Detail, "chosen as the config branch") {
+			t.Errorf("check = %+v, want a failure naming the chosen branch and repository", c)
+		}
+		for _, branch := range h.gh.heads {
+			if branch == "dev" || branch == "1.4.2" {
+				t.Errorf("read branch %q, want none: an explicit choice is never replaced", branch)
+			}
+		}
+		if env := serviceOf(t, m, "web").Config[0]; env.Fallback || env.Commit != "" {
+			t.Errorf("env item = %+v, want no fallback and no commit", env)
+		}
+	})
+
+	t.Run("without a choice the version rule is unchanged", func(t *testing.T) {
+		out, m := newHarness().run(t, claimed(t, "prod", defaultSelection()))
+		if out.State != "succeeded" {
+			t.Fatalf("outcome = %q", out.State)
+		}
+		if env := serviceOf(t, m, "web").Config[0]; env.BranchChosen || env.Branch != "1.4.2" {
+			t.Errorf("env item = %+v, want the version branch, not marked chosen", env)
+		}
+	})
+}
+
+func TestFallbackDetailNamesTheVersionBranchAsChosen(t *testing.T) {
+	// A version such as dev or 1.4.2 is the branch as is: the message must not add a v.
+	h := newHarness()
+	delete(h.gh.branches, "1.4.2")
+	_, m := h.run(t, claimed(t, "dev", engine.Selection{"all": {Version: "1.4.2", Services: map[string]string{"web": ""}}}))
+	c, _ := check(m, "web", "config source web.env")
+	if !strings.Contains(c.Detail, "branch 1.4.2 does not exist") {
+		t.Errorf("detail = %q, want it to name branch 1.4.2", c.Detail)
+	}
+}
+
 func TestMissingFileInChosenBranchFails(t *testing.T) {
 	h := newHarness()
 	delete(h.gh.files, branchHead+":"+envPath)
