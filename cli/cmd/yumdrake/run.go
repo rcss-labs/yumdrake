@@ -56,7 +56,7 @@ Example:
 `
 
 const runHelp = `usage: yumdrake run JOB --env ENV [--set GROUP=VERSION]... [--only NAME[,NAME]...]
-                    [--latest] [--yes] [--watch] [--logs] [--wait-for-approval] [-o json]
+                    [--latest] [--config-branch [GROUP=]BRANCH]... [--yes] [--watch] [--logs] [--wait-for-approval] [-o json]
 
 Plan a run, print the plan, ask "Start this run? [y/N]" (unless --yes), start
 it and, with --watch, follow it until it ends. Without a terminal and without
