@@ -196,3 +196,13 @@ func TestRunnerFastScaleOutAlarmWatchesTheMetricAtTheMetricsInterval(t *testing.
 		}
 	}
 }
+
+// Changing runner_on_demand_count changes the service's capacity provider strategy. Without
+// force_new_deployment the AWS provider replaces the whole runner service for that, which
+// stops every runner at once; with it the change rolls out as a deployment in place.
+func TestRunnerServiceChangesItsCapacityProvidersInPlace(t *testing.T) {
+	service := ecsResourceBlock(t, `resource "aws_ecs_service" "runner" {`)
+	if !strings.Contains(service, "force_new_deployment = true") {
+		t.Errorf("runner service must set force_new_deployment = true")
+	}
+}

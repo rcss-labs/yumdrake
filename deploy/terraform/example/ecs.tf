@@ -386,6 +386,9 @@ resource "aws_ecs_service" "runner" {
   deployment_minimum_healthy_percent = 100
   deployment_maximum_percent         = 200
   propagate_tags                     = "SERVICE"
+  # Lets a change of runner_on_demand_count (the capacity provider strategy) roll out as a
+  # new deployment in place; without it the provider replaces the whole service.
+  force_new_deployment = true
 
   # The first runner_on_demand_count tasks run on Fargate, every task above them on
   # Fargate Spot. A Spot reclaim stops a runner with two minutes' notice; the runner
