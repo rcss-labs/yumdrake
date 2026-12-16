@@ -851,6 +851,33 @@ func TestChosenConfigBranch(t *testing.T) {
 	})
 }
 
+// The choice belongs to the group, not to a service: services with different
+// per-service versions all read the chosen branch.
+func TestChosenConfigBranchIsReadByEveryServiceWhateverItsVersion(t *testing.T) {
+	const hotfixHead = "commit-hotfix"
+	h := newHarness()
+	h.gh.branches["hotfix/env"] = hotfixHead
+	h.gh.files[hotfixHead+":"+envPath] = envContent
+	h.deps.Inventory = func(context.Context, int64) (spec.Inventory, error) {
+		inv := inventory()
+		api := inv.Services["api"].Environments["prod-1"]
+		api.EnvFiles = []spec.EnvFile{{Name: "api.env", Source: envSource, Destination: destEnvURI}}
+		inv.Services["api"].Environments["prod-1"] = api
+		return inv, nil
+	}
+	sel := engine.Selection{"all": {Version: "1.4.2", ConfigBranch: "hotfix/env", Services: map[string]string{"web": "", "api": "1.4.3"}}}
+	out, m := h.run(t, claimed(t, "prod", sel))
+	if out.State != "succeeded" {
+		t.Fatalf("outcome = %q %q %q", out.State, out.FailureShort, out.FailureDetail)
+	}
+	for _, name := range []string{"web", "api"} {
+		env := serviceOf(t, m, name).Config[0]
+		if env.Branch != "hotfix/env" || env.Commit != hotfixHead || !env.BranchChosen || env.Fallback {
+			t.Errorf("%s env item = %+v, want the chosen branch hotfix/env at %s", name, env, hotfixHead)
+		}
+	}
+}
+
 func TestFallbackDetailNamesTheVersionBranchAsChosen(t *testing.T) {
 	// A version such as dev or 1.4.2 is the branch as is: the message must not add a v.
 	h := newHarness()

@@ -167,6 +167,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 		inv.Services[name] = spec.Service{Name: name, Versions: testVersions, Environments: map[string]spec.ServiceEnv{
 			testEnvironment: {
 				ECSService: fmt.Sprintf("arn:aws:ecs:eu-west-1:%s:service/cluster/%s-staging", testAWSAccount, name),
+				EnvFiles:   []spec.EnvFile{{Name: "env", Destination: fmt.Sprintf("s3://cfg/staging/%s.env", name)}},
 				Tomls:      []spec.Toml{{Name: "app", Destination: fmt.Sprintf("s3://cfg/staging/%s.toml", name)}},
 			},
 		}}

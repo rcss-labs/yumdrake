@@ -171,6 +171,14 @@ func BuildWithInputs(job spec.Job, inv spec.Inventory, envName string, sel Selec
 			selected[groupID] = append(selected[groupID], chosen{name, version})
 			total++
 		}
+		if choice.ConfigBranch != "" && len(selected[groupID]) > 0 {
+			readsEnvFiles := slices.ContainsFunc(selected[groupID], func(c chosen) bool {
+				return len(inv.Services[c.service].Environments[envName].EnvFiles) > 0
+			})
+			if !readsEnvFiles {
+				add("group %q reads no env files in environment %q, so config_branch has nothing to choose", groupID, envName)
+			}
+		}
 	}
 	if len(problems) == 0 && total == 0 {
 		add("no service is selected")

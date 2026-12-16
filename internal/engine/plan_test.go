@@ -846,6 +846,31 @@ func TestBuildRejectsAConfigBranchOnAGroupThatTakesNoVersion(t *testing.T) {
 	}
 }
 
+func TestBuildRejectsAConfigBranchWhenNoSelectedServiceReadsEnvFiles(t *testing.T) {
+	job, inv := fixture()
+	for _, name := range []string{"a1", "a2"} {
+		serviceEnv := inv.Services[name].Environments["staging"]
+		serviceEnv.EnvFiles = nil
+		inv.Services[name].Environments["staging"] = serviceEnv
+	}
+	sel := func(services ...string) Selection {
+		chosen := map[string]string{}
+		for _, name := range services {
+			chosen[name] = ""
+		}
+		return Selection{"api": {Version: "1.0.0", ConfigBranch: "release/2.1", Services: chosen}}
+	}
+	_, problems := Build(job, inv, "staging", sel("a1", "a2"))
+	want := `group "api" reads no env files in environment "staging", so config_branch has nothing to choose`
+	if !strings.Contains(problemMessages(problems), want) {
+		t.Errorf("problems = %v, want %q", problems, want)
+	}
+	// One selected service with an env file is enough.
+	if _, problems := Build(job, inv, "staging", sel("a1", "a3")); len(problems) != 0 {
+		t.Errorf("unexpected problems: %v", problems)
+	}
+}
+
 func TestBuildAcceptsAConfigBranchOnAGroupThatTakesAVersion(t *testing.T) {
 	job, inv := fixture()
 	_, problems := Build(job, inv, "staging", Selection{"api": {Version: "1.0.0", ConfigBranch: "release/2.1", Services: map[string]string{"a1": ""}}})

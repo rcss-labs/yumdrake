@@ -5,6 +5,7 @@ package api
 import (
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 )
 
@@ -40,8 +41,10 @@ func TestRunRefusesAnInvalidConfigBranch(t *testing.T) {
 	body := withConfigBranch(selectionBody(devEnvironment, false, "s1"), "bad branch")
 	rec := f.send(sent{method: "POST", path: fmt.Sprintf("/api/v1/jobs/%d/runs", f.jobID), bearer: f.adminToken, body: body})
 	f.expect(rec, http.StatusUnprocessableEntity, "")
-	if got := messageOf(rec); got == "" {
-		t.Errorf("want a message naming the config branch, got %q", rec.Body.String())
+	// The body says what is wrong in the problems; the message is the same for any selection.
+	want := `group \"g\": config branch \"bad branch\" is not a valid branch name`
+	if body := rec.Body.String(); !strings.Contains(body, want) {
+		t.Errorf("body = %s, want it to contain %s", body, want)
 	}
 }
 

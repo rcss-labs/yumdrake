@@ -17,6 +17,7 @@ import (
 
 	"github.com/rcss-labs/yumdrake/internal/auth"
 	"github.com/rcss-labs/yumdrake/internal/schedule"
+	"github.com/rcss-labs/yumdrake/internal/spec"
 	"github.com/rcss-labs/yumdrake/internal/store"
 )
 
@@ -168,6 +169,58 @@ func TestDueWeeklyScheduleCreatesAnOrdinaryRunAsItsOwner(t *testing.T) {
 	h.resolved(run.ID)
 	h.advance(run.ID)
 	h.expectState(run.ID, "queued")
+}
+
+const scheduleBranchSelectionJSON = `{"g":{"version":"1.0","config_branch":"hotfix/env","services":{"s1":""}}}`
+
+func withConfigBranchSelection(s *store.Schedule) { s.Selection = []byte(scheduleBranchSelectionJSON) }
+
+// A firing plans its run with the branch the schedule stored: the run's
+// selection, which the resolve leg reads its env files by, carries it.
+func TestDueScheduleWithAConfigBranchCreatesARunThatPlansWithIt(t *testing.T) {
+	h := newHarness(t, harnessOptions{})
+	s := h.saveSchedule(h.starter, "Hotfix env", time.Minute, withConfigBranchSelection)
+
+	h.fire()
+
+	firings := h.firings(s.ID)
+	if len(firings) != 1 || firings[0].Outcome != "created" || firings[0].RunID == nil {
+		t.Fatalf("firings = %+v, want one created firing with a run", firings)
+	}
+	var sel Selection // the run stores the engine's own shape, as the resolve leg reads it
+	if err := json.Unmarshal(h.run(*firings[0].RunID).Selection, &sel); err != nil {
+		t.Fatal(err)
+	}
+	if sel["g"].ConfigBranch != "hotfix/env" || sel["g"].Version != "1.0" {
+		t.Errorf("run selection = %+v, want version 1.0 and config branch hotfix/env", sel["g"])
+	}
+}
+
+// The inventory can change after a schedule is saved. A firing whose branch no
+// longer has an env file to choose for is refused with the reason, not run
+// and not a crash.
+func TestDueScheduleWithAConfigBranchIsRefusedWhenTheServiceNoLongerReadsEnvFiles(t *testing.T) {
+	h := newHarness(t, harnessOptions{})
+	s := h.saveSchedule(h.starter, "Hotfix env", time.Minute, withConfigBranchSelection)
+
+	var inv spec.Inventory
+	if err := json.Unmarshal(h.snapshot.Inventory, &inv); err != nil {
+		t.Fatal(err)
+	}
+	env := inv.Services["s1"].Environments[testEnvironment]
+	env.EnvFiles = nil
+	inv.Services["s1"].Environments[testEnvironment] = env
+	raw, err := json.Marshal(inv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ActivateSnapshot(context.Background(), h.pool, "invcommit-no-env", raw, nil, h.clock.Now()); err != nil {
+		t.Fatalf("ActivateSnapshot: %v", err)
+	}
+
+	h.fire()
+
+	h.expectRefused(s, `group "g" reads no env files in environment "staging", so config_branch has nothing to choose`)
 }
 
 func TestDueOneOffScheduleFiresOnceAndIsDone(t *testing.T) {
