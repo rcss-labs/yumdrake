@@ -3,6 +3,7 @@ package engine
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"sort"
@@ -15,6 +16,9 @@ import (
 // GroupSelection is what a person chose in one group of the job.
 type GroupSelection struct {
 	Version string
+	// ConfigBranch is the branch of the env-config repository the group's env
+	// files are read from. Empty means the branch named like the version.
+	ConfigBranch string
 	// Services maps a selected service to its version override; "" means the
 	// group's Version. A service that is absent is not selected.
 	Services map[string]string
@@ -122,6 +126,16 @@ func BuildWithInputs(job spec.Job, inv spec.Inventory, envName string, sel Selec
 			add("group %q takes no version: none of its steps deploys a version", groupID)
 			continue
 		}
+		if choice.ConfigBranch != "" {
+			if !needsVersion {
+				add("group %q takes no version: its config branch cannot be chosen", groupID)
+				continue
+			}
+			if err := CheckBranchName(choice.ConfigBranch); err != nil {
+				add("group %q: config branch %q is not a valid branch name: %s", groupID, choice.ConfigBranch, err)
+				continue
+			}
+		}
 		for _, name := range sortedKeys(choice.Services) {
 			if !slices.Contains(group.Services, name) {
 				add("service %q is not in group %q", name, groupID)
@@ -156,6 +170,14 @@ func BuildWithInputs(job spec.Job, inv spec.Inventory, envName string, sel Selec
 			}
 			selected[groupID] = append(selected[groupID], chosen{name, version})
 			total++
+		}
+		if choice.ConfigBranch != "" && len(selected[groupID]) > 0 {
+			readsEnvFiles := slices.ContainsFunc(selected[groupID], func(c chosen) bool {
+				return len(inv.Services[c.service].Environments[envName].EnvFiles) > 0
+			})
+			if !readsEnvFiles {
+				add("group %q reads no env files in environment %q, so config_branch has nothing to choose", groupID, envName)
+			}
 		}
 	}
 	if len(problems) == 0 && total == 0 {
@@ -625,4 +647,32 @@ func mergeResources(a, b []string) []string {
 		}
 	}
 	return sortedKeys(set)
+}
+
+// CheckBranchName reports why name cannot be a git branch name, following
+// git check-ref-format; nil when it can.
+func CheckBranchName(name string) error {
+	switch {
+	case name == "@":
+		return errors.New("it cannot be the single character @")
+	case strings.HasPrefix(name, "-"):
+		return errors.New("it cannot start with a dash")
+	case strings.HasPrefix(name, "/") || strings.HasSuffix(name, "/"):
+		return errors.New("it cannot start or end with a slash")
+	case strings.HasSuffix(name, "."):
+		return errors.New("it cannot end with a dot")
+	case strings.Contains(name, ".."), strings.Contains(name, "//"), strings.Contains(name, "@{"):
+		return errors.New("it cannot contain .., // or @{")
+	}
+	for _, r := range name {
+		if r < 0x20 || r == 0x7f || strings.ContainsRune(" ~^:?*[\\", r) {
+			return errors.New("it contains a character git does not allow in a branch name")
+		}
+	}
+	for _, part := range strings.Split(name, "/") {
+		if strings.HasPrefix(part, ".") || strings.HasSuffix(part, ".lock") {
+			return errors.New("no part between slashes can start with a dot or end with .lock")
+		}
+	}
+	return nil
 }

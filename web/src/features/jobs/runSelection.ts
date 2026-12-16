@@ -10,6 +10,8 @@ export interface Choices {
   versions: Record<string, string>
   /** `group/service` -> version override; absent means the group's version. */
   overrides: Record<string, string>
+  /** group id -> env-config branch; absent means the branch named like the version. Kept when the version changes. */
+  configBranches: Record<string, string>
 }
 
 export const serviceKey = (group: JobGroup, service: string) => `${group.id}/${service}`
@@ -44,7 +46,7 @@ export function overrideOf(group: JobGroup, service: string, versions: GroupVers
 /** The create body for the current choices. Groups with nothing selected are left out. */
 export function buildSelection(groups: JobGroup[], data: JobVersions, choices: Choices) {
   const selection: Selection = {}
-  const lines: { group: JobGroup; version: string; count: number; overrides: [string, string][] }[] = []
+  const lines: { group: JobGroup; version: string; configBranch: string; count: number; overrides: [string, string][] }[] = []
   // missingVersion: a selected group still has no version. unchosen names the ones that only wait for a choice;
   // a group left out of it has no version that all its services share.
   let missingVersion = false
@@ -61,8 +63,13 @@ export function buildSelection(groups: JobGroup[], data: JobVersions, choices: C
     const effective = (service: string) => (group.needs_version ? overrideOf(group, service, versions, choices) || version : '')
     const overrides = selected.filter((service) => effective(service) !== version).map((service): [string, string] => [service, effective(service)])
     // The engine selects only the services a group names (an absent `services` selects none), so every selected service is named.
-    selection[group.id] = { version, services: Object.fromEntries(selected.map((service) => [service, effective(service)])) }
-    lines.push({ group, version, count: selected.length, overrides })
+    const configBranch = group.needs_version ? choices.configBranches[group.id] : undefined
+    selection[group.id] = {
+      version,
+      ...(configBranch ? { config_branch: configBranch } : {}),
+      services: Object.fromEntries(selected.map((service) => [service, effective(service)])),
+    }
+    lines.push({ group, version, configBranch: configBranch ?? '', count: selected.length, overrides })
   }
   return { selection, lines, missingVersion, unchosen }
 }
@@ -89,7 +96,7 @@ export function latestReleaseTag(tags: string[]): string {
 
 /** The choices that would build `selection` again: a group left out is unticked, and a service's own version is an override. */
 export function choicesFromSelection(groups: JobGroup[], selection: Selection): Choices {
-  const choices: Choices = { unticked: {}, versions: {}, overrides: {} }
+  const choices: Choices = { unticked: {}, versions: {}, overrides: {}, configBranches: {} }
   for (const group of groups) {
     const chosen = selection[group.id]
     for (const service of group.services ?? []) {
@@ -101,12 +108,13 @@ export function choicesFromSelection(groups: JobGroup[], selection: Selection): 
       }
     }
     if (chosen?.version) choices.versions[group.id] = chosen.version
+    if (chosen?.config_branch) choices.configBranches[group.id] = chosen.config_branch
   }
   return choices
 }
 
 /** Nothing chosen beyond the defaults. */
-export const emptyChoices: Choices = { unticked: {}, versions: {}, overrides: {} }
+export const emptyChoices: Choices = { unticked: {}, versions: {}, overrides: {}, configBranches: {} }
 
 /** What the Run tab hands to the New schedule form in router state: the job, the environment and the choices so far. */
 export interface ScheduleDraft {

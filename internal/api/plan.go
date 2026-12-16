@@ -88,6 +88,7 @@ type planConfigView struct {
 	Branch          string       `json:"branch,omitempty"`
 	Commit          string       `json:"commit,omitempty"`
 	Fallback        bool         `json:"fallback,omitempty"`
+	BranchChosen    bool         `json:"branch_chosen,omitempty"` // the person chose the branch; it does not follow the version
 	SourceVersionID string       `json:"source_version_id,omitempty"`
 	SHA256          string       `json:"sha256"`
 	Size            int64        `json:"size"`
@@ -178,7 +179,7 @@ func planOf(m manifest.Manifest) planView {
 		for _, c := range s.Config {
 			cv := planConfigView{
 				Kind: c.Kind, Name: c.Name, Source: c.Source, Destination: c.Destination,
-				Branch: c.Branch, Commit: c.Commit, Fallback: c.Fallback, SourceVersionID: c.SourceVersionID,
+				Branch: c.Branch, Commit: c.Commit, Fallback: c.Fallback, BranchChosen: c.BranchChosen, SourceVersionID: c.SourceVersionID,
 				SHA256: c.SHA256, Size: c.Size, PreviousExists: c.PreviousExists, PreviousSHA256: c.PreviousSHA256,
 				Change: c.Change, NotRestored: c.NotRestored,
 			}

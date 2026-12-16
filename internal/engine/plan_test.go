@@ -836,3 +836,65 @@ func TestBuildRefusesTwoServicesChangingOneRecord(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildRejectsAConfigBranchOnAGroupThatTakesNoVersion(t *testing.T) {
+	job, inv := mixedFixture()
+	_, problems := Build(job, inv, "staging", Selection{"ops": {ConfigBranch: "hotfix", Services: map[string]string{"o1": ""}}})
+	want := `group "ops" takes no version: its config branch cannot be chosen`
+	if !strings.Contains(problemMessages(problems), want) {
+		t.Errorf("problems = %v, want %q", problems, want)
+	}
+}
+
+func TestBuildRejectsAConfigBranchWhenNoSelectedServiceReadsEnvFiles(t *testing.T) {
+	job, inv := fixture()
+	for _, name := range []string{"a1", "a2"} {
+		serviceEnv := inv.Services[name].Environments["staging"]
+		serviceEnv.EnvFiles = nil
+		inv.Services[name].Environments["staging"] = serviceEnv
+	}
+	sel := func(services ...string) Selection {
+		chosen := map[string]string{}
+		for _, name := range services {
+			chosen[name] = ""
+		}
+		return Selection{"api": {Version: "1.0.0", ConfigBranch: "release/2.1", Services: chosen}}
+	}
+	_, problems := Build(job, inv, "staging", sel("a1", "a2"))
+	want := `group "api" reads no env files in environment "staging", so config_branch has nothing to choose`
+	if !strings.Contains(problemMessages(problems), want) {
+		t.Errorf("problems = %v, want %q", problems, want)
+	}
+	// One selected service with an env file is enough.
+	if _, problems := Build(job, inv, "staging", sel("a1", "a3")); len(problems) != 0 {
+		t.Errorf("unexpected problems: %v", problems)
+	}
+}
+
+func TestBuildAcceptsAConfigBranchOnAGroupThatTakesAVersion(t *testing.T) {
+	job, inv := fixture()
+	_, problems := Build(job, inv, "staging", Selection{"api": {Version: "1.0.0", ConfigBranch: "release/2.1", Services: map[string]string{"a1": ""}}})
+	if len(problems) != 0 {
+		t.Fatalf("unexpected problems: %v", problems)
+	}
+}
+
+func TestBuildRejectsAnInvalidConfigBranchName(t *testing.T) {
+	job, inv := fixture()
+	for _, name := range []string{"has space", "a..b", "-lead", "/lead", "trail/", "end.lock", "a@{b", "a~b", "a^b", "a:b", "a?b", "a*b", "a[b", "a\\b", "tab\tb", "x//y", "@", "ends."} {
+		_, problems := Build(job, inv, "staging", Selection{"api": {Version: "1.0.0", ConfigBranch: name, Services: map[string]string{"a1": ""}}})
+		if !strings.Contains(problemMessages(problems), "config branch") {
+			t.Errorf("config branch %q: problems = %v, want a config branch problem", name, problems)
+		}
+	}
+}
+
+func TestSelectionFromJSONKeepsTheConfigBranch(t *testing.T) {
+	sel, err := SelectionFromJSON([]byte(`{"api":{"version":"1.0.0","config_branch":"hotfix","services":{"a1":""}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := sel["api"]; got.ConfigBranch != "hotfix" || got.Version != "1.0.0" {
+		t.Errorf("selection = %+v, want version 1.0.0 and config branch hotfix", got)
+	}
+}

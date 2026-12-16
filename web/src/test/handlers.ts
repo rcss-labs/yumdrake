@@ -36,6 +36,7 @@ import type {
   Inventory,
   JobDetail,
   JobSummary,
+  JobConfigBranches,
   JobVersions,
   Me,
   Overview,
@@ -510,9 +511,8 @@ function findRun(idText: string): RunDetail | undefined {
 
 /** The run as the server sends it. Whether this person may decide the approval is in GET /approvals, not here. */
 function runView(run: RunDetail): RunDetail {
-  // Go sends neither the chosen selection nor who cancelled; the mock keeps them in its state only.
-  const { selection: _selection, cancelled_by_name: _cancelledBy, ...wire } = structuredClone(run)
-  void _selection
+  // Go sends the selection the run was made with, but not who cancelled; the mock keeps that in its state only.
+  const { cancelled_by_name: _cancelledBy, ...wire } = structuredClone(run)
   void _cancelledBy
   return wire
 }
@@ -804,6 +804,26 @@ function versionsOfJob(job: StoredJob, environment: string): JobVersions {
       services: lists,
       unavailable: Object.fromEntries(names.filter((name) => !environmentServices.has(name)).map((name) => [name, 'not in this environment'])),
     }
+  }
+  return { groups }
+}
+
+const mockConfigBranches = ['dev', 'main', 'v1.9.4', 'v1.9.3']
+
+/** Per group that takes a version, the repositories its services' env files come from in the environment, each with the mock's branches. */
+function configBranchesOfJob(job: StoredJob, environment: string): JobConfigBranches {
+  const groups: JobConfigBranches['groups'] = []
+  for (const group of job.definition?.groups ?? []) {
+    if (!group.needs_version) continue
+    const repos = new Set<string>()
+    for (const name of group.services ?? []) {
+      for (const file of state.services.find((service) => service.name === name)?.environments[environment]?.env_files ?? []) {
+        const [owner, repo] = file.source.split('/')
+        if (owner && repo) repos.add(`${owner}/${repo}`)
+      }
+    }
+    if (repos.size === 0) continue
+    groups.push({ group: group.id, repos: [...repos].sort().map((repo) => ({ repo, branches: [...mockConfigBranches], unavailable: '' })) })
   }
   return { groups }
 }
@@ -2311,6 +2331,22 @@ export const handlers: HttpHandler[] = [
       return notFound('environment')
     }
     return json(versionsOfJob(job, environment))
+  }),
+
+  // The env-config branches of each group whose services have env files in the environment.
+  route('GET', '/api/v1/jobs/:id/config-branches', view, ({ params, url }) => {
+    const job = findJob(params.id)
+    if (!job) {
+      return notFound('job')
+    }
+    if (!job.definition) {
+      return conflict('the job has no definition that can be run')
+    }
+    const environment = url.searchParams.get('environment') ?? ''
+    if (!state.inventory.environments.some((candidate) => candidate.name === environment)) {
+      return notFound('environment')
+    }
+    return json(configBranchesOfJob(job, environment))
   }),
 
   // ---- Freezes ----

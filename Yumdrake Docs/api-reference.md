@@ -198,6 +198,7 @@ The two `/api/v1/admin/tokens` routes answer `403` "Sign in with your browser to
 | `DELETE /api/v1/jobs/{id}` | `manage_jobs` on the job's folder | Deletes the job with its schedules, its triggers and every run of it. `204`. `409` while a run of the job has not ended. See below. |
 | `POST /api/v1/jobs/{id}/sync` | `manage_jobs` | Reads that job now and answers like the job detail. It is also how a folder move is accepted, see below. |
 | `GET /api/v1/jobs/{id}/versions` | `view` | The image versions each service can be deployed at. |
+| `GET /api/v1/jobs/{id}/config-branches` | `run` on the target | For each group with env files, the branches of the config repositories they are read from. See below. |
 | `GET /api/v1/services/{name}` | `view` | A service page: what runs where, recent deployments and config changes. Without `view_inventory` the `service` part keeps its name, file and version rule but has no `environments` blocks and an empty `source`. Each entry of `environments` that has a restore source (`restore_from_run_id`) also has `restore_refusal`: the text of the 403 a restore of this service from that run would meet for you because of the cross-account rule, `""` when the rule lets you. |
 | `GET /api/v1/versions/running` | `view` | The version of every service in every environment. |
 
@@ -246,6 +247,15 @@ A job summary has `id`, `job_id`, `title`, `folder_id` (0 only for a job registe
 
 Errors: `400` for a missing or unknown environment, `409` when the job or the inventory has no valid definition yet, `503` when version lists are not available.
 
+`GET /api/v1/jobs/{id}/config-branches?environment=dev-02` (the parameter is required) lists, for each group that takes a version and whose services have env files in that environment, the repositories those files come from and their branches, which a run can choose as its config branch (see `config_branch` under [Runs](#runs)):
+
+```json
+{"groups": [{"group": "backends", "repos": [
+  {"repo": "example-org/env-config-repo", "branches": ["v1.4.2", "v1.4.1", "dev", "main"], "unavailable": ""}]}]}
+```
+
+Branches that read as versions come first, newest first, then the others by name; at most 500 are listed, and a longer list drops only the oldest versions: the other names always stay. A repository that cannot be listed has `branches: []` and a short reason in `unavailable`, such as `GitHub rate limit reached`; the reason never carries an error message. Groups with no env files are not listed. The list exists for people starting a run, so it needs `run` on the job's folder, the environment and its label, as `POST /api/v1/jobs/{id}/runs` does: someone who can only view gets `403`. The assistant cannot read it. The other errors are those of `versions`.
+
 `requires_notes` is always present: the sentences that describe the job's [requires](yaml-reference.md#requires) rule for this environment, such as `Only versions that deploy-backends finished in staging can run here.`, and `[]` when no entry with `same_version: true` applies. When such an entry applies, every version of every service gets `requires: {"ok": true|false, "reason": ...}`. `reason` is the per-service text of the refusal without the service name (such as `no run of deploy-backends in staging has deployed it`), and is `""` when `ok` is true. Without an applying entry, no version has a `requires` field.
 
 `GET /api/v1/versions/running` answers `{"environments": [...], "rows": [{"service", "cells": [{"state", "version", "task_definition", "by_yumdrake", "run_id", "last_deploy_failed"}]}]}`, where `state` is `ok`, `absent`, `error` or `not_applicable` (the service has no ECS service in that environment, such as a static site, so there is nothing running to read; `version` is empty). `?refresh=1` reads AWS again instead of the cache and needs `manage_connections`.
@@ -289,7 +299,7 @@ Errors: `400` for a missing or unknown environment, `409` when the job or the in
 
 `inputs` answers the job's [inputs](yaml-reference.md#inputs) by name; each value is a text, a number or true or false. Leave it out for a job that asks nothing. An unknown name, a missing required answer or a value out of range is a `422` with one problem per input, such as `input "workers" is 21, must be between 0 and 20`. The run detail and each item of `GET /api/v1/approvals` carry `inputs`: a list of `{"name", "title", "type", "value"}` with `value` as text, in the job's order. The job definition lists its `inputs` in file order.
 
-`selection` maps a group id to `{"version": ..., "services": {...}}`. `services` lists the selected services; each value is a version override, and `""` means the group's `version`. A service that is not listed is not deployed. For a group that takes no version (`needs_version` is `false` in the job definition: none of its steps uses `copy-config` or `ecs-deploy` or writes `{version}`), leave `version` out and give every override as `""`; a version for such a group is a `422` with the problem `group "x" takes no version: none of its steps deploys a version`. With `"start": true` the run starts as soon as its plan is ready.
+`selection` maps a group id to `{"version": ..., "config_branch": ..., "services": {...}}`. `config_branch` is optional: the branch of the config repository the group's env files are read from. Left out, it is the branch named like the version. A chosen branch that does not exist fails the plan (it never falls back to `dev`), it must be a valid git branch name, and it is refused for a group that takes no version (`group "x" takes no version: its config branch cannot be chosen`) and for a group none of whose selected services has env files in the environment (`group "x" reads no env files in environment "y", so config_branch has nothing to choose`). It is not part of a trigger or of a job started by a `run-job` step. `services` lists the selected services; each value is a version override, and `""` means the group's `version`. A service that is not listed is not deployed. For a group that takes no version (`needs_version` is `false` in the job definition: none of its steps uses `copy-config` or `ecs-deploy` or writes `{version}`), leave `version` out and give every override as `""`; a version for such a group is a `422` with the problem `group "x" takes no version: none of its steps deploys a version`. With `"start": true` the run starts as soon as its plan is ready.
 
 Errors: `403` without `run` for that environment's label, environment and folder; `404` for an unknown job; `409` when the job has problems or was never read, no inventory is active, or an account is not connected; `422` with `error.problems` when the selection names an unknown group, service or environment, or one the job's labels do not allow; `429` `too_many_requests` when the person already has 20 runs, or the environment 100, that are still resolving, planned, waiting for approval or queued (the message gives the count; start, finish or cancel some first). The same `429` can answer a restore or a re-run. It carries no `Retry-After`: the limit lifts when runs leave those states, not with time.
 
@@ -306,7 +316,7 @@ Each service has its own reason. A refusal names only run numbers, environments,
 
 ### The run
 
-Every run action answers with the run detail, and `GET /api/v1/runs/{id}` returns the same:
+Every run action answers with the run detail, and `GET /api/v1/runs/{id}` returns the same. The detail has `selection`, the selection the run was made with, in the shape of the `POST` body (an empty object for a restore):
 
 ```json
 {"id": 14, "kind": "deploy", "job_source_id": 3, "job_id": "deploy-backend", "job_name": "Backend and microservices",
@@ -365,7 +375,7 @@ Query parameters, all optional: `job` (a job source id), `environment`, `state` 
  "services": [{"name": "backend-api", "group": "backends", "version": "1.4.2", "image_digest": "sha256:...",
    "ecs_service": "arn:...", "ecr_repository": "...", "previous_task_definition": "backend-api:41", "previous_version": "1.4.1",
    "config": [{"kind": "env", "name": "backend-api.env", "source": "...", "destination": "s3://...",
-     "branch": "v1.4.2", "commit": "...", "fallback": false, "sha256": "...", "size": 412,
+     "branch": "v1.4.2", "commit": "...", "fallback": false, "branch_chosen": false, "sha256": "...", "size": 412,
      "previous_exists": true, "previous_sha256": "...", "change": "changed",
      "keys": {"added": ["NEW_FLAG"], "removed": [], "changed": ["LOG_LEVEL"]}}]}],
  "checks": [{"name": "image exists", "service": "backend-api", "status": "passed", "detail": ""}]}
@@ -641,7 +651,7 @@ Each create, change and delete is written to the audit log as `change_window.cre
 
 Permissions are checked against the schedule's environment, its label and the job's folder; the route needs the action somewhere, and a failure for the actual target is `403`. Create and update take `{"name", "job", "environment", "selection", "inputs", "kind", "weekdays", "time", "once_at", "timezone"}`: `job` is the job id; `selection` and `inputs` have the same shape as in `POST /api/v1/jobs/{id}/runs` (a schedule returns `inputs` as an object of texts, `{}` when none): the inputs are checked on saving and the schedule keeps the final values, defaults filled in, and a refusal lists its `problems` as the run does; `kind` is `once` or `weekly`; a weekly schedule takes `weekdays` (0 is Sunday to 6 is Saturday) and `time` (`HH:MM`), a one-off takes `once_at` (an instant in the future, at most 365 days ahead); `timezone` is an IANA name such as `Europe/Berlin`. An empty or over-long name (at most 100 characters) is a `400`. A schedule that is refused for any other reason answers `422` with the reason: a job that needs approval in the environment (`This job needs approval in <environment>, so it cannot be scheduled.`), an invalid selection, a time in the past, no weekday, an unknown time zone, or 50 schedules already owned.
 
-A schedule is `{"id", "name", "job_id", "job_title", "environment", "label", "selection", "inputs", "kind", "weekdays", "time", "once_at", "timezone", "when", "state", "pause_reason", "owner_id", "owner_name", "next_fire_at", "last_firing", "can_manage"}`. `when` is the timing in words, `state` is `active`, `paused` or `done`, and `can_manage` says whether the caller may pause, resume, edit and delete it. A firing is `{"outcome", "reason", "fired_at", "run_id"}` with `outcome` one of `created`, `missed`, `skipped` and `refused`. See [Schedule a run](how-to/schedule-a-run.md).
+The `selection` of a schedule may carry `config_branch` per group, as a run's does; a firing plans its run with that branch. The check above is made again at each firing, against the inventory of that moment: if the group's services no longer have env files in the environment, the firing is `refused` with that reason and creates no run. A schedule is `{"id", "name", "job_id", "job_title", "environment", "label", "selection", "inputs", "kind", "weekdays", "time", "once_at", "timezone", "when", "state", "pause_reason", "owner_id", "owner_name", "next_fire_at", "last_firing", "can_manage"}`. `when` is the timing in words, `state` is `active`, `paused` or `done`, and `can_manage` says whether the caller may pause, resume, edit and delete it. A firing is `{"outcome", "reason", "fired_at", "run_id"}` with `outcome` one of `created`, `missed`, `skipped` and `refused`. See [Schedule a run](how-to/schedule-a-run.md).
 
 ## Triggers
 

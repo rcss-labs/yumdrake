@@ -459,6 +459,18 @@ describe('Run again', () => {
   })
 })
 
+describe('Run again with a config branch', () => {
+  it('plans again from the same env config branch the run was made with', async () => {
+    const run = moveStoredRun(runIds.invalidated, 'invalidated')
+    run.selection = { billing: { version: '2.4.0', config_branch: 'hotfix/env', services: { billing: '' } } }
+    const view = renderRun(runIds.invalidated, adminMe)
+    await userEvent.click(await screen.findByRole('button', { name: 'Run again' }))
+    await waitFor(() => expect(view.location().pathname).toBe('/runs/110'))
+    const request = requests.find((seen) => seen.method === 'POST' && seen.path === `/api/v1/jobs/${run.job_id}/runs`)!
+    expect(request.body).toEqual({ environment: run.environment, selection: run.selection, start: true })
+  })
+})
+
 describe('Restore dialog text', () => {
   it('says the restore starts now when no approval is needed', async () => {
     storedRun(runIds.succeeded).approval_required = false

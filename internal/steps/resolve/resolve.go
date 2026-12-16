@@ -167,6 +167,9 @@ func New(d Deps) runner.Executor {
 // target is one service to resolve.
 type target struct {
 	name, group, version string
+	// configBranch is the env-config branch the person chose for the group; ""
+	// reads the branch named like the version.
+	configBranch string
 	// versionless is set for a service that only version-less steps cover (restart,
 	// verify, shutdown, resume): there is no image to find and no config to read.
 	versionless bool
@@ -455,7 +458,7 @@ func targetsOf(rawSelection []byte, job spec.Job, inv spec.Inventory, environmen
 				continue
 			}
 			chosen[name] = target{
-				name: name, group: group, version: version, versionless: versionless, skipConfig: !work.Config, skipVersion: !work.Version, env: entry, versions: inv.Services[name].Versions,
+				name: name, group: group, version: version, configBranch: choice.ConfigBranch, versionless: versionless, skipConfig: !work.Config, skipVersion: !work.Version, env: entry, versions: inv.Services[name].Versions,
 				shutdown: shutdown, resume: resume, resumeCount: resumeCount, scale: scale, steps: genericSteps(job, group, runs),
 				promotions: job.PromotionsFor(group, runs), promoteOnly: job.GroupHasPromote(group, runs) && !job.GroupDeploysImage(group, runs),
 				deploys: deploys, deployStrategy: deployStrategy, deployConflict: deployConflict, deployTimeout: deployTimeout,
@@ -961,6 +964,9 @@ func (s *serviceRun) envDetail(item manifest.ConfigItem, content fileFact) strin
 	if item.Fallback {
 		return fmt.Sprintf("branch %s does not exist; fell back to %s at commit %s (%s)", BranchFor(s.t.version), item.Branch, item.Commit, content.describe())
 	}
+	if item.BranchChosen {
+		return fmt.Sprintf("chosen branch %s at commit %s (%s)", item.Branch, item.Commit, content.describe())
+	}
 	return fmt.Sprintf("branch %s at commit %s (%s)", item.Branch, item.Commit, content.describe())
 }
 
@@ -978,22 +984,45 @@ func (s *serviceRun) readEnvSource(ctx context.Context, f spec.EnvFile, item *ma
 		return fileFact{}, "no GitHub access for " + owner
 	}
 
-	versionBranch := BranchFor(s.t.version)
-	var exists bool
-	if err := s.call(ctx, "github:BranchExists", repo+"@"+versionBranch, func(ctx context.Context) (callErr error) {
-		exists, callErr = source.BranchExists(ctx, repo, versionBranch)
-		return callErr
-	}); err != nil {
-		return fileFact{}, "could not look up branch " + versionBranch + ": " + githubDetail(err)
+	branchExists := func(branch string) (bool, string) {
+		var exists bool
+		if err := s.call(ctx, "github:BranchExists", repo+"@"+branch, func(ctx context.Context) (callErr error) {
+			exists, callErr = source.BranchExists(ctx, repo, branch)
+			return callErr
+		}); err != nil {
+			return false, "could not look up branch " + branch + ": " + githubDetail(err)
+		}
+		return exists, ""
 	}
-	branch, fallback, ok := ChooseBranch(exists, s.r.configFallback)
-	if !ok {
-		return fileFact{}, fmt.Sprintf("branch %s does not exist in %s and environment %q has config fallback off", versionBranch, repo, s.r.run.Environment)
-	}
-	if branch == "" {
+
+	var branch string
+	if chosen := s.t.configBranch; chosen != "" {
+		// An explicit choice is never replaced: no config fallback.
+		exists, detail := branchExists(chosen)
+		if detail != "" {
+			return fileFact{}, detail
+		}
+		if !exists {
+			return fileFact{}, fmt.Sprintf("branch %q does not exist in %s (chosen as the config branch)", chosen, repo)
+		}
+		branch = chosen
+		item.Branch, item.BranchChosen = branch, true
+	} else {
+		versionBranch := BranchFor(s.t.version)
+		exists, detail := branchExists(versionBranch)
+		if detail != "" {
+			return fileFact{}, detail
+		}
+		chosenBranch, fallback, ok := ChooseBranch(exists, s.r.configFallback)
+		if !ok {
+			return fileFact{}, fmt.Sprintf("branch %s does not exist in %s and environment %q has config fallback off", versionBranch, repo, s.r.run.Environment)
+		}
 		branch = versionBranch
+		if chosenBranch != "" {
+			branch = chosenBranch
+		}
+		item.Branch, item.Fallback = branch, fallback
 	}
-	item.Branch, item.Fallback = branch, fallback
 
 	var commit string
 	if err := s.call(ctx, "github:HeadCommit", repo+"@"+branch, func(ctx context.Context) (callErr error) {

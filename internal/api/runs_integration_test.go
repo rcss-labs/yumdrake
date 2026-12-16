@@ -48,6 +48,7 @@ func newRunFixture(t *testing.T) *runFixture {
 		for _, env := range []string{devEnvironment, prodEnvironment} {
 			envs[env] = spec.ServiceEnv{
 				ECSService: fmt.Sprintf("arn:aws:ecs:eu-west-1:1:service/c/%s-%s", name, env),
+				EnvFiles:   []spec.EnvFile{{Name: "env", Destination: fmt.Sprintf("s3://cfg/%s/%s.env", env, name)}},
 				Tomls:      []spec.Toml{{Name: "app", Destination: fmt.Sprintf("s3://cfg/%s/%s.toml", env, name)}},
 			}
 		}

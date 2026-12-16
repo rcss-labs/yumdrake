@@ -13,7 +13,7 @@ import { SelectionEditor } from '../jobs/SelectionEditor'
 import { InputsEditor } from '../jobs/InputsEditor'
 import { answersOf, defaultValues, inputProblems, missingRequired, valuesFromStored, type InputValues } from '../jobs/inputsModel'
 import { buildSelection, choicesFromSelection, emptyChoices, type Choices, type ScheduleDraft } from '../jobs/runSelection'
-import { useJobVersions } from '../runs/queries'
+import { useJobConfigBranches, useJobVersions } from '../runs/queries'
 import { useSaveSchedule, useSchedule } from './queries'
 import { absoluteTime, browserTimeZone, dayFull, dayShort, daysText, onceDateText, relativeIn, timeZones, upcomingRuns, weekOrder, zonedInstant, zonedParts } from './scheduleTime'
 import { useGeneralSettings } from '../settings/queries'
@@ -74,6 +74,7 @@ function ScheduleForm({ existing, draft }: FormProps) {
   )
   const environment = environments.find((candidate) => candidate.name === environmentName) ?? environments.find((candidate) => !(candidate.name in disabledEnvironments)) ?? environments[0]
   const versions = useJobVersions(jobId, environment?.name ?? '', { keepPrevious: true })
+  const configBranches = useJobConfigBranches(jobId, environment?.name ?? '', { keepPrevious: true })
   // Choices of a saved schedule are read once the job's groups are known; until the person changes any, they follow it.
   const effectiveChoices = choices ?? (existing && groups.length > 0 ? choicesFromSelection(groups, existing.selection) : emptyChoices)
 
@@ -191,6 +192,7 @@ function ScheduleForm({ existing, draft }: FormProps) {
                   setEnvironmentName(next)
                 }}
                 versionsQuery={versions}
+                configBranches={configBranches.data}
                 choices={effectiveChoices}
                 onChange={(update) => setChoices((current) => update(current ?? effectiveChoices))}
                 allowed={allowed}

@@ -93,6 +93,14 @@ describe('the schedule form', () => {
     await waitFor(() => expect(mockState().schedules.find((s) => s.id === 1)?.owner_name).toBe('Maya Segal'))
   })
 
+  it('shows the stored env config branch of a schedule even when no branch list is available', async () => {
+    server.use(http.get('/api/v1/jobs/:id/config-branches', () => HttpResponse.json({ groups: [] })))
+    const schedule = mockState().schedules.find((s) => s.id === 1)!
+    schedule.selection = { backends: { ...schedule.selection.backends!, config_branch: 'release/2.1' } }
+    renderApp(<App />, { route: '/schedules/1/edit', me: scheduleManagerMe })
+    expect(await screen.findByRole('combobox', { name: 'Backend services env config branch' })).toHaveValue('release/2.1')
+  })
+
   it('opens from the Run tab with the job, environment and choices already filled in', async () => {
     renderApp(<App />, { route: '/jobs/deploy-backend?tab=run&env=hetzner-02', me: adminMe })
     await chooseOption(userEvent, await screen.findByRole('combobox', { name: 'Backend services version' }), '1.9.4')
@@ -100,6 +108,23 @@ describe('the schedule form', () => {
     await screen.findByRole('button', { name: 'Create schedule' })
     expect(selectedValue(screen.getByLabelText('Job'))).toBe('deploy-backend')
     expect(selectedValue(screen.getByLabelText('Environment'))).toBe('hetzner-02')
+  })
+
+  it('carries the env config branch from the Run tab into the saved schedule', async () => {
+    renderApp(<App />, { route: '/jobs/deploy-backend?tab=run', me: adminMe })
+    await chooseOption(userEvent, await screen.findByRole('combobox', { name: 'Backend services version' }), '1.9.4')
+    await userEvent.type(await screen.findByRole('combobox', { name: 'Backend services env config branch' }), 'release/2.1')
+    await userEvent.click(await screen.findByRole('button', { name: 'Schedule…' }))
+    await screen.findByRole('button', { name: 'Create schedule' })
+    expect(await screen.findByRole('combobox', { name: 'Backend services env config branch' })).toHaveValue('release/2.1')
+    await userEvent.type(screen.getByLabelText('Name'), 'With a branch')
+    await userEvent.click(screen.getByRole('button', { name: 'Every week' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Monday' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Create schedule' }))
+    await waitFor(() => expect(saved()).toHaveLength(1))
+    expect(saved()[0]!.body).toMatchObject({
+      selection: { backends: { version: '1.9.4', config_branch: 'release/2.1', services: { 'backend-api': '1.9.4' } } },
+    })
   })
 
   it('hides Schedule… on the Run tab from a person who may run but not schedule', async () => {

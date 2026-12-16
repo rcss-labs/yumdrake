@@ -74,7 +74,7 @@ accounts:
 | `accounts[].run_locations` | mapping | No | Named places in this account where a `run-code` step may start its task (the step picks one with `run_in`). At most 10 per account, and not on a `read_only` account (`account "x" is read_only, so it cannot have run location "y": nothing may change a read-only account`). A name is lowercase letters, digits and hyphens, starting with a letter or digit, at most 63 characters. See [Run locations](#run-locations). |
 | `accounts[].environments[].name` | string | Yes | A name. |
 | `accounts[].environments[].label` | string | Yes | A label you choose, such as `dev`, `preprod` or `prod`: lowercase letters, digits and hyphens, starting with a letter, at most 32 characters. |
-| `accounts[].environments[].config_fallback` | boolean | No | When `true` and a version has no env-file branch of its own (`v<version>`), the environment reads the `dev` branch. When `false`, the run fails instead. Omitted: `true` for label `dev`, `false` otherwise. |
+| `accounts[].environments[].config_fallback` | boolean | No | When `true` and a version has no env-file branch of its own (the branch named exactly like the version), the environment reads the `dev` branch. A branch chosen when the run is started never falls back. When `false`, the run fails instead. Omitted: `true` for label `dev`, `false` otherwise. |
 
 The account's name is not in the YAML: it comes from **Admin, AWS accounts**.
 

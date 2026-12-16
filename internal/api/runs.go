@@ -262,6 +262,8 @@ type runDetailView struct {
 	// Inputs are the answers the run was planned with, in the order the job
 	// declares them; always a list.
 	Inputs []inputView `json:"inputs"`
+	// Selection is what the run was made with, by group id; always an object.
+	Selection map[string]selectionGroup `json:"selection"`
 	runProgress
 }
 
@@ -629,7 +631,7 @@ func (s *server) buildDetail(ctx context.Context, run store.Run) (runDetailView,
 		SkippedSteps: shapeSkippedSteps(run.SkippedSteps), Inputs: shapeInputs(run.JobSnapshot, run.Inputs),
 		RequiresMet:           shapeRequiresMet(run.RequiresMet),
 		FailureStepsStartedAt: run.FailureStepsStartedAt, SuccessStepsStartedAt: run.SuccessStepsStartedAt, AlwaysStepsStartedAt: run.AlwaysStepsStartedAt,
-		RestoreNote: run.RestoreNote,
+		RestoreNote: run.RestoreNote, Selection: shapeSelection(run.Kind, run.Selection),
 	}
 	if out.ChangeWindow, err = s.runChangeWindow(ctx, run, s.Now()); err != nil {
 		return runDetailView{}, err
@@ -825,8 +827,11 @@ func (s *server) respondRun(w http.ResponseWriter, r *http.Request, id int64, st
 // ---- handlers ----
 
 type selectionGroup struct {
-	Version  string            `json:"version"`
-	Services map[string]string `json:"services"`
+	Version string `json:"version"`
+	// ConfigBranch is the env-config branch the group's env files are read
+	// from; left out when it follows the version.
+	ConfigBranch string            `json:"config_branch,omitempty"`
+	Services     map[string]string `json:"services"`
 }
 
 type createRunRequest struct {
@@ -853,7 +858,7 @@ func (s *server) createRun(w http.ResponseWriter, r *http.Request) {
 	}
 	selection := engine.Selection{}
 	for group, choice := range req.Selection {
-		selection[group] = engine.GroupSelection{Version: choice.Version, Services: choice.Services}
+		selection[group] = engine.GroupSelection{Version: choice.Version, ConfigBranch: choice.ConfigBranch, Services: choice.Services}
 	}
 	inputs, inputsErr := inputTexts(req.Inputs)
 	if inputsErr != nil {
@@ -1150,4 +1155,24 @@ func phaseOrRun(phase string) string {
 		return store.PhaseRun
 	}
 	return phase
+}
+
+// shapeSelection reads the selection stored with a run; an empty or unreadable
+// one is an empty object. A restore stores only its own bookkeeping under the
+// group "restore", which is not a selection a person made, so it is an empty
+// object too.
+func shapeSelection(kind string, raw []byte) map[string]selectionGroup {
+	out := map[string]selectionGroup{}
+	var stored engine.Selection
+	if kind == "restore" || len(raw) == 0 || json.Unmarshal(raw, &stored) != nil {
+		return out
+	}
+	for group, choice := range stored {
+		services := choice.Services
+		if services == nil {
+			services = map[string]string{}
+		}
+		out[group] = selectionGroup{Version: choice.Version, ConfigBranch: choice.ConfigBranch, Services: services}
+	}
+	return out
 }

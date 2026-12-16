@@ -33,7 +33,7 @@ export function readRunPrefill(state: unknown): RunPrefill | null {
 
 /** The form's choices for a prefill: the version of each group it names, and the services it leaves out unticked. */
 export function choicesFromPrefill(groups: JobGroup[], prefill: RunPrefill): Choices {
-  const choices: Choices = { unticked: {}, versions: {}, overrides: {} }
+  const choices: Choices = { unticked: {}, versions: {}, overrides: {}, configBranches: {} }
   for (const entry of prefill.selection) {
     const group = groups.find((candidate) => candidate.id === entry.group)
     if (!group) continue

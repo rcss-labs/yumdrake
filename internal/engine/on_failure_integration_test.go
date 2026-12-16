@@ -71,11 +71,20 @@ func (h *harness) failureLeg(runID int64, step, service string) store.Leg {
 // runningManifest is a manifest of the services as a restore needs it.
 func (h *harness) runningWithPlan(services ...string) store.Run {
 	h.t.Helper()
+	return h.runningWithPlanFor(selection(services...), services...)
+}
+
+// runningWithPlanFor is runningWithPlan for a run created from sel.
+func (h *harness) runningWithPlanFor(sel Selection, services ...string) store.Run {
+	h.t.Helper()
 	plan := make([]manifest.Service, len(services))
 	for i, name := range services {
 		plan[i] = restoreService(name)
 	}
-	run := h.create(h.starter, false, services...)
+	run, err := h.eng.Create(context.Background(), h.starter, h.sourceID, testEnvironment, sel, "web", false)
+	if err != nil {
+		h.t.Fatalf("Create: %v", err)
+	}
 	h.advance(run.ID)
 	m := manifest.Manifest{
 		RunID: run.ID, Environment: testEnvironment, Label: testLabel, AWSAccount: testAWSAccount,

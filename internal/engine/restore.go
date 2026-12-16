@@ -521,7 +521,7 @@ func (e *Engine) RerunSelection(ctx context.Context, p auth.Principal, sourceRun
 			}
 		}
 		if len(kept) > 0 {
-			sel[groupID] = GroupSelection{Version: choice.Version, Services: kept}
+			sel[groupID] = GroupSelection{Version: choice.Version, ConfigBranch: choice.ConfigBranch, Services: kept}
 		}
 	}
 	return source.JobSourceID, source.Environment, sel, nil

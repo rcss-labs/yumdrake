@@ -50,3 +50,25 @@ func TestPlanViewFiltersNamesInStoredManifests(t *testing.T) {
 		t.Errorf("hidden must be omitted when zero: %s", rawClean)
 	}
 }
+
+// The plan tells a chosen config branch from one that follows the version.
+func TestPlanConfigSaysWhenTheBranchWasChosen(t *testing.T) {
+	m := manifest.Manifest{Services: []manifest.Service{{Name: "web", Config: []manifest.ConfigItem{
+		{Kind: "env", Name: "a.env", Branch: "hotfix", Commit: "abc", BranchChosen: true},
+		{Kind: "env", Name: "b.env", Branch: "1.0.0", Commit: "def"},
+	}}}}
+	raw, err := json.Marshal(planOf(m).Services[0].Config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []map[string]any
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got[0]["branch_chosen"] != true {
+		t.Errorf("chosen item = %v, want branch_chosen true", got[0])
+	}
+	if _, present := got[1]["branch_chosen"]; present {
+		t.Errorf("derived item = %v, want no branch_chosen", got[1])
+	}
+}

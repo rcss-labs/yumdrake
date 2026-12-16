@@ -387,8 +387,8 @@ func (s *server) saveSchedule(w http.ResponseWriter, r *http.Request, existing *
 		if services == nil {
 			services = map[string]string{}
 		}
-		selection[group] = engine.GroupSelection{Version: choice.Version, Services: services}
-		stored[group] = selectionGroup{Version: choice.Version, Services: services}
+		selection[group] = engine.GroupSelection{Version: choice.Version, ConfigBranch: choice.ConfigBranch, Services: services}
+		stored[group] = selectionGroup{Version: choice.Version, ConfigBranch: choice.ConfigBranch, Services: services}
 	}
 	inputs, inputsErr := inputTexts(req.Inputs)
 	if inputsErr != nil {

@@ -306,6 +306,7 @@ func stopped(env runner.Env, ctx context.Context) queue.Outcome {
 }
 
 // selectionEntry mirrors engine.GroupSelection's JSON (no field tags).
+// ConfigBranch is deliberately not read: the fake plan has no env config items to show a branch on.
 type selectionEntry struct {
 	Version  string
 	Services map[string]string

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -12,8 +13,11 @@ import (
 // selectionGroup is one group's choice in the body of POST /jobs/{id}/runs.
 // Services holds every selected service; "" means the group's Version.
 type selectionGroup struct {
-	Version  string            `json:"version"`
-	Services map[string]string `json:"services"`
+	Version string `json:"version"`
+	// ConfigBranch is the env-config branch to read the group's env files from;
+	// left out when it follows the version.
+	ConfigBranch string            `json:"config_branch,omitempty"`
+	Services     map[string]string `json:"services"`
 }
 
 const takesNoVersion = "group %q takes no version: none of its steps deploys a version"
@@ -149,4 +153,119 @@ func buildSelection(job apispec.Job, sets, only []string, useLatest bool, latest
 		return nil, &cli.ExitError{Code: cli.ExitUsage, Message: strings.Join(problems, "\n")}
 	}
 	return selection, nil
+}
+
+// applyConfigBranches sets the env-config branch of the selected groups from
+// the --config-branch values. GROUP=BRANCH names one group (it must be selected
+// and take a version); a bare BRANCH goes to every selected group that takes a
+// version. Any value containing "=" is GROUP=BRANCH, so a mistyped group is
+// refused instead of becoming a branch; a branch with "=" in it can be given as
+// GROUP=BRANCH. A named group wins over a bare branch. Each branch is checked
+// here with the server's rules, so a bad name never reaches a request.
+func applyConfigBranches(job apispec.Job, selection map[string]selectionGroup, values []string) error {
+	if len(values) == 0 {
+		return nil
+	}
+	var problems []string
+	problem := func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) }
+	bare, perGroup := "", map[string]string{}
+	for _, value := range values {
+		group, branch, found := strings.Cut(value, "=")
+		if found {
+			if _, isGroup := job.Group(group); !isGroup {
+				problem("--config-branch %s: unknown group %q. Groups: %s", value, group, listNames(groupIDsOf(job)))
+				continue
+			}
+			if branch == "" {
+				problem("--config-branch %q needs a branch after the equals sign", value)
+				continue
+			}
+			if err := checkBranchName(branch); err != nil {
+				problem("--config-branch %s: %q is not a valid branch name: %v", value, branch, err)
+				continue
+			}
+			if !job.GroupNeedsVersion(group) {
+				problem(takesNoVersion, group)
+				continue
+			}
+			if _, selected := selection[group]; !selected {
+				problem("--config-branch: group %q is not selected", group)
+				continue
+			}
+			perGroup[group] = branch
+			continue
+		}
+		if value == "" {
+			problem("--config-branch needs a branch name")
+			continue
+		}
+		if err := checkBranchName(value); err != nil {
+			problem("--config-branch %s: %q is not a valid branch name: %v", value, value, err)
+			continue
+		}
+		if bare != "" && bare != value {
+			problem("--config-branch given twice: %s and %s", bare, value)
+			continue
+		}
+		bare = value
+	}
+	if bare != "" {
+		applied := false
+		for id, choice := range selection {
+			if job.GroupNeedsVersion(id) {
+				choice.ConfigBranch = bare
+				selection[id] = choice
+				applied = true
+			}
+		}
+		if !applied {
+			problem("--config-branch %q has no selected group that takes a version", bare)
+		}
+	}
+	for id, branch := range perGroup {
+		choice := selection[id]
+		choice.ConfigBranch = branch
+		selection[id] = choice
+	}
+	if len(problems) > 0 {
+		return &cli.ExitError{Code: cli.ExitUsage, Message: strings.Join(problems, "\n")}
+	}
+	return nil
+}
+
+// checkBranchName reports why name cannot be a git branch name, following git
+// check-ref-format. It is a copy of the server's engine.CheckBranchName (this
+// module cannot import it); both are tested against testdata/branch-names.json.
+func checkBranchName(name string) error {
+	switch {
+	case name == "@":
+		return errors.New("it cannot be the single character @")
+	case strings.HasPrefix(name, "-"):
+		return errors.New("it cannot start with a dash")
+	case strings.HasPrefix(name, "/") || strings.HasSuffix(name, "/"):
+		return errors.New("it cannot start or end with a slash")
+	case strings.HasSuffix(name, "."):
+		return errors.New("it cannot end with a dot")
+	case strings.Contains(name, ".."), strings.Contains(name, "//"), strings.Contains(name, "@{"):
+		return errors.New("it cannot contain .., // or @{")
+	}
+	for _, r := range name {
+		if r < 0x20 || r == 0x7f || strings.ContainsRune(" ~^:?*[\\", r) {
+			return errors.New("it contains a character git does not allow in a branch name")
+		}
+	}
+	for _, part := range strings.Split(name, "/") {
+		if strings.HasPrefix(part, ".") || strings.HasSuffix(part, ".lock") {
+			return errors.New("no part between slashes can start with a dot or end with .lock")
+		}
+	}
+	return nil
+}
+
+func groupIDsOf(job apispec.Job) []string {
+	ids := make([]string, 0, len(job.Groups))
+	for _, group := range job.Groups {
+		ids = append(ids, group.ID)
+	}
+	return ids
 }

@@ -156,14 +156,45 @@ describe("PlanPanel", () => {
     await renderPlan(runIds.planned);
     expect(
       screen.getByText(
-        "Env files for backend-api come from branch dev because branch v1.9.4 does not exist",
+        "Env files for backend-api come from branch dev because branch 1.9.4 does not exist",
       ),
     ).toBeInTheDocument();
     expect(
       screen.getByText(
-        "Env files for billing come from branch main because branch v2.4.0 does not exist",
+        "Env files for billing come from branch main because branch 2.4.0 does not exist",
       ),
     ).toBeInTheDocument();
+  });
+
+  it("names the version as it is, never with a v added, in the fallback sentence", async () => {
+    const plan = mockState().plans[runIds.planned]!;
+    plan.services[0]!.version = "dev";
+    await renderPlan(runIds.planned);
+    expect(
+      screen.getByText(
+        "Env files for backend-api come from branch dev because branch dev does not exist",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("shows the branch and short commit of an env file, and says when the branch was chosen", async () => {
+    const plan = mockState().plans[runIds.planned]!;
+    const [backend, billing] = [plan.services[0]!, plan.services[1]!];
+    backend.config[0]!.fallback = false;
+    backend.config[0]!.branch = "hotfix/env";
+    backend.config[0]!.commit = "0123456789abcdef";
+    backend.config[0]!.branch_chosen = true;
+    billing.config[0]!.kind = "env";
+    billing.config[0]!.branch = "1.9.4";
+    billing.config[0]!.commit = "fedcba9876543210";
+    await renderPlan(runIds.planned);
+    const chosen = rowOf("backend-api");
+    expect(within(chosen).getByText("hotfix/env")).toBeInTheDocument();
+    expect(within(chosen).getByText("0123456")).toBeInTheDocument();
+    expect(within(chosen).getByText("chosen")).toBeInTheDocument();
+    const derived = rowOf("billing");
+    expect(within(derived).getByText("1.9.4")).toBeInTheDocument();
+    expect(within(derived).queryByText("chosen")).not.toBeInTheDocument();
   });
 
   it("does not invent a branch name when the plan has none", async () => {
@@ -172,7 +203,7 @@ describe("PlanPanel", () => {
     await renderPlan(runIds.planned);
     expect(
       screen.getByText(
-        /Env files for backend-api come from another branch because branch v1\.9\.4/,
+        /Env files for backend-api come from another branch because branch 1\.9\.4/,
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText(/branch dev/)).not.toBeInTheDocument();

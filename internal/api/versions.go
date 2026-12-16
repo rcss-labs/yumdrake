@@ -18,6 +18,8 @@ import (
 // VersionLister is implemented by *versions.Service.
 type VersionLister interface {
 	ForJob(ctx context.Context, job spec.Job, inv spec.Inventory, envName string) (versions.JobVersions, error)
+	// ConfigBranches lists the env-config branches a run of the job can read in the environment.
+	ConfigBranches(ctx context.Context, job spec.Job, inv spec.Inventory, envName string) (versions.JobConfigBranches, error)
 }
 
 // RunningReader is implemented by *running.Service.
@@ -46,14 +48,16 @@ func (c connectionChecks) Error(ctx context.Context, kind, ref, code string, at 
 	}
 }
 
-// getJobVersions answers GET /api/v1/jobs/{id}/versions?environment=<name>:
-// the image versions each service of the job's groups can be deployed at.
-func (s *server) getJobVersions(w http.ResponseWriter, r *http.Request) {
-	source, ok := s.jobFromPath(w, r)
+// versionsContext is what the version routes share: the job source of the
+// path, its last good definition, the inventory and the environment of the
+// query. ok is false once the answer is written.
+func (s *server) versionsContext(w http.ResponseWriter, r *http.Request) (source store.JobSource, job spec.Job, inventory spec.Inventory, envName string, ok bool) {
+	source, ok = s.jobFromPath(w, r)
 	if !ok {
 		return
 	}
-	envName := r.URL.Query().Get("environment")
+	ok = false
+	envName = r.URL.Query().Get("environment")
 	if envName == "" {
 		invalid(w, "environment is required")
 		return
@@ -75,9 +79,18 @@ func (s *server) getJobVersions(w http.ResponseWriter, r *http.Request) {
 		invalid(w, "unknown environment")
 		return
 	}
-	var job spec.Job
 	if err := json.Unmarshal(source.LastGood, &job); err != nil {
 		s.internalError(w, r, err)
+		return
+	}
+	return source, job, inventory, envName, true
+}
+
+// getJobVersions answers GET /api/v1/jobs/{id}/versions?environment=<name>:
+// the image versions each service of the job's groups can be deployed at.
+func (s *server) getJobVersions(w http.ResponseWriter, r *http.Request) {
+	source, job, inventory, envName, ok := s.versionsContext(w, r)
+	if !ok {
 		return
 	}
 	result, err := s.Versions.ForJob(r.Context(), job, inventory, envName)
@@ -94,6 +107,33 @@ func (s *server) getJobVersions(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, annotateVersions(result, annotation))
+}
+
+// getJobConfigBranches answers GET /api/v1/jobs/{id}/config-branches?environment=<name>:
+// for each group with env files, the branches of the repositories they are
+// read from, which a run can choose instead of the branch named like the version.
+// The list exists for people starting a run, so it needs the permission
+// createRun checks: run on the job's folder, in the environment and its label.
+func (s *server) getJobConfigBranches(w http.ResponseWriter, r *http.Request) {
+	source, job, inventory, envName, ok := s.versionsContext(w, r)
+	if !ok {
+		return
+	}
+	principal, ok := s.principal(w, r)
+	if !ok {
+		return
+	}
+	environment, _ := inventory.Environment(envName) // versionsContext checked that it exists
+	if !principal.Can(auth.Run, auth.Target{Label: environment.Label, Environment: envName, FolderID: source.FolderID}) {
+		forbidden(w)
+		return
+	}
+	result, err := s.Versions.ConfigBranches(r.Context(), job, inventory, envName)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
 }
 
 // jobVersionsResponse is the body of GET /api/v1/jobs/{id}/versions.
