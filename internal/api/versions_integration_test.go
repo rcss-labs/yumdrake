@@ -113,3 +113,62 @@ func TestVersionsEndpoint(t *testing.T) {
 		t.Errorf("without a token = %d, want 401", code)
 	}
 }
+
+type fixedBranches []string
+
+func (f fixedBranches) ListBranches(context.Context, string) ([]string, error) { return f, nil }
+
+func TestConfigBranchesEndpoint(t *testing.T) {
+	h := newHarness(t)
+	var ownersAsked []string
+	h.rebuild(func(d *Deps) {
+		d.GitHubBranches = func(_ context.Context, owner string) (versions.Branches, error) {
+			ownersAsked = append(ownersAsked, owner)
+			return fixedBranches{"main", "v1.0.0", "dev"}, nil
+		}
+	})
+	h.pushInventory("c1")
+	h.pushJob("j1")
+	h.setInventorySource()
+	created := h.registerJob()
+	path := "/api/v1/jobs/" + itoa(int64(created["id"].(float64))) + "/config-branches"
+
+	// hetzner-01 has env files for backend-api only (group backends).
+	code, raw := h.doRaw("GET", path+"?environment=hetzner-01", h.adminToken, nil)
+	if code != http.StatusOK {
+		t.Fatalf("GET config-branches = %d: %s", code, raw)
+	}
+	var body struct {
+		Groups []struct {
+			Group string `json:"group"`
+			Repos []struct {
+				Repo        string   `json:"repo"`
+				Branches    []string `json:"branches"`
+				Unavailable string   `json:"unavailable"`
+			} `json:"repos"`
+		} `json:"groups"`
+	}
+	if err := json.Unmarshal(raw, &body); err != nil {
+		t.Fatal(err)
+	}
+	if len(body.Groups) != 1 || body.Groups[0].Group != "backends" || len(body.Groups[0].Repos) != 1 {
+		t.Fatalf("groups = %s, want one group, backends, with one repository", raw)
+	}
+	repo := body.Groups[0].Repos[0]
+	if repo.Repo != "example-org/env-config-repo" || strings.Join(repo.Branches, ",") != "v1.0.0,dev,main" || repo.Unavailable != "" {
+		t.Errorf("repo = %+v", repo)
+	}
+
+	// An environment without env files has no entries, and the list is not null.
+	code, raw = h.doRaw("GET", path+"?environment=prod-01", h.adminToken, nil)
+	if code != http.StatusOK || !strings.Contains(string(raw), `"groups":[]`) {
+		t.Errorf("prod-01 = %d %s, want an empty list of groups", code, raw)
+	}
+
+	h.expect(h.send(sent{method: "GET", path: "/api/v1/jobs/999999/config-branches?environment=prod-01", bearer: h.adminToken}), http.StatusNotFound, "not_found")
+	h.expect(h.send(sent{method: "GET", path: path + "?environment=nope", bearer: h.adminToken}), http.StatusBadRequest, "invalid")
+	h.expect(h.send(sent{method: "GET", path: path, bearer: h.adminToken}), http.StatusBadRequest, "invalid")
+	if code, _ := h.doRaw("GET", path+"?environment=hetzner-01", "", nil); code != http.StatusUnauthorized {
+		t.Errorf("without a token = %d, want 401", code)
+	}
+}

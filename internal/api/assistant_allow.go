@@ -14,6 +14,7 @@ var assistantAllowed = map[string]bool{
 	"GET /api/v1/jobs":                      true,
 	"GET /api/v1/jobs/{id}":                 true,
 	"GET /api/v1/jobs/{id}/versions":        true,
+	"GET /api/v1/jobs/{id}/config-branches": true,
 	"GET /api/v1/jobs/{id}/triggers":        true,
 	"GET /api/v1/jobs/{id}/triggers/{name}": true,
 	"GET /api/v1/runs":                      true,

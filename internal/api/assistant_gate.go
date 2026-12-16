@@ -32,6 +32,7 @@ var assistantRunPatterns = map[string]bool{
 var assistantJobPatterns = map[string]bool{
 	"GET /api/v1/jobs/{id}":                 true,
 	"GET /api/v1/jobs/{id}/versions":        true,
+	"GET /api/v1/jobs/{id}/config-branches": true,
 	"GET /api/v1/jobs/{id}/triggers":        true,
 	"GET /api/v1/jobs/{id}/triggers/{name}": true,
 }

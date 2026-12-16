@@ -72,6 +72,10 @@ func (v *fakeVersions) ForJob(_ context.Context, job spec.Job, _ spec.Inventory,
 	return out, nil
 }
 
+func (v *fakeVersions) ConfigBranches(context.Context, spec.Job, spec.Inventory, string) (versions.JobConfigBranches, error) {
+	return versions.JobConfigBranches{Groups: []versions.GroupConfigBranches{}}, nil
+}
+
 func (v *fakeVersions) set(err error, list ...string) {
 	v.mu.Lock()
 	defer v.mu.Unlock()

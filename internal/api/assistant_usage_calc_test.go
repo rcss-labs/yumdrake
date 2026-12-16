@@ -201,6 +201,7 @@ var readCategoryWant = map[string]string{
 	"GET /api/v1/jobs":                      "definitions",
 	"GET /api/v1/jobs/{id}":                 "definitions",
 	"GET /api/v1/jobs/{id}/versions":        "definitions",
+	"GET /api/v1/jobs/{id}/config-branches": "definitions",
 	"GET /api/v1/jobs/{id}/triggers":        "definitions",
 	"GET /api/v1/jobs/{id}/triggers/{name}": "definitions",
 	"GET /api/v1/folders":                   "definitions",
