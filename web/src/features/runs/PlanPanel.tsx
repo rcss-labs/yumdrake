@@ -71,7 +71,7 @@ function groupFallbacks(
 
 function fallbackSentence(group: FallbackGroup) {
   const from = group.branch ? `branch ${group.branch}` : "another branch";
-  return `Env files for ${joinNames(group.services)} come from ${from} because branch v${group.version} does not exist`;
+  return `Env files for ${joinNames(group.services)} come from ${from} because branch ${group.version} does not exist`;
 }
 
 function CheckList({ checks }: { checks: Check[] }) {
@@ -127,6 +127,18 @@ function ConfigEntry({ item, focused }: { item: ConfigItem; focused: boolean }) 
           {item.change === "unknown" ? "Unknown" : item.change}
         </Tag>
       </span>
+      {item.kind === "env" && item.branch && (
+        <span className="plan-config-branch">
+          <span className="plan-keys-label">Branch</span>
+          <span className="plan-mono">{item.branch}</span>
+          {item.commit && (
+            <span className="plan-mono" title={item.commit}>
+              {item.commit.slice(0, 7)}
+            </span>
+          )}
+          {item.branch_chosen && <Tag>chosen</Tag>}
+        </span>
+      )}
       {keys && (
         <>
           <KeyList label="Added" keys={keys.added} />
