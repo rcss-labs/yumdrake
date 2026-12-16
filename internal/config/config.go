@@ -130,7 +130,7 @@ type Orchestrator struct {
 	TokenSSOMaxAge time.Duration
 	// Metrics says which metric outputs are on (YUMDRAKE_METRICS, a
 	// comma-separated list; empty is off, the default): EMF writes CloudWatch
-	// embedded metric format lines to standard output every minute, Prometheus
+	// embedded metric format lines to standard output every MetricsInterval, Prometheus
 	// serves /metrics on MetricsAddr. MetricsDimensions are put on every EMF
 	// metric (YUMDRAKE_METRICS_DIMENSIONS, "Name=value,Name=value").
 	Metrics           MetricsExport
@@ -139,6 +139,11 @@ type Orchestrator struct {
 	// MetricsToken (YUMDRAKE_METRICS_TOKEN) the optional bearer token it needs.
 	MetricsAddr  string
 	MetricsToken Secret
+	// MetricsInterval (YUMDRAKE_METRICS_INTERVAL, default 60s) is how often the
+	// EMF metrics are written and the length of the window their counters
+	// cover: 10s, 30s or a multiple of 60s. Under 60s the metrics are
+	// CloudWatch high-resolution metrics.
+	MetricsInterval time.Duration
 	// AssistantURL (YUMDRAKE_ASSISTANT_URL) is the assistant's internal address,
 	// an absolute http or https URL with a host and no path, query or user info.
 	// AssistantSharedKey (YUMDRAKE_ASSISTANT_SHARED_KEY, at least 32 characters)
@@ -501,6 +506,7 @@ func loadOrchestrator(l *loader) (Orchestrator, error) {
 		l.fail("YUMDRAKE_TOKEN_SSO_MAX_AGE", "must be at least 1h")
 	}
 	cfg.Metrics = l.metricsExport("YUMDRAKE_METRICS")
+	cfg.MetricsInterval = l.metricsInterval("YUMDRAKE_METRICS_INTERVAL")
 	l.metricsListener(&cfg)
 	cfg.AuditStream = l.auditStream()
 	cfg.MetricsDimensions = l.metricDimensions("YUMDRAKE_METRICS_DIMENSIONS")
@@ -779,6 +785,19 @@ func (l *loader) duration(variable, fallback string) time.Duration {
 	}
 	if d <= 0 {
 		l.fail(variable, "must be greater than zero")
+		return 0
+	}
+	return d
+}
+
+// metricsInterval reads the EMF emit interval: 10s, 30s or a multiple of 60s.
+// CloudWatch high-resolution metrics are queried with periods of 1, 5, 10, 30
+// or a multiple of 60 seconds, and the alarms and scaling policy here use 10,
+// 30 or 60, so the interval is limited to those that line up with them.
+func (l *loader) metricsInterval(variable string) time.Duration {
+	d, err := time.ParseDuration(l.valueOr(variable, "60s"))
+	if err != nil || (d != 10*time.Second && d != 30*time.Second && (d <= 0 || d%time.Minute != 0)) {
+		l.fail(variable, "must be 10s, 30s or a multiple of 60s")
 		return 0
 	}
 	return d

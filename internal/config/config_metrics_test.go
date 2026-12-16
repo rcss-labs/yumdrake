@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func metricsEnv(extra map[string]string) func(string) string {
@@ -71,6 +72,49 @@ func TestLoadOrchestratorRejectsBadMetricsSettings(t *testing.T) {
 			_, err := LoadOrchestrator(metricsEnv(map[string]string{c.variable: c.value}))
 			if err == nil || !strings.Contains(err.Error(), c.wantMessage) {
 				t.Fatalf("LoadOrchestrator() error = %v, want one mentioning %q", err, c.wantMessage)
+			}
+		})
+	}
+}
+
+func TestLoadOrchestratorMetricsInterval(t *testing.T) {
+	cases := []struct {
+		name  string
+		value string // empty means the variable is not set
+		want  time.Duration
+	}{
+		{"defaults to a minute", "", time.Minute},
+		{"10s is the fastest", "10s", 10 * time.Second},
+		{"30s", "30s", 30 * time.Second},
+		{"one minute", "60s", time.Minute},
+		{"minutes spelled differently", "1m", time.Minute},
+		{"a multiple of a minute", "5m", 5 * time.Minute},
+		{"120s", "120s", 2 * time.Minute},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			env := map[string]string{}
+			if c.value != "" {
+				env["YUMDRAKE_METRICS_INTERVAL"] = c.value
+			}
+			cfg, err := LoadOrchestrator(metricsEnv(env))
+			if err != nil {
+				t.Fatalf("LoadOrchestrator() error = %v", err)
+			}
+			if cfg.MetricsInterval != c.want {
+				t.Errorf("MetricsInterval = %v, want %v", cfg.MetricsInterval, c.want)
+			}
+		})
+	}
+}
+
+func TestLoadOrchestratorRejectsBadMetricsInterval(t *testing.T) {
+	const message = "YUMDRAKE_METRICS_INTERVAL: must be 10s, 30s or a multiple of 60s"
+	for _, value := range []string{"1s", "5s", "15s", "20s", "45s", "90s", "61s", "150s", "0s", "-60s", "10", "soon"} {
+		t.Run(value, func(t *testing.T) {
+			_, err := LoadOrchestrator(metricsEnv(map[string]string{"YUMDRAKE_METRICS_INTERVAL": value}))
+			if err == nil || !strings.Contains(err.Error(), message) {
+				t.Fatalf("LoadOrchestrator() error = %v, want one saying %q", err, message)
 			}
 		})
 	}
