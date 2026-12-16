@@ -264,7 +264,7 @@ variable "aws_endpoint_url" {
 }
 
 variable "metrics_mode" {
-  description = "Value of YUMDRAKE_METRICS: a comma-separated list of emf and prometheus. emf makes the orchestrator write CloudWatch embedded-metric-format log lines every 60 seconds; prometheus serves /metrics on port 9464. The alarms and runner scaling here depend on emf."
+  description = "Value of YUMDRAKE_METRICS: a comma-separated list of emf and prometheus. emf makes the orchestrator write CloudWatch embedded-metric-format log lines (every metrics_interval_seconds); prometheus serves /metrics on port 9464. The alarms and runner scaling here depend on emf."
   type        = string
   default     = "emf"
 
@@ -274,6 +274,17 @@ variable "metrics_mode" {
       length(distinct(split(",", var.metrics_mode))) == length(split(",", var.metrics_mode))
     )
     error_message = "metrics_mode is empty (metrics off) or a comma-separated list of emf and prometheus without repeats, for example emf or emf,prometheus."
+  }
+}
+
+variable "metrics_interval_seconds" {
+  description = "Value of YUMDRAKE_METRICS_INTERVAL in seconds: how often the orchestrator writes the EMF metrics. 60 (the default) is as before. 10, 30 or a multiple of 60 are allowed. Under 60 the metrics are CloudWatch high-resolution metrics, which cost more, and the log volume is 6 times larger at 10. The alarms here keep their 60-second period. Runner scaling does not get faster: Application Auto Scaling target tracking reads one-minute data whatever the interval."
+  type        = number
+  default     = 60
+
+  validation {
+    condition     = var.metrics_interval_seconds == 10 || var.metrics_interval_seconds == 30 || (var.metrics_interval_seconds >= 60 && var.metrics_interval_seconds % 60 == 0)
+    error_message = "metrics_interval_seconds must be 10, 30 or a multiple of 60."
   }
 }
 

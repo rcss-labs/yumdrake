@@ -96,3 +96,30 @@ func TestRunnerScalingVariablesAreValidated(t *testing.T) {
 		}
 	}
 }
+
+func TestMetricsIntervalComesFromAValidatedVariable(t *testing.T) {
+	block := variableBlock(t, "metrics_interval_seconds")
+	if !strings.Contains(block, "default     = 60") {
+		t.Error("metrics_interval_seconds must default to 60, which keeps the metrics as they were")
+	}
+	// The same rule as YUMDRAKE_METRICS_INTERVAL: 10, 30 or a multiple of 60.
+	const condition = "var.metrics_interval_seconds == 10 || var.metrics_interval_seconds == 30 || (var.metrics_interval_seconds >= 60 && var.metrics_interval_seconds % 60 == 0)"
+	if !strings.Contains(block, condition) {
+		t.Errorf("variable metrics_interval_seconds must be validated with %q", condition)
+	}
+	text := readFile(t, ecsTerraform)
+	const entry = `{ name = "YUMDRAKE_METRICS_INTERVAL", value = "${var.metrics_interval_seconds}s" },`
+	if n := strings.Count(text, "YUMDRAKE_METRICS_INTERVAL"); n != 1 || !strings.Contains(text, entry) {
+		t.Errorf("%s must set YUMDRAKE_METRICS_INTERVAL once, as %s", ecsTerraform, entry)
+	}
+}
+
+// Application Auto Scaling target tracking evaluates metrics at one-minute
+// granularity: its API (and so the provider) has no period for a customized
+// metric. A period here would be a schema error, so the policy must not have one.
+func TestRunnerScalingPolicyHasNoPeriod(t *testing.T) {
+	policy := ecsResourceBlock(t, `resource "aws_appautoscaling_policy" "runner_utilization" {`)
+	if strings.Contains(policy, "period") {
+		t.Error("the runner_utilization policy must not set a period: Application Auto Scaling target tracking has none")
+	}
+}

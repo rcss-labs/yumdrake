@@ -50,6 +50,7 @@ deployment_role_arns = []
 # Metrics and traces. The defaults send nothing new: metrics_mode is EMF only.
 # Add prometheus to scrape /metrics on port 9464 from one security group (no CIDR).
 # metrics_mode                     = "emf,prometheus"
+# metrics_interval_seconds         = 60 # 10, 30 or a multiple of 60; under 60 the metrics are high resolution
 # metrics_scrape_security_group_id = "sg-REPLACE-ME"
 # Send traces to an OTLP/HTTP endpoint, for example an OpenTelemetry Collector in the VPC.
 # otlp_endpoint = "http://REPLACE-ME-collector:4318"
