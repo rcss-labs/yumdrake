@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -157,9 +158,10 @@ func buildSelection(job apispec.Job, sets, only []string, useLatest bool, latest
 // applyConfigBranches sets the env-config branch of the selected groups from
 // the --config-branch values. GROUP=BRANCH names one group (it must be selected
 // and take a version); a bare BRANCH goes to every selected group that takes a
-// version. A value whose text before the first "=" is not a group of the job is
-// a bare branch, since git allows "=" in branch names. A named group wins over
-// a bare branch.
+// version. Any value containing "=" is GROUP=BRANCH, so a mistyped group is
+// refused instead of becoming a branch; a branch with "=" in it can be given as
+// GROUP=BRANCH. A named group wins over a bare branch. Each branch is checked
+// here with the server's rules, so a bad name never reaches a request.
 func applyConfigBranches(job apispec.Job, selection map[string]selectionGroup, values []string) error {
 	if len(values) == 0 {
 		return nil
@@ -169,9 +171,17 @@ func applyConfigBranches(job apispec.Job, selection map[string]selectionGroup, v
 	bare, perGroup := "", map[string]string{}
 	for _, value := range values {
 		group, branch, found := strings.Cut(value, "=")
-		if _, isGroup := job.Group(group); found && isGroup {
+		if found {
+			if _, isGroup := job.Group(group); !isGroup {
+				problem("--config-branch %s: unknown group %q. Groups: %s", value, group, listNames(groupIDsOf(job)))
+				continue
+			}
 			if branch == "" {
 				problem("--config-branch %q needs a branch after the equals sign", value)
+				continue
+			}
+			if err := checkBranchName(branch); err != nil {
+				problem("--config-branch %s: %q is not a valid branch name: %v", value, branch, err)
 				continue
 			}
 			if !job.GroupNeedsVersion(group) {
@@ -187,6 +197,14 @@ func applyConfigBranches(job apispec.Job, selection map[string]selectionGroup, v
 		}
 		if value == "" {
 			problem("--config-branch needs a branch name")
+			continue
+		}
+		if err := checkBranchName(value); err != nil {
+			problem("--config-branch %s: %q is not a valid branch name: %v", value, value, err)
+			continue
+		}
+		if bare != "" && bare != value {
+			problem("--config-branch given twice: %s and %s", bare, value)
 			continue
 		}
 		bare = value
@@ -213,4 +231,41 @@ func applyConfigBranches(job apispec.Job, selection map[string]selectionGroup, v
 		return &cli.ExitError{Code: cli.ExitUsage, Message: strings.Join(problems, "\n")}
 	}
 	return nil
+}
+
+// checkBranchName reports why name cannot be a git branch name, following git
+// check-ref-format. It is a copy of the server's engine.CheckBranchName (this
+// module cannot import it); both are tested against testdata/branch-names.json.
+func checkBranchName(name string) error {
+	switch {
+	case name == "@":
+		return errors.New("it cannot be the single character @")
+	case strings.HasPrefix(name, "-"):
+		return errors.New("it cannot start with a dash")
+	case strings.HasPrefix(name, "/") || strings.HasSuffix(name, "/"):
+		return errors.New("it cannot start or end with a slash")
+	case strings.HasSuffix(name, "."):
+		return errors.New("it cannot end with a dot")
+	case strings.Contains(name, ".."), strings.Contains(name, "//"), strings.Contains(name, "@{"):
+		return errors.New("it cannot contain .., // or @{")
+	}
+	for _, r := range name {
+		if r < 0x20 || r == 0x7f || strings.ContainsRune(" ~^:?*[\\", r) {
+			return errors.New("it contains a character git does not allow in a branch name")
+		}
+	}
+	for _, part := range strings.Split(name, "/") {
+		if strings.HasPrefix(part, ".") || strings.HasSuffix(part, ".lock") {
+			return errors.New("no part between slashes can start with a dot or end with .lock")
+		}
+	}
+	return nil
+}
+
+func groupIDsOf(job apispec.Job) []string {
+	ids := make([]string, 0, len(job.Groups))
+	for _, group := range job.Groups {
+		ids = append(ids, group.ID)
+	}
+	return ids
 }

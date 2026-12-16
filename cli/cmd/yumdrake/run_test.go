@@ -1122,3 +1122,14 @@ func TestPlanRefusesABadConfigBranchBeforeCreatingAnything(t *testing.T) {
 		t.Errorf("create requests = %d, want none", n)
 	}
 }
+
+func TestPlanRefusesAnInvalidConfigBranchBeforeCreatingAnything(t *testing.T) {
+	h, f := newFlow(t)
+	code, _, stderr := h.run(planArgs("plan", "--config-branch", "workers=bad..name")...)
+	if code == 0 || !strings.Contains(stderr, `--config-branch workers=bad..name: "bad..name" is not a valid branch name`) {
+		t.Errorf("exit %d, stderr %q, want a refusal naming the value", code, stderr)
+	}
+	if n := len(f.requests("POST /api/v1/jobs/roll-backends/runs")); n != 0 {
+		t.Errorf("create requests = %d, want none", n)
+	}
+}

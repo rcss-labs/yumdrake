@@ -1,0 +1,4 @@
+{
+  "valid": ["dev", "v1.9.4", "hotfix/env", "release/2.1", "fix=env", "a.b", "feature/x-y_z", "x@y", "ünï"],
+  "invalid": ["@", "-lead", "/lead", "trail/", "trail.", "a..b", "a//b", "a@{b", "a b", "a~b", "a^b", "a:b", "a?b", "a*b", "a[b", "a\\b", "a\u0001b", "a\u007fb", ".hidden", "x/.hidden", "x.lock", "x.lock/y", "bad..name"]
+}

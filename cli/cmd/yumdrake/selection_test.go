@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -248,13 +249,44 @@ func TestApplyConfigBranches(t *testing.T) {
 			t.Errorf("selection = %+v", selection)
 		}
 	})
-	t.Run("an equals sign in a branch name stays in the branch unless a group is named", func(t *testing.T) {
+	t.Run("a value with an equals sign names a group, and an unknown group is refused with the known ones", func(t *testing.T) {
+		for _, value := range []string{"backnd=hotfix", "fix=env"} {
+			selection := both()
+			err := applyConfigBranches(selectionJob(), selection, []string{value})
+			if err == nil || !strings.Contains(err.Error(), "unknown group") || !strings.Contains(err.Error(), "backends, workers") {
+				t.Errorf("--config-branch %q: err = %v, want a refusal naming the known groups", value, err)
+			}
+			if !reflect.DeepEqual(selection, both()) {
+				t.Errorf("--config-branch %q changed the selection: %+v", value, selection)
+			}
+		}
+	})
+	t.Run("an equals sign after the group stays in the branch", func(t *testing.T) {
 		selection := both()
-		if err := applyConfigBranches(selectionJob(), selection, []string{"fix=env"}); err != nil {
+		if err := applyConfigBranches(selectionJob(), selection, []string{"workers=fix=env"}); err != nil {
 			t.Fatal(err)
 		}
-		if selection["backends"].ConfigBranch != "fix=env" {
+		if selection["workers"].ConfigBranch != "fix=env" {
 			t.Errorf("selection = %+v", selection)
+		}
+	})
+	t.Run("two different bare branches are refused, the same one twice is fine", func(t *testing.T) {
+		err := applyConfigBranches(selectionJob(), both(), []string{"a", "b"})
+		if err == nil || !strings.Contains(err.Error(), "--config-branch given twice: a and b") {
+			t.Errorf("err = %v", err)
+		}
+		if err := applyConfigBranches(selectionJob(), both(), []string{"a", "a"}); err != nil {
+			t.Errorf("same value twice: %v", err)
+		}
+	})
+	t.Run("a branch git would refuse is refused, naming the value and the group", func(t *testing.T) {
+		err := applyConfigBranches(selectionJob(), both(), []string{"workers=bad..name"})
+		if err == nil || !strings.Contains(err.Error(), `--config-branch workers=bad..name: "bad..name" is not a valid branch name`) {
+			t.Errorf("err = %v", err)
+		}
+		err = applyConfigBranches(selectionJob(), both(), []string{"bad..name"})
+		if err == nil || !strings.Contains(err.Error(), `--config-branch bad..name: "bad..name" is not a valid branch name`) {
+			t.Errorf("bare: err = %v", err)
 		}
 	})
 	t.Run("a group that takes no version is skipped by a bare branch and refused by name", func(t *testing.T) {
@@ -307,5 +339,28 @@ func TestSelectionGroupLeavesOutAnEmptyConfigBranch(t *testing.T) {
 	chosen, _ := json.Marshal(selectionGroup{Version: "1", ConfigBranch: "hotfix", Services: map[string]string{"a": ""}})
 	if strings.Contains(string(plain), "config_branch") || !strings.Contains(string(chosen), `"config_branch":"hotfix"`) {
 		t.Errorf("plain = %s, chosen = %s", plain, chosen)
+	}
+}
+
+// The same table is read by the engine's test of CheckBranchName, so the CLI's
+// copy of the rules cannot drift from the server's.
+func TestCheckBranchNameFollowsTheSharedTable(t *testing.T) {
+	raw, err := os.ReadFile("testdata/branch-names.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var table struct{ Valid, Invalid []string }
+	if err := json.Unmarshal(raw, &table); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range table.Valid {
+		if err := checkBranchName(name); err != nil {
+			t.Errorf("%q: %v, want it valid", name, err)
+		}
+	}
+	for _, name := range table.Invalid {
+		if err := checkBranchName(name); err == nil {
+			t.Errorf("%q: want it invalid", name)
+		}
 	}
 }
