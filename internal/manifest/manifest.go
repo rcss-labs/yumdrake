@@ -749,13 +749,16 @@ type SavedState struct {
 
 // ConfigItem is one config file pinned for a service.
 type ConfigItem struct {
-	Kind                string   `json:"kind"` // "env" | "toml"
-	Name                string   `json:"name"`
-	Source              string   `json:"source"`
-	Destination         string   `json:"destination"`
-	Branch              string   `json:"branch,omitempty"` // env only
-	Commit              string   `json:"commit,omitempty"` // env only
-	Fallback            bool     `json:"fallback,omitempty"`
+	Kind        string `json:"kind"` // "env" | "toml"
+	Name        string `json:"name"`
+	Source      string `json:"source"`
+	Destination string `json:"destination"`
+	Branch      string `json:"branch,omitempty"` // env only
+	Commit      string `json:"commit,omitempty"` // env only
+	Fallback    bool   `json:"fallback,omitempty"`
+	// BranchChosen is set when the user chose Branch for the run (the config
+	// branch of the group's selection) instead of the branch following the version.
+	BranchChosen        bool     `json:"branch_chosen,omitempty"`     // env only
 	SourceVersionID     string   `json:"source_version_id,omitempty"` // toml only, when the bucket has versioning
 	SHA256              string   `json:"sha256"`
 	ArtifactKey         string   `json:"artifact_key,omitempty"`
@@ -796,7 +799,7 @@ type Check struct {
 // definition; per config item (in the given order, which is inventory order)
 // kind, name, destination, SHA-256; target task definition (restore only) and
 // not-restored reason (restore only), which are omitted when empty so a deploy
-// keeps its identity.
+// keeps its identity; the config branch is included only when the user chose it.
 //
 // Steps (the resolved fields and pinned inputs of generic-action steps) are
 // included for the services that have any and omitted otherwise, so the identity
@@ -823,6 +826,9 @@ func identityOf(m Manifest) string {
 		Destination string `json:"destination"`
 		SHA256      string `json:"sha256"`
 		NotRestored string `json:"not_restored,omitempty"`
+		// ChosenBranch is the config branch the user chose; omitted when the
+		// branch follows the version, so earlier plans keep their identity.
+		ChosenBranch string `json:"chosen_branch,omitempty"`
 	}
 	type serviceInput struct {
 		Name                   string        `json:"name"`
@@ -865,7 +871,11 @@ func identityOf(m Manifest) string {
 			Steps: identitySteps(s.Steps),
 		}
 		for _, c := range s.Config {
-			si.Config = append(si.Config, configInput{Kind: c.Kind, Name: c.Name, Destination: c.Destination, SHA256: c.SHA256, NotRestored: c.NotRestored})
+			input := configInput{Kind: c.Kind, Name: c.Name, Destination: c.Destination, SHA256: c.SHA256, NotRestored: c.NotRestored}
+			if c.BranchChosen {
+				input.ChosenBranch = c.Branch
+			}
+			si.Config = append(si.Config, input)
 		}
 		canonical.Services = append(canonical.Services, si)
 	}

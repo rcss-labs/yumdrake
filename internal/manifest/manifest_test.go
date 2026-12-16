@@ -474,3 +474,26 @@ func TestIdentityChangesWithTheBatchOfAStepButNotWithoutOne(t *testing.T) {
 		t.Error("a different batch size has the same identity")
 	}
 }
+
+// An approval binds the config branch only when the user chose it: the branch
+// of an unchosen file follows the version and is already pinned by the
+// checksum, so a plan made before the override existed keeps its identity.
+func TestIdentityBindsTheConfigBranchOnlyWhenChosen(t *testing.T) {
+	base := sampleManifest()
+	base.Services[0].Config[0].Branch = "1.2.3"
+	derived := Identity(base)
+	if derived != Identity(sampleManifest()) {
+		t.Fatal("the derived branch of a file must not change the identity")
+	}
+
+	chosen := sampleManifest()
+	chosen.Services[0].Config[0].Branch, chosen.Services[0].Config[0].BranchChosen = "hotfix", true
+	other := sampleManifest()
+	other.Services[0].Config[0].Branch, other.Services[0].Config[0].BranchChosen = "release", true
+	if Identity(chosen) == derived {
+		t.Error("a chosen branch must change the identity")
+	}
+	if Identity(chosen) == Identity(other) {
+		t.Error("two plans that differ only in the chosen branch must have different identities")
+	}
+}
