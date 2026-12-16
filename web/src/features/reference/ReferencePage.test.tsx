@@ -28,8 +28,41 @@ describe('the steps and blocks screen', () => {
 
   it('names the guides that use it and links back to them', async () => {
     renderApp(<App />, { route: '/reference/run-job' })
-    const guides = within(await screen.findByRole('navigation', { name: 'Guides that use it' }))
+    const guides = within(await screen.findByRole('navigation', { name: 'Used in these guides' }))
     expect(guides.getByRole('link', { name: 'Build a release from several jobs' })).toHaveAttribute('href', '/how-to/build-a-release-from-several-jobs')
+  })
+
+  it('shows the kind, category and date added beside the text', async () => {
+    renderApp(<App />, { route: '/reference/run-job' })
+    const entry = reference.find((item) => item.id === 'run-job')
+    const meta = within(await screen.findByRole('complementary', { name: 'About this entry' }))
+    expect(meta.getByText('Kind').nextElementSibling).toHaveTextContent('step')
+    expect(meta.getByText('Category').nextElementSibling).toHaveTextContent(entry?.category ?? '')
+    const [year, month, day] = (entry?.added ?? '').split('-').map(Number)
+    expect(meta.getByText('Added').nextElementSibling).toHaveTextContent(
+      new Date(year ?? 0, (month ?? 1) - 1, day).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
+    )
+    expect(screen.getByRole('heading', { level: 2, name: 'run-job' }).parentElement).toHaveTextContent(`step \u00b7 ${entry?.category ?? ''}`)
+  })
+
+  it('puts the list behind a "Browse" toggle that reports whether it is open', async () => {
+    const user = userEvent.setup()
+    renderApp(<App />, { route: '/reference' })
+    const toggle = await screen.findByRole('button', { name: `Browse ${reference.length} steps and blocks` })
+    const panel = document.getElementById(toggle.getAttribute('aria-controls') ?? '')
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(panel).toHaveAttribute('data-open', 'false')
+    await user.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    expect(panel).toHaveAttribute('data-open', 'true')
+    expect(panel).toContainElement(screen.getByRole('navigation', { name: 'Steps and blocks list' }))
+  })
+
+  it('shows the count of each category beside its name', async () => {
+    renderApp(<App />, { route: '/reference' })
+    const list = within(await screen.findByRole('navigation', { name: 'Steps and blocks list' }))
+    const count = reference.filter((item) => item.category === 'Blocks on a job').length
+    expect(list.getByText('Blocks on a job').parentElement).toHaveTextContent(`Blocks on a job${count}`)
   })
 
   it('links to the same section in the full guide where the section lives in one', async () => {

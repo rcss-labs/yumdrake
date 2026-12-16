@@ -1,240 +1,171 @@
-/* Shared by the How-to and the Steps and blocks screens. Colours come from tokens.css only. */
+/* Shared by the How-to and the Steps and blocks screens. Colours come from tokens.css only.
+   The page root is a size container: the breakpoints (1180px and 760px) follow the width of the content
+   next to the application sidebar, not the width of the window. */
 .docs-page {
+  container-type: inline-size;
   min-width: 0;
-}
-.docs-title {
-  margin: 0 0 6px;
-  font-size: 28px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-}
-.docs-lead {
-  margin: 0 0 16px;
-  max-width: 640px;
-  color: var(--ink2);
-}
-.docs-search {
-  max-width: 640px;
-  height: 46px;
-  padding: 0 14px;
-  border-radius: var(--r-lg);
-}
-.docs-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin: 14px 0 12px;
-}
-.docs-chip {
-  min-height: 36px;
-  padding: 0 12px;
-  border: 1px solid var(--line2);
-  border-radius: var(--r);
-  background: var(--surface);
-  color: var(--ink2);
-  font: inherit;
   font-size: 14px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: background-color 0.15s var(--ease), border-color 0.15s var(--ease), color 0.15s var(--ease);
+  line-height: 1.5;
 }
-.docs-chip:hover {
-  border-color: color-mix(in srgb, var(--ink) 26%, transparent);
-  color: var(--ink);
+.docs-wrap {
+  max-width: 1200px;
+  margin: 0 auto;
 }
-.docs-chip[aria-pressed='true'] {
-  background: var(--raised);
-  border-color: color-mix(in srgb, var(--ink) 30%, transparent);
-  color: var(--ink);
-}
-.docs-chip:focus-visible,
-.docs-row:focus-visible,
-.docs-card:focus-visible,
-.docs-idchip:focus-visible,
-.docs-all:focus-visible,
-.docs-pager-link:focus-visible {
+.docs-page :focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+.docs-title {
+  margin: 0;
+  font-size: 30px;
+  line-height: 1.2;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+.docs-lead {
+  max-width: 62ch;
+  margin: 10px 0 0;
+  color: var(--ink2);
+  font-size: 15.5px;
+  line-height: 1.6;
+}
+.docs-search {
+  position: relative;
+  max-width: 760px;
+  height: 48px;
+  margin-top: 24px;
+  padding: 0 14px 0 16px;
+  gap: 10px;
+  flex: none;
+  border-radius: var(--r-lg);
+  font-size: 15px;
+}
+.docs-search input {
+  font: inherit;
+  font-size: 15px;
+}
+.docs-search:focus-within {
+  border-color: var(--accent);
+}
+/* The "/" shortcut hint; the empty alternative text keeps it out of the accessible name. */
+.docs-search::after {
+  content: '/' / '';
+  flex: none;
+  padding: 1px 6px;
+  border: 1px solid var(--line2);
+  border-radius: var(--r-sm);
+  color: var(--ink3);
+  font: 12px 'IBM Plex Mono', ui-monospace, monospace;
+}
 /* Always in the page so that a screen reader announces the count when it changes; takes no room when empty. */
 .docs-status {
-  margin: 0;
+  min-height: 20px;
+  margin: 14px 0 0;
   color: var(--ink2);
-}
-.docs-status:not(:empty) {
-  margin: 0 0 14px;
-}
-.docs-h2 {
-  margin: 0 0 10px;
-  font-size: 15px;
-  font-weight: 600;
-}
-.docs-hint {
-  margin: 0 8px 8px;
-  color: var(--ink2);
-  font-size: 13px;
+  font-size: 13.5px;
 }
 .docs-new {
   display: inline-block;
-  padding: 0 5px;
-  border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+  padding: 0 6px;
   border-radius: var(--r-sm);
-  color: var(--accent);
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 16px;
-  vertical-align: 1px;
-}
-.docs-row {
-  display: block;
-  min-height: 44px;
-  padding: 9px 8px;
-  border-radius: var(--r);
-  color: var(--ink);
-  text-decoration: none;
-}
-.docs-row:hover {
-  background: var(--raised);
-}
-.docs-row-title {
-  font-weight: 500;
-}
-.docs-row-title .docs-new {
-  margin-left: 8px;
-}
-.docs-row-summary {
-  display: block;
-  margin-top: 2px;
-  color: var(--ink2);
-  font-size: 13px;
-  line-height: 1.4;
-}
-.docs-row-nav {
-  padding: 10px 8px;
-}
-.docs-row-nav[aria-current='page'] {
   background: var(--run-b);
-  font-weight: 600;
-}
-.docs-row-link {
-  color: var(--accent);
+  color: var(--run-t);
+  font: 600 11px/16px 'IBM Plex Sans', system-ui, sans-serif;
 }
 .docs-side-title {
-  margin: 0 0 6px;
-  padding: 0 8px;
-  color: var(--ink2);
-  font-size: 12px;
-  font-weight: 500;
+  margin: 0 0 10px;
+  color: var(--ink3);
+  font-size: 12.5px;
+  font-weight: 600;
 }
 .docs-chiplist {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 6px;
 }
 .docs-idchip {
   display: inline-flex;
   align-items: center;
-  min-height: 44px;
-  padding: 0 12px;
-  border: 1px solid var(--line2);
-  border-radius: var(--r);
-  background: Canvas;
+  min-height: 26px;
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface);
   color: var(--ink);
-  font: 13px 'IBM Plex Mono', ui-monospace, monospace;
+  font: 12.5px 'IBM Plex Mono', ui-monospace, monospace;
   text-decoration: none;
 }
 .docs-idchip:hover {
-  border-color: var(--ink3);
+  border-color: var(--accent);
+  color: var(--accent);
 }
 .docs-crumbs {
-  margin-bottom: 20px;
-  min-height: 44px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink3);
+  font-size: 13px;
+}
+.docs-crumbs a {
+  color: var(--accent);
 }
 .docs-crumbs [aria-current='page'] {
   color: var(--ink);
 }
-/* Three columns: list, text, side column. They stack at phone width, in that order. */
-.docs-reader {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 24px 32px;
-  align-items: flex-start;
+/* The text of a guide or of an entry: the Markdown renderer's output, set for reading. */
+.docs-prose .md {
+  font-size: 15.5px;
+  line-height: 1.7;
 }
-.docs-side {
-  flex: 1 1 200px;
-  max-width: 240px;
-}
-.docs-article {
-  flex: 999 1 420px;
-  min-width: 0;
-  max-width: 760px;
-}
-.docs-aside {
-  flex: 1 1 200px;
-  max-width: 240px;
-  display: flex;
-  flex-direction: column;
-  gap: 22px;
-}
-.docs-toc ol {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.docs-toc ol ol {
-  padding-left: 12px;
-}
-.docs-toc a {
-  display: block;
-  padding: 6px 0;
-  color: var(--accent);
-  text-decoration: none;
-  line-height: 1.35;
-}
-.docs-toc a:hover {
-  text-decoration: underline;
-}
-.docs-all {
-  display: block;
-  margin-top: 10px;
-  padding: 10px 8px;
-  color: var(--accent);
-}
-.docs-pager {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  justify-content: space-between;
-  margin-top: 28px;
-  padding-top: 16px;
-  border-top: 1px solid var(--line);
-}
-.docs-pager-link {
-  display: block;
-  min-height: 44px;
-  padding: 12px 16px;
-  border: 1px solid var(--line2);
-  border-radius: var(--r-lg);
-  background: Canvas;
+.docs-prose .md p,
+.docs-prose .md li {
   color: var(--ink);
-  text-decoration: none;
 }
-.docs-pager-next {
-  margin-left: auto;
-  text-align: right;
+.docs-prose .md p {
+  margin: 0 0 16px;
 }
-.docs-pager-label {
-  display: block;
-  color: var(--ink2);
-  font-size: 12px;
+.docs-prose .md ul,
+.docs-prose .md ol {
+  margin: 0 0 16px;
+  padding-left: 22px;
 }
-@media (max-width: 720px) {
-  .docs-side,
-  .docs-aside {
-    max-width: none;
-    flex-basis: 100%;
+.docs-prose .md li {
+  margin: 0 0 8px;
+  padding-left: 4px;
+}
+.docs-prose .md h2 {
+  margin: 44px 0 12px;
+  font-size: 21px;
+  line-height: 1.3;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.docs-prose .md > :first-child {
+  margin-top: 0;
+}
+.docs-prose .md-callout {
+  padding: 16px 20px;
+  border-left: 0;
+  border-radius: var(--r-lg);
+  color: var(--run-t);
+  font-size: 15px;
+  line-height: 1.65;
+}
+.docs-prose .md-callout p:last-child {
+  margin-bottom: 0;
+}
+.docs-prose .md code {
+  font-size: 13.5px;
+}
+@container (max-width: 760px) {
+  .docs-title {
+    font-size: 25px;
   }
-  .docs-article {
-    flex-basis: 100%;
+  .docs-lead {
+    font-size: 15px;
+  }
+  .docs-search::after {
+    display: none;
   }
 }

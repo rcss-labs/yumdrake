@@ -1,40 +1,116 @@
-.ref-category {
-  margin-bottom: 14px;
+/* The steps and blocks screen. Breakpoints are container queries on .docs-page. */
+.dr-grid {
+  display: grid;
+  grid-template-columns: 290px minmax(0, 1fr);
+  gap: 48px;
+  margin-top: 28px;
+  align-items: start;
 }
-.ref-item {
-  display: flex;
-  align-items: center;
+.dr-toggle {
+  display: none;
+  width: 100%;
   justify-content: space-between;
-  gap: 8px;
-  font: 13px 'IBM Plex Mono', ui-monospace, monospace;
-}
-.ref-item[aria-current='page'] {
+  align-items: center;
+  height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--line2);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
   font-weight: 500;
+  cursor: pointer;
 }
-.ref-layout .docs-side {
-  max-width: 300px;
-  flex-basis: 240px;
-}
-.ref-none {
-  padding: 0 8px;
-  color: var(--ink2);
-}
-.ref-entry {
-  flex: 999 1 420px;
-  min-width: 0;
-  max-width: 720px;
-  padding: 24px 28px;
+.dr-list {
+  padding: 12px 10px 14px;
   border: 1px solid var(--line);
   border-radius: var(--r-lg);
-  background: Canvas;
+  background: var(--surface);
 }
-.ref-kind {
+.dr-filter {
+  max-width: none;
+  height: 40px;
+  margin-top: 0;
+  padding: 0 12px;
+  font-size: 14px;
+}
+.dr-filter input {
+  font-size: 14px;
+}
+.dr-filter::after {
+  display: none;
+}
+.dr-list .docs-status {
+  min-height: 0;
+  margin: 8px 8px 0;
+  font-size: 12.5px;
+}
+.dr-category {
+  margin-top: 16px;
+}
+.dr-cathead {
   display: flex;
-  gap: 8px;
+  justify-content: space-between;
+  align-items: baseline;
+  margin: 0;
+  padding: 0 8px 4px;
+  color: var(--ink2);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.dr-count {
+  color: var(--ink3);
+  font-size: 12px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.dr-item {
+  display: flex;
+  justify-content: space-between;
   align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: var(--r);
+  color: var(--ink);
+  font: 13px 'IBM Plex Mono', ui-monospace, monospace;
+  text-decoration: none;
+}
+.dr-item:hover {
+  background: var(--raised);
+}
+.dr-item[aria-current='page'] {
+  background: var(--run-b);
+  color: var(--run-t);
+  font-weight: 500;
+}
+.dr-none {
+  margin: 16px 8px 4px;
+  color: var(--ink3);
+  font-size: 13.5px;
+}
+.dr-none p {
   margin: 0 0 10px;
 }
-.ref-kind-tag {
+.dr-entry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 220px;
+  gap: 56px;
+  align-items: start;
+  min-width: 0;
+}
+.dr-main {
+  min-width: 0;
+  max-width: 760px;
+}
+.dr-kind {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+.dr-kind-tag {
   padding: 2px 8px;
   border-radius: var(--r-sm);
   background: var(--raised);
@@ -42,49 +118,120 @@
   font-size: 12px;
   font-weight: 500;
 }
-.ref-id {
-  margin: 0 0 8px;
-  font: 500 24px 'IBM Plex Mono', ui-monospace, monospace;
+.dr-id {
+  margin: 12px 0 10px;
+  font: 600 28px/1.25 'IBM Plex Mono', ui-monospace, monospace;
+  letter-spacing: -0.01em;
   overflow-wrap: anywhere;
 }
-.ref-summary {
-  margin: 0 0 18px;
-  font-size: 15px;
-  line-height: 1.55;
+.dr-id:focus {
+  outline: none;
 }
-.ref-section {
+.dr-summary {
+  max-width: 62ch;
+  margin: 0 0 32px;
+  color: var(--ink2);
+  font-size: 17px;
+  line-height: 1.6;
+}
+.dr-section {
   margin-bottom: 18px;
 }
-.ref-from {
+.dr-section .md h2 {
+  margin-top: 32px;
+  font-size: 19px;
+}
+.dr-from {
   margin: 0 0 8px;
-  color: var(--ink2);
-  font-size: 12px;
-  font-weight: 500;
+  color: var(--ink3);
+  font-size: 12.5px;
+  font-weight: 600;
 }
-.ref-guides {
-  margin: 8px 0 14px;
-}
-.ref-fulllink {
+.dr-fulllink {
   display: inline-flex;
   align-items: center;
   min-height: 44px;
+  margin-top: 8px;
   padding: 0 14px;
   border: 1px solid var(--line2);
   border-radius: var(--r-lg);
-  background: Canvas;
+  background: var(--surface);
   color: var(--ink);
   text-decoration: none;
 }
-.ref-fulllink:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+.dr-fulllink:hover {
+  border-color: var(--accent);
 }
-@media (max-width: 720px) {
-  .ref-entry {
-    flex-basis: 100%;
-    padding: 18px 16px;
+.dr-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  padding-top: 6px;
+}
+.dr-meta dl {
+  margin: 0;
+}
+.dr-meta dt {
+  margin: 0 0 4px;
+  color: var(--ink3);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.dr-meta dd {
+  margin: 0 0 16px;
+  font-size: 14px;
+}
+.dr-meta dd:last-child {
+  margin-bottom: 0;
+}
+.dr-uses a {
+  display: block;
+  padding: 4px 0;
+  color: var(--accent);
+  font-size: 14px;
+}
+.dr-uses a:hover {
+  color: var(--run-t);
+}
+
+@container (max-width: 1180px) {
+  .dr-grid {
+    grid-template-columns: 250px minmax(0, 1fr);
+    gap: 32px;
+  }
+  .dr-entry {
+    grid-template-columns: minmax(0, 1fr) 200px;
+    gap: 40px;
   }
 }
-.ref-id:focus {
-  outline: none;
+
+/* Below this the text column would drop under about 60 characters: the facts go under the text. */
+@container (max-width: 980px) {
+  .dr-entry {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+}
+
+@container (max-width: 760px) {
+  .dr-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+    margin-top: 20px;
+  }
+  .dr-toggle {
+    display: flex;
+  }
+  .dr-list {
+    display: none;
+  }
+  .dr-list[data-open='true'] {
+    display: block;
+  }
+  .dr-id {
+    font-size: 23px;
+  }
+  .dr-summary {
+    font-size: 16px;
+  }
 }
