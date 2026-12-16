@@ -6,6 +6,7 @@ import { useApiGet } from '../../api/hooks'
 import type {
   ApprovalsResponse,
   FreezesResponse,
+  JobConfigBranches,
   JobVersions,
   Plan,
   RunsFilter,
@@ -17,6 +18,7 @@ export const runsKey = ['runs'] as const
 export const runsListKey = (filter: RunsFilter): QueryKey => ['runs', 'list', filter]
 export const runPlanKey = (runId: number | string): QueryKey => ['runs', 'plan', String(runId)]
 export const jobVersionsKey = (jobId: string, environment: string): QueryKey => ['job-versions', jobId, environment]
+export const jobConfigBranchesKey = (jobId: string, environment: string): QueryKey => ['job-config-branches', jobId, environment]
 export const approvalsKey = ['approvals'] as const
 export const freezesKey = ['freezes'] as const
 export const slackKey = ['admin', 'slack'] as const
@@ -77,6 +79,19 @@ export function useJobVersions(jobId: string, environment: string, options: Quer
       refetchInterval: options.refetchInterval,
       placeholderData: options.keepPrevious ? keepPreviousData : undefined,
       select: normaliseVersions,
+    },
+  )
+}
+
+/** GET /api/v1/jobs/{id}/config-branches?environment=: the env-config branches each group's env files can be read from. Waits for an environment. */
+export function useJobConfigBranches(jobId: string, environment: string, options: QueryOptions = {}) {
+  return useApiGet<JobConfigBranches>(
+    jobConfigBranchesKey(jobId, environment),
+    `/api/v1/jobs/${encodeURIComponent(jobId)}/config-branches?environment=${encodeURIComponent(environment)}`,
+    {
+      enabled: environment !== '' && (options.enabled ?? true),
+      placeholderData: options.keepPrevious ? keepPreviousData : undefined,
+      select: (data) => ({ groups: (data.groups ?? []).map((group) => ({ group: group.group, repos: (group.repos ?? []).map((repo) => ({ ...repo, branches: repo.branches ?? [] })) })) }),
     },
   )
 }

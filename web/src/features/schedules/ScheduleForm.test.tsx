@@ -102,6 +102,23 @@ describe('the schedule form', () => {
     expect(selectedValue(screen.getByLabelText('Environment'))).toBe('hetzner-02')
   })
 
+  it('carries the env config branch from the Run tab into the saved schedule', async () => {
+    renderApp(<App />, { route: '/jobs/deploy-backend?tab=run', me: adminMe })
+    await chooseOption(userEvent, await screen.findByRole('combobox', { name: 'Backend services version' }), '1.9.4')
+    await userEvent.type(await screen.findByRole('combobox', { name: 'Env config branch' }), 'release/2.1')
+    await userEvent.click(await screen.findByRole('button', { name: 'Schedule…' }))
+    await screen.findByRole('button', { name: 'Create schedule' })
+    expect(await screen.findByRole('combobox', { name: 'Env config branch' })).toHaveValue('release/2.1')
+    await userEvent.type(screen.getByLabelText('Name'), 'With a branch')
+    await userEvent.click(screen.getByRole('button', { name: 'Every week' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Monday' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Create schedule' }))
+    await waitFor(() => expect(saved()).toHaveLength(1))
+    expect(saved()[0]!.body).toMatchObject({
+      selection: { backends: { version: '1.9.4', config_branch: 'release/2.1', services: { 'backend-api': '1.9.4' } } },
+    })
+  })
+
   it('hides Schedule… on the Run tab from a person who may run but not schedule', async () => {
     renderApp(<App />, { route: '/jobs/deploy-backend?tab=run', me: qaMe })
     await screen.findByRole('button', { name: 'Run' })

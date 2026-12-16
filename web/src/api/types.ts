@@ -1135,6 +1135,8 @@ export interface RunSummary extends RunBase {
 /** The group choice of a run: the same shape as the body of POST /jobs/{id}/runs. */
 export interface GroupSelection {
   version: string;
+  /** The env-config branch the group's env files are read from; left out when it follows the version. */
+  config_branch?: string;
   /** Per-service overrides of the group's version. */
   services?: Record<string, string>;
 }
@@ -1407,6 +1409,18 @@ export interface GroupVersions {
   unavailable: Record<string, string>;
 }
 
+/** The branches of one env-config repository; `unavailable` is a fixed reason when they could not be listed. */
+export interface RepoBranches {
+  repo: string;
+  branches: string[];
+  unavailable: string;
+}
+
+/** GET /api/v1/jobs/{id}/config-branches?environment=: per group with env files, the repositories and their branches. */
+export interface JobConfigBranches {
+  groups: { group: string; repos: RepoBranches[] }[];
+}
+
 /** GET /api/v1/jobs/{id}/versions?environment= */
 export interface JobVersions {
   groups: Record<string, GroupVersions>;
@@ -1438,6 +1452,8 @@ export interface ConfigItem {
   commit?: string;
   /** env only: the dev branch was used because the version's branch does not exist. */
   fallback?: boolean;
+  /** env only: the person chose `branch`; it does not follow the version. */
+  branch_chosen?: boolean;
   source_version_id?: string;
   sha256: string;
   size: number;

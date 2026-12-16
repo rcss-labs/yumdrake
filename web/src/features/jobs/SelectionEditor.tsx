@@ -1,8 +1,8 @@
-import { useState, type ReactNode } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 import type { UseQueryResult } from '@tanstack/react-query'
 import type { ApiError } from '../../api/error'
-import type { EnvironmentSummary, GroupVersions, JobGroup, JobVersions } from '../../api/types'
-import { Button, Card, Checkbox, ErrorState, Field, Loading, Note, Select } from '../../ui'
+import type { EnvironmentSummary, GroupVersions, JobConfigBranches, JobGroup, JobVersions } from '../../api/types'
+import { Button, Card, Checkbox, ErrorState, Field, Loading, Note, Select, TextInput } from '../../ui'
 import {
   availableServices,
   groupVersion,
@@ -29,6 +29,8 @@ export interface SelectionEditorProps {
   onEnvironment(name: string): void
   /** The versions of the job in `environment`. Keep the previous answer while the next one loads. */
   versionsQuery: UseQueryResult<JobVersions, ApiError>
+  /** The env-config branches of each group that has env files. Without it (or while it loads) no branch control is shown. */
+  configBranches?: JobConfigBranches
   choices: Choices
   onChange(update: (current: Choices) => Choices): void
   /** Whether the person may use the controls at all. */
@@ -37,6 +39,54 @@ export interface SelectionEditorProps {
   notAllowedNote?: ReactNode
   /** Drawn between the environment and the groups: the job's questions come before what it deploys. */
   beforeGroups?: ReactNode
+}
+
+/**
+ * The "Env config branch" control of a group: a text field with the repository's branches as suggestions, so a
+ * branch can be picked or typed. Empty means the branch named like the version.
+ */
+function ConfigBranchField({
+  group,
+  repos,
+  version,
+  value,
+  disabled,
+  onChange,
+}: {
+  group: JobGroup
+  repos: JobConfigBranches['groups'][number]['repos']
+  version: string
+  value: string
+  disabled: boolean
+  onChange(branch: string): void
+}) {
+  const listId = useId()
+  const branches = [...new Set(repos.flatMap((repo) => repo.branches))]
+  const problems = repos.filter((repo) => repo.unavailable !== '')
+  return (
+    <div className="run-group-config-branch">
+      <Field label="Env config branch" hint={`Where ${group.label} reads its env files. Left empty, it is the branch named like the version.`}>
+        <TextInput
+          className="mono"
+          list={listId}
+          value={value}
+          disabled={disabled}
+          placeholder={version === '' ? 'Same as version' : `Same as version (${version})`}
+          autoComplete="off"
+          spellCheck={false}
+          onChange={(event) => onChange(event.target.value.trim())}
+        />
+      </Field>
+      <datalist id={listId}>
+        {branches.map((branch) => (
+          <option key={branch} value={branch} />
+        ))}
+      </datalist>
+      {problems.map((repo) => (
+        <p key={repo.repo} className="job-sub">{`${repo.repo}: ${repo.unavailable}`}</p>
+      ))}
+    </div>
+  )
 }
 
 /**
@@ -50,6 +100,7 @@ export function SelectionEditor({
   disabledEnvironments = {},
   onEnvironment,
   versionsQuery,
+  configBranches,
   choices,
   onChange: change,
   allowed,
@@ -113,6 +164,7 @@ export function SelectionEditor({
   }
 
   const data = versionsQuery.data
+  const configRepos = (groupId: string) => configBranches?.groups.find((entry) => entry.group === groupId)?.repos ?? []
 
   // "Set to dev" and "Set to <latest vX.Y.Z>" put every group that deploys a version on one tag; a tag is offered
   // only when every such group has it, since a group's list holds the tags all its services share.
@@ -221,6 +273,23 @@ export function SelectionEditor({
                     })}
                   </Select>
                 </div>
+              )}
+              {group.needs_version && configRepos(group.id).length > 0 && (
+                <ConfigBranchField
+                  group={group}
+                  repos={configRepos(group.id)}
+                  version={version}
+                  value={choices.configBranches[group.id] ?? ''}
+                  disabled={!allowed}
+                  onChange={(branch) =>
+                    change((current) => {
+                      const configBranches = { ...current.configBranches }
+                      if (branch === '') delete configBranches[group.id]
+                      else configBranches[group.id] = branch
+                      return { ...current, configBranches }
+                    })
+                  }
+                />
               )}
               <div className="run-services-wrap">
                 <table className="run-services" aria-label={`${group.label} services`}>

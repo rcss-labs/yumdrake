@@ -9,7 +9,7 @@ import { Button, Card, ConfirmDialog, ErrorState, Loading, Note, ProblemList } f
 import { CARD_HEADER } from '../assistant/cardModel'
 import { FreezeBanner } from '../freezes/FreezeBanner'
 import { useInventory } from '../inventory/queries'
-import { runsKey, useJobVersions } from '../runs/queries'
+import { runsKey, useJobConfigBranches, useJobVersions } from '../runs/queries'
 import { RunRefText } from '../runs/RunRefText'
 import { InputsEditor } from './InputsEditor'
 import { answersOf, defaultValues, inputProblems, missingRequired, valuesFromStored, type InputValues } from './inputsModel'
@@ -71,6 +71,8 @@ function RunForm({ job, groups, environment, environments, onEnvironment, assist
   // Choices outlive a change of environment, and the previous environment's lists stay on screen until the
   // new ones arrive; a choice the new environment does not have falls back to the default.
   const versionsQuery = useJobVersions(job.job_id, environment.name, { keepPrevious: true })
+  // The branch list only decorates the form: while it loads, or if it fails, the branch simply follows the version.
+  const configBranches = useJobConfigBranches(job.job_id, environment.name, { keepPrevious: true })
   const create = useStartRun(job.job_id, assistantCard)
   const inputs = job.definition?.inputs ?? []
   const [choices, setChoices] = useState<Choices>(() => (prefill ? choicesFromPrefill(groups, prefill) : emptyChoices))
@@ -135,6 +137,7 @@ function RunForm({ job, groups, environment, environments, onEnvironment, assist
           onEnvironment(name)
         }}
         versionsQuery={versionsQuery}
+        configBranches={configBranches.data}
         choices={choices}
         onChange={change}
         allowed={allowed}
@@ -205,6 +208,7 @@ function RunForm({ job, groups, environment, environments, onEnvironment, assist
                   {line.group.needs_version
                     ? `${line.group.label}: ${line.count} ${plural(line.count)} ${line.version ? `at ${line.version}` : 'no version chosen'}`
                     : `${line.group.label}: ${line.count} ${plural(line.count)}`}
+                  {line.configBranch !== '' && <span className="run-override">{`config branch ${line.configBranch}`}</span>}
                   {line.overrides.map(([service, tag]) => (
                     <span key={service} className="run-override">{`${service} at ${tag}`}</span>
                   ))}
