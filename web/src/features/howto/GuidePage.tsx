@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useParams } from 'react-router-dom'
 import { groups, isRecent } from '../../docs/catalog'
 import { guideBySlug, guideDocs, referenceUsedIn, resolveDocLink, type GuideDoc } from '../../docs/documents'
@@ -23,6 +23,62 @@ function sectionsOf(headings: MarkdownHeading[], withChildren: boolean): Section
 
 const longGuide = 'write-the-yaml-files'
 
+/** The text of a guide without its first-level heading: the page shows the title itself, with the summary as its lead. */
+function withoutTitle(source: string): string {
+  return source.replace(/^\s*#\s+.*(\r?\n|$)/, '')
+}
+
+function TocList({ sections, activeId, onPick }: { sections: Section[]; activeId: string | undefined; onPick?: () => void }) {
+  const link = (heading: MarkdownHeading) => (
+    <a href={`#${heading.id}`} aria-current={heading.id === activeId ? 'location' : undefined} onClick={onPick}>
+      {heading.text}
+    </a>
+  )
+  return (
+    <ol className="dg-toc">
+      {sections.map(({ heading, children }) => (
+        <li key={heading.id}>
+          {link(heading)}
+          {children.length > 0 && (
+            <ol>
+              {children.map((child) => (
+                <li key={child.id}>{link(child)}</li>
+              ))}
+            </ol>
+          )}
+        </li>
+      ))}
+    </ol>
+  )
+}
+
+/** The heading that is nearest above the top of the window, kept up to date while the page scrolls. */
+function useActiveHeading(ids: string[], key: string): string | undefined {
+  const [active, setActive] = useState<{ key: string; id: string }>()
+  useEffect(() => {
+    if (typeof IntersectionObserver === 'undefined' || ids.length === 0) return
+    const visible = new Set<string>()
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) visible.add(entry.target.id)
+          else visible.delete(entry.target.id)
+        }
+        const first = ids.find((id) => visible.has(id))
+        if (first) setActive({ key, id: first })
+      },
+      { rootMargin: '0px 0px -70% 0px' },
+    )
+    for (const id of ids) {
+      const element = document.getElementById(id)
+      if (element) observer.observe(element)
+    }
+    return () => observer.disconnect()
+  }, [ids, key])
+  // Before any heading has been reached, the first section is the current one.
+  return active?.key === key ? active.id : ids[0]
+}
+
 function Reader({ guide }: { guide: GuideDoc }) {
   const { hash } = useLocation()
   const top = useRef<HTMLDivElement>(null)
@@ -38,7 +94,14 @@ function Reader({ guide }: { guide: GuideDoc }) {
     opened.current = guide.slug
   }, [hash, guide.slug])
 
+  const [groupOpen, setGroupOpen] = useState(false)
+  const [tocOpen, setTocOpen] = useState(false)
+  const groupListId = useId()
+  const tocListId = useId()
   const sections = useMemo(() => sectionsOf(guide.headings, guide.slug === longGuide), [guide])
+  const headingIds = useMemo(() => sections.flatMap(({ heading, children }) => [heading.id, ...children.map((child) => child.id)]), [sections])
+  const activeId = useActiveHeading(headingIds, guide.slug)
+  const body = useMemo(() => withoutTitle(guide.source), [guide])
   const used = referenceUsedIn(guide.slug)
   const sameGroup = guideDocs.filter((other) => other.group === guide.group)
   const groupName = groups.find((group) => group.id === guide.group)?.name ?? ''
@@ -47,84 +110,92 @@ function Reader({ guide }: { guide: GuideDoc }) {
   const next = guideDocs[index + 1]
   const resolveLink = useMemo(() => (href: string) => resolveDocLink(`how-to/${guide.file}`, href), [guide])
 
+  const groupLabel = `${groupName} \u00b7 ${sameGroup.length} ${sameGroup.length === 1 ? 'guide' : 'guides'}`
+
   return (
     <div className="docs-page" ref={top}>
-      <Crumbs>
-        <Link to="/how-to">How-to</Link>
-        <CrumbSeparator />
-        <span>{groupName}</span>
-        <CrumbSeparator />
-        <span>{guide.title}</span>
-      </Crumbs>
-      <div className="docs-reader">
-        <nav className="docs-side" aria-label="Guides in this group">
-          <p className="docs-side-title">{groupName}</p>
-          {sameGroup.map((other) => (
-            <Link key={other.slug} className="docs-row docs-row-nav" to={`/how-to/${other.slug}`} aria-current={other === guide ? 'page' : undefined}>
-              {other.title}
-            </Link>
-          ))}
-          <Link className="docs-all" to="/how-to">
-            All guides
-          </Link>
-        </nav>
-
-        <article className="docs-article">
-          {isRecent(guide.added) && <NewTag />}
-          <Markdown source={guide.source} baseLevel={1} resolveLink={resolveLink} />
-          <nav className="docs-pager" aria-label="Previous and next guide">
-            {previous ? (
-              <Link className="docs-pager-link" to={`/how-to/${previous.slug}`}>
-                <span className="docs-pager-label">Previous</span>
-                {previous.title}
+      <div className="docs-wrap">
+        <Crumbs>
+          <Link to="/how-to">How-to</Link>
+          <CrumbSeparator />
+          <Link to={`/how-to?group=${guide.group}`}>{groupName}</Link>
+          <CrumbSeparator />
+          <span aria-current="page">{guide.title}</span>
+        </Crumbs>
+        <div className="dg-reader">
+          <div>
+            <button type="button" className="dg-toggle" aria-expanded={groupOpen} aria-controls={groupListId} onClick={() => setGroupOpen(!groupOpen)}>
+              <span>{groupLabel}</span>
+              <span aria-hidden="true">{groupOpen ? '\u25B4' : '\u25BE'}</span>
+            </button>
+            <nav id={groupListId} className="dg-gnav" data-open={groupOpen} aria-label="Guides in this group">
+              <p className="dg-gnav-title">{groupName}</p>
+              {sameGroup.map((other) => (
+                <Link key={other.slug} className="dg-gitem" to={`/how-to/${other.slug}`} aria-current={other === guide ? 'page' : undefined}>
+                  {other.title}
+                </Link>
+              ))}
+              <Link className="dg-gitem dg-all" to="/how-to">
+                All guides
               </Link>
-            ) : (
-              <span />
-            )}
-            {next && (
-              <Link className="docs-pager-link docs-pager-next" to={`/how-to/${next.slug}`}>
-                <span className="docs-pager-label">Next</span>
-                {next.title}
-              </Link>
-            )}
-          </nav>
-        </article>
-
-        <aside className="docs-aside">
-          {sections.length > 0 && (
-            <nav className="docs-toc" aria-label="On this page">
-              <p className="docs-side-title">On this page</p>
-              <ol>
-                {sections.map(({ heading, children }) => (
-                  <li key={heading.id}>
-                    <a href={`#${heading.id}`}>{heading.text}</a>
-                    {children.length > 0 && (
-                      <ol>
-                        {children.map((child) => (
-                          <li key={child.id}>
-                            <a href={`#${child.id}`}>{child.text}</a>
-                          </li>
-                        ))}
-                      </ol>
-                    )}
-                  </li>
-                ))}
-              </ol>
             </nav>
-          )}
-          {used.length > 0 && (
-            <nav className="docs-uses" aria-label="Steps and blocks in this guide">
-              <p className="docs-side-title">Steps and blocks in this guide</p>
-              <div className="docs-chiplist">
-                {used.map((entry) => (
-                  <Link key={entry.id} className="docs-idchip" to={`/reference/${entry.id}`}>
-                    {entry.id}
-                  </Link>
-                ))}
+          </div>
+
+          <article className="dg-article docs-prose">
+            {isRecent(guide.added) && (
+              <div className="dg-new">
+                <NewTag />
               </div>
+            )}
+            <h1>{guide.title}</h1>
+            <p className="dg-lead">{guide.summary}</p>
+            {sections.length > 0 && (
+              <div className="dg-tocinline">
+                <button type="button" className="dg-tocbutton" aria-expanded={tocOpen} aria-controls={tocListId} onClick={() => setTocOpen(!tocOpen)}>
+                  <span>On this page</span>
+                  <span aria-hidden="true">{tocOpen ? '\u25B4' : '\u25BE'}</span>
+                </button>
+                <div id={tocListId}>{tocOpen && <TocList sections={sections} activeId={activeId} onPick={() => setTocOpen(false)} />}</div>
+              </div>
+            )}
+            <Markdown source={body} baseLevel={1} resolveLink={resolveLink} />
+            <nav className="dg-pager" aria-label="Previous and next guide">
+              {previous && (
+                <Link className="dg-pg" to={`/how-to/${previous.slug}`}>
+                  <span className="dg-pg-label">Previous</span>
+                  {previous.title}
+                </Link>
+              )}
+              {next && (
+                <Link className="dg-pg dg-pg-next" to={`/how-to/${next.slug}`}>
+                  <span className="dg-pg-label">Next</span>
+                  {next.title}
+                </Link>
+              )}
             </nav>
-          )}
-        </aside>
+          </article>
+
+          <aside className="dg-aside">
+            {sections.length > 0 && (
+              <nav aria-label="On this page">
+                <p className="docs-side-title">On this page</p>
+                <TocList sections={sections} activeId={activeId} />
+              </nav>
+            )}
+            {used.length > 0 && (
+              <nav aria-label="Steps and blocks in this guide">
+                <p className="docs-side-title">Steps and blocks in this guide</p>
+                <div className="docs-chiplist">
+                  {used.map((entry) => (
+                    <Link key={entry.id} className="docs-idchip" to={`/reference/${entry.id}`}>
+                      {entry.id}
+                    </Link>
+                  ))}
+                </div>
+              </nav>
+            )}
+          </aside>
+        </div>
       </div>
     </div>
   )

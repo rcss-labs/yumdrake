@@ -1,13 +1,13 @@
 import { Link, Navigate, useLocation, useSearchParams } from 'react-router-dom'
 import { groups, isRecent } from '../../docs/catalog'
 import { guideDocs, type GuideDoc } from '../../docs/documents'
-import { NewTag, useSlashFocus } from '../../docs/DocsParts'
+import { NewTag, shortDate, useSlashFocus } from '../../docs/DocsParts'
 import { searchGuides, searchReference } from '../../docs/search'
 import { Button, EmptyState, SearchBox } from '../../ui'
 import './howto.css'
 
 const searchBoxId = 'howto-search'
-const recentLimit = 8
+const newestLimit = 6
 
 function plural(count: number, one: string, many: string): string {
   return `${count} ${count === 1 ? one : many}`
@@ -15,13 +15,15 @@ function plural(count: number, one: string, many: string): string {
 
 function GuideRow({ guide, showNew }: { guide: GuideDoc; showNew: boolean }) {
   return (
-    <Link className="docs-row" to={`/how-to/${guide.slug}`}>
-      <span className="docs-row-title">
-        {guide.title}
-        {showNew && <NewTag />}
-      </span>
-      <span className="docs-row-summary">{guide.summary}</span>
-    </Link>
+    <li>
+      <Link className="dh-row" to={`/how-to/${guide.slug}`}>
+        <span className="dh-rt">
+          {guide.title}
+          {showNew && <NewTag />}
+        </span>
+        <span className="dh-rs">{guide.summary}</span>
+      </Link>
+    </li>
   )
 }
 
@@ -68,100 +70,148 @@ export function HowToPage() {
   }
   const shownCount = visibleGroups.reduce((count, { guides }) => count + guides.length, 0)
 
-  const recent = [...guideDocs]
-    .filter((guide) => isRecent(guide.added, today))
-    .sort((a, b) => b.added.localeCompare(a.added))
-    .slice(0, recentLimit)
-  const showRecent = !searching && chosen === undefined && recent.length > 0
+  const newest = [...guideDocs].sort((a, b) => b.added.localeCompare(a.added)).slice(0, newestLimit)
+  const startGuides = guideDocs.filter((guide) => guide.group === 'start')
+  const showIntro = !searching && chosen === undefined
   const nothing = searching && shownCount === 0 && referenceHits.length === 0
+  const groupButtons = [{ id: undefined, name: 'Everything', count: guideDocs.length }, ...groups.map((group) => ({ ...group, count: guideDocs.filter((guide) => guide.group === group.id).length }))]
 
   return (
     <div className="docs-page">
-      <h1 className="docs-title">What do you want to do?</h1>
-      <p className="docs-lead">Every guide starts from a task. The steps and blocks of the YAML files are one click away from each of them.</p>
-      <SearchBox
-        id={searchBoxId}
-        className="docs-search"
-        label="Search guides, steps and blocks"
-        placeholder="Search guides, steps and blocks, for example: trigger, restore, run-job"
-        value={text}
-        onChange={(value) => update({ q: value }, true)}
-      />
-      <div className="docs-chips" role="group" aria-label="Show guides of">
-        {[{ id: undefined, name: 'Everything' }, ...groups].map((group) => (
-          <button
-            key={group.id ?? 'all'}
-            type="button"
-            className="docs-chip"
-            aria-pressed={chosen === group.id}
-            onClick={() => update({ group: group.id }, false)}
-          >
-            {group.name}
-          </button>
-        ))}
-      </div>
-      <p role="status" className="docs-status">
-        {searching
-          ? `${plural(shownCount, 'guide', 'guides')} and ${plural(referenceHits.length, 'step or block', 'steps and blocks')} match "${text.trim()}"`
-          : ''}
-      </p>
+      <div className="docs-wrap">
+        <h1 className="docs-title">What do you want to do?</h1>
+        <p className="docs-lead">Every guide starts from a task. The steps and blocks of the YAML files are one click away from each of them.</p>
+        <SearchBox
+          id={searchBoxId}
+          className="docs-search"
+          label="Search guides, steps and blocks"
+          placeholder="Search guides, steps and blocks, for example: trigger, restore, run-job"
+          value={text}
+          onChange={(value) => update({ q: value }, true)}
+        />
+        <p role="status" className="docs-status">
+          {searching
+            ? `${plural(shownCount, 'guide', 'guides')} and ${plural(referenceHits.length, 'step or block', 'steps and blocks')} match "${text.trim()}"`
+            : ''}
+        </p>
 
-      {showRecent && (
-        <section className="docs-recent" aria-labelledby="howto-recent">
-          <h2 id="howto-recent" className="docs-h2">
-            Recently added
-          </h2>
-          <div className="docs-cards">
-            {recent.map((guide) => (
-              <Link key={guide.slug} className="docs-card" to={`/how-to/${guide.slug}`}>
-                <NewTag />
-                <span className="docs-row-title">{guide.title}</span>
-                <span className="docs-row-summary">{guide.summary}</span>
-              </Link>
+        <div className="dh-home">
+          <div className="dh-groups" role="group" aria-label="Show guides of">
+            <p className="dh-groups-head" aria-hidden="true">
+              Groups
+            </p>
+            {groupButtons.map((group) => (
+              <button
+                key={group.id ?? 'all'}
+                type="button"
+                className="dh-group"
+                aria-pressed={chosen === group.id}
+                onClick={() => update({ group: group.id }, false)}
+              >
+                <span>{group.name}</span>
+                <span className="dh-n">{group.count}</span>
+              </button>
             ))}
           </div>
-        </section>
-      )}
 
-      {nothing ? (
-        <EmptyState
-          title={`Nothing matches "${text.trim()}"`}
-          action={
-            <Button onClick={() => update({ q: '' }, false)}>Clear the search</Button>
-          }
-        >
-          Try one word, or the name of a step such as ecs-deploy.
-        </EmptyState>
-      ) : (
-        <div className="docs-groups">
-          {visibleGroups.map(({ group, guides }) => (
-            <section key={group.id} className="docs-group" aria-labelledby={`howto-group-${group.id}`}>
-              <h2 id={`howto-group-${group.id}`} className="docs-h2">
-                {group.name}
-              </h2>
-              <p className="docs-hint">{group.hint}</p>
-              {guides.map((guide) => (
-                <GuideRow key={guide.slug} guide={guide} showNew={isRecent(guide.added, today)} />
-              ))}
-            </section>
-          ))}
+          <div className="dh-content">
+            {showIntro && (
+              <>
+                <section aria-labelledby="howto-start">
+                  <div className="dh-sechead">
+                    <div>
+                      <h2 id="howto-start" className="dh-h2">
+                        New to Yumdrake? Start here
+                      </h2>
+                      <p className="dh-hint">{`${plural(startGuides.length, 'guide', 'guides')}, in order, from an empty repository to your first run.`}</p>
+                    </div>
+                  </div>
+                  <ol className="dh-path">
+                    {startGuides.map((guide, index) => (
+                      <li key={guide.slug}>
+                        <Link className="dh-step" to={`/how-to/${guide.slug}`}>
+                          <span className="dh-stepn" aria-hidden="true">
+                            {index + 1}
+                          </span>
+                          <span className="dh-rt">{guide.title}</span>
+                          <span className="dh-rs">{guide.summary}</span>
+                        </Link>
+                      </li>
+                    ))}
+                  </ol>
+                </section>
+
+                <section aria-labelledby="howto-new">
+                  <div className="dh-sechead">
+                    <div>
+                      <h2 id="howto-new" className="dh-h2">
+                        New this month
+                      </h2>
+                      <p className="dh-hint">The latest guides, newest first.</p>
+                    </div>
+                  </div>
+                  <ul className="dh-list dh-recent">
+                    {newest.map((guide) => (
+                      <li key={guide.slug}>
+                        <Link className="dh-row" to={`/how-to/${guide.slug}`}>
+                          <span className="dh-rtop">
+                            <span className="dh-rt">{guide.title}</span>
+                            <span className="dh-date">{shortDate(guide.added)}</span>
+                          </span>
+                          <span className="dh-rs">{guide.summary}</span>
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              </>
+            )}
+
+            {nothing ? (
+              <EmptyState title={`Nothing matches "${text.trim()}"`} action={<Button onClick={() => update({ q: '' }, false)}>Clear the search</Button>}>
+                Try one word, or the name of a step such as ecs-deploy.
+              </EmptyState>
+            ) : (
+              visibleGroups.map(({ group, guides }) => (
+                <section key={group.id} aria-labelledby={`howto-group-${group.id}`}>
+                  <div className="dh-sechead">
+                    <div>
+                      <h2 id={`howto-group-${group.id}`} className="dh-h2">
+                        {group.name}
+                      </h2>
+                      <p className="dh-hint">{group.hint}</p>
+                    </div>
+                    <span className="dh-count">{plural(guides.length, 'guide', 'guides')}</span>
+                  </div>
+                  <ul className="dh-list">
+                    {guides.map((guide) => (
+                      <GuideRow key={guide.slug} guide={guide} showNew={isRecent(guide.added, today)} />
+                    ))}
+                  </ul>
+                </section>
+              ))
+            )}
+
+            {referenceHits.length > 0 && (
+              <section aria-labelledby="howto-steps">
+                <div className="dh-sechead">
+                  <h2 id="howto-steps" className="dh-h2">
+                    Steps and blocks
+                  </h2>
+                  <span className="dh-count">{plural(referenceHits.length, 'match', 'matches')}</span>
+                </div>
+                <div className="docs-chiplist dh-steps-matches">
+                  {referenceHits.map(({ entry }) => (
+                    <Link key={entry.id} className="docs-idchip" to={`/reference/${entry.id}`}>
+                      {entry.id}
+                    </Link>
+                  ))}
+                </div>
+              </section>
+            )}
+          </div>
         </div>
-      )}
-
-      {referenceHits.length > 0 && (
-        <section className="docs-steps" aria-labelledby="howto-steps">
-          <h2 id="howto-steps" className="docs-h2">
-            Steps and blocks
-          </h2>
-          <div className="docs-chiplist">
-            {referenceHits.map(({ entry }) => (
-              <Link key={entry.id} className="docs-idchip" to={`/reference/${entry.id}`}>
-                {entry.id}
-              </Link>
-            ))}
-          </div>
-        </section>
-      )}
+      </div>
     </div>
   )
 }

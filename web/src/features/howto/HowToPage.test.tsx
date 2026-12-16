@@ -4,6 +4,7 @@ import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from '../../App'
 import { groups, guides } from '../../docs/catalog'
+import { guideDocs } from '../../docs/documents'
 import { renderApp } from '../../test/render'
 import { HowToPage } from './HowToPage'
 
@@ -54,29 +55,47 @@ describe('the how-to home', () => {
     expect(inGroups).toBe(guides.length)
   })
 
-  it('lists the guides that count as new, newest first, at most eight, with the New tag', async () => {
+  it('shows the guides of the start group as numbered steps, in order, only when not searching or filtering', async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
     renderApp(<App />, { route: '/how-to' })
-    const recent = within(await screen.findByRole('region', { name: 'Recently added' }))
-    const links = recent.getAllByRole('link')
-    expect(links).toHaveLength(8)
-    expect(links[0]).toHaveTextContent('Build a release from several jobs')
-    expect(recent.getAllByText('New')).toHaveLength(8)
+    const start = within(await screen.findByRole('region', { name: 'New to Yumdrake? Start here' }))
+    const expected = guideDocs.filter((guide) => guide.group === 'start')
+    const steps = start.getAllByRole('listitem')
+    expect(steps).toHaveLength(expected.length)
+    steps.forEach((step, index) => {
+      expect(step).toHaveTextContent(`${index + 1}${expected[index]?.title ?? ''}`)
+      expect(within(step).getByRole('link')).toHaveAttribute('href', `/how-to/${expected[index]?.slug ?? ''}`)
+    })
+    await user.click(screen.getByRole('button', { name: /^Deploy/ }))
+    expect(screen.queryByRole('region', { name: 'New to Yumdrake? Start here' })).not.toBeInTheDocument()
   })
 
-  it('narrows to one group with a toggle chip and keeps it in the address', async () => {
-    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
-    const { location } = renderApp(<App />, { route: '/how-to' })
-    const chips = within(await screen.findByRole('group', { name: 'Show guides of' }))
-    expect(chips.getAllByRole('button')).toHaveLength(groups.length + 1)
-    expect(chips.getByRole('button', { name: 'Everything' })).toHaveAttribute('aria-pressed', 'true')
-    await user.click(chips.getByRole('button', { name: 'Deploy' }))
-    expect(chips.getByRole('button', { name: 'Deploy' })).toHaveAttribute('aria-pressed', 'true')
-    expect(chips.getByRole('button', { name: 'Everything' })).toHaveAttribute('aria-pressed', 'false')
-    expect(location().search).toBe('?group=deploy')
-    expect(screen.queryByRole('region', { name: 'Set up' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('region', { name: 'Recently added' })).not.toBeInTheDocument()
-    await user.click(chips.getByRole('button', { name: 'Everything' }))
-    expect(screen.getByRole('region', { name: 'Set up' })).toBeInTheDocument()
+  it('does not show the start steps or the newest guides while searching', async () => {
+    renderApp(<App />, { route: '/how-to?q=restore' })
+    await screen.findByRole('status')
+    expect(screen.queryByRole('region', { name: 'New to Yumdrake? Start here' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'New this month' })).not.toBeInTheDocument()
+  })
+
+  it('lists the six newest guides with the date each was added, newest first', async () => {
+    renderApp(<App />, { route: '/how-to' })
+    const recent = within(await screen.findByRole('region', { name: 'New this month' }))
+    const newest = [...guideDocs].sort((a, b) => b.added.localeCompare(a.added)).slice(0, 6)
+    const links = recent.getAllByRole('link')
+    expect(links).toHaveLength(6)
+    newest.forEach((guide, index) => {
+      expect(links[index]).toHaveAttribute('href', `/how-to/${guide.slug}`)
+      const [year, month, day] = guide.added.split('-').map(Number)
+      const shown = new Date(year ?? 0, (month ?? 1) - 1, day).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+      expect(links[index]).toHaveTextContent(shown)
+    })
+  })
+
+  it('marks the guides added recently with the New tag in their group', async () => {
+    renderApp(<App />, { route: '/how-to' })
+    await screen.findByRole('region', { name: 'Deploy' })
+    expect(groupCard('Deploy').getByRole('link', { name: /Build a release from several jobs/ })).toHaveTextContent('New')
+    expect(groupCard('Deploy').getByRole('link', { name: /Deploy a frontend/ })).not.toHaveTextContent('New')
   })
 
   it('searches guides, steps and blocks as you type, and keeps the search in the address', async () => {
@@ -87,7 +106,6 @@ describe('the how-to home', () => {
     expect(screen.getByRole('status')).toHaveTextContent(/\d+ guides? and \d+ (step or block|steps and blocks) match "restore"/)
     expect(groupCard('When a run goes wrong').getByRole('link', { name: /Restore a previous version/ })).toBeInTheDocument()
     expect(screen.queryByRole('region', { name: 'Set up' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('region', { name: 'Recently added' })).not.toBeInTheDocument()
   })
 
   it('offers matching steps and blocks, each linking to its entry on the reference screen', async () => {

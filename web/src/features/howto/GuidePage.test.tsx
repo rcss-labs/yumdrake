@@ -1,7 +1,9 @@
 import { screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from '../../App'
 import { guides } from '../../docs/catalog'
+import { guideBySlug } from '../../docs/documents'
 import { renderApp } from '../../test/render'
 
 afterEach(() => {
@@ -43,6 +45,40 @@ describe('the guide reader', () => {
     expect(nav.getByRole('link', { name: 'Write the YAML files' })).not.toHaveAttribute('aria-current')
     expect(nav.queryByRole('link', { name: 'Schedule a run' })).not.toBeInTheDocument()
     expect(nav.getByRole('link', { name: 'All guides' })).toHaveAttribute('href', '/how-to')
+  })
+
+  it('opens with the title, the summary as its lead, and the text below without a second title', async () => {
+    renderApp(<App />, { route: '/how-to/deploy-from-the-web' })
+    const article = within(await screen.findByRole('article'))
+    expect(article.getByRole('heading', { level: 1, name: 'Deploy from the web' })).toBeInTheDocument()
+    expect(article.getByText(guideBySlug('deploy-from-the-web')?.summary ?? '')).toBeInTheDocument()
+  })
+
+  it('puts the guides of the group behind a toggle that reports whether it is open', async () => {
+    const user = userEvent.setup()
+    renderApp(<App />, { route: '/how-to/deploy-from-the-web' })
+    const toggle = await screen.findByRole('button', { name: 'Start here \u00b7 4 guides' })
+    const list = screen.getByRole('navigation', { name: 'Guides in this group' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(toggle).toHaveAttribute('aria-controls', list.id)
+    expect(list).toHaveAttribute('data-open', 'false')
+    await user.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    expect(list).toHaveAttribute('data-open', 'true')
+    await user.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('has a collapsible "On this page" box that lists the sections once opened', async () => {
+    const user = userEvent.setup()
+    renderApp(<App />, { route: '/how-to/write-the-yaml-files' })
+    const toggle = await screen.findByRole('button', { name: 'On this page' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    const article = within(screen.getByRole('article'))
+    expect(article.queryByRole('link', { name: 'Accounts' })).not.toBeInTheDocument()
+    await user.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    expect(article.getByRole('link', { name: 'Accounts' })).toHaveAttribute('href', '#accounts')
   })
 
   it('shows a breadcrumb with the group and the title', async () => {

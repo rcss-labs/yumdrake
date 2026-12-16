@@ -8,6 +8,13 @@ export function NewTag() {
   return <span className="docs-new">New</span>
 }
 
+/** "Dec 12" for a YYYY-MM-DD date, or "Dec 12, 2026" with the year. Read as a calendar date, so no time zone moves it. */
+export function shortDate(date: string, withYear = false): string {
+  const [year, month, day] = date.split('-').map(Number)
+  if (year === undefined || month === undefined || day === undefined) return date
+  return new Date(year, month - 1, day).toLocaleDateString('en-US', withYear ? { month: 'short', day: 'numeric', year: 'numeric' } : { month: 'short', day: 'numeric' })
+}
+
 export function Crumbs({ children }: { children: ReactNode }) {
   return (
     <nav className="ui-crumbs docs-crumbs" aria-label="Breadcrumb">
