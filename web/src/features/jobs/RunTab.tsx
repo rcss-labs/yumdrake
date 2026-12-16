@@ -71,7 +71,8 @@ function RunForm({ job, groups, environment, environments, onEnvironment, assist
   // Choices outlive a change of environment, and the previous environment's lists stay on screen until the
   // new ones arrive; a choice the new environment does not have falls back to the default.
   const versionsQuery = useJobVersions(job.job_id, environment.name, { keepPrevious: true })
-  // The branch list only decorates the form: while it loads, or if it fails, the branch simply follows the version.
+  // The branch list only offers suggestions: while it loads, or if it fails, the branch simply follows the version,
+  // and a branch that is already chosen stays on screen so it can be seen and cleared.
   const configBranches = useJobConfigBranches(job.job_id, environment.name, { keepPrevious: true })
   const create = useStartRun(job.job_id, assistantCard)
   const inputs = job.definition?.inputs ?? []

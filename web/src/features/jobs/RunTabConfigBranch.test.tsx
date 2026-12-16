@@ -30,7 +30,7 @@ function arrange(configBranches: object = { groups: [{ group: 'portal', repos: [
   )
 }
 
-const branchInput = () => screen.findByRole('combobox', { name: 'Env config branch' })
+const branchInput = () => screen.findByRole('combobox', { name: 'Portal services env config branch' })
 
 describe('the env config branch on the Run tab', () => {
   it('defaults to the version and sends no config_branch', async () => {
@@ -73,9 +73,37 @@ describe('the env config branch on the Run tab', () => {
     expect(screen.getByText(/example-org\/env-config-repo: GitHub rate limit reached/)).toBeInTheDocument()
   })
 
+  it('keeps a typed branch visible and clearable after the branch list is lost', async () => {
+    arrange()
+    server.use(
+      http.get('/api/v1/jobs/deploy-portal/config-branches', ({ request }) =>
+        new URL(request.url).searchParams.get('environment') === 'hetzner-02'
+          ? HttpResponse.json({ error: 'boom' }, { status: 500 })
+          : HttpResponse.json({ groups: [{ group: 'portal', repos: [{ repo: 'example-org/env-config-repo', branches: ['dev'], unavailable: '' }] }] }),
+      ),
+    )
+    await userEvent.type(await branchInput(), 'hotfix/env')
+    await chooseOption(userEvent, await screen.findByRole('combobox', { name: 'Environment' }), 'hetzner-02')
+    await chooseOption(userEvent, await screen.findByRole('combobox', { name: 'Portal services version' }), '1.9.4')
+    const input = await branchInput()
+    expect(input).toHaveValue('hotfix/env')
+    await userEvent.clear(input)
+    await userEvent.click(screen.getByRole('button', { name: 'Run' }))
+    await waitFor(() => expect(created()).toHaveLength(1))
+    expect(created()[0]!.body).toMatchObject({ environment: 'hetzner-02' })
+    expect(JSON.stringify(created()[0]!.body)).not.toContain('config_branch')
+  })
+
+  it('ties the repository problem to the input', async () => {
+    arrange({ groups: [{ group: 'portal', repos: [{ repo: 'example-org/env-config-repo', branches: [], unavailable: 'GitHub rate limit reached' }] }] })
+    const input = await branchInput()
+    const describing = (input.getAttribute('aria-describedby') ?? '').split(' ').map((id) => document.getElementById(id)?.textContent)
+    expect(describing.some((text) => text?.includes('GitHub rate limit reached'))).toBe(true)
+  })
+
   it('shows no control for a group without env files', async () => {
     arrange({ groups: [] })
     await screen.findByRole('combobox', { name: 'Portal services version' })
-    expect(screen.queryByRole('combobox', { name: 'Env config branch' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('combobox', { name: 'Portal services env config branch' })).not.toBeInTheDocument()
   })
 })

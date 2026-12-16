@@ -63,12 +63,15 @@ function ConfigBranchField({
   const listId = useId()
   const branches = [...new Set(repos.flatMap((repo) => repo.branches))]
   const problems = repos.filter((repo) => repo.unavailable !== '')
+  const problemIds = problems.map((repo) => `${listId}-problem-${repo.repo}`)
   return (
     <div className="run-group-config-branch">
       <Field label="Env config branch" hint={`Where ${group.label} reads its env files. Left empty, it is the branch named like the version.`}>
         <TextInput
           className="mono"
           list={listId}
+          aria-label={`${group.label} env config branch`}
+          aria-describedby={problemIds.length > 0 ? problemIds.join(' ') : undefined}
           value={value}
           disabled={disabled}
           placeholder={version === '' ? 'Same as version' : `Same as version (${version})`}
@@ -83,7 +86,7 @@ function ConfigBranchField({
         ))}
       </datalist>
       {problems.map((repo) => (
-        <p key={repo.repo} className="job-sub">{`${repo.repo}: ${repo.unavailable}`}</p>
+        <p key={repo.repo} id={`${listId}-problem-${repo.repo}`} className="job-sub">{`${repo.repo}: ${repo.unavailable}`}</p>
       ))}
     </div>
   )
@@ -274,7 +277,7 @@ export function SelectionEditor({
                   </Select>
                 </div>
               )}
-              {group.needs_version && configRepos(group.id).length > 0 && (
+              {group.needs_version && (configRepos(group.id).length > 0 || (choices.configBranches[group.id] ?? '') !== '') && (
                 <ConfigBranchField
                   group={group}
                   repos={configRepos(group.id)}
