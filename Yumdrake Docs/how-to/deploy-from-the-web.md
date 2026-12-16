@@ -11,6 +11,7 @@ Open **Jobs** and select a job. The **Run** tab is where you choose what to depl
 1. Choose an **environment**. Only environments whose label the job allows are offered.
 2. Pick a version for each group in the version picker. The picker lists tags that every service of the group has in common, newest first, using each service's version rule (see the [YAML reference](../yaml-reference.md#service-files)). No version is chosen for you: the picker starts on **Choose a version**, and **Run** stays off until every selected group that deploys a version has one.
 3. To give one service its own version, or to leave some services out, use **Choose services**.
+4. To read the env files from another branch of the config repository, fill in **Env config branch** under the group's version. It is shown for a group whose services have env files, and suggests the branches of the repository; you can also type one. Leave it empty to use the branch named like the version. A branch you choose never falls back to `dev`: if it does not exist, the plan fails. The choice stays when you change the version.
 
 A group whose steps only restart, check, stop or start services deploys no version, so it has no version picker. Tick the services you want and run. The plan then shows "no version change" for them, and a Tasks column says what a shutdown or resume will do. See [Stop and start services](stop-and-start-services.md). A frontend job asks for a version too when a step writes `{version}`; its picker lists the folders of a build bucket (see [Deploy a frontend](deploy-a-frontend.md)).
 
@@ -24,6 +25,7 @@ The run page shows the plan the run is working from:
 
 - For each service, the version it moves **from** and **to**, and the previous task definition.
 - For each config file, whether it changes, and for env files which key names were added, removed or changed. Values are never shown. Names that look like values are not listed; the plan says how many were left out.
+- For each env file, the branch and the start of the commit it was read from, with **chosen** when you picked the branch yourself.
 - A warning when a file comes from the `dev` fallback branch because the version's branch does not exist (only in environments with `config_fallback` on, which is the default for label `dev`).
 - The checks: the service exists, the image exists, each config source and destination can be read, Yumdrake can write, and no freeze applies (the `Frozen` check, with the freeze's reason). A failed check stops the run: it ends `failed` before anything is changed, and the run page lists the failed checks. Fix the cause and select **Run again**.
 

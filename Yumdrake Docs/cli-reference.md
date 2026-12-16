@@ -222,6 +222,8 @@ The options that choose what a run deploys are the same for `plan` and `run`:
 | `--only NAME[,NAME]...` | Narrow the selection to these groups or services. |
 | `--input NAME=VALUE` | Answer one of the job's [inputs](yaml-reference.md#inputs). Repeatable. The first `=` splits the name from the value. A missing `=` or an input given twice is a usage error (exit `2`); an unknown name or a bad value is refused by the server, naming the input. |
 | `--latest` | A group with no `--set` takes its newest common version. A group that takes no version is skipped. |
+| `--config-branch BRANCH` | Read the env files from `BRANCH` of the config repository, in every selected group that takes a version. Without it the branch is named like the version. |
+| `--config-branch GROUP=BRANCH` | The same for one group. Repeatable. A value whose text before the first `=` is not a group of the job is taken as a branch name, since git allows `=` in a branch name. A chosen branch that does not exist fails the plan; it never falls back to `dev`. |
 
 A group needs a version when one of its steps uses `copy-config` or `ecs-deploy`, or writes `{version}` in one of its fields (as the file actions of a frontend job do). A group whose steps only use `ecs-restart`, `verify`, `ecs-shutdown` or `ecs-resume`, or file actions that do not write `{version}`, is selected without `--set`, and its services show in the plan with no version change. For a service listed from S3 the version is the name of a folder of the build bucket, such as `--set site=2.1.0`.
 
@@ -230,10 +232,10 @@ Every name is checked against the job before anything is created, and all the pr
 ### yumdrake plan
 
 ```
-yumdrake plan JOB --env ENV [--set ...] [--only ...] [--latest] [-o json]
+yumdrake plan JOB --env ENV [--set ...] [--only ...] [--latest] [--config-branch ...] [-o json]
 ```
 
-Creates a planned run and prints its plan: the version changes, the config changes (key names only, never values), one line `step <name>: ...` for each file step of each service (what it copies, runs, publishes, invalidates or checks, with the accounts it uses and what the plan pinned), the AWS accounts the run changes besides its own (`Changes AWS account N (step x); it follows the environments ...`, and the reason it needs an approval), the checks, any fallback warnings and the run number. The run is **not started**; start it within an hour. Exit `0` when every check passed, `1` when one failed. With `-o json` it prints `{"run": ..., "plan": ...}`.
+Creates a planned run and prints its plan: the version changes, the config changes (key names only, never values), one line `step <name>: ...` for each file step of each service (what it copies, runs, publishes, invalidates or checks, with the accounts it uses and what the plan pinned), the AWS accounts the run changes besides its own (`Changes AWS account N (step x); it follows the environments ...`, and the reason it needs an approval), the checks, any fallback warnings and the run number. Each env file shows its branch and the start of its commit, and `(chosen)` when you chose the branch with `--config-branch`. The run is **not started**; start it within an hour. Exit `0` when every check passed, `1` when one failed. With `-o json` it prints `{"run": ..., "plan": ...}`.
 
 ```sh
 yumdrake plan deploy-backend --env dev-02 --set backends=1.4.2
@@ -242,7 +244,7 @@ yumdrake plan deploy-backend --env dev-02 --set backends=1.4.2
 ### yumdrake run
 
 ```
-yumdrake run JOB --env ENV [--set ...] [--only ...] [--latest]
+yumdrake run JOB --env ENV [--set ...] [--only ...] [--latest] [--config-branch ...]
              [--yes] [--watch] [--logs] [--wait-for-approval] [-o json]
 ```
 

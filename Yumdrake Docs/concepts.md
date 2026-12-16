@@ -120,6 +120,10 @@ Env files come from GitHub, named `<owner>/<repo>/<path>`. Yumdrake reads them f
 
 If that branch does not exist, an environment with `config_fallback` on (the default for label `dev`) falls back to the branch `dev`, and the plan marks the file with a fallback warning. An environment with `config_fallback` off does not fall back: the plan fails its check and the run cannot start. TOML files are read from S3, from the current object version at planning time.
 
+You can choose another branch of the config repository when you start a run. The choice is made for a group, next to its version, and applies to the env files of every service in that group. The plan then reads that branch instead of the one named like the version, shows the branch and commit, and marks the branch as chosen. A chosen branch never falls back: if it does not exist, the plan fails its check, whatever `config_fallback` says, because a branch you picked on purpose must not be replaced by another one without your knowing. The approval covers the chosen branch, so a plan that reads a different branch is a different plan.
+
+A schedule keeps the branch you chose, and so does a re-run of the failed services. A [trigger](how-to/start-a-run-from-a-trigger.md) and a job started by a `run-job` step do not take one: they use the branch named like the version.
+
 ## Config copies
 
 When a run is planned, every config file it touches is copied, encrypted, to the runner's artifact store (a directory, or an S3 bucket) so that the run deploys exactly what was reviewed and so that a restore has the previous contents. Copies are deleted after 30 days. A restore after that time can only put back the task definition.

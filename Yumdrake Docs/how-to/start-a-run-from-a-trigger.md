@@ -38,7 +38,7 @@ The request is `POST <fire_url>` (shown on the trigger once it is on) with two h
 - `X-Yumdrake-Timestamp`: Unix seconds, within 5 minutes of the server's clock.
 - `X-Yumdrake-Signature`: `sha256=` followed by the hex HMAC-SHA256 of the bytes `<timestamp>.<raw body>`, keyed with the secret's value. The body must be signed exactly as sent.
 
-The body is at most 16 KiB: `{"versions": {"backends": "1.4.2"}, "inputs": {"reason": "hotfix"}}`. Both are optional. Given `inputs` replace, name by name, the values stored with the trigger, and are checked like a person's; a group that needs a version and is not named gets its newest matching version. The body cannot set the environment, services or job.
+The body is at most 16 KiB: `{"versions": {"backends": "1.4.2"}, "inputs": {"reason": "hotfix"}}`. Both are optional. Given `inputs` replace, name by name, the values stored with the trigger, and are checked like a person's; a group that needs a version and is not named gets its newest matching version. The body cannot set the environment, services or job. A trigger cannot choose an env config branch: it reads the branch named like the version.
 
 ```sh
 URL='https://yumdrake.example.com/api/v1/triggers/9/fire'
