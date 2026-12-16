@@ -286,9 +286,9 @@ func OrchestratorExtension(cfg config.Orchestrator) func(context.Context, *slog.
 			})
 		}
 		if cfg.Metrics.EMF {
-			emitter := metrics.NewEmitter(pool, metricsOutput, metrics.Namespace, cfg.MetricsDimensions, metrics.Interval, log)
+			emitter := metrics.NewEmitter(pool, metricsOutput, metrics.Namespace, cfg.MetricsDimensions, cfg.MetricsInterval, log)
 			background = append(background, func(ctx context.Context) {
-				log.Info("metrics emitter started", "interval", metrics.Interval.String())
+				log.Info("metrics emitter started", "interval", cfg.MetricsInterval.String())
 				emitter.Run(ctx)
 				log.Info("metrics emitter stopped")
 			})

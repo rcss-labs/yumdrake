@@ -9,7 +9,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// Interval is how often metrics are emitted. Collect's window is the same length.
+// Interval is the default of how often metrics are emitted. The window of
+// Collect is the same length as the interval in use.
 const Interval = 60 * time.Second
 
 // Namespace is the CloudWatch namespace of every metric.
@@ -144,7 +145,7 @@ func (e *Emitter) release(conn *pgxpool.Conn) {
 // emit collects and writes one line. A failure is logged; the next tick tries again.
 func (e *Emitter) emit(ctx context.Context) {
 	at := e.now().UTC()
-	samples, err := Collect(ctx, e.pool, at)
+	samples, err := CollectWindow(ctx, e.pool, at, e.every)
 	if err != nil {
 		if ctx.Err() == nil {
 			e.log.Error("could not collect metrics", "error", err.Error())
@@ -152,7 +153,13 @@ func (e *Emitter) emit(ctx context.Context) {
 		return
 	}
 	for _, line := range splitSamples(samples) {
-		if err := Write(e.out, e.namespace, e.dims, at, line); err != nil {
+		// Under a minute the metrics are high resolution, so CloudWatch keeps
+		// the points apart and alarms may use periods of 10 or 30 seconds.
+		write := Write
+		if e.every < time.Minute {
+			write = WriteHighResolution
+		}
+		if err := write(e.out, e.namespace, e.dims, at, line); err != nil {
 			e.log.Error("could not write metrics", "error", err.Error())
 		}
 	}

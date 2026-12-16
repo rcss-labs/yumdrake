@@ -8,13 +8,18 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/store"
 )
 
-// window is how far back the counters and the run figures of one sample look.
-// It equals the emit interval, so every event lands in exactly one sample.
-const window = 60 * time.Second
-
-// Collect reads the values of one sample from the database. Counters cover the
-// window (now-60s, now]: a row at exactly now-60s belongs to the previous
-// sample, one at now to this one.
+// Collect reads the values of one sample from the database, with the standard
+// 60 second window. See CollectWindow.
+//
+// Counters cover the window (now-window, now]: a row at exactly now-window
+// belongs to the previous sample, one at now to this one. The window is the
+// emit interval, so every event lands in exactly one sample. Counters
+// (ExpiredLeases, RunsFinished, RunsFailed, LogPersistenceFailures,
+// AWSThrottles, NotificationFailures) and RunDuration therefore count what
+// happened in one interval: with a 10s interval a CloudWatch Sum over a 60s
+// period is still the count for those 60 seconds, but a Maximum or Average of
+// it is not. The other metrics are gauges read at the time of the sample and
+// do not depend on the window.
 //
 //   - QueueDepth, OldestQueuedLegAge (0 when nothing is queued)
 //   - ActiveRunners: runners seen within store.RunnerGoneAfter
@@ -38,6 +43,12 @@ const window = 60 * time.Second
 //     job sources that have been checked at least once; absent when none has
 //     (a source never checked is not counted, it has no last sync to age)
 func Collect(ctx context.Context, db store.DBTX, now time.Time) ([]Sample, error) {
+	return CollectWindow(ctx, db, now, Interval)
+}
+
+// CollectWindow is Collect with a counter window of the given length, which
+// must be the emit interval. The list of metrics below is the same.
+func CollectWindow(ctx context.Context, db store.DBTX, now time.Time, window time.Duration) ([]Sample, error) {
 	since := now.Add(-window)
 	var samples []Sample
 	add := func(name string, value float64, unit string) {

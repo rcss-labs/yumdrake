@@ -330,10 +330,15 @@ type runningEmitter struct {
 
 func startEmitter(t *testing.T, pool *pgxpool.Pool, dims map[string]string) *runningEmitter {
 	t.Helper()
+	return startEmitterEvery(t, pool, dims, 30*time.Millisecond)
+}
+
+func startEmitterEvery(t *testing.T, pool *pgxpool.Pool, dims map[string]string, every time.Duration) *runningEmitter {
+	t.Helper()
 	out := &lockedBuffer{}
 	ctx, cancel := context.WithCancel(context.Background())
 	re := &runningEmitter{out: out, cancel: cancel, done: make(chan struct{})}
-	e := NewEmitter(pool, out, "Yumdrake", dims, 30*time.Millisecond, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	e := NewEmitter(pool, out, "Yumdrake", dims, every, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	go func() { defer close(re.done); e.Run(ctx) }()
 	t.Cleanup(re.stop)
 	return re
@@ -372,11 +377,21 @@ func TestEmitterWritesEMFLines(t *testing.T) {
 }
 
 func TestOnlyOneReplicaEmits(t *testing.T) {
-	t.Parallel()
+	// 10ms stands in for the fastest setting (10s) and 30ms for 30s: the lock
+	// and the takeover do not depend on the length of a tick, only on there being one.
+	for _, every := range []time.Duration{10 * time.Millisecond, 30 * time.Millisecond} {
+		t.Run(every.String(), func(t *testing.T) {
+			t.Parallel()
+			testOnlyOneReplicaEmits(t, every)
+		})
+	}
+}
+
+func testOnlyOneReplicaEmits(t *testing.T, every time.Duration) {
 	pool := newPool(t)
-	first := startEmitter(t, pool, nil)
+	first := startEmitterEvery(t, pool, nil, every)
 	waitFor(t, "the first emitter to write", func() bool { return first.out.lines() >= 1 })
-	second := startEmitter(t, pool, nil)
+	second := startEmitterEvery(t, pool, nil, every)
 
 	// Several ticks of both: only the lock holder writes. Counted in the holder's
 	// lines rather than a fixed sleep, since a tick queries the database and a
@@ -416,5 +431,102 @@ func TestRecordThrottlesStoresWhatWasCountedAndNothingWhenQuiet(t *testing.T) {
 	}
 	if got := one(t, samples, "AWSThrottles"); got != 3 {
 		t.Errorf("AWSThrottles = %v, want 3", got)
+	}
+}
+
+func TestCollectWindowCountsOnlyTheWindow(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := newPool(t)
+	f := newFixture(t, pool)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	ago := func(d time.Duration) *time.Time { return ptr(now.Add(-d)) }
+
+	// The window of 10s is (now-10s, now]: now-10s is outside, now is inside.
+	f.run(t, "failed", ago(30*time.Second), ago(0))
+	f.run(t, "failed", ago(30*time.Second), ago(9*time.Second))
+	f.run(t, "failed", ago(30*time.Second), ago(10*time.Second))
+	f.run(t, "succeeded", ago(30*time.Second), ago(30*time.Second))
+	for _, ev := range []struct {
+		kind string
+		ago  time.Duration
+	}{
+		{"lease_expired", 9 * time.Second}, {"lease_expired", 10 * time.Second},
+		{"log_persist_failed", 1 * time.Second}, {"log_persist_failed", 11 * time.Second},
+		{"aws_throttled", 5 * time.Second}, {"aws_throttled", 5 * time.Second}, {"aws_throttled", 20 * time.Second},
+	} {
+		if err := store.RecordEvent(ctx, pool, ev.kind, now.Add(-ev.ago)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := f.run(t, "succeeded", nil, ptr(now.Add(-time.Hour)))
+	for _, failedAt := range []time.Duration{5 * time.Second, 30 * time.Second} {
+		if err := store.EnqueueNotification(ctx, pool, store.Notification{RunID: run.ID, Kind: "started", Channel: "#deploys", Payload: []byte(`{}`)}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `UPDATE notifications SET state = 'failed', failed_at = $1 WHERE failed_at IS NULL`, now.Add(-failedAt)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	samples, err := CollectWindow(ctx, pool, now, 10*time.Second)
+	if err != nil {
+		t.Fatalf("CollectWindow: %v", err)
+	}
+	for name, want := range map[string]float64{
+		"RunsFinished":           2,
+		"RunsFailed":             2,
+		"ExpiredLeases":          1,
+		"LogPersistenceFailures": 1,
+		"AWSThrottles":           2,
+		"NotificationFailures":   1,
+	} {
+		if got := one(t, samples, name); got != want {
+			t.Errorf("%s = %v, want %v", name, got, want)
+		}
+	}
+	if got := valuesOf(samples, "RunDuration"); len(got) != 2 {
+		t.Errorf("RunDuration = %v, want one sample for each of the 2 runs finished in the window", got)
+	}
+}
+
+func TestEmitterWindowEqualsItsInterval(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := newPool(t)
+	// One throttle 5s ago and one 0.5s ago. A 2s window sees only the second;
+	// the old fixed one-minute window would see both.
+	for _, age := range []time.Duration{5 * time.Second, 500 * time.Millisecond} {
+		if err := store.RecordEvent(ctx, pool, "aws_throttled", time.Now().Add(-age)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	re := startEmitterEvery(t, pool, nil, 2*time.Second)
+	waitFor(t, "a line", func() bool { return re.out.lines() >= 1 })
+	re.stop()
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(re.out.first()), &doc); err != nil {
+		t.Fatalf("first line is not JSON: %v", err)
+	}
+	if got := string(doc["AWSThrottles"]); got != "1" {
+		t.Errorf("AWSThrottles = %s, want 1 (only the throttle inside the 2s window)", got)
+	}
+}
+
+func TestEmitterIsHighResolutionOnlyUnderAMinute(t *testing.T) {
+	t.Parallel()
+	pool := newPool(t)
+	for _, c := range []struct {
+		every time.Duration
+		want  bool
+	}{{10 * time.Second, true}, {30 * time.Second, true}, {time.Minute, false}, {5 * time.Minute, false}} {
+		t.Run(c.every.String(), func(t *testing.T) {
+			re := startEmitterEvery(t, pool, nil, c.every)
+			waitFor(t, "a line", func() bool { return re.out.lines() >= 1 })
+			re.stop()
+			if got := strings.Contains(re.out.first(), `"StorageResolution":1`); got != c.want {
+				t.Errorf("every %v: high resolution = %v, want %v\n%s", c.every, got, c.want, re.out.first())
+			}
+		})
 	}
 }
