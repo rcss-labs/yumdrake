@@ -97,14 +97,42 @@ func (s *Service) listConfigRepo(ctx context.Context, repo string) RepoBranches 
 		result.Unavailable = err.Error() // the factory's fixed messages name the owner and no credential
 		return result
 	}
-	found, err := ListBranches(ctx, client, repo, spec.VersionRule{Pattern: ".*", Sort: "semver", Limit: configBranchLimit})
+	found, err := ListBranches(ctx, client, repo, spec.VersionRule{Pattern: ".*", Sort: "semver"})
 	if err != nil {
 		result.Unavailable = branchesReason(err)
 		return result
 	}
+	found = capConfigBranches(found, configBranchLimit)
 	s.cacheSet(ctx, key, found)
 	result.Branches = tagsOfVersions(found)
 	return result
+}
+
+// capConfigBranches cuts a branch list (versions newest first, then the other
+// names) to limit entries without losing the named branches such as dev or a
+// hotfix: they all stay, and only the oldest versions are dropped. The order
+// of the list is kept.
+func capConfigBranches(list []Version, limit int) []Version {
+	if len(list) <= limit {
+		return list
+	}
+	named := 0
+	for _, v := range list {
+		if _, isVersion := parseSemver(v.Tag); !isVersion {
+			named++
+		}
+	}
+	room := max(limit-named, 0)
+	kept := make([]Version, 0, limit)
+	for _, v := range list {
+		if _, isVersion := parseSemver(v.Tag); !isVersion {
+			kept = append(kept, v)
+		} else if room > 0 {
+			kept = append(kept, v)
+			room--
+		}
+	}
+	return kept[:min(len(kept), limit)]
 }
 
 func tagsOfVersions(list []Version) []string {

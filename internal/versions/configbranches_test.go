@@ -3,6 +3,7 @@ package versions_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -110,5 +111,32 @@ func TestConfigBranchesRefusesAnUnknownEnvironment(t *testing.T) {
 	_, err := newBranchService(nil).ConfigBranches(context.Background(), job, inv, "nope")
 	if !errors.Is(err, versions.ErrUnknownEnvironment) {
 		t.Errorf("err = %v", err)
+	}
+}
+
+func TestConfigBranchesCapKeepsTheNamedBranchesAndDropsTheOldestVersions(t *testing.T) {
+	names := []string{"hotfix-x", "dev", "main"}
+	for minor := 0; minor < 600; minor++ {
+		names = append(names, fmt.Sprintf("v1.%d.0", minor))
+	}
+	service := newBranchService(func(context.Context, string) (versions.Branches, error) {
+		return &fakeBranches{branches: map[string][]string{"acme/env-config": names}}, nil
+	})
+	job, inv := configBranchInventory()
+	got, err := service.ConfigBranches(context.Background(), job, inv, "prod-01")
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed := got.Groups[0].Repos[0].Branches
+	if len(listed) != 500 {
+		t.Fatalf("listed %d branches, want the cap of 500", len(listed))
+	}
+	for _, named := range []string{"dev", "hotfix-x", "main"} {
+		if !slices.Contains(listed, named) {
+			t.Errorf("%q was cut by the cap", named)
+		}
+	}
+	if listed[0] != "v1.599.0" || slices.Contains(listed, "v1.0.0") || !slices.Contains(listed, "v1.103.0") || slices.Contains(listed, "v1.102.0") {
+		t.Errorf("want the newest 497 versions (v1.599.0 down to v1.103.0) and no older one, got first %q", listed[0])
 	}
 }
