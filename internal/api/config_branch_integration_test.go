@@ -65,3 +65,15 @@ func TestScheduleKeepsTheConfigBranchOfItsSelection(t *testing.T) {
 		t.Errorf("selection = %v, want no config_branch", plain["selection"])
 	}
 }
+
+func TestRestoreRunDetailHasNoSelection(t *testing.T) {
+	f := newRunFixture(t)
+	id := f.newRun(f.jobID, devEnvironment, "s1")
+	// A restore stores its own bookkeeping under the group "restore"; that is not a selection of the POST shape.
+	f.exec(`UPDATE runs SET kind = 'restore', selection = '{"restore":{"services":{"s1":"1.0"}}}' WHERE id = $1`, id)
+	detail := f.mustDo("GET", fmt.Sprintf("/api/v1/runs/%d", id), nil, http.StatusOK)
+	selection, ok := detail["selection"].(map[string]any)
+	if !ok || len(selection) != 0 {
+		t.Errorf("restore selection = %v, want an empty object", detail["selection"])
+	}
+}

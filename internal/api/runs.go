@@ -631,7 +631,7 @@ func (s *server) buildDetail(ctx context.Context, run store.Run) (runDetailView,
 		SkippedSteps: shapeSkippedSteps(run.SkippedSteps), Inputs: shapeInputs(run.JobSnapshot, run.Inputs),
 		RequiresMet:           shapeRequiresMet(run.RequiresMet),
 		FailureStepsStartedAt: run.FailureStepsStartedAt, SuccessStepsStartedAt: run.SuccessStepsStartedAt, AlwaysStepsStartedAt: run.AlwaysStepsStartedAt,
-		RestoreNote: run.RestoreNote, Selection: shapeSelection(run.Selection),
+		RestoreNote: run.RestoreNote, Selection: shapeSelection(run.Kind, run.Selection),
 	}
 	if out.ChangeWindow, err = s.runChangeWindow(ctx, run, s.Now()); err != nil {
 		return runDetailView{}, err
@@ -1158,11 +1158,13 @@ func phaseOrRun(phase string) string {
 }
 
 // shapeSelection reads the selection stored with a run; an empty or unreadable
-// one (a restore has none) is an empty object.
-func shapeSelection(raw []byte) map[string]selectionGroup {
+// one is an empty object. A restore stores only its own bookkeeping under the
+// group "restore", which is not a selection a person made, so it is an empty
+// object too.
+func shapeSelection(kind string, raw []byte) map[string]selectionGroup {
 	out := map[string]selectionGroup{}
 	var stored engine.Selection
-	if len(raw) == 0 || json.Unmarshal(raw, &stored) != nil {
+	if kind == "restore" || len(raw) == 0 || json.Unmarshal(raw, &stored) != nil {
 		return out
 	}
 	for group, choice := range stored {
