@@ -292,13 +292,16 @@ type manifestService struct {
 }
 
 type manifestConfig struct {
-	Kind        string   `json:"kind"`
-	Name        string   `json:"name"`
-	Branch      string   `json:"branch"`
-	Fallback    bool     `json:"fallback"`
-	Change      string   `json:"change"`
-	Keys        *keyDiff `json:"keys"`
-	NotRestored string   `json:"not_restored"`
+	Kind     string `json:"kind"`
+	Name     string `json:"name"`
+	Branch   string `json:"branch"`
+	Commit   string `json:"commit"`
+	Fallback bool   `json:"fallback"`
+	// BranchChosen is set when the run was planned with a chosen config branch.
+	BranchChosen bool     `json:"branch_chosen"`
+	Change       string   `json:"change"`
+	Keys         *keyDiff `json:"keys"`
+	NotRestored  string   `json:"not_restored"`
 }
 
 type keyDiff struct {

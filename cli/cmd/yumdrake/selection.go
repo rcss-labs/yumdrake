@@ -12,8 +12,11 @@ import (
 // selectionGroup is one group's choice in the body of POST /jobs/{id}/runs.
 // Services holds every selected service; "" means the group's Version.
 type selectionGroup struct {
-	Version  string            `json:"version"`
-	Services map[string]string `json:"services"`
+	Version string `json:"version"`
+	// ConfigBranch is the env-config branch to read the group's env files from;
+	// left out when it follows the version.
+	ConfigBranch string            `json:"config_branch,omitempty"`
+	Services     map[string]string `json:"services"`
 }
 
 const takesNoVersion = "group %q takes no version: none of its steps deploys a version"
@@ -149,4 +152,65 @@ func buildSelection(job apispec.Job, sets, only []string, useLatest bool, latest
 		return nil, &cli.ExitError{Code: cli.ExitUsage, Message: strings.Join(problems, "\n")}
 	}
 	return selection, nil
+}
+
+// applyConfigBranches sets the env-config branch of the selected groups from
+// the --config-branch values. GROUP=BRANCH names one group (it must be selected
+// and take a version); a bare BRANCH goes to every selected group that takes a
+// version. A value whose text before the first "=" is not a group of the job is
+// a bare branch, since git allows "=" in branch names. A named group wins over
+// a bare branch.
+func applyConfigBranches(job apispec.Job, selection map[string]selectionGroup, values []string) error {
+	if len(values) == 0 {
+		return nil
+	}
+	var problems []string
+	problem := func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) }
+	bare, perGroup := "", map[string]string{}
+	for _, value := range values {
+		group, branch, found := strings.Cut(value, "=")
+		if _, isGroup := job.Group(group); found && isGroup {
+			if branch == "" {
+				problem("--config-branch %q needs a branch after the equals sign", value)
+				continue
+			}
+			if !job.GroupNeedsVersion(group) {
+				problem(takesNoVersion, group)
+				continue
+			}
+			if _, selected := selection[group]; !selected {
+				problem("--config-branch: group %q is not selected", group)
+				continue
+			}
+			perGroup[group] = branch
+			continue
+		}
+		if value == "" {
+			problem("--config-branch needs a branch name")
+			continue
+		}
+		bare = value
+	}
+	if bare != "" {
+		applied := false
+		for id, choice := range selection {
+			if job.GroupNeedsVersion(id) {
+				choice.ConfigBranch = bare
+				selection[id] = choice
+				applied = true
+			}
+		}
+		if !applied {
+			problem("--config-branch %q has no selected group that takes a version", bare)
+		}
+	}
+	for id, branch := range perGroup {
+		choice := selection[id]
+		choice.ConfigBranch = branch
+		selection[id] = choice
+	}
+	if len(problems) > 0 {
+		return &cli.ExitError{Code: cli.ExitUsage, Message: strings.Join(problems, "\n")}
+	}
+	return nil
 }

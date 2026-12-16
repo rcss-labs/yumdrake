@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"reflect"
 	"strings"
@@ -219,5 +220,92 @@ func TestBuildSelectionLatestWithoutTagsNamesTheGroup(t *testing.T) {
 		func(g string) (string, error) { return "", errors.New("group " + g + " has no tag every service has") })
 	if err == nil || !strings.Contains(err.Error(), "workers") {
 		t.Errorf("err = %v", err)
+	}
+}
+
+func TestApplyConfigBranches(t *testing.T) {
+	both := func() map[string]selectionGroup {
+		return map[string]selectionGroup{
+			"backends": {Version: "1.0.0", Services: map[string]string{"billing": ""}},
+			"workers":  {Version: "1.0.0", Services: map[string]string{"mailer": ""}},
+		}
+	}
+	t.Run("a bare branch applies to every selected group", func(t *testing.T) {
+		selection := both()
+		if err := applyConfigBranches(selectionJob(), selection, []string{"hotfix"}); err != nil {
+			t.Fatal(err)
+		}
+		if selection["backends"].ConfigBranch != "hotfix" || selection["workers"].ConfigBranch != "hotfix" {
+			t.Errorf("selection = %+v, want hotfix in both groups", selection)
+		}
+	})
+	t.Run("GROUP=BRANCH applies to one group and wins over a bare branch", func(t *testing.T) {
+		selection := both()
+		if err := applyConfigBranches(selectionJob(), selection, []string{"hotfix", "workers=release/2.1"}); err != nil {
+			t.Fatal(err)
+		}
+		if selection["backends"].ConfigBranch != "hotfix" || selection["workers"].ConfigBranch != "release/2.1" {
+			t.Errorf("selection = %+v", selection)
+		}
+	})
+	t.Run("an equals sign in a branch name stays in the branch unless a group is named", func(t *testing.T) {
+		selection := both()
+		if err := applyConfigBranches(selectionJob(), selection, []string{"fix=env"}); err != nil {
+			t.Fatal(err)
+		}
+		if selection["backends"].ConfigBranch != "fix=env" {
+			t.Errorf("selection = %+v", selection)
+		}
+	})
+	t.Run("a group that takes no version is skipped by a bare branch and refused by name", func(t *testing.T) {
+		selection := map[string]selectionGroup{
+			"backends": {Version: "1.0.0", Services: map[string]string{"billing": ""}},
+			"ops":      {Services: map[string]string{"cache": ""}},
+		}
+		if err := applyConfigBranches(mixedSelectionJob(), selection, []string{"hotfix"}); err != nil {
+			t.Fatal(err)
+		}
+		if selection["ops"].ConfigBranch != "" || selection["backends"].ConfigBranch != "hotfix" {
+			t.Errorf("selection = %+v", selection)
+		}
+		err := applyConfigBranches(mixedSelectionJob(), selection, []string{"ops=hotfix"})
+		if err == nil || !strings.Contains(err.Error(), `group "ops" takes no version`) {
+			t.Errorf("err = %v, want a refusal naming ops", err)
+		}
+	})
+	t.Run("a group that is not selected is refused", func(t *testing.T) {
+		selection := map[string]selectionGroup{"backends": {Version: "1.0.0", Services: map[string]string{"billing": ""}}}
+		err := applyConfigBranches(selectionJob(), selection, []string{"workers=hotfix"})
+		if err == nil || !strings.Contains(err.Error(), `group "workers" is not selected`) {
+			t.Errorf("err = %v", err)
+		}
+	})
+	t.Run("a bare branch with no group that takes a version is refused", func(t *testing.T) {
+		selection := map[string]selectionGroup{"ops": {Services: map[string]string{"cache": ""}}}
+		err := applyConfigBranches(mixedSelectionJob(), selection, []string{"hotfix"})
+		if err == nil || !strings.Contains(err.Error(), "--config-branch") {
+			t.Errorf("err = %v", err)
+		}
+	})
+	t.Run("an empty branch is refused", func(t *testing.T) {
+		for _, value := range []string{"", "workers="} {
+			if err := applyConfigBranches(selectionJob(), both(), []string{value}); err == nil {
+				t.Errorf("--config-branch %q: want an error", value)
+			}
+		}
+	})
+	t.Run("no flag changes nothing", func(t *testing.T) {
+		selection := both()
+		if err := applyConfigBranches(selectionJob(), selection, nil); err != nil || !reflect.DeepEqual(selection, both()) {
+			t.Errorf("selection = %+v, err = %v", selection, err)
+		}
+	})
+}
+
+func TestSelectionGroupLeavesOutAnEmptyConfigBranch(t *testing.T) {
+	plain, _ := json.Marshal(selectionGroup{Version: "1", Services: map[string]string{"a": ""}})
+	chosen, _ := json.Marshal(selectionGroup{Version: "1", ConfigBranch: "hotfix", Services: map[string]string{"a": ""}})
+	if strings.Contains(string(plain), "config_branch") || !strings.Contains(string(chosen), `"config_branch":"hotfix"`) {
+		t.Errorf("plain = %s, chosen = %s", plain, chosen)
 	}
 }

@@ -1078,3 +1078,47 @@ func TestDescribeStepSSMCommand(t *testing.T) {
 		})
 	}
 }
+
+func TestPlanSendsTheConfigBranchesAndShowsTheBranchOfEachEnvFile(t *testing.T) {
+	h, f := newFlow(t)
+	manifest := manifestFixture(false)
+	manifest["services"].([]map[string]any)[0]["config"] = []map[string]any{
+		{"kind": "env", "name": "app.env", "branch": "hotfix", "commit": "0123456789abcdef", "branch_chosen": true, "change": "changed"},
+		{"kind": "env", "name": "other.env", "branch": "1.4.2", "commit": "fedcba9876543210", "change": "unchanged"},
+		{"kind": "toml", "name": "limits.toml", "change": "unchanged"},
+	}
+	f.reply("GET /api/v1/runs/{id}/plan", 200, manifest)
+
+	code, stdout, stderr := h.run(planArgs("plan", "--config-branch", "hotfix", "--config-branch", "workers=release/2.1")...)
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	contains(t, "plan", stdout, "app.env: changed", "branch hotfix (chosen) at 0123456", "other.env: unchanged", "branch 1.4.2 at fedcba9")
+	if strings.Contains(stdout, "limits.toml: unchanged (branch") {
+		t.Errorf("a toml file has no branch:\n%s", stdout)
+	}
+	posts := f.requests("POST /api/v1/jobs/roll-backends/runs")
+	if len(posts) != 1 {
+		t.Fatalf("create requests = %d", len(posts))
+	}
+	var body struct {
+		Selection map[string]selectionGroup `json:"selection"`
+	}
+	if err := json.Unmarshal([]byte(posts[0].Body), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Selection["backends"].ConfigBranch != "hotfix" || body.Selection["workers"].ConfigBranch != "release/2.1" {
+		t.Errorf("selection = %+v, want hotfix for backends and release/2.1 for workers", body.Selection)
+	}
+}
+
+func TestPlanRefusesABadConfigBranchBeforeCreatingAnything(t *testing.T) {
+	h, f := newFlow(t)
+	code, _, stderr := h.run(planArgs("plan", "--config-branch", "workers=")...)
+	if code == 0 || !strings.Contains(stderr, "needs a branch") {
+		t.Errorf("exit %d, stderr %q, want a refusal that asks for a branch", code, stderr)
+	}
+	if n := len(f.requests("POST /api/v1/jobs/roll-backends/runs")); n != 0 {
+		t.Errorf("create requests = %d, want none", n)
+	}
+}

@@ -28,6 +28,12 @@ const selectionHelp = `Choosing what to deploy:
                          give one service of the group its own version
   --only NAME[,NAME]...  narrow the selection to these groups or services
   --latest               a group with no --set takes its newest common version
+  --config-branch BRANCH read the env files from this branch of the config
+                         repository, in every group that takes a version
+  --config-branch GROUP=BRANCH
+                         the same for one group (repeatable). Without it the
+                         branch is named like the version. A branch that does
+                         not exist fails the plan; it never falls back to dev.
 Every name is checked against the job before anything is created.
 
 Answering the job's inputs:
@@ -37,7 +43,7 @@ Answering the job's inputs:
 `
 
 const planHelp = `usage: yumdrake plan JOB --env ENV [--set GROUP=VERSION]... [--set GROUP.SERVICE=VERSION]...
-                     [--only NAME[,NAME]...] [--latest] [-o json]
+                     [--only NAME[,NAME]...] [--latest] [--config-branch [GROUP=]BRANCH]... [-o json]
 
 Create a planned run and print its plan: the version changes, the config
 changes (key names only, never values), the checks and any fallback
@@ -110,12 +116,15 @@ type selectionFlags struct {
 	only   stringList
 	inputs stringList
 	latest bool
+	// configBranches are the --config-branch values: BRANCH or GROUP=BRANCH.
+	configBranches stringList
 }
 
 func (sf *selectionFlags) register(c *commandFlags) {
 	c.StringVar(&sf.env, "env", "", "the environment")
 	c.Var(&sf.sets, "set", "GROUP=VERSION or GROUP.SERVICE=VERSION (repeatable)")
 	c.Var(&sf.only, "only", "narrow to these groups or services (comma separated, repeatable)")
+	c.Var(&sf.configBranches, "config-branch", "BRANCH or GROUP=BRANCH: read the env files from this branch of the config repository (repeatable)")
 	c.Var(&sf.inputs, "input", "NAME=VALUE: an answer to one of the job's inputs (repeatable)")
 	c.BoolVar(&sf.latest, "latest", false, "a group with no --set takes its newest common version")
 }
@@ -182,6 +191,9 @@ func (s *session) planRun(jobID string, sf *selectionFlags) (*planned, error) {
 		return s.newestCommonVersion(job.apiRef(), sf.env, group)
 	})
 	if err != nil {
+		return nil, err
+	}
+	if err := applyConfigBranches(*detail.Definition, selection, sf.configBranches); err != nil {
 		return nil, err
 	}
 	body := map[string]any{"environment": sf.env, "selection": selection, "start": false}
@@ -296,7 +308,7 @@ func (s *session) printPlan(p *planned) int {
 			}
 		}
 		for _, c := range svc.Config {
-			s.textf("    %s: %s%s\n", c.Name, orDash(c.Change), describeKeys(c.Keys))
+			s.textf("    %s: %s%s%s\n", c.Name, orDash(c.Change), describeKeys(c.Keys), describeBranch(c))
 			if c.Fallback {
 				s.textf("    WARNING: %s uses the fallback branch %q because the version's branch does not exist\n", c.Name, c.Branch)
 			}
@@ -1384,4 +1396,21 @@ func parseInputFlags(flags []string) (map[string]string, error) {
 		inputs[name] = value
 	}
 	return inputs, nil
+}
+
+// describeBranch says which branch an env file was read from, and the start
+// of its commit: " (branch hotfix (chosen) at 0123456)". Empty for a file with
+// no branch (a toml file).
+func describeBranch(c manifestConfig) string {
+	if c.Branch == "" {
+		return ""
+	}
+	text := " (branch " + c.Branch
+	if c.BranchChosen {
+		text += " (chosen)"
+	}
+	if c.Commit != "" {
+		text += " at " + c.Commit[:min(len(c.Commit), 7)]
+	}
+	return text + ")"
 }
