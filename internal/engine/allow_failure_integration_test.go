@@ -233,6 +233,7 @@ func TestAllowFailureOnAFailureStepKeepsTheRunFailedAndNamesItApart(t *testing.T
 
 func TestTheConfigBranchOfAGroupSurvivesTheStoredSelectionAndARerun(t *testing.T) {
 	h := allowHarness(t, nil, harnessOptions{})
+	h.withEnvFiles()
 	sel := selection("s1", "s2")
 	group := sel["g"]
 	group.ConfigBranch = "hotfix/env"

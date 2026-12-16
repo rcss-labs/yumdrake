@@ -171,6 +171,30 @@ func TestDueWeeklyScheduleCreatesAnOrdinaryRunAsItsOwner(t *testing.T) {
 	h.expectState(run.ID, "queued")
 }
 
+// withEnvFiles activates an inventory in which every service reads an env file
+// (the harness's services read none), so a config branch has something to choose.
+func (h *harness) withEnvFiles() {
+	h.t.Helper()
+	var inv spec.Inventory
+	if err := json.Unmarshal(h.snapshot.Inventory, &inv); err != nil {
+		h.t.Fatal(err)
+	}
+	for name, service := range inv.Services {
+		env := service.Environments[testEnvironment]
+		env.EnvFiles = []spec.EnvFile{{Name: "env", Destination: fmt.Sprintf("s3://cfg/staging/%s.env", name)}}
+		service.Environments[testEnvironment] = env
+	}
+	raw, err := json.Marshal(inv)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	snapshot, err := store.ActivateSnapshot(context.Background(), h.pool, "invcommit-env", raw, nil, h.clock.Now())
+	if err != nil {
+		h.t.Fatalf("ActivateSnapshot: %v", err)
+	}
+	h.snapshot = snapshot
+}
+
 const scheduleBranchSelectionJSON = `{"g":{"version":"1.0","config_branch":"hotfix/env","services":{"s1":""}}}`
 
 func withConfigBranchSelection(s *store.Schedule) { s.Selection = []byte(scheduleBranchSelectionJSON) }
@@ -179,6 +203,7 @@ func withConfigBranchSelection(s *store.Schedule) { s.Selection = []byte(schedul
 // selection, which the resolve leg reads its env files by, carries it.
 func TestDueScheduleWithAConfigBranchCreatesARunThatPlansWithIt(t *testing.T) {
 	h := newHarness(t, harnessOptions{})
+	h.withEnvFiles()
 	s := h.saveSchedule(h.starter, "Hotfix env", time.Minute, withConfigBranchSelection)
 
 	h.fire()
@@ -201,6 +226,7 @@ func TestDueScheduleWithAConfigBranchCreatesARunThatPlansWithIt(t *testing.T) {
 // and not a crash.
 func TestDueScheduleWithAConfigBranchIsRefusedWhenTheServiceNoLongerReadsEnvFiles(t *testing.T) {
 	h := newHarness(t, harnessOptions{})
+	h.withEnvFiles()
 	s := h.saveSchedule(h.starter, "Hotfix env", time.Minute, withConfigBranchSelection)
 
 	var inv spec.Inventory
