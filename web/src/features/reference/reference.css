@@ -101,6 +101,7 @@
 }
 .dr-main {
   min-width: 0;
+  max-width: 760px;
 }
 .dr-kind {
   display: flex;
@@ -198,6 +199,14 @@
     grid-template-columns: 250px minmax(0, 1fr);
     gap: 32px;
   }
+  .dr-entry {
+    grid-template-columns: minmax(0, 1fr) 200px;
+    gap: 40px;
+  }
+}
+
+/* Below this the text column would drop under about 60 characters: the facts go under the text. */
+@container (max-width: 980px) {
   .dr-entry {
     grid-template-columns: minmax(0, 1fr);
     gap: 8px;
