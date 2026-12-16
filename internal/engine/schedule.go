@@ -41,12 +41,13 @@ func (e *NotSchedulableError) Error() string {
 
 // scheduleSelection is the stored selection: the API's lower-case shape.
 type scheduleSelection map[string]struct {
-	Version  string            `json:"version"`
-	Services map[string]string `json:"services"`
+	Version      string            `json:"version"`
+	ConfigBranch string            `json:"config_branch"`
+	Services     map[string]string `json:"services"`
 }
 
 // SelectionFromJSON reads a selection in the shape the API takes and a schedule
-// stores: {group: {version, services: {service: version override}}}.
+// stores: {group: {version, config_branch, services: {service: version override}}}.
 func SelectionFromJSON(raw []byte) (Selection, error) {
 	var stored scheduleSelection
 	if err := json.Unmarshal(raw, &stored); err != nil {
@@ -54,7 +55,7 @@ func SelectionFromJSON(raw []byte) (Selection, error) {
 	}
 	sel := Selection{}
 	for group, choice := range stored {
-		sel[group] = GroupSelection{Version: choice.Version, Services: choice.Services}
+		sel[group] = GroupSelection{Version: choice.Version, ConfigBranch: choice.ConfigBranch, Services: choice.Services}
 	}
 	return sel, nil
 }

@@ -4,6 +4,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -227,5 +228,39 @@ func TestAllowFailureOnAFailureStepKeepsTheRunFailedAndNamesItApart(t *testing.T
 	final := h.expectState(run.ID, "failed")
 	if want := "no step succeeded" + AllowedToFailAfterwards + "tell"; final.EndReason != want {
 		t.Errorf("end reason = %q, want %q: the allowed failure is named apart, not as a failure", final.EndReason, want)
+	}
+}
+
+func TestTheConfigBranchOfAGroupSurvivesTheStoredSelectionAndARerun(t *testing.T) {
+	h := allowHarness(t, nil, harnessOptions{})
+	sel := selection("s1", "s2")
+	group := sel["g"]
+	group.ConfigBranch = "hotfix/env"
+	sel["g"] = group
+	run := h.runningWithPlanFor(sel, "s1", "s2")
+
+	var stored Selection
+	if err := json.Unmarshal(run.Selection, &stored); err != nil {
+		t.Fatal(err)
+	}
+	if stored["g"].ConfigBranch != "hotfix/env" {
+		t.Fatalf("stored selection = %s, want the config branch kept", run.Selection)
+	}
+
+	h.setLeg(h.stepLeg(run.ID, "warm", "s1").ID, "succeeded")
+	h.setLeg(h.stepLeg(run.ID, "warm", "s2").ID, "succeeded")
+	h.advance(run.ID)
+	h.failDeploy(run.ID, "s2")
+	h.finishDeploys(run.ID, "s1")
+	h.setLeg(h.failureLeg(run.ID, "cleanup", "s1").ID, "succeeded")
+	h.setLeg(h.failureLeg(run.ID, "cleanup", "s2").ID, "succeeded")
+	h.advance(run.ID)
+	h.expectState(run.ID, "partially_succeeded")
+	_, _, rerun, err := h.eng.RerunSelection(context.Background(), h.starter, run.ID)
+	if err != nil {
+		t.Fatalf("RerunSelection: %v", err)
+	}
+	if rerun["g"].ConfigBranch != "hotfix/env" {
+		t.Errorf("re-run selection = %+v, want config branch hotfix/env", rerun["g"])
 	}
 }
