@@ -12,9 +12,44 @@ The runner service has an Application Auto Scaling target between `runner_min_co
 
 The metric already counts the queued legs, so no separate policy on queue depth is needed. It also counts the legs in flight and the slots each runner adds. A policy on queued legs alone would ignore both.
 
-The orchestrator writes the metric once a minute, as CloudWatch embedded metric format, when `YUMDRAKE_METRICS` contains `emf` (the `metrics_mode` variable). If you run several orchestrators, only the one that holds the PostgreSQL advisory lock writes the metrics, so the numbers are never doubled.
+The orchestrator writes the metric once a minute by default (see `metrics_interval_seconds` below), as CloudWatch embedded metric format, when `YUMDRAKE_METRICS` contains `emf` (the `metrics_mode` variable). If you run several orchestrators, only the one that holds the PostgreSQL advisory lock writes the metrics, so the numbers are never doubled.
 
 The first `runner_on_demand_count` runners (2 by default) run on Fargate. Every runner above that runs on Fargate Spot.
+
+## How fast scaling reacts
+
+Application Auto Scaling target tracking reads the metric at one-minute granularity and has no setting for a shorter period. The Terraform provider (6.74) has none either, and a newer provider would not help, because the AWS API behind it has no such field. The alarms it creates need three one-minute data points above the target to scale out, so the first runner starts after about three minutes plus the time a Fargate task needs to start.
+
+The variable `metrics_interval_seconds` (default `60`) sets `YUMDRAKE_METRICS_INTERVAL`. With `10` or `30` the metrics are high resolution and the orchestrator writes a line every 10 or 30 seconds. Target tracking still evaluates one-minute data, so it takes the `Maximum` of the six (or two) points in each minute. That sees a short spike that a single point might miss, but it does not cut the three-minute wait on its own. For faster scale-out, turn on the fast scale-out policy below.
+
+### Fast scale-out
+
+To scale out in about 30 seconds, set both variables and apply:
+
+```hcl
+metrics_interval_seconds = 10
+runner_fast_scale_out    = true
+```
+
+`runner_fast_scale_out` (default `false`) adds a step-scaling policy and a CloudWatch alarm next to the target-tracking policy. It needs `metrics_interval_seconds` of `10` or `30`; with any other value Terraform stops with an error, because an alarm with a period of 60 seconds or more is no faster than target tracking.
+
+- The alarm `<name_prefix>-<environment>-runner-fast-scale-out` watches `RunnerUtilization` (`Maximum`, dimensions `metric_dimensions`) with a period of `metrics_interval_seconds`. It fires after 3 data points in a row above 100, that is after about 30 seconds of legs waiting at `10` (90 at `30`). Missing data does not count as breaching.
+- The policy then adds runners by how far utilization is above 100: `+1` at 100 to 200, `+2` at 200 to 400, `+4` above 400. The steps are fixed. A 60-second cooldown lets the new runners start and report before the next step, and `runner_max_count` still caps the total.
+- Target tracking stays and still scales in, by its own slow low alarm. When both ask for more runners, AWS applies the larger change. Do not edit the alarms AWS manages for target tracking.
+- The cost is one high-resolution CloudWatch alarm, on top of the cost of the high-resolution metrics.
+
+To watch it, look at the alarm state in CloudWatch, and list what scaling did:
+
+```sh
+aws application-autoscaling describe-scaling-activities \
+  --service-namespace ecs \
+  --resource-id service/<cluster>/<runner-service> \
+  --profile <profile> --region <region>
+```
+
+A step-scaling activity names the `runner-fast-scale-out` policy in its cause.
+
+The cost of a short interval: the orchestrator's log volume is 6 times larger at `10`, high-resolution custom metrics cost more than standard ones, and alarms with a period under 60 seconds cost more than standard alarms. The example alarms keep a 60-second period, with `Sum` for the counters, so they mean the same at any interval.
 
 ## Set the limits
 
@@ -27,6 +62,8 @@ The first `runner_on_demand_count` runners (2 by default) run on Fargate. Every 
 | `runner_on_demand_count` | `2` | Runners on Fargate. The rest run on Fargate Spot. |
 | `runner_scale_out_cooldown_seconds` | `60` | Seconds after a scale-out before the policy may scale out again. |
 | `runner_scale_in_cooldown_seconds` | `300` | Seconds after a scale-in before the policy may scale in again. |
+| `metrics_interval_seconds` | `60` | How often the orchestrator writes the metrics: `10`, `30` or a multiple of `60`. See [How fast scaling reacts](#how-fast-scaling-reacts). |
+| `runner_fast_scale_out` | `false` | Adds the step-scaling policy and alarm that scale out in about 30 seconds. Needs `metrics_interval_seconds` of `10` or `30`. See [Fast scale-out](#fast-scale-out). |
 | `runner_stop_timeout_seconds` | `120` | How long ECS waits after SIGTERM before it stops the runner task. |
 
 To save money between releases, lower `runner_min_count` to what a quiet week needs. Keep it at 2 or more. Raise `runner_max_count` to what release day needs. Apply the change with your Terraform run.

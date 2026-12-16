@@ -31,6 +31,9 @@ type Sample struct {
 type metricDefinition struct {
 	Name string `json:"Name"`
 	Unit string `json:"Unit,omitempty"`
+	// StorageResolution is 1 for a high-resolution metric and left out for a
+	// standard one, so standard output is the same bytes as before it existed.
+	StorageResolution int `json:"StorageResolution,omitempty"`
 }
 
 type metricDirective struct {
@@ -62,6 +65,17 @@ func Write(w io.Writer, namespace string, dims map[string]string, at time.Time, 
 // dimensions. Nothing is written when a property name is empty, "_aws", a
 // dimension name or a sample name. An empty property value is allowed.
 func WriteWithProperties(w io.Writer, namespace string, dims map[string]string, props map[string]string, at time.Time, samples []Sample) error {
+	return write(w, namespace, dims, props, at, samples, false)
+}
+
+// WriteHighResolution is Write with "StorageResolution": 1 on every metric,
+// which makes CloudWatch keep them as high-resolution metrics (periods down to
+// one second). Use it when emitting more often than once a minute.
+func WriteHighResolution(w io.Writer, namespace string, dims map[string]string, at time.Time, samples []Sample) error {
+	return write(w, namespace, dims, nil, at, samples, true)
+}
+
+func write(w io.Writer, namespace string, dims map[string]string, props map[string]string, at time.Time, samples []Sample, highResolution bool) error {
 	if len(samples) == 0 {
 		return errors.New("metrics: no samples")
 	}
@@ -115,7 +129,11 @@ func WriteWithProperties(w io.Writer, namespace string, dims map[string]string, 
 
 	definitions := make([]metricDefinition, 0, len(order))
 	for _, name := range order {
-		definitions = append(definitions, metricDefinition{Name: name, Unit: units[name]})
+		definition := metricDefinition{Name: name, Unit: units[name]}
+		if highResolution {
+			definition.StorageResolution = 1
+		}
+		definitions = append(definitions, definition)
 	}
 	directive := awsMetadata{
 		Timestamp: at.UnixMilli(),

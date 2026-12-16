@@ -264,7 +264,7 @@ variable "aws_endpoint_url" {
 }
 
 variable "metrics_mode" {
-  description = "Value of YUMDRAKE_METRICS: a comma-separated list of emf and prometheus. emf makes the orchestrator write CloudWatch embedded-metric-format log lines every 60 seconds; prometheus serves /metrics on port 9464. The alarms and runner scaling here depend on emf."
+  description = "Value of YUMDRAKE_METRICS: a comma-separated list of emf and prometheus. emf makes the orchestrator write CloudWatch embedded-metric-format log lines (every metrics_interval_seconds); prometheus serves /metrics on port 9464. The alarms and runner scaling here depend on emf."
   type        = string
   default     = "emf"
 
@@ -274,6 +274,28 @@ variable "metrics_mode" {
       length(distinct(split(",", var.metrics_mode))) == length(split(",", var.metrics_mode))
     )
     error_message = "metrics_mode is empty (metrics off) or a comma-separated list of emf and prometheus without repeats, for example emf or emf,prometheus."
+  }
+}
+
+variable "metrics_interval_seconds" {
+  description = "Value of YUMDRAKE_METRICS_INTERVAL in seconds: how often the orchestrator writes the EMF metrics. 60 (the default) is as before. 10, 30 or a multiple of 60 are allowed. Under 60 the metrics are CloudWatch high-resolution metrics, which cost more, and the log volume is 6 times larger at 10. The alarms here keep their 60-second period. Target tracking reads one-minute data whatever the interval; for faster runner scale-out set runner_fast_scale_out, which needs 10 or 30."
+  type        = number
+  default     = 60
+
+  validation {
+    condition     = var.metrics_interval_seconds == 10 || var.metrics_interval_seconds == 30 || (var.metrics_interval_seconds >= 60 && var.metrics_interval_seconds % 60 == 0)
+    error_message = "metrics_interval_seconds must be 10, 30 or a multiple of 60."
+  }
+}
+
+variable "runner_fast_scale_out" {
+  description = "Add a step-scaling policy and a high-resolution alarm that scale the runners out after about three metrics intervals (30 seconds at 10) of legs waiting, instead of the three to five minutes target tracking needs. Steps: +1 runner at utilization 100-200, +2 at 200-400, +4 above 400, with a 60 second cooldown. Target tracking keeps scaling in. Needs metrics_interval_seconds of 10 or 30; costs one high-resolution alarm."
+  type        = bool
+  default     = false
+
+  validation {
+    condition     = !var.runner_fast_scale_out || var.metrics_interval_seconds == 10 || var.metrics_interval_seconds == 30
+    error_message = "runner_fast_scale_out needs metrics_interval_seconds of 10 or 30, because the alarm uses that period and a period of 60 or more is no faster than target tracking."
   }
 }
 
