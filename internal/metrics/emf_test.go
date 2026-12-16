@@ -246,3 +246,37 @@ func TestWriteWithPropertiesRefusesClashingNames(t *testing.T) {
 		})
 	}
 }
+
+func TestWriteIsStandardResolutionByteForByte(t *testing.T) {
+	samples := []Sample{{Name: "QueueDepth", Value: 3, Unit: "Count"}, {Name: "RunDuration", Value: 12.5, Unit: "Seconds"}}
+	var out bytes.Buffer
+	if err := Write(&out, "Yumdrake", map[string]string{"Environment": "prod"}, time.UnixMilli(1700000000123), samples); err != nil {
+		t.Fatalf("Write: %v", err)
+	}
+	const want = `{"_aws":{"Timestamp":1700000000123,"CloudWatchMetrics":[{"Namespace":"Yumdrake","Dimensions":[["Environment"]],` +
+		`"Metrics":[{"Name":"QueueDepth","Unit":"Count"},{"Name":"RunDuration","Unit":"Seconds"}]}]},"Environment":"prod","QueueDepth":3,"RunDuration":12.5}` + "\n"
+	if out.String() != want {
+		t.Errorf("Write =\n%s\nwant\n%s", out.String(), want)
+	}
+}
+
+func TestWriteHighResolutionMarksEveryMetric(t *testing.T) {
+	samples := []Sample{{Name: "QueueDepth", Value: 3, Unit: "Count"}, {Name: "RunDuration", Value: 12.5, Unit: "Seconds"}, {Name: "RunDuration", Value: 40, Unit: "Seconds"}}
+	var out bytes.Buffer
+	if err := WriteHighResolution(&out, "Yumdrake", map[string]string{"Environment": "prod"}, time.UnixMilli(1700000000123), samples); err != nil {
+		t.Fatalf("WriteHighResolution: %v", err)
+	}
+	const want = `{"_aws":{"Timestamp":1700000000123,"CloudWatchMetrics":[{"Namespace":"Yumdrake","Dimensions":[["Environment"]],` +
+		`"Metrics":[{"Name":"QueueDepth","Unit":"Count","StorageResolution":1},{"Name":"RunDuration","Unit":"Seconds","StorageResolution":1}]}]},` +
+		`"Environment":"prod","QueueDepth":3,"RunDuration":[12.5,40]}` + "\n"
+	if out.String() != want {
+		t.Errorf("WriteHighResolution =\n%s\nwant\n%s", out.String(), want)
+	}
+}
+
+func TestWriteHighResolutionRefusesBadInputLikeWrite(t *testing.T) {
+	var out bytes.Buffer
+	if err := WriteHighResolution(&out, "Yumdrake", nil, time.Unix(1, 0), nil); err == nil || out.Len() != 0 {
+		t.Fatalf("WriteHighResolution with no samples: error = %v, output %q; want an error and no output", err, out.String())
+	}
+}
