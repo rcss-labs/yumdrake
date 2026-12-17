@@ -5,7 +5,7 @@
 // The chosen item is the console's scope (in the address), so the view follows the scope: the whole run is
 // the full log, a service is By service, a step is By step, and one leg stays in the view it was chosen from.
 // A run opens By step (RunPage picks defaultStep when the address names no scope).
-import { useMemo, useState, useSyncExternalStore } from 'react'
+import { Fragment, useMemo, useState, useSyncExternalStore } from 'react'
 import { Link } from 'react-router-dom'
 import type { LegState, RunDetail, RunLeg, RunStep } from '../../api/types'
 import { isFinalRunState } from '../../api/types'
@@ -14,8 +14,8 @@ import { servicePath } from '../service/servicePath'
 import { needsAttention, planningStep } from './consoleModel'
 import { phaseMark, phaseOf, type AfterPhase } from './phases'
 import { wholeRun, type ConsoleScope } from './scope'
-import { ECSRolloutResult } from './ECSRolloutResult'
-import { SSMCommandResult } from './SSMCommandResult'
+import { awaitsAction, rollbackNote, stageText } from './ecsRollout'
+import { hasDetails, LegDetails, opensByItself } from './LegDetails'
 import { clockOf, duration } from './time'
 import './run-progress.css'
 
@@ -173,12 +173,6 @@ function nextBatchNote(row: StepRow, now: number): string | null {
   return `batch ${Math.min(...pendingBatches)} of ${row.step?.batches} starts in ${duration(remaining)}`
 }
 
-/** What a finished run-code leg wrote for later steps, as it was written: "Outputs: bundle=3fa9c1". */
-function outputsNote(leg: RunLeg): string {
-  const entries = Object.entries(leg.outputs ?? {})
-  return entries.length === 0 ? '' : `Outputs: ${entries.map(([name, value]) => `${name}=${value}`).join(', ')}`
-}
-
 /** Trouble first, then legs at work, then finished legs slowest first, then the ones that never ran. */
 function legOrder(now: number) {
   const rank = (leg: RunLeg) => (needsAttention(leg.state) ? 0 : live(leg.state) ? 1 : leg.state === 'succeeded' ? 2 : 3)
@@ -320,6 +314,8 @@ function StepLegs({
   now: number
   onLeg(step: string, service: string): void
 }) {
+  // The details the user opened or closed, by leg; every other leg with trouble opens by itself.
+  const [toggled, setToggled] = useState<Record<number, boolean>>({})
   if (!row) return null
   if (row.planning || row.legs.length === 0) {
     return (
@@ -343,6 +339,11 @@ function StepLegs({
   const finished = legs.filter((leg) => leg.state === 'succeeded')
   const slowest = finished.length > 1 ? finished.reduce((a, b) => ((secondsOf(a, now) ?? 0) >= (secondsOf(b, now) ?? 0) ? a : b)).id : null
 
+  const isOpen = (leg: RunLeg) => toggled[leg.id] ?? opensByItself(leg)
+  const detailed = legs.filter(hasDetails)
+  const allOpen = detailed.every(isOpen)
+  const toggleAll = () => setToggled({ ...toggled, ...Object.fromEntries(detailed.map((leg) => [leg.id, !allOpen])) })
+
   return (
     <div className="rp-legs">
       <div className="rp-legs-h">
@@ -350,6 +351,11 @@ function StepLegs({
         <span className="rp-sub">{`${row.use} · ${row.group} · ${legs.length} ${legs.length === 1 ? 'service' : 'services'}`}</span>
         {batched && row.step && <span className="rp-sub">{batchText(row.step)}</span>}
         {stopped !== null && <span className="rp-sub">{stopped}</span>}
+        {detailed.length > 1 && (
+          <button type="button" className="rp-all" onClick={toggleAll}>
+            {allOpen ? 'Collapse all' : 'Expand all'}
+          </button>
+        )}
       </div>
       {wave !== null && <p className="rp-note">{wave}</p>}
       <div className="rp-legs-scroll">
@@ -357,59 +363,86 @@ function StepLegs({
           <thead>
             <tr>
               <th>Service</th>
-              <th>When</th>
-              <th className="rp-num">Started</th>
+              <th className="rp-when">When</th>
+              <th className="rp-num rp-started">Started</th>
               <th className="rp-num">Took</th>
             </tr>
           </thead>
           <tbody>
-            {legs.flatMap((leg, index) => {
+            {legs.map((leg, index) => {
               const seconds = secondsOf(leg, now)
               const start = ms(leg.started_at)
               const left = Number.isNaN(start) ? 0 : ((start - t0) / (t1 - t0)) * 100
               const width = seconds === null ? 0 : Math.max(1.5, ((seconds * 1000) / (t1 - t0)) * 100)
               const chosen = scope.kind === 'leg' && scope.step === row.key && scope.service === leg.service
-              const heading =
-                batched && leg.batch !== legs[index - 1]?.batch ? (
-                  <tr key={`batch-${leg.batch}`} className="rp-grp">
-                    <th colSpan={4} scope="colgroup">{`Batch ${leg.batch} of ${row.step?.batches}`}</th>
+              const open = hasDetails(leg) && isOpen(leg)
+              const rollout = leg.ecs_rollout
+              const stage = live(leg.state) && rollout?.stage ? stageText(rollout.stage) : ''
+              return (
+                <Fragment key={leg.id}>
+                  {batched && leg.batch !== legs[index - 1]?.batch && (
+                    <tr className="rp-grp">
+                      <th colSpan={4} scope="colgroup">{`Batch ${leg.batch} of ${row.step?.batches}`}</th>
+                    </tr>
+                  )}
+                  <tr data-service={leg.service} aria-current={chosen ? 'true' : undefined}>
+                    <td>
+                      <div className="rp-svc">
+                        {hasDetails(leg) ? (
+                          <button
+                            type="button"
+                            className="rp-toggle"
+                            aria-expanded={open}
+                            aria-label={`Details of ${leg.service}`}
+                            onClick={() => setToggled({ ...toggled, [leg.id]: !open })}
+                          >
+                            <svg viewBox="0 0 24 24" aria-hidden="true">
+                              <path d="m9 6 6 6-6 6" />
+                            </svg>
+                          </button>
+                        ) : (
+                          <span className="rp-toggle" aria-hidden="true" />
+                        )}
+                        <Mark state={leg.state} />
+                        <button type="button" className="rp-link" aria-label={`Show the log of ${leg.service} in ${row.key}`} onClick={() => onLeg(row.key, leg.service)}>
+                          {leg.service}
+                        </button>
+                        {leg.allowed ? (
+                          <span className="rp-tag rp-tag-warn">failed (allowed)</span>
+                        ) : needsAttention(leg.state) ? (
+                          <span className="rp-tag rp-tag-bad">{statusLabel(leg.state)}</span>
+                        ) : (
+                          <span className="rp-sr">{statusLabel(leg.state)}</span>
+                        )}
+                        {rollout && rollbackNote(rollout) !== '' && <span className="rp-tag rp-tag-bad">{rollbackNote(rollout)}</span>}
+                        {rollout && awaitsAction(rollout) && <span className="rp-tag rp-tag-warn">needs action</span>}
+                        {stage !== '' && <span className="rp-sub">{stage}</span>}
+                        {leg.id === slowest && <span className="rp-tag rp-tag-slow">slowest</span>}
+                        {leg.attempt > 1 && <span className="rp-sub">attempt {leg.attempt}</span>}
+                        {tryNote(leg, row.retryAttempts, now) !== '' && <span className="rp-sub">{tryNote(leg, row.retryAttempts, now)}</span>}
+                        {batched && leg.state === 'skipped' && leg.failure_short !== '' && <span className="rp-sub">{leg.failure_short}</span>}
+                        <Link className="rp-page" to={servicePath(leg.service)} aria-label={`${leg.service} service page`}>
+                          Page
+                        </Link>
+                      </div>
+                    </td>
+                    <td className="rp-when">
+                      <span className="rp-bar">
+                        {seconds !== null && <span data-tone={statusTone(leg.state)} style={{ left: `${left}%`, width: `${Math.min(width, 100 - left)}%` }} />}
+                      </span>
+                    </td>
+                    <td className="rp-num rp-started">{clock(leg.started_at)}</td>
+                    <td className="rp-num">{seconds === null ? statusLabel(leg.state) : `${duration(seconds)}${live(leg.state) ? '…' : ''}`}</td>
                   </tr>
-                ) : null
-              return [
-                heading,
-                <tr key={leg.id} data-service={leg.service} aria-current={chosen ? 'true' : undefined}>
-                  <td className="rp-svc">
-                    <Mark state={leg.state} />
-                    <button type="button" className="rp-link" aria-label={`Show the log of ${leg.service} in ${row.key}`} onClick={() => onLeg(row.key, leg.service)}>
-                      {leg.service}
-                    </button>
-                    {leg.allowed ? (
-                      <span className="rp-tag rp-tag-warn">failed (allowed)</span>
-                    ) : needsAttention(leg.state) ? (
-                      <span className="rp-tag rp-tag-bad">{statusLabel(leg.state)}</span>
-                    ) : (
-                      <span className="rp-sr">{statusLabel(leg.state)}</span>
-                    )}
-                    {leg.id === slowest && <span className="rp-tag rp-tag-slow">slowest</span>}
-                    {leg.attempt > 1 && <span className="rp-sub">attempt {leg.attempt}</span>}
-                    {outputsNote(leg) !== '' && <span className="rp-sub">{outputsNote(leg)}</span>}
-                    {tryNote(leg, row.retryAttempts, now) !== '' && <span className="rp-sub">{tryNote(leg, row.retryAttempts, now)}</span>}
-                    {batched && leg.state === 'skipped' && leg.failure_short !== '' && <span className="rp-sub">{leg.failure_short}</span>}
-                    {leg.ssm_command && <SSMCommandResult result={leg.ssm_command} />}
-                    {leg.ecs_rollout && <ECSRolloutResult rollout={leg.ecs_rollout} />}
-                    <Link className="rp-page" to={servicePath(leg.service)} aria-label={`${leg.service} service page`}>
-                      Page
-                    </Link>
-                  </td>
-                  <td className="rp-when">
-                    <span className="rp-bar">
-                      {seconds !== null && <span data-tone={statusTone(leg.state)} style={{ left: `${left}%`, width: `${Math.min(width, 100 - left)}%` }} />}
-                    </span>
-                  </td>
-                  <td className="rp-num">{clock(leg.started_at)}</td>
-                  <td className="rp-num">{seconds === null ? statusLabel(leg.state) : `${duration(seconds)}${live(leg.state) ? '…' : ''}`}</td>
-                </tr>,
-              ]
+                  {open && (
+                    <tr className="rp-more">
+                      <td colSpan={4}>
+                        <LegDetails leg={leg} />
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
+              )
             })}
           </tbody>
         </table>
