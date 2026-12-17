@@ -12,7 +12,7 @@ function rowValue(label: string): string | null {
 describe('ECSRolloutResult', () => {
   it('shows strategy and bake time', () => {
     render(<ECSRolloutResult rollout={{ strategy: 'BLUE_GREEN', bake_time_minutes: 15 }} />)
-    expect(rowValue('Strategy')).toBe('blue/green, bake time 15 min')
+    expect(rowValue('Deployment')).toBe('blue/green, bake time 15 min')
   })
 
   it('shows the deployment status, stage and reason', () => {
@@ -26,32 +26,53 @@ describe('ECSRolloutResult', () => {
         }}
       />,
     )
-    expect(rowValue('ECS deployment')).toBe('IN_PROGRESS · stage BAKE_TIME — Waiting for the bake time to finish')
+    expect(rowValue('Deployment')).toBe('In progress, rolling')
+    expect(rowValue('Stage')).toBe('baking')
+    expect(rowValue('Reason')).toBe('Waiting for the bake time to finish')
+  })
+
+  it.each([
+    ['ROLLBACK_SUCCESSFUL', 'Rolled back, blue/green'],
+    ['ROLLBACK_IN_PROGRESS', 'Rolling back, blue/green'],
+  ])('says in plain words that ECS went back (%s)', (status, text) => {
+    render(<ECSRolloutResult rollout={{ strategy: 'BLUE_GREEN', status }} />)
+    expect(rowValue('Deployment')).toBe(text)
   })
 
   it('shows the circuit breaker verdict', () => {
     render(<ECSRolloutResult rollout={{ strategy: 'ROLLING', circuit_breaker: { status: 'TRIGGERED', failures: 3, threshold: 3 } }} />)
-    expect(rowValue('Circuit breaker')).toBe('TRIGGERED: 3 of 3 failed tasks')
+    expect(rowValue('Circuit breaker')).toBe('Triggered: 3 of 3 failed tasks')
   })
 
   it('shows triggered alarms', () => {
     render(<ECSRolloutResult rollout={{ strategy: 'ROLLING', alarms: { status: 'TRIGGERED', triggered: ['web-5xx', 'web-latency'] } }} />)
-    expect(rowValue('Alarms')).toBe('TRIGGERED (web-5xx, web-latency)')
+    expect(rowValue('Alarms')).toBe('Triggered (web-5xx, web-latency)')
   })
 
   it('shows the alarm status alone without triggered alarms', () => {
     render(<ECSRolloutResult rollout={{ strategy: 'ROLLING', alarms: { status: 'MONITORING_COMPLETE', triggered: [] } }} />)
-    expect(rowValue('Alarms')).toBe('MONITORING_COMPLETE')
+    expect(rowValue('Alarms')).toBe('Monitoring complete')
+  })
+
+  it('leaves out a circuit breaker and alarms the service does not use', () => {
+    render(
+      <ECSRolloutResult
+        rollout={{ strategy: 'ROLLING', status: 'SUCCESSFUL', circuit_breaker: { status: 'DISABLED', failures: 0, threshold: 0 }, alarms: { status: 'DISABLED' } }}
+      />,
+    )
+    expect(rowValue('Deployment')).toBe('Successful, rolling')
+    expect(rowValue('Circuit breaker')).toBeNull()
+    expect(rowValue('Alarms')).toBeNull()
   })
 
   it('shows rolling for an empty strategy', () => {
     render(<ECSRolloutResult rollout={{ strategy: '' }} />)
-    expect(rowValue('Strategy')).toBe('rolling')
+    expect(rowValue('Deployment')).toBe('rolling')
   })
 
   it('shows no bake time for a rolling service', () => {
     render(<ECSRolloutResult rollout={{ strategy: 'ROLLING', bake_time_minutes: 0 }} />)
-    expect(rowValue('Strategy')).toBe('rolling')
+    expect(rowValue('Deployment')).toBe('rolling')
   })
 
   it('shows the rollback reason', () => {
@@ -82,8 +103,8 @@ describe('ECSRolloutResult', () => {
     expect(within(table).getAllByRole('columnheader').map((header) => header.textContent)).toEqual(['Hook', 'Target', 'Status'])
     const rows = within(table).getAllByRole('row').slice(1)
     expect(rows.map((row) => within(row).getAllByRole('cell').map((cell) => cell.textContent))).toEqual([
-      ['smoke', 'billing-smoke-fn', 'SUCCEEDED'],
-      ['pause', 'PAUSE', 'AWAITING_ACTION'],
+      ['smoke', 'billing-smoke-fn', 'Succeeded'],
+      ['pause', 'PAUSE', 'Awaiting action'],
     ])
     expect(screen.getByText('A pause hook is waiting: continue or roll back the deployment in ECS.')).toBeInTheDocument()
   })
@@ -108,8 +129,8 @@ describe('ECSRolloutResult', () => {
 
   it('omits rows without data', () => {
     render(<ECSRolloutResult rollout={{ strategy: 'ROLLING' }} />)
-    expect(rowValue('Strategy')).toBe('rolling')
-    for (const label of ['ECS deployment', 'Circuit breaker', 'Alarms', 'Rollback', 'Restore']) {
+    expect(rowValue('Deployment')).toBe('rolling')
+    for (const label of ['Stage', 'Reason', 'Circuit breaker', 'Alarms', 'Rollback', 'Restore']) {
       expect(rowValue(label)).toBeNull()
     }
     expect(screen.queryByRole('table')).not.toBeInTheDocument()

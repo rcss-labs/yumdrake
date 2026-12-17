@@ -83,18 +83,18 @@
 
 .rp-split {
   display: grid;
-  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
   align-items: start;
 }
 @media (max-width: 980px) {
   .rp-split {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
 /* steps, in run order */
 .rp-steps {
-  max-height: 520px;
+  max-height: 690px;
   overflow: auto;
   border-right: 1px solid var(--line);
 }
@@ -188,7 +188,7 @@
 .rp-legs-h {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
+  align-items: center;
   gap: 4px 10px;
   padding: 10px 16px;
   border-bottom: 1px solid var(--line);
@@ -198,7 +198,7 @@
   font: 500 14px 'IBM Plex Mono', ui-monospace, monospace;
 }
 .rp-legs-scroll {
-  max-height: 480px;
+  max-height: 640px;
   overflow: auto;
 }
 .rp table {
@@ -219,6 +219,10 @@
   border-bottom: 1px solid var(--line);
   white-space: nowrap;
 }
+.rp-legs th.rp-num {
+  text-align: right;
+  font-family: inherit;
+}
 .rp-legs td {
   padding: 5px 12px;
   border-bottom: 1px solid var(--line);
@@ -227,10 +231,150 @@
 .rp-legs tr[aria-current='true'] td {
   background: var(--run-b);
 }
+.rp-legs tr:has(+ .rp-more) > td {
+  border-bottom: 0;
+}
+.rp-all {
+  margin-left: auto;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--line2);
+  border-radius: var(--r);
+  background: Canvas;
+  color: var(--ink2);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.rp-all:hover {
+  background: var(--raised);
+}
 .rp-svc {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 2px 8px;
+}
+.rp-svc .rp-sub {
+  white-space: normal;
+}
+.rp-toggle {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin: 0 -4px 0 -6px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--ink3);
+}
+button.rp-toggle {
+  cursor: pointer;
+}
+button.rp-toggle:hover {
+  background: var(--raised);
+  color: var(--ink);
+}
+.rp-toggle svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.rp-toggle[aria-expanded='true'] svg {
+  transform: rotate(90deg);
+}
+
+/* a leg's details, in a row of their own under the leg */
+.rp-legs .rp-more > td {
+  padding: 0 12px 12px 30px;
+  white-space: normal;
+}
+.rp-details {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 14px;
+  border-radius: var(--r);
+  background: var(--bg);
+  font-size: 13px;
+}
+.rp-failure {
+  margin: 0;
+  font-weight: 500;
+  color: var(--bad-t);
+  overflow-wrap: anywhere;
+}
+.ui-facts.rp-facts {
+  flex-direction: column;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+.rp-facts > div {
+  display: grid;
+  grid-template-columns: 112px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 0 12px;
+  padding: 0;
+  border: 0;
+}
+.rp-facts dt {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.rp-facts dd {
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+.rp-output {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+.rp-output code {
+  flex: 1;
+  min-width: 0;
+  font: 12.5px 'IBM Plex Mono', ui-monospace, monospace;
+}
+.rp-output button {
+  flex: none;
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.rp-details .ui-note {
+  margin-bottom: 8px;
+  padding: 6px 10px;
+  font-size: 13px;
+}
+.rp-details .ui-table {
+  margin: 6px 0;
+}
+.rp-details .ui-table caption {
+  text-align: left;
+  font-size: 12px;
+  color: var(--ink3);
+  overflow-wrap: anywhere;
+}
+.rp-details .ui-table th {
+  position: static;
+  background: none;
+}
+.rp-details .ui-table :is(th, td) {
+  padding: 5px 12px 5px 0;
 }
 .rp-link {
   border: 0;
@@ -250,6 +394,12 @@
   margin-left: auto;
   font-size: 12px;
   color: var(--ink3);
+  text-decoration: none;
+}
+.rp-page:hover,
+.rp-page:focus-visible {
+  color: var(--accent);
+  text-decoration: underline;
 }
 .rp-tag {
   font-size: 11px;
@@ -270,7 +420,7 @@
   background: var(--wait-b);
 }
 .rp-when {
-  width: 34%;
+  width: 26%;
 }
 .rp-bar {
   position: relative;
@@ -346,6 +496,20 @@
   color: var(--ink2);
 }
 @media (max-width: 640px) {
+  /* Only the name and how long it took fit; the details row still spans the table. */
+  .rp-legs :is(th, td):is(.rp-when, .rp-started) {
+    display: none;
+  }
+  .rp-legs th,
+  .rp-legs td {
+    padding-inline: 8px;
+  }
+  .rp-legs .rp-more > td {
+    padding-inline: 8px;
+  }
+  .rp-facts > div {
+    grid-template-columns: minmax(0, 1fr);
+  }
   .rp-srow th {
     width: 120px;
     max-width: 120px;

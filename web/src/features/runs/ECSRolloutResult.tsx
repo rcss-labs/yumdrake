@@ -1,5 +1,6 @@
 import type { ECSRollout } from '../../api/types'
 import { Facts, Note, type Fact } from '../../ui'
+import { awaitsAction, plainStatus, stageText } from './ecsRollout'
 
 const strategyLabels: Record<string, string> = {
   BLUE_GREEN: 'blue/green',
@@ -9,18 +10,21 @@ const strategyLabels: Record<string, string> = {
   '': 'rolling',
 }
 
-// What ECS reported for a leg's rollout: the strategy, the deployment's stage, the circuit breaker and alarm verdicts,
-// any rollback, and the lifecycle hooks. Each row shows only when ECS reported its data.
+// What ECS reported for a leg's rollout: the deployment and its strategy, the stage, the circuit breaker and alarm
+// verdicts, any rollback, and the lifecycle hooks. Each row shows only when ECS reported its data, and a circuit breaker
+// or alarms the service does not use are left out.
 export function ECSRolloutResult({ rollout }: { rollout: ECSRollout }) {
-  const facts: Fact[] = [{ label: 'Strategy', value: strategyOf(rollout) }]
-  if (rollout.status !== undefined) facts.push({ label: 'ECS deployment', value: deploymentOf(rollout) })
-  if (rollout.circuit_breaker) {
+  const facts: Fact[] = [{ label: 'Deployment', value: rollout.status ? `${plainStatus(rollout.status)}, ${strategyOf(rollout)}` : strategyOf(rollout) }]
+  if (rollout.stage) facts.push({ label: 'Stage', value: stageText(rollout.stage) })
+  if (rollout.status_reason) facts.push({ label: 'Reason', value: rollout.status_reason })
+  if (rollout.circuit_breaker && rollout.circuit_breaker.status !== 'DISABLED') {
     const { status, failures, threshold } = rollout.circuit_breaker
-    facts.push({ label: 'Circuit breaker', value: `${status}: ${failures} of ${threshold} failed tasks` })
+    facts.push({ label: 'Circuit breaker', value: `${plainStatus(status)}: ${failures} of ${threshold} failed tasks` })
   }
-  if (rollout.alarms) {
+  if (rollout.alarms && rollout.alarms.status !== 'DISABLED') {
+    const status = plainStatus(rollout.alarms.status)
     const triggered = rollout.alarms.triggered ?? []
-    facts.push({ label: 'Alarms', value: triggered.length > 0 ? `${rollout.alarms.status} (${triggered.join(', ')})` : rollout.alarms.status })
+    facts.push({ label: 'Alarms', value: triggered.length > 0 ? `${status} (${triggered.join(', ')})` : status })
   }
   if (rollout.rollback) facts.push({ label: 'Rollback', value: rollout.rollback.reason })
   if (rollout.via === 'ecs-rollback') {
@@ -37,7 +41,8 @@ export function ECSRolloutResult({ rollout }: { rollout: ECSRollout }) {
     : 'Lifecycle hooks'
   return (
     <div className="ui-table-scroll">
-      <Facts items={facts} />
+      {awaitsAction(rollout) && <Note tone="warning">A pause hook is waiting: continue or roll back the deployment in ECS.</Note>}
+      <Facts className="rp-facts" items={facts} />
       {hooks.length > 0 && (
         <table className="ui-table">
           <caption>{hooksCaption}</caption>
@@ -53,14 +58,11 @@ export function ECSRolloutResult({ rollout }: { rollout: ECSRollout }) {
               <tr key={hook.id}>
                 <td>{hook.id}</td>
                 <td>{hook.target ?? hook.target_type ?? ''}</td>
-                <td>{hook.status}</td>
+                <td>{plainStatus(hook.status)}</td>
               </tr>
             ))}
           </tbody>
         </table>
-      )}
-      {hooks.some((hook) => hook.status === 'AWAITING_ACTION') && (
-        <Note>A pause hook is waiting: continue or roll back the deployment in ECS.</Note>
       )}
     </div>
   )
@@ -70,11 +72,4 @@ function strategyOf(rollout: ECSRollout): string {
   const label = strategyLabels[rollout.strategy] ?? rollout.strategy.toLowerCase()
   const rolling = rollout.strategy === '' || rollout.strategy === 'ROLLING'
   return rolling || rollout.bake_time_minutes === undefined ? label : `${label}, bake time ${rollout.bake_time_minutes} min`
-}
-
-function deploymentOf(rollout: ECSRollout): string {
-  let text = rollout.status ?? ''
-  if (rollout.stage) text += ` · stage ${rollout.stage}`
-  if (rollout.status_reason) text += ` — ${rollout.status_reason}`
-  return text
 }

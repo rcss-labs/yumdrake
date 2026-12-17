@@ -89,14 +89,16 @@ The leg checks the strategy again just before it updates the service. If someone
 
 ## What the run shows
 
-The leg shows, while it runs:
+On the run page each service is one line, which names the stage ECS is in while the leg runs. Open the arrow beside a service to see:
 
-- the strategy and the bake time;
-- the ECS deployment status and stage;
-- the circuit breaker, for example `MONITORING: 1 of 3 failed tasks`;
-- the alarms;
+- the ECS deployment status, the strategy and the bake time;
+- the stage, and ECS's reason when it gives one;
+- the circuit breaker, for example `Monitoring: 1 of 3 failed tasks`, when the service uses one;
+- the alarms, when the service uses them;
 - the rollback reason, when ECS rolls back;
 - the lifecycle hooks.
+
+These details open by themselves when the leg failed, ECS rolled back, the circuit breaker or an alarm was triggered, or a pause hook is waiting.
 
 A blue/green leg (and a linear or canary one) waits for ECS's service deployment. It ends:
 

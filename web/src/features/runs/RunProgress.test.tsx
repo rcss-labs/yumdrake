@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import type { ReactElement } from 'react'
 import { MemoryRouter } from 'react-router-dom'
 import { describe, expect, it, vi } from 'vitest'
-import type { RunDetail } from '../../api/types'
+import type { ECSRollout, RunDetail, RunLeg } from '../../api/types'
 import { mockState, runIds } from '../../test/server'
 import { buildRun, standardLegs } from '../../test/runFixtures'
 import { RunProgress } from './RunProgress'
@@ -48,7 +48,7 @@ describe('RunProgress', () => {
   it('lists the legs of the selected step, failed first, with when each started and how long it took', () => {
     show({ kind: 'step', step: 'copy-config' })
     const table = screen.getByRole('table', { name: 'copy-config legs' })
-    const rows = within(table).getAllByRole('row').slice(1)
+    const rows = within(table).getAllByRole('row').filter((row) => row.hasAttribute('data-service'))
     expect(rows.map((row) => row.getAttribute('data-service'))).toEqual(['billing', 'backend-api'])
     expect(rows[0]).toHaveTextContent('Failed')
     expect(rows[1]).toHaveTextContent('15s')
@@ -104,89 +104,123 @@ describe('RunProgress', () => {
   })
 })
 
-describe('the result of an ssm-command leg', () => {
-  it('shows the command result inside the row of its leg and nowhere else', () => {
-    const legs = standardLegs(['billing', 'web'], { revalidate: 'succeeded' }, ['run'])
+describe('the details of a leg', () => {
+  // One step over the given services; each service's leg takes the fields given for it.
+  const runWith = (step: string, use: string, fields: Record<string, Partial<RunLeg>>): RunDetail => {
     const built = buildRun({
       id: 902,
       job: 3,
       environment: 'hetzner-01',
       state: 'running',
       services: {},
-      steps: [{ name: 'run', use: 'ssm-command' }],
-      legs,
+      steps: [{ name: step, use }],
+      legs: standardLegs(Object.keys(fields), { revalidate: 'succeeded' }, [step]),
       requestedBy: { id: 3, name: 'Omer Katz' },
       createdAt: '2026-11-27T11:48:00Z',
       startedAt: '2026-11-27T11:50:00Z',
     })
-    const run: RunDetail = {
-      ...built,
-      legs: built.legs.map((leg) =>
-        leg.service === 'billing' && leg.step === 'run'
-          ? { ...leg, ssm_command: { command_id: 'cmd-7f3a', instances: [{ id: 'i-0abc123', name: 'jump-1', status: 'Success', exit_code: 0 }] } }
-          : leg,
-      ),
-    }
-    render(<RunProgress run={run} scope={{ kind: 'step', step: 'run' }} onSelect={() => {}} />)
-    const table = screen.getByRole('table', { name: 'run legs' })
-    expect(within(table).getByRole('table', { name: 'Command cmd-7f3a' })).toHaveTextContent('i-0abc123')
-    expect(within(table).getByText('web').closest('tr')).not.toHaveTextContent('Command')
-  })
-})
+    return { ...built, legs: built.legs.map((leg) => (leg.step === step ? { ...leg, ...fields[leg.service] } : leg)) }
+  }
+  const showStep = (run: RunDetail, step: string) => render(<RunProgress run={run} scope={{ kind: 'step', step }} onSelect={() => {}} />)
+  const toggle = (service: string) => screen.queryByRole('button', { name: `Details of ${service}` })
+  const rowOf = (service: string) => screen.getByRole('button', { name: new RegExp(`^Show the log of ${service} in `) }).closest('tr') as HTMLElement
+  const rollout = (fields: Partial<ECSRollout> = {}): ECSRollout => ({ strategy: 'ROLLING', status: 'SUCCESSFUL', ...fields })
 
-describe('the ECS rollout of an ecs-deploy leg', () => {
-  it('renders the ECS rollout inside the row of its leg', () => {
-    const legs = standardLegs(['billing', 'web'], { revalidate: 'succeeded' }, ['deploy'])
-    const built = buildRun({
-      id: 903,
-      job: 3,
-      environment: 'hetzner-01',
-      state: 'running',
-      services: {},
-      steps: [{ name: 'deploy', use: 'ecs-deploy' }],
-      legs,
-      requestedBy: { id: 3, name: 'Omer Katz' },
-      createdAt: '2026-11-27T11:48:00Z',
-      startedAt: '2026-11-27T11:50:00Z',
-    })
-    const run: RunDetail = {
-      ...built,
-      legs: built.legs.map((leg) =>
-        leg.service === 'billing' && leg.step === 'deploy'
-          ? { ...leg, ecs_rollout: { strategy: 'BLUE_GREEN', bake_time_minutes: 5, status: 'IN_PROGRESS', stage: 'BAKE_TIME' } }
-          : leg,
-      ),
-    }
-    render(<RunProgress run={run} scope={{ kind: 'step', step: 'deploy' }} onSelect={() => {}} />)
-    const table = screen.getByRole('table', { name: 'deploy legs' })
-    expect(within(table).getByText('blue/green, bake time 5 min')).toBeInTheDocument()
-    expect(within(table).getByText('IN_PROGRESS · stage BAKE_TIME')).toBeInTheDocument()
-    expect(within(table).getByText('web').closest('tr')).not.toHaveTextContent('bake time')
-  })
-})
+  it('keeps the ECS rollout and the outputs out of the row until its details are opened', async () => {
+    const digest = `sha256:${'a7d5'.repeat(16)}`
+    showStep(
+      runWith('deploy', 'ecs-deploy', {
+        billing: { state: 'succeeded', ecs_rollout: rollout(), outputs: { image_digest: digest, task_definition: 'billing:16' } },
+        web: { state: 'pending' },
+      }),
+      'deploy',
+    )
+    expect(screen.queryByText(digest)).not.toBeInTheDocument()
+    expect(screen.queryByText('Successful, rolling')).not.toBeInTheDocument()
+    expect(toggle('web')).not.toBeInTheDocument()
 
-describe('the outputs of a step', () => {
-  it.each([
-    ['lists what each leg wrote, and nothing for a leg that wrote none', 901, 'build', 'run-code', { bundle: '3fa9c1', number: '42' }, 'Outputs: bundle=3fa9c1, number=42'],
-    ['lists what a lambda-deploy leg gave, in the order of the leg', 902, 'deploy-fn', 'lambda-deploy', { version: '7', code_sha256: 'abc=' }, 'Outputs: version=7, code_sha256=abc='],
-  ])('%s', (_name, id, stepName, use, outputs, text) => {
-    const legs = standardLegs(['billing', 'web'], { revalidate: 'succeeded' }, [stepName])
-    const run = buildRun({
-      id,
-      job: 3,
-      environment: 'hetzner-01',
-      state: 'running',
-      services: {},
-      steps: [{ name: stepName, use }],
-      legs: legs.map((leg) => (leg.service === 'billing' ? { ...leg, state: 'succeeded' as const, outputs } : leg)),
-      requestedBy: { id: 3, name: 'Omer Katz' },
-      createdAt: '2026-11-27T11:48:00Z',
-      startedAt: '2026-11-27T11:50:00Z',
-    })
-    render(<RunProgress run={run} scope={{ kind: 'step', step: stepName }} onSelect={() => {}} />)
-    const rows = within(screen.getByRole('table', { name: `${stepName} legs` }))
-    expect(rows.getByText('billing').closest('tr')).toHaveTextContent(text)
-    expect(rows.getByText('web').closest('tr')).not.toHaveTextContent('Outputs')
+    await userEvent.click(toggle('billing')!)
+    expect(toggle('billing')).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByText('Successful, rolling')).toBeInTheDocument()
+    expect(screen.getByText('Image').nextElementSibling).toHaveTextContent(digest)
+    expect(screen.getByText('Task definition').nextElementSibling).toHaveTextContent('billing:16')
+    expect(rowOf('billing')).not.toHaveTextContent(digest)
+
+    await userEvent.click(toggle('billing')!)
+    expect(screen.queryByText(digest)).not.toBeInTheDocument()
+  })
+
+  it('lists other outputs under their own names, in the order of the leg', async () => {
+    showStep(runWith('build', 'run-code', { billing: { state: 'succeeded', outputs: { number: '42', bundle: '3fa9c1' } } }), 'build')
+    await userEvent.click(toggle('billing')!)
+    expect(screen.getAllByRole('term').map((term) => term.textContent)).toEqual(['number', 'bundle'])
+    expect(screen.getByText('bundle').nextElementSibling).toHaveTextContent('3fa9c1')
+  })
+
+  it('copies an output', async () => {
+    const user = userEvent.setup()
+    showStep(runWith('build', 'run-code', { billing: { state: 'succeeded', outputs: { bundle: '3fa9c1' } } }), 'build')
+    await user.click(toggle('billing')!)
+    await user.click(screen.getByRole('button', { name: 'Copy bundle' }))
+    expect(await navigator.clipboard.readText()).toBe('3fa9c1')
+    expect(screen.getByRole('button', { name: 'Copy bundle' })).toHaveTextContent('Copied')
+  })
+
+  it('shows the result of an ssm-command leg in its details', async () => {
+    showStep(
+      runWith('run', 'ssm-command', {
+        billing: { state: 'succeeded', ssm_command: { command_id: 'cmd-7f3a', instances: [{ id: 'i-0abc123', name: 'jump-1', status: 'Success', exit_code: 0 }] } },
+      }),
+      'run',
+    )
+    expect(screen.queryByText('i-0abc123')).not.toBeInTheDocument()
+    await userEvent.click(toggle('billing')!)
+    expect(screen.getByRole('table', { name: 'Command cmd-7f3a' })).toHaveTextContent('i-0abc123')
+  })
+
+  it.each<[string, Partial<RunLeg>, string]>([
+    ['failed', { state: 'failed', failure_short: 'Tasks did not start' }, 'Tasks did not start'],
+    ['was rolled back', { state: 'running', ecs_rollout: rollout({ status: 'ROLLBACK_IN_PROGRESS', rollback: { reason: 'Alarm web-5xx' } }) }, 'Alarm web-5xx'],
+    ['tripped its circuit breaker', { state: 'running', ecs_rollout: rollout({ circuit_breaker: { status: 'TRIGGERED', failures: 3, threshold: 3 } }) }, 'Triggered: 3 of 3 failed tasks'],
+    ['raised an alarm', { state: 'running', ecs_rollout: rollout({ alarms: { status: 'TRIGGERED', triggered: ['web-5xx'] } }) }, 'Triggered (web-5xx)'],
+    ['waits at a pause hook', { state: 'running', ecs_rollout: rollout({ hooks: [{ id: 'approve', target_type: 'PAUSE', status: 'AWAITING_ACTION' }] }) }, 'Awaiting action'],
+  ])('opens by itself for a leg that %s, and can be closed', async (_name, fields, text) => {
+    showStep(runWith('deploy', 'ecs-deploy', { billing: fields }), 'deploy')
+    expect(screen.getByText(text)).toBeInTheDocument()
+    await userEvent.click(toggle('billing')!)
+    expect(screen.queryByText(text)).not.toBeInTheDocument()
+  })
+
+  it('stays closed for a restore that had ECS roll back, which is what was asked for', () => {
+    showStep(runWith('deploy', 'ecs-deploy', { billing: { state: 'succeeded', ecs_rollout: rollout({ via: 'ecs-rollback', status: 'ROLLBACK_SUCCESSFUL' }) } }), 'deploy')
+    expect(toggle('billing')).toHaveAttribute('aria-expanded', 'false')
+    expect(rowOf('billing')).not.toHaveTextContent('rolled back')
+  })
+
+  it('says on the row itself what stage a running rollout is in, that it was rolled back, or that it needs action', () => {
+    showStep(
+      runWith('deploy', 'ecs-deploy', {
+        api: { state: 'running', ecs_rollout: rollout({ status: 'IN_PROGRESS', stage: 'BAKE_TIME' }) },
+        billing: { state: 'failed', ecs_rollout: rollout({ status: 'ROLLBACK_SUCCESSFUL' }) },
+        web: { state: 'running', ecs_rollout: rollout({ status: 'IN_PROGRESS', hooks: [{ id: 'approve', status: 'AWAITING_ACTION' }] }) },
+        worker: { state: 'succeeded', ecs_rollout: rollout({ stage: 'CLEAN_UP' }) },
+      }),
+      'deploy',
+    )
+    expect(rowOf('api')).toHaveTextContent('baking')
+    expect(rowOf('billing')).toHaveTextContent('rolled back')
+    expect(rowOf('web')).toHaveTextContent('needs action')
+    expect(rowOf('worker')).not.toHaveTextContent('cleaning up')
+  })
+
+  it('opens and closes the details of every leg at once', async () => {
+    const done = (name: string): Partial<RunLeg> => ({ state: 'succeeded', outputs: { bundle: name } })
+    showStep(runWith('build', 'run-code', { billing: done('b-1'), web: done('w-1') }), 'build')
+    await userEvent.click(screen.getByRole('button', { name: 'Expand all' }))
+    expect(screen.getByText('b-1')).toBeInTheDocument()
+    expect(screen.getByText('w-1')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Collapse all' }))
+    expect(screen.queryByText('b-1')).not.toBeInTheDocument()
   })
 })
 
