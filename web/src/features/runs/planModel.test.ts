@@ -1428,3 +1428,114 @@ describe("batchPlanText", () => {
     expect(batchPlanText(batched({ batches: 0, batch_size: 0 }), [])).toBe("");
   });
 });
+
+describe("describeStep, scan sources and snyk-check", () => {
+  const step = (over: Partial<PlanStep>): PlanStep => ({ name: "s", use: "ecr-promote", ...over });
+  const digest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+  const ecrOnlyScan: NonNullable<PlanStep["scan"]> = {
+    gate: { fail_on: "critical", allow_unscanned: false },
+    status: "complete",
+    verdict: "pass",
+    reason: "no finding reaches the gate",
+    counts: { medium: 4 },
+  };
+  const bothScan: NonNullable<PlanStep["scan"]> = {
+    gate: { fail_on: "critical", allow_unscanned: false, sources: ["ecr", "snyk"] },
+    status: "pending",
+    verdict: "wait",
+    reason: "Snyk has not scanned it yet",
+    counts: { medium: 4 },
+    sources: [
+      { source: "ecr", status: "complete", reason: "no finding reaches the gate", counts: { medium: 4 } },
+      { source: "snyk", status: "pending", reason: "not in Snyk yet" },
+    ],
+    findings: [
+      { cve: "CVE-2024-1", severity: "medium", package: "zlib", source: "ecr" },
+      { cve: "SNYK-2024-2", severity: "medium", package: "openssl", version: "3.0.1", fixed_version: "3.0.2", source: "snyk" },
+    ],
+  };
+
+  it("leaves an ECR-only gate exactly as it was, with or without sources in the plan", () => {
+    const base = { digest, bytes: 1024, outcome: "copy", from: "a", to: "b" };
+    const without = describeStep(step({ ...base, scan: ecrOnlyScan }));
+    const withDefault = describeStep(
+      step({
+        ...base,
+        scan: {
+          ...ecrOnlyScan,
+          gate: { ...ecrOnlyScan.gate, sources: ["ecr"] },
+          sources: [{ source: "ecr", status: "complete", reason: "no finding reaches the gate", counts: { medium: 4 } }],
+        },
+      }),
+    );
+    expect(without.details).toEqual([
+      "Scan gate: fails on critical or worse; an unscanned image fails",
+      "Scan: no finding reaches the gate (4 medium)",
+      "The images already in the repository are never removed, and the version tag is never overwritten.",
+      "Not covered by Restore.",
+    ]);
+    expect(withDefault.details).toEqual(without.details);
+  });
+
+  it("names the sources and says what each one saw when the gate reads more than ECR", () => {
+    const words = describeStep(step({ digest, bytes: 1024, outcome: "copy", scan: bothScan }));
+    expect(words.details.slice(0, 5)).toEqual([
+      "Scan gate: fails on critical or worse; an unscanned image fails",
+      "Sources: ECR, Snyk",
+      "Not scanned yet: the leg waits for the scan.",
+      "ECR: complete, no finding reaches the gate (4 medium)",
+      "Snyk: pending, not in Snyk yet",
+    ]);
+  });
+
+  it("names the check without an image when the plan has no snyk_check", () => {
+    const words = describeStep(step({ use: "snyk-check" }));
+    expect(words.headline).toBe("Check an image in Snyk");
+  });
+
+  it("tags each finding with its source when there is more than one, and not otherwise", () => {
+    const both = describeStep(step({ digest, bytes: 1024, outcome: "copy", scan: bothScan }));
+    expect(both.table?.rows).toEqual([
+      ["CVE-2024-1 [ecr]", "medium", "zlib", "no fix known"],
+      ["SNYK-2024-2 [snyk]", "medium", "openssl 3.0.1", "3.0.2"],
+    ]);
+    const single = describeStep(
+      step({
+        digest,
+        bytes: 1024,
+        outcome: "copy",
+        scan: { ...ecrOnlyScan, gate: { ...ecrOnlyScan.gate, sources: ["snyk"] }, sources: [{ source: "snyk", status: "complete" }], findings: [{ cve: "SNYK-1", severity: "high", source: "snyk" }] },
+      }),
+    );
+    expect(single.table?.rows).toEqual([["SNYK-1", "high", "", "no fix known"]]);
+  });
+
+  it("words a snyk-check step by its repository and tag, with the scan details and what it changes", () => {
+    const words = describeStep(
+      step({
+        use: "snyk-check",
+        digest,
+        snyk_check: { account: "111122223333", region: "eu-west-1", repository: "api", reference: "1.4.2" },
+        scan: { ...bothScan, gate: { ...bothScan.gate, sources: ["snyk"] }, sources: undefined, findings: undefined },
+      }),
+    );
+    expect(words.headline).toBe("Check api:1.4.2 in Snyk");
+    expect(words.details).toContain("Image sha256:0123456789ab in 111122223333 (eu-west-1)");
+    expect(words.details).toContain("Sources: Snyk");
+    expect(words.details).toContain("Changes nothing: the image is only read, and nothing is copied or locked.");
+  });
+
+  it("shortens a digest reference in the snyk-check title", () => {
+    const words = describeStep(
+      step({ use: "snyk-check", snyk_check: { account: "1", region: "r", repository: "api", reference: digest } }),
+    );
+    expect(words.headline).toBe("Check api@sha256:0123456789ab in Snyk");
+  });
+
+  it("says the snyk-check scan was not read when the plan has no scan status", () => {
+    const words = describeStep(
+      step({ use: "snyk-check", snyk_check: { account: "1", region: "r", repository: "api", reference: "1" }, scan: { gate: { fail_on: "high", allow_unscanned: false, sources: ["snyk"] } } }),
+    );
+    expect(words.details).toContain("Scan findings were not read (see the plan's checks).");
+  });
+});

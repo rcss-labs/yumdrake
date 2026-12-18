@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"time"
 
@@ -16,8 +17,12 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/manifest"
 	"github.com/rcss-labs/yumdrake/internal/queue"
 	"github.com/rcss-labs/yumdrake/internal/runner"
+	"github.com/rcss-labs/yumdrake/internal/scangate"
+	"github.com/rcss-labs/yumdrake/internal/snyk"
+	"github.com/rcss-labs/yumdrake/internal/snykscan"
 	"github.com/rcss-labs/yumdrake/internal/spec"
 	"github.com/rcss-labs/yumdrake/internal/steps/resolve"
+	"github.com/rcss-labs/yumdrake/internal/store"
 )
 
 const (
@@ -175,11 +180,43 @@ func (g *gates) judge(ctx context.Context, image ecrimage.Image) (manifest.ScanP
 		wait = spec.DefaultScanWait
 	}
 	api := g.x.d.Scan(g.cfg)
-	announced := false
-	for {
+	// failed holds the error of the source that failed, unwrapped, so the
+	// outcome keeps its code and text.
+	var failed struct {
+		source string
+		err    error
+	}
+	readers := scangate.Readers{ECR: func(ctx context.Context, image ecrimage.Image) (manifest.ScanPlan, error) {
 		seen, err := ecrscan.ReadImage(ctx, api, g.source, image)
 		if err != nil {
-			return seen, g.awsFailure(ctx, "ecr:DescribeImageScanFindings", "could not read the scan findings of "+g.source.Name, err)
+			failed.source, failed.err = manifest.ScanSourceECR, err
+		}
+		return seen, err
+	}}
+	if slicesContain(gate.SourcesOrDefault(), manifest.ScanSourceSnyk) {
+		if g.x.d.Snyk == nil {
+			return manifest.ScanPlan{}, g.fail(noSnykConnection, "")
+		}
+		snykAPI, err := g.x.d.Snyk(ctx)
+		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				return manifest.ScanPlan{}, g.fail(noSnykConnection, err.Error())
+			}
+			return manifest.ScanPlan{}, g.fail("could not load the Snyk connection", err.Error())
+		}
+		readers.Snyk = func(ctx context.Context, image ecrimage.Image) (manifest.ScanPlan, error) {
+			seen, err := snykscan.Read(ctx, snykAPI, image)
+			if err != nil {
+				failed.source, failed.err = manifest.ScanSourceSnyk, err
+			}
+			return seen, err
+		}
+	}
+	announced := false
+	for {
+		seen, err := scangate.Read(ctx, gate, readers, image)
+		if err != nil {
+			return seen, g.readFailure(ctx, failed.source, failed.err, err)
 		}
 		judged := ecrscan.Judge(gate, seen)
 		if judged.Verdict != manifest.ScanWait {
@@ -204,6 +241,36 @@ func (g *gates) judge(ctx context.Context, image ecrimage.Image) (manifest.ScanP
 			return seen, g.interrupted("the scan")
 		}
 	}
+}
+
+// noSnykConnection is why a gate that names snyk fails on a runner without one.
+const noSnykConnection = "the scan names snyk, but this runner has no Snyk connection"
+
+func slicesContain(list []string, want string) bool {
+	for _, item := range list {
+		if item == want {
+			return true
+		}
+	}
+	return false
+}
+
+// readFailure ends the leg for a source that could not be read: source and
+// cause say which one and why (empty when scangate itself refused).
+func (g *gates) readFailure(ctx context.Context, source string, cause, wrapped error) *queue.Outcome {
+	switch source {
+	case manifest.ScanSourceECR:
+		return g.awsFailure(ctx, "ecr:DescribeImageScanFindings", "could not read the scan findings of "+g.source.Name, cause)
+	case manifest.ScanSourceSnyk:
+		if ctx.Err() != nil {
+			return g.interrupted("Snyk")
+		}
+		if status := snyk.StatusOf(cause); status == http.StatusUnauthorized || status == http.StatusForbidden {
+			return g.fail("Snyk refused the runner's token: check the connection in Admin, Snyk", cause.Error())
+		}
+		return g.fail("could not read the scan findings of "+g.source.Name+" from Snyk", cause.Error())
+	}
+	return g.fail("could not read the scan findings of "+g.source.Name, wrapped.Error())
 }
 
 func (g *gates) logFindings(judged manifest.ScanPlan) {

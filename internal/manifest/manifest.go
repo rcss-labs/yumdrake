@@ -218,6 +218,11 @@ type StepPlan struct {
 	// and Wait are pinned; the rest is outside Identity.
 	Signing *SigningPlan `json:"signing,omitempty"`
 
+	// SnykCheck is where a snyk-check step's image is; nil for every other
+	// step. The step's Digest (above) is the image the plan pinned and Scan
+	// its gate (Sources [ScanSourceSnyk]) and what the plan saw.
+	SnykCheck *SnykCheckPlan `json:"snyk_check,omitempty"`
+
 	// slack-message: the channel and the message with the placeholders filled
 	// in. Values from vars and the like are already escaped for Slack, so the
 	// orchestrator posts Text as it stands; an approver approves exactly it.
@@ -1050,6 +1055,33 @@ type ScanGate struct {
 	Required       int           `json:"required,omitempty"` // distinct approvers; 0 means 1
 	Wait           time.Duration `json:"wait,omitempty"`
 	AllowUnscanned bool          `json:"allow_unscanned,omitempty"`
+	// Sources are where the findings are read from, in the order the job
+	// names them (ScanSourceECR, ScanSourceSnyk); nil means [ScanSourceECR],
+	// so plans written before sources existed read as they did.
+	Sources []string `json:"sources,omitempty"`
+}
+
+// Scan sources: where a scan gate reads findings.
+const (
+	ScanSourceECR  = "ecr"  // ECR basic or enhanced scanning of the digest
+	ScanSourceSnyk = "snyk" // Snyk Container, matched by the image config digest
+)
+
+// SourcesOrDefault returns g.Sources, or [ScanSourceECR] when none are set.
+func (g ScanGate) SourcesOrDefault() []string {
+	if len(g.Sources) == 0 {
+		return []string{ScanSourceECR}
+	}
+	return g.Sources
+}
+
+// ScanSourceSeen is what one source said about the image: its own status and
+// reason (as ScanPlan's), and how many findings it had by severity.
+type ScanSourceSeen struct {
+	Source string         `json:"source"`
+	Status string         `json:"status,omitempty"`
+	Reason string         `json:"reason,omitempty"`
+	Counts map[string]int `json:"counts,omitempty"`
 }
 
 // ScanApprover is who may approve what the gate asks about: spec.Approvers
@@ -1088,10 +1120,16 @@ type ScanPlan struct {
 	// Findings are the most severe first, then by CVE; at most MaxScanFindings.
 	Findings  []ScanFinding `json:"findings,omitempty"`
 	Truncated int           `json:"truncated,omitempty"` // findings left out
+	// Sources is what each of the gate's sources said, in the gate's order;
+	// nil in plans written before sources existed. Status, Reason and Counts
+	// above are the merge: the worst status wins and the counts add up.
+	Sources []ScanSourceSeen `json:"sources,omitempty"`
 }
 
 // ScanFinding is one vulnerability in one package.
 type ScanFinding struct {
+	// Source is the scan source that reported it; "" means ScanSourceECR.
+	Source       string `json:"source,omitempty"`
 	CVE          string `json:"cve"`
 	Severity     string `json:"severity"` // lower case: critical, high, medium, low, informational, undefined, untriaged
 	Package      string `json:"package,omitempty"`
@@ -1115,4 +1153,15 @@ type SigningPlan struct {
 	Status  string        `json:"status,omitempty"` // a Signing* value
 	// Reason is one line for people, such as "FAILED (SIGNING_FAILED): …".
 	Reason string `json:"reason,omitempty"`
+}
+
+// SnykCheckPlan is where a snyk-check step's image is, as the plan resolved
+// it: the ECR repository (account, region, name) and the tag or digest the
+// step named, with placeholders filled in. The pinned digest is
+// StepPlan.Digest. All of it is part of Identity.
+type SnykCheckPlan struct {
+	Account    string `json:"account"`
+	Region     string `json:"region"`
+	Repository string `json:"repository"`
+	Reference  string `json:"reference"` // a tag, or sha256:<hex> when the step named a digest
 }

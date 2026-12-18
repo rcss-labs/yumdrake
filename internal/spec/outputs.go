@@ -68,6 +68,7 @@ var fixedOutputs = map[string][]string{
 	UseTerraDuckTelApply: terraDuckTelRunOutputs,
 	UseTerraDuckTelPlan:  terraDuckTelRunOutputs,
 	UseTerraDuckTelDrift: {"workspace_id", "drifted", "detected_at"},
+	UseSnykCheck:         {"digest", "verdict"},
 }
 
 // fixedOutputsDo names, for an action whose outputs only some of its do values

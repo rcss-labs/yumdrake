@@ -176,6 +176,7 @@ func TestNoRouteReturnsNullForAList(t *testing.T) {
 		list("GET /api/v1/admin/terraducktel-connections", "/api/v1/admin/terraducktel-connections", reflect.TypeFor[struct {
 			Connections []terraDuckTelConnectionResponse `json:"connections"`
 		}]()),
+		list("GET /api/v1/admin/snyk-connection", "/api/v1/admin/snyk-connection", reflect.TypeFor[snykConnectionResponse]()),
 		list("GET /api/v1/admin/aws-accounts", "/api/v1/admin/aws-accounts", reflect.TypeFor[struct {
 			Accounts []awsAccountResponse `json:"accounts"`
 		}]()),
@@ -257,6 +258,7 @@ func TestNoRouteReturnsNullForAList(t *testing.T) {
 	jobID := itoa(int64(created["id"].(float64)))
 	h.mustDo("POST", "/api/v1/admin/github-connections", map[string]any{"owner": "acme", "method": "token", "token": "ghp_x"}, http.StatusCreated)
 	h.mustDo("POST", "/api/v1/admin/terraducktel-connections", map[string]any{"name": "tdt", "url": "https://tdt.example.com", "key": "tdt_shape0123"}, http.StatusCreated)
+	h.mustDo("PUT", "/api/v1/admin/snyk-connection", map[string]any{"version": 0, "region": "us", "org_id": "0a1b2c3d-0a1b-0a1b-0a1b-0a1b2c3d4e5f", "token": "snyk-shape-token-0123"}, http.StatusOK)
 	h.mustDo("POST", "/api/v1/admin/aws-accounts", awsRoleBody("empty-env", "999999999999"), http.StatusCreated)
 	h.newUser("nogroups") // a user who belongs to no group
 	group := h.createGroupVia("Operators", false)
