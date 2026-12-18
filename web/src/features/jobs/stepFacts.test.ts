@@ -33,3 +33,29 @@ describe("stepFacts for route53-record", () => {
     expect(facts).toContain("Alias target: green.elb.example.com, zone Z2, evaluate target health yes");
   });
 });
+
+describe("stepFacts for the terragrunt steps", () => {
+  const terragruntStep = (over: Partial<JobStep>): JobStep =>
+    ({ name: "net", use: "terragrunt-plan", max_parallel: 0, timeout: 0, from: "app", path: "prod/net", run_in: "fargate", ...over }) as JobStep;
+
+  it("names the folder, the unit or folder of units, the run location and the expectation of a plan", () => {
+    expect(stepFacts(terragruntStep({ expect: "no-changes" }))).toEqual([
+      "From: app",
+      "Path: prod/net",
+      "Run location: fargate",
+      "Expect: no-changes",
+    ]);
+  });
+
+  it("names every unit under the path and whether destroy is allowed for an apply", () => {
+    expect(
+      stepFacts(terragruntStep({ use: "terragrunt-apply", path: "prod", all: true, allow_destroy: false })),
+    ).toEqual([
+      "From: app",
+      "Path: prod",
+      "Every unit under the path",
+      "Run location: fargate",
+      "Allows destroy: no",
+    ]);
+  });
+});
