@@ -32,6 +32,7 @@ import type {
   ErrorBody,
   Freeze,
   GithubConnection,
+  HelmRepository,
   ImageVersion,
   Inventory,
   JobDetail,
@@ -2759,6 +2760,89 @@ export const handlers: HttpHandler[] = [
     }
     recordAudit('settings.terragrunt.update', 'settings', 'terragrunt', { ...state.terragrunt })
     return json(state.terragrunt)
+  }),
+
+  // ---- Helm settings and private repositories ----
+
+  route('GET', '/api/v1/settings/helm', manageConnections, () => json(state.helm)),
+
+  route('PUT', '/api/v1/settings/helm', manageConnections, ({ body }) => {
+    const input = fields(body)
+    const clusters = Array.isArray(input.clusters)
+      ? input.clusters.map((cluster: Fields) => ({ run_location: text(cluster.run_location), cluster: text(cluster.cluster) }))
+      : []
+    state.helm = {
+      image: text(input.image),
+      helm_version: text(input.helm_version),
+      diff_version: text(input.diff_version),
+      clusters,
+      diff_timeout_seconds: whole(input.diff_timeout_seconds),
+      approval_timeout_seconds: whole(input.approval_timeout_seconds),
+      helm_timeout_seconds: whole(input.helm_timeout_seconds),
+      updated_at: now(),
+      updated_by: state.session?.name ?? '',
+    }
+    recordAudit('settings.helm.update', 'settings', 'helm', { image: state.helm.image })
+    return json(state.helm)
+  }),
+
+  route('GET', '/api/v1/admin/helm-repositories', manageConnections, () => json({ repositories: state.helmRepositories })),
+
+  // Only the last four characters of a password are kept; the password itself is never sent back.
+  route('POST', '/api/v1/admin/helm-repositories', manageConnections, ({ body }) => {
+    const request = fields(body)
+    const name = text(request.name).trim()
+    const password = text(request.password)
+    if (name === '') {
+      return invalid('name is required')
+    }
+    if (state.helmRepositories.some((repository) => repository.name === name)) {
+      return conflict(`name "${name}" is already used`)
+    }
+    const created: HelmRepository = {
+      id: takeId('helm-repository'),
+      name,
+      url: text(request.url),
+      username: text(request.username),
+      password_hint: password.slice(-4),
+      version: 1,
+      created_at: now(),
+      updated_at: now(),
+    }
+    state.helmRepositories.push(created)
+    recordAudit('helm_repository.create', 'helm_repository', created.id, { name })
+    return json(created, 201)
+  }),
+
+  route('PUT', '/api/v1/admin/helm-repositories/:id', manageConnections, ({ params, body }) => {
+    const repository = state.helmRepositories.find((candidate) => String(candidate.id) === params.id)
+    if (!repository) {
+      return notFound('Helm repository')
+    }
+    const request = fields(body)
+    if (whole(request.version) !== repository.version) {
+      return conflict(staleEditMessage)
+    }
+    repository.url = text(request.url)
+    repository.username = text(request.username)
+    const password = text(request.password)
+    if (password !== '') {
+      repository.password_hint = password.slice(-4)
+    }
+    repository.version += 1
+    repository.updated_at = now()
+    recordAudit('helm_repository.update', 'helm_repository', repository.id, { name: repository.name })
+    return json(repository)
+  }),
+
+  route('DELETE', '/api/v1/admin/helm-repositories/:id', manageConnections, ({ params }) => {
+    const removed = state.helmRepositories.find((candidate) => String(candidate.id) === params.id)
+    if (!removed) {
+      return notFound('Helm repository')
+    }
+    state.helmRepositories = state.helmRepositories.filter((candidate) => candidate !== removed)
+    recordAudit('helm_repository.delete', 'helm_repository', removed.id, { name: removed.name })
+    return noContent()
   }),
 
   // ---- General settings ----

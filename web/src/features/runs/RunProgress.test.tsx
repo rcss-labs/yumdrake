@@ -205,6 +205,21 @@ describe('the details of a leg', () => {
     expect(toggle('web')).toHaveAttribute('aria-expanded', 'false')
   })
 
+  it('opens by itself for a helm-upgrade leg that waits for its approval, and stays closed once done', () => {
+    const summary = { add: 0, change: 1, remove: 0, resources: [{ change: 'change', kind: 'Deployment', namespace: 'shop', name: 'web' }] }
+    const release = { cluster: 'prod-cluster', namespace: 'shop', release: 'web' }
+    showStep(
+      runWith('upgrade', 'helm-upgrade', {
+        billing: { state: 'running', helm: { phase: 'awaiting_approval', summary, ...release } },
+        web: { state: 'succeeded', helm: { phase: 'done', summary, ...release } },
+      }),
+      'upgrade',
+    )
+    expect(toggle('billing')).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByText('Waiting for approval')).toBeInTheDocument()
+    expect(toggle('web')).toHaveAttribute('aria-expanded', 'false')
+  })
+
   it('stays closed for a restore that had ECS roll back, which is what was asked for', () => {
     showStep(runWith('deploy', 'ecs-deploy', { billing: { state: 'succeeded', ecs_rollout: rollout({ via: 'ecs-rollback', status: 'ROLLBACK_SUCCESSFUL' }) } }), 'deploy')
     expect(toggle('billing')).toHaveAttribute('aria-expanded', 'false')

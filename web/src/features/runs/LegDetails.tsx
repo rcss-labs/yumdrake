@@ -1,4 +1,4 @@
-// What a leg reported beyond its state and time: why it failed, its ECS rollout, its ssm-command result, its Terragrunt view and its outputs.
+// What a leg reported beyond its state and time: why it failed, its ECS rollout, its ssm-command result, its Terragrunt or Helm view and its outputs.
 // It sits in a row of its own under the leg, so long values wrap there and the leg itself stays one line.
 import { useEffect, useState } from 'react'
 import type { RunLeg } from '../../api/types'
@@ -6,6 +6,7 @@ import { Facts } from '../../ui'
 import { needsAttention } from './consoleModel'
 import { rolloutNeedsAttention } from './ecsRollout'
 import { ECSRolloutResult } from './ECSRolloutResult'
+import { HelmResult } from './HelmResult'
 import { SSMCommandResult } from './SSMCommandResult'
 import { TerragruntResult } from './TerragruntResult'
 
@@ -15,12 +16,20 @@ const copiedForMs = 2000
 const failureOf = (leg: RunLeg): string => (needsAttention(leg.state) ? leg.failure_short : '')
 
 export function hasDetails(leg: RunLeg): boolean {
-  return Boolean(failureOf(leg) || leg.ecs_rollout || leg.ssm_command || leg.terragrunt || Object.keys(leg.outputs ?? {}).length > 0)
+  return Boolean(
+    failureOf(leg) || leg.ecs_rollout || leg.ssm_command || leg.terragrunt || leg.helm || Object.keys(leg.outputs ?? {}).length > 0,
+  )
 }
 
-/** Trouble shows its details without being asked. */
+/** Trouble shows its details without being asked, and so does a change that waits for its approval. */
 export function opensByItself(leg: RunLeg): boolean {
-  return hasDetails(leg) && (needsAttention(leg.state) || (leg.ecs_rollout !== undefined && rolloutNeedsAttention(leg.ecs_rollout)) || leg.terragrunt?.phase === 'awaiting_approval')
+  return (
+    hasDetails(leg) &&
+    (needsAttention(leg.state) ||
+      (leg.ecs_rollout !== undefined && rolloutNeedsAttention(leg.ecs_rollout)) ||
+      leg.terragrunt?.phase === 'awaiting_approval' ||
+      leg.helm?.phase === 'awaiting_approval')
+  )
 }
 
 export function LegDetails({ leg }: { leg: RunLeg }) {
@@ -32,6 +41,7 @@ export function LegDetails({ leg }: { leg: RunLeg }) {
       {leg.ecs_rollout && <ECSRolloutResult rollout={leg.ecs_rollout} />}
       {leg.ssm_command && <SSMCommandResult result={leg.ssm_command} />}
       {leg.terragrunt && <TerragruntResult view={leg.terragrunt} />}
+      {leg.helm && <HelmResult view={leg.helm} />}
       {outputs.length > 0 && (
         <Facts
           className="rp-facts"
