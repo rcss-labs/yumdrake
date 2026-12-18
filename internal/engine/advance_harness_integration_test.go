@@ -75,6 +75,7 @@ func (p *recordingPublisher) has(topic string, id int64) bool {
 type harnessOptions struct {
 	approvalFor    []string // job.approval.when.labels
 	approvalExpiry time.Duration
+	approvalFrom   []spec.ApprovalFrom // job.approval.from
 	noInventory    bool
 	limits         Limits
 	quotas         RunQuotas
@@ -189,7 +190,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 	h.job.OnSuccess = opts.onSuccess
 	h.job.Always = opts.always
 	if len(opts.approvalFor) > 0 {
-		h.job.Approval = &spec.Approval{Labels: opts.approvalFor, Expires: opts.approvalExpiry, Slack: opts.approvalSlack}
+		h.job.Approval = &spec.Approval{Labels: opts.approvalFor, Expires: opts.approvalExpiry, Slack: opts.approvalSlack, From: opts.approvalFrom}
 	}
 
 	source, err := store.CreateJobSource(ctx, pool, store.JobSource{FolderID: folder.ID, Repo: "acme/jobs", Branch: "main", Path: "release.yaml"})

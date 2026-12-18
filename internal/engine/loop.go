@@ -68,6 +68,8 @@ func (e *Engine) advanceOrLog(ctx context.Context, runID int64) {
 func (e *Engine) sweepTick(ctx context.Context, q *queue.Queue) {
 	e.guard("sweeping leases", 0, func() { e.sweepLeases(ctx, q) })
 	e.guard("expiring approvals", 0, func() { e.expireDueApprovals(ctx) })
+	e.guard("expiring step approvals", 0, func() { e.expireDueStepApprovals(ctx) })
+	e.guard("announcing step approvals", 0, func() { e.announceStepApprovals(ctx) })
 	e.guard("firing schedules", 0, func() {
 		if err := e.FireDueSchedules(ctx); err != nil && ctx.Err() == nil {
 			e.log.Error("could not fire due schedules", "error", err.Error())

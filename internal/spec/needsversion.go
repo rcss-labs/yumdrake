@@ -15,7 +15,7 @@ var Actions = []string{
 //
 // run-job is one of them: the orchestrator creates the child run itself, in the
 // transaction that records the child's id on the leg.
-var OrchestratorActions = []string{"slack-message", "run-job"}
+var OrchestratorActions = []string{"slack-message", "run-job", "approval"}
 
 // RunsOnOrchestrator says whether the orchestrator, not a runner, carries out
 // the action.
