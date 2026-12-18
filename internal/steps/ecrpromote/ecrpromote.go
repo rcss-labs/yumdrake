@@ -33,6 +33,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -40,8 +41,11 @@ import (
 	ecrtypes "github.com/aws/aws-sdk-go-v2/service/ecr/types"
 	"github.com/aws/smithy-go"
 
+	"github.com/rcss-labs/yumdrake/internal/approval"
 	"github.com/rcss-labs/yumdrake/internal/awsx"
 	"github.com/rcss-labs/yumdrake/internal/ecrimage"
+	"github.com/rcss-labs/yumdrake/internal/ecrscan"
+	"github.com/rcss-labs/yumdrake/internal/ecrsigning"
 	"github.com/rcss-labs/yumdrake/internal/manifest"
 	"github.com/rcss-labs/yumdrake/internal/queue"
 	"github.com/rcss-labs/yumdrake/internal/runner"
@@ -76,6 +80,41 @@ type Deps struct {
 	MaxBytes int64
 	// DefaultTimeout bounds a leg whose step has no timeout; default 15m.
 	DefaultTimeout time.Duration
+	// Scan builds the client that reads scan findings; nil means the SDK
+	// client, like ECR.
+	Scan func(cfg aws.Config) ecrscan.API
+	// Approvals asks for the approval a scan gate needs; nil means none can be
+	// asked, so such a gate fails the leg.
+	Approvals approval.Waiter
+	// ScanPoll is the wait between reads of a scan that has not finished;
+	// default 30s.
+	ScanPoll time.Duration
+	// Signing builds the client that reads ECR's signing status; nil means the
+	// SDK client, like ECR.
+	Signing func(cfg aws.Config) ecrsigning.API
+	// Clock lets tests run the waits without real time; nil means real time.
+	Clock Clock
+}
+
+// Clock lets tests run the waits without real time.
+type Clock interface {
+	Now() time.Time
+	// Sleep waits d or until ctx ends, and returns ctx's error in that case.
+	Sleep(ctx context.Context, d time.Duration) error
+}
+
+type realClock struct{}
+
+func (realClock) Now() time.Time { return time.Now() }
+func (realClock) Sleep(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
 }
 
 // Result is the leg's result.
@@ -84,6 +123,22 @@ type Result struct {
 	Layers        int    `json:"layers"`
 	SkippedLayers int    `json:"skipped_layers"`
 	Copied        bool   `json:"copied"`
+	// Regions are the extra regions (to_regions), in the order they were copied.
+	Regions []RegionResult `json:"regions,omitempty"`
+	// Scan is what the scan gate saw and decided (findings cut to maxResultFindings).
+	Scan *manifest.ScanPlan `json:"scan,omitempty"`
+	// ApprovedBy names the people who approved the scan gate's request.
+	ApprovedBy []string `json:"approved_by,omitempty"`
+	// Signing is what signed_by saw.
+	Signing *manifest.SigningPlan `json:"signing,omitempty"`
+}
+
+// RegionResult is what the leg did in one extra region.
+type RegionResult struct {
+	Region        string `json:"region"`
+	Copied        bool   `json:"copied"`
+	Layers        int    `json:"layers"`
+	SkippedLayers int    `json:"skipped_layers"`
 }
 
 type executor struct{ d Deps }
@@ -99,6 +154,26 @@ func New(d Deps) runner.Executor {
 				}
 			})
 		}
+	}
+	sdk := func(cfg aws.Config) *ecr.Client {
+		options := d.Options
+		return ecr.NewFromConfig(cfg, func(o *ecr.Options) {
+			if options.EndpointURL != "" {
+				o.BaseEndpoint = aws.String(options.EndpointURL)
+			}
+		})
+	}
+	if d.Scan == nil {
+		d.Scan = func(cfg aws.Config) ecrscan.API { return sdk(cfg) }
+	}
+	if d.Signing == nil {
+		d.Signing = func(cfg aws.Config) ecrsigning.API { return sdk(cfg) }
+	}
+	if d.Clock == nil {
+		d.Clock = realClock{}
+	}
+	if d.ScanPoll <= 0 {
+		d.ScanPoll = 30 * time.Second
 	}
 	if d.HTTP == nil {
 		d.HTTP = &http.Client{Timeout: 5 * time.Minute}
@@ -157,18 +232,111 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 		env.Log("error", "Could not get credentials for account "+source.Account+".")
 		return end("failed", "could not get credentials for account "+source.Account, resolve.ErrorDetail("sign-in", err))
 	}
-	destinationConfig, err := x.d.AWS(ctx, task.Run.AWSAccount, destination.Region, session)
-	if err != nil {
-		env.Log("error", "Could not get credentials for account "+task.Run.AWSAccount+".")
-		return end("failed", "could not get credentials for account "+task.Run.AWSAccount, resolve.ErrorDetail("sign-in", err))
+	// The primary destination first, then the plan's extra regions in order.
+	targets := []target{{region: destination.Region, uri: plan.To, repo: ecrimage.Repository{Account: destination.Account, Name: destination.Name}}}
+	for _, extra := range plan.Regions {
+		parsed, ok := spec.ParseRepositoryURI(extra.To)
+		if !ok {
+			env.Log("error", "The plan's destination in region "+extra.Region+" is not usable.")
+			return end("failed", "the plan's destination in region "+extra.Region+" is not usable", extra.To)
+		}
+		if problem := spec.PromoteDestinationProblem(task.Run.AWSAccount, extra.To); problem != "" {
+			env.Log("error", problem+".")
+			return end("failed", "region "+parsed.Region+": "+problem, "")
+		}
+		targets = append(targets, target{region: parsed.Region, uri: extra.To, extra: true, repo: ecrimage.Repository{Account: parsed.Account, Name: parsed.Name}})
 	}
-	l := &leg{
-		x: x, env: env, task: task, plan: plan, version: task.Leg.Version,
-		from: x.d.ECR(sourceConfig), to: x.d.ECR(destinationConfig),
-		source:      ecrimage.Repository{Account: source.Account, Name: source.Name},
-		destination: ecrimage.Repository{Account: destination.Account, Name: destination.Name},
+	for i := range targets {
+		config, err := x.d.AWS(ctx, task.Run.AWSAccount, targets[i].region, session)
+		if err != nil {
+			env.Log("error", "Could not get credentials for account "+task.Run.AWSAccount+".")
+			return end("failed", "could not get credentials for account "+task.Run.AWSAccount, resolve.ErrorDetail("sign-in", err))
+		}
+		targets[i].client = x.d.ECR(config)
 	}
-	return l.run(ctx)
+	sourceRepo := ecrimage.Repository{Account: source.Account, Name: source.Name}
+	from := x.d.ECR(sourceConfig)
+
+	// signed_by and the scan gate come before anything is written, and before
+	// the copy's time limit starts to run.
+	g := &gates{x: x, env: env, task: task, plan: plan, source: sourceRepo, from: from, cfg: sourceConfig}
+	if plan.Scan != nil || plan.Signing != nil {
+		if found, err := env.Resume(&g.cp); err != nil || !found {
+			g.cp = checkpoint{}
+		}
+	}
+	gated, out := g.run(ctx)
+	if out != nil {
+		return *out
+	}
+	timeout := x.d.DefaultTimeout
+	if task.Step != nil && task.Step.Timeout > 0 {
+		timeout = task.Step.Timeout
+	}
+	// The limit counts from the leg's first start, which a takeover keeps, or
+	// from the moment the last gate passed when that is later: waiting for a
+	// signing record, a scan or an approval never uses the step's timeout.
+	started := time.Now()
+	if task.Leg.StartedAt != nil && !task.Leg.StartedAt.IsZero() {
+		started = *task.Leg.StartedAt
+	}
+	if gated.passedAt.After(started) {
+		started = gated.passedAt
+	}
+
+	total := Result{Digest: plan.Digest, Scan: gated.scan, ApprovedBy: gated.approvedBy, Signing: gated.signing}
+	uris := map[string]string{}
+	for i, t := range targets {
+		if i > 0 {
+			if env.CancelRequested(ctx) {
+				env.Log("warn", "Cancelled before region "+t.region+".")
+				return end("cancelled", "cancelled before region "+t.region, "copied: "+copiedRegions(targets[:i]))
+			}
+			env.Log("info", "Copying into region "+t.region+".")
+		}
+		l := &leg{
+			x: x, env: env, task: task, plan: plan, version: task.Leg.Version,
+			from: from, to: t.client,
+			source:      sourceRepo,
+			destination: t.repo,
+			keyRegion:   "",
+			deadline:    started.Add(timeout), timeout: timeout,
+		}
+		if t.extra {
+			l.keyRegion = t.region
+		}
+		out := l.run(ctx)
+		if out.State != "succeeded" {
+			if len(targets) > 1 {
+				out.FailureShort = "in region " + t.region + ": " + out.FailureShort
+			}
+			return out
+		}
+		uris[t.region] = t.uri + "@" + plan.Digest
+		if !t.extra {
+			total.Layers, total.SkippedLayers, total.Copied = l.result.Layers, l.result.SkippedLayers, l.result.Copied
+			continue
+		}
+		total.Regions = append(total.Regions, RegionResult{Region: t.region, Copied: l.result.Copied, Layers: l.result.Layers, SkippedLayers: l.result.SkippedLayers})
+	}
+	return succeeded(total, plan.To+"@"+plan.Digest, uris)
+}
+
+// target is one repository the image is copied into.
+type target struct {
+	region string
+	uri    string
+	extra  bool // one of the step's to_regions, not the service's own region
+	repo   ecrimage.Repository
+	client ecrimage.API
+}
+
+func copiedRegions(done []target) string {
+	names := make([]string, 0, len(done))
+	for _, t := range done {
+		names = append(names, t.region)
+	}
+	return strings.Join(names, ", ")
 }
 
 // planOf finds this leg's step plan in the run's manifest.
@@ -210,7 +378,15 @@ type leg struct {
 	from, to    ecrimage.API
 	source      ecrimage.Repository
 	destination ecrimage.Repository
-	ctx         context.Context
+	// keyRegion is put in the ledger keys of an extra region, so that they
+	// never collide with the primary's ("" for the primary).
+	keyRegion string
+	// deadline is when the copy's time limit ends; timeout is what it was.
+	deadline time.Time
+	timeout  time.Duration
+	// result is what this destination got, set when run succeeds.
+	result Result
+	ctx    context.Context
 }
 
 func (l *leg) where() string {
@@ -245,16 +421,7 @@ func (l *leg) run(ctx context.Context) queue.Outcome {
 		l.env.Log("warn", "Cancelled before the image was put.")
 		return end("cancelled", "cancelled before the image was put", "layers copied earlier stay in the repository")
 	}
-	timeout := l.x.d.DefaultTimeout
-	if l.task.Step != nil && l.task.Step.Timeout > 0 {
-		timeout = l.task.Step.Timeout
-	}
-	// The limit counts from the leg's first start, which a takeover keeps.
-	started := time.Now()
-	if l.task.Leg.StartedAt != nil && !l.task.Leg.StartedAt.IsZero() {
-		started = *l.task.Leg.StartedAt
-	}
-	deadline := started.Add(timeout)
+	timeout, deadline := l.timeout, l.deadline
 	if !time.Now().Before(deadline) {
 		l.env.Log("error", fmt.Sprintf("The step's time limit (%s) ran out before the image was copied.", timeout))
 		return end("failed", fmt.Sprintf("the step's time limit (%s) ran out before the image was copied", timeout), "")
@@ -297,7 +464,7 @@ func (l *leg) run(ctx context.Context) queue.Outcome {
 		return *out
 	}
 	l.env.Log("ok", fmt.Sprintf("Image %s is in %s as %s.", shortDigest(digest), l.where(), l.version))
-	return succeeded(result)
+	return l.succeeded(result)
 }
 
 // cancelled ends the leg when a cancel was asked for; the layers and tags put so
@@ -311,9 +478,21 @@ func (l *leg) cancelled(when string) *queue.Outcome {
 	return &out
 }
 
-func succeeded(result Result) queue.Outcome {
+// succeeded ends one destination's copy; Execute puts the destinations' results together.
+func (l *leg) succeeded(result Result) queue.Outcome {
+	l.result = result
+	return queue.Outcome{State: "succeeded"}
+}
+
+// succeeded is the leg's outcome: the result and the outputs image_digest,
+// image_uri (the service's own repository) and image_uris (a JSON object of
+// every region's URI@digest, the primary included).
+func succeeded(result Result, imageURI string, uris map[string]string) queue.Outcome {
 	raw, _ := json.Marshal(result) // plain fields cannot fail to encode
-	return queue.Outcome{State: "succeeded", Result: raw, Outputs: map[string]string{"image_digest": result.Digest}}
+	all, _ := json.Marshal(uris)   // map keys are sorted
+	return queue.Outcome{State: "succeeded", Result: raw, Outputs: map[string]string{
+		"image_digest": result.Digest, "image_uri": imageURI, "image_uris": string(all),
+	}}
 }
 
 func shortDigest(digest string) string {
@@ -333,7 +512,7 @@ func (l *leg) refuseOverwrite() queue.Outcome {
 func (l *leg) alreadyThere(ctx context.Context) queue.Outcome {
 	if ops, err := l.env.Ops(ctx); err == nil {
 		for _, op := range ops {
-			if op.Name == opPutImage {
+			if op.Name == opPutImage && strings.HasPrefix(op.Key, l.ledgerKey(opPutImage, l.version, l.plan.Digest)) {
 				l.env.Log("info", "An earlier attempt put the image; it is there, so nothing is put again.")
 				break
 			}
@@ -343,7 +522,7 @@ func (l *leg) alreadyThere(ctx context.Context) queue.Outcome {
 	if out := l.putExtraTag(); out != nil {
 		return *out
 	}
-	return succeeded(Result{Digest: l.plan.Digest})
+	return l.succeeded(Result{Digest: l.plan.Digest})
 }
 
 // awsFailure is a failed call whose reason is the AWS error code.
@@ -715,11 +894,20 @@ func (l *leg) putExtraTag() *queue.Outcome {
 	return nil
 }
 
+// ledgerKey names an operation of this destination: the primary's keys are
+// "<name>:<tag>:<digest>", an extra region's "<name>:<region>:<tag>:<digest>".
+func (l *leg) ledgerKey(name, tag, digest string) string {
+	if l.keyRegion != "" {
+		return name + ":" + l.keyRegion + ":" + tag + ":" + digest
+	}
+	return name + ":" + tag + ":" + digest
+}
+
 // putTagged puts the manifest under a tag through the ledger. An earlier
 // attempt's unanswered put was settled by reading the destination before this
 // point, so asking again under a new key is safe.
 func (l *leg) putTagged(image ecrimage.Image, tag, name string) *queue.Outcome {
-	key := name + ":" + tag + ":" + image.Digest
+	key := l.ledgerKey(name, tag, image.Digest)
 	var fnErr error
 	fnRan := false
 	run := func(key string) error {

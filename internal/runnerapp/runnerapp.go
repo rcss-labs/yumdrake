@@ -210,6 +210,7 @@ func RegisterExecutors(ctx context.Context, log *slog.Logger, cfg config.Runner,
 		Options:        cfg.AWS,
 		MaxBytes:       cfg.PromoteMaxBytes,
 		DefaultTimeout: cfg.RolloutTimeout,
+		Approvals:      approvals,
 	}))
 	r.Register("events-rule", eventsrule.New(eventsrule.Deps{
 		AWS:     id.credentials.For,

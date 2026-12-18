@@ -1,8 +1,11 @@
 package spec
 
 import (
+	"fmt"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 // promoteService has an ECR repository in the environment's own account, and
@@ -112,6 +115,8 @@ func TestECRPromoteValidation(t *testing.T) {
 		{"repository that fills in to a bad name", "  - {name: p, use: ecr-promote, group: backends, from: \"{service}/X\"}\n", "from", ""},
 		{"source is the destination", "  - {name: p, use: ecr-promote, group: backends, from: apps/api}\n", "nothing to promote: the source is the destination", ""},
 		{"source is the destination, written with the account and region", "  - {name: p, use: ecr-promote, group: backends, from: apps/api, from_account: \"111111111111\", from_region: eu-central-1}\n", "nothing to promote: the source is the destination", ""},
+		{"source is the destination, but to_regions copies it into more regions", "  - {name: p, use: ecr-promote, group: backends, from: apps/api, to_regions: [us-east-1]}\n", "", ""},
+		{"source is the destination, and to_regions only names the destination's own region", "  - {name: p, use: ecr-promote, group: backends, from: apps/api, to_regions: [eu-central-1]}\n", "nothing to promote: the source is the destination", ""},
 		{"same repository with a tag is a tag operation", "  - {name: p, use: ecr-promote, group: backends, from: apps/api, tag: stable}\n", "", ""},
 		{"same name in another region is another repository", "  - {name: p, use: ecr-promote, group: backends, from: apps/api, from_region: eu-west-1}\n", "", ""},
 		{"same name in another account is another repository", "  - {name: p, use: ecr-promote, group: backends, from: apps/api, from_account: \"222222222222\"}\n", "", ""},
@@ -175,6 +180,158 @@ func TestECRPromotionsFor(t *testing.T) {
 	}
 	if none := job.PromotionsFor("nope", always); len(none) != 0 {
 		t.Errorf("an unknown group has none: %v", none)
+	}
+}
+
+func TestEcrPromoteReadsToRegionsSorted(t *testing.T) {
+	job, problems := ParseJob("jobs/promote.yaml", []byte(jobYAML(promoteGroup,
+		"  - {name: promote, use: ecr-promote, group: backends, from: apps/api, to_regions: [us-east-1, eu-west-1]}\n")))
+	if len(problems) > 0 {
+		t.Fatalf("parse: %v", problems)
+	}
+	step, _ := job.Step("promote")
+	if got := strings.Join(step.ToRegions, ","); got != "eu-west-1,us-east-1" {
+		t.Errorf("to_regions = %q, want the regions sorted", got)
+	}
+}
+
+func TestEcrPromoteRefusesBadToRegions(t *testing.T) {
+	eleven := make([]string, 11)
+	for i := range eleven {
+		eleven[i] = fmt.Sprintf("a%c-east-1", rune('a'+i))
+	}
+	cases := []struct{ name, value, fragment string }{
+		{"placeholder", `["{region}"]`, "to_regions cannot use placeholders"},
+		{"bad region", `[Europe]`, `to_regions "Europe" is invalid: expected a region such as eu-central-1`},
+		{"duplicate", `[eu-west-1, eu-west-1]`, "to_regions lists eu-west-1 twice"},
+		{"empty list", `[]`, "to_regions needs at least one region"},
+		{"11 entries", "[" + strings.Join(eleven, ", ") + "]", "to_regions lists 11 regions, at most 10 are allowed"},
+		{"a string instead of a list", "eu-west-1", "to_regions must be a list"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			step := "  - {name: p, use: ecr-promote, group: backends, from: apps/api, to_regions: " + tc.value + "}\n"
+			_, problems := ParseJob("jobs/promote.yaml", []byte(jobYAML(promoteGroup, step)))
+			expectProblem(t, problems, tc.fragment)
+		})
+	}
+}
+
+func TestEcrPromoteReadsAScanGate(t *testing.T) {
+	job, problems := ParseJob("jobs/promote.yaml", []byte(jobYAML(promoteGroup, strings.Join([]string{
+		"  - {name: fast, use: ecr-promote, group: backends, from: apps/api, scan: {fail_on: high}}",
+		"  - {name: full, use: ecr-promote, group: backends, from: apps/api, scan: {fail_on: critical, approve_on: high, approve: {groups: [security], users: [pavel@example.com]}, required: 2, wait: 5m, allow_unscanned: true}}",
+		"  - {name: approved, use: ecr-promote, group: backends, from: apps/api, scan: {fail_on: critical, approve_on: high, approve: {groups: [security]}}}",
+		"",
+	}, "\n"))))
+	if len(problems) > 0 {
+		t.Fatalf("parse: %v", problems)
+	}
+	fast, _ := job.Step("fast")
+	if fast.Scan == nil || fast.Scan.FailOn != "high" || fast.Scan.Wait != DefaultScanWait || fast.Scan.Approve != nil || fast.Scan.AllowUnscanned {
+		t.Errorf("fail_on only: scan = %+v, want the default wait and no approvers", fast.Scan)
+	}
+	full, _ := job.Step("full")
+	want := ScanGate{FailOn: "critical", ApproveOn: "high", Wait: 5 * time.Minute, AllowUnscanned: true, Required: 2,
+		Approve: &Approvers{Groups: []string{"security"}, Users: []string{"pavel@example.com"}}}
+	if full.Scan != nil && full.Scan.Approve != nil {
+		full.Scan.Approve.Line = 0
+	}
+	if full.Scan == nil || !reflect.DeepEqual(*full.Scan, want) {
+		t.Errorf("full scan = %+v, want %+v", full.Scan, want)
+	}
+	approved, _ := job.Step("approved")
+	if approved.Scan == nil || approved.Scan.Approve == nil || approved.Scan.Required != 0 || approved.Scan.Wait != DefaultScanWait {
+		t.Errorf("approvers without required = %+v: required stays 0 (one) and wait the default", approved.Scan)
+	}
+}
+
+func TestEcrPromoteRefusesBadScanGates(t *testing.T) {
+	long := make([]string, 101)
+	for i := range long {
+		long[i] = fmt.Sprintf("user%d@example.com", i)
+	}
+	cases := []struct{ name, scan, fragment string }{
+		{"unknown field", "{fail_on: high, bogus: 1}", `unknown field "bogus" in scan`},
+		{"fail_on not a severity", "{fail_on: Severe}", `scan fail_on "Severe" is not one of low, medium, high, critical`},
+		{"approve_on not a severity", "{approve_on: urgent, approve: {users: [a@example.com]}}", `scan approve_on "urgent" is not one of low, medium, high, critical`},
+		{"neither gate", "{allow_unscanned: true}", "scan needs fail_on or approve_on"},
+		{"approve_on without approve", "{approve_on: high}", "scan approve_on needs approve: who may approve"},
+		{"approve without approve_on", "{fail_on: high, approve: {users: [a@example.com]}}", "scan approve is only used with approve_on"},
+		{"approve_on not below fail_on", "{fail_on: high, approve_on: high, approve: {users: [a@example.com]}}", "scan approve_on (high) must be below fail_on (high): a finding at fail_on fails the leg"},
+		{"wait not a duration", "{fail_on: high, wait: soon}", `scan wait "soon" is not a duration such as 30s or 10m`},
+		{"wait below 1s", "{fail_on: high, wait: 500ms}", `scan wait "500ms" must be between 1s and 2h`},
+		{"wait above 2h", "{fail_on: high, wait: 3h}", `scan wait "3h" must be between 1s and 2h`},
+		{"approve with no groups or users", "{fail_on: high, approve_on: low, approve: {}}", "scan.approve must name groups or users"},
+		{"required above the users", "{fail_on: high, approve_on: low, approve: {users: [a@example.com, b@example.com]}, required: 3}", "scan required (3) is more than the 2 users named"},
+		{"required without approve", "{fail_on: high, required: 2}", "scan required is only used with approve"},
+		{"required out of range", "{fail_on: high, approve_on: low, approve: {users: [a@example.com]}, required: 11}", "scan required is 11, must be between 1 and 10"},
+		{"approver placeholder", `{fail_on: high, approve_on: low, approve: {groups: ["{team}"]}}`, `scan.approve.groups "{team}" must be a group name, not a placeholder`},
+		{"approver not an email", "{fail_on: high, approve_on: low, approve: {users: [pavel]}}", `scan.approve.users "pavel" must be an email address`},
+		{"too many approvers", "{fail_on: high, approve_on: low, approve: {users: [" + strings.Join(long, ", ") + "]}}", "scan.approve.users has 101 entries"},
+		{"unknown approve field", "{fail_on: high, approve_on: low, approve: {who: a, users: [a@example.com]}}", `unknown field "who" in scan.approve`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			step := "  - {name: p, use: ecr-promote, group: backends, from: apps/api, scan: " + tc.scan + "}\n"
+			_, problems := ParseJob("jobs/promote.yaml", []byte(jobYAML(promoteGroup, step)))
+			expectProblem(t, problems, tc.fragment)
+		})
+	}
+}
+
+func TestScanAndToRegionsAreOnlyForEcrPromote(t *testing.T) {
+	cases := []struct{ field, value string }{
+		{"scan", "{fail_on: high}"},
+		{"to_regions", "[eu-west-1]"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.field, func(t *testing.T) {
+			step := "  - {name: d, use: ecs-deploy, group: backends, " + tc.field + ": " + tc.value + "}\n"
+			_, problems := ParseJob("jobs/promote.yaml", []byte(jobYAML(promoteGroup, step)))
+			expectProblem(t, problems, `step "d" uses "ecs-deploy"`)
+			expectProblem(t, problems, tc.field+" is only allowed on ecr-promote steps")
+		})
+	}
+}
+
+func TestPromoteLocksCoverEveryRegion(t *testing.T) {
+	step := Step{Use: "ecr-promote", Tag: "stable", ToRegions: []string{"eu-central-1", "eu-west-1"}}
+	const destination = "111111111111.dkr.ecr.eu-central-1.amazonaws.com/apps/api"
+	got := step.PromoteLocks(destination, "v1")
+	want := []string{
+		"ecr:111111111111:eu-central-1:apps/api:v1",
+		"ecr:111111111111:eu-central-1:apps/api:stable",
+		"ecr:111111111111:eu-west-1:apps/api:v1",
+		"ecr:111111111111:eu-west-1:apps/api:stable",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("locks = %v, want %v: the primary region gets no second lock, and each extra region gets its own", got, want)
+	}
+}
+
+func TestPromoteRegionURI(t *testing.T) {
+	got, ok := PromoteRegionURI("111111111111.dkr.ecr.eu-central-1.amazonaws.com/apps/api", "us-east-1")
+	if !ok || got != "111111111111.dkr.ecr.us-east-1.amazonaws.com/apps/api" {
+		t.Errorf("PromoteRegionURI = %q, %v", got, ok)
+	}
+	if got, ok := PromoteRegionURI("apps/api", "us-east-1"); ok || got != "" {
+		t.Errorf("a URI that does not parse = %q, %v; want \"\", false", got, ok)
+	}
+}
+
+func TestPromoteExtraRegions(t *testing.T) {
+	const destination = "111111111111.dkr.ecr.eu-central-1.amazonaws.com/apps/api"
+	step := Step{Use: "ecr-promote", ToRegions: []string{"eu-central-1", "eu-west-1", "us-east-1"}}
+	if got := strings.Join(step.PromoteExtraRegions(destination), ","); got != "eu-west-1,us-east-1" {
+		t.Errorf("extra regions = %q, want the regions besides the primary, sorted", got)
+	}
+	if got := (Step{Use: "ecr-promote"}).PromoteExtraRegions(destination); got != nil {
+		t.Errorf("no to_regions: extra regions = %v, want nil", got)
+	}
+	only := Step{Use: "ecr-promote", ToRegions: []string{"eu-central-1"}}
+	if got := only.PromoteExtraRegions(destination); got != nil {
+		t.Errorf("only the primary region: extra regions = %v, want nil", got)
 	}
 }
 
@@ -288,4 +445,66 @@ func TestECRPromoteRefusesImageStepsThatDisagreeAboutIt(t *testing.T) {
 			expectProblem(t, problems, tc.fragment)
 		})
 	}
+}
+
+const signingProfileARN = "arn:aws:signer:eu-central-1:123456789012:/signing-profiles/release"
+
+func TestEcrPromoteReadsSignedBy(t *testing.T) {
+	job, problems := ParseJob("jobs/promote.yaml", []byte(jobYAML(promoteGroup, strings.Join([]string{
+		"  - {name: plain, use: ecr-promote, group: backends, from: apps/api, signed_by: {profile: \"" + signingProfileARN + "\"}}",
+		"  - {name: waited, use: ecr-promote, group: backends, from: apps/api, signed_by: {profile: \"" + signingProfileARN + "\", wait: 5m}}",
+		"  - {name: versioned, use: ecr-promote, group: backends, from: apps/api, signed_by: {profile: \"" + signingProfileARN + "/AbCdEf1234\"}}",
+		"",
+	}, "\n"))))
+	if len(problems) > 0 {
+		t.Fatalf("parse: %v", problems)
+	}
+	plain, _ := job.Step("plain")
+	if plain.SignedBy == nil || plain.SignedBy.Profile != signingProfileARN || plain.SignedBy.Wait != DefaultSigningWait {
+		t.Errorf("plain signed_by = %+v, want the profile and the default wait", plain.SignedBy)
+	}
+	waited, _ := job.Step("waited")
+	if waited.SignedBy == nil || waited.SignedBy.Wait != 5*time.Minute {
+		t.Errorf("waited signed_by = %+v, want a 5m wait", waited.SignedBy)
+	}
+	versioned, _ := job.Step("versioned")
+	if versioned.SignedBy == nil || versioned.SignedBy.Profile != signingProfileARN+"/AbCdEf1234" {
+		t.Errorf("versioned signed_by = %+v, want the versioned profile ARN", versioned.SignedBy)
+	}
+}
+
+func TestEcrPromoteRefusesBadSignedBy(t *testing.T) {
+	cases := []struct{ name, signedBy, fragment string }{
+		{"missing profile", "{wait: 5m}", "signed_by needs profile: the ARN of an AWS Signer signing profile"},
+		{"profile not an ARN", "{profile: release}", `signed_by profile "release" is not an AWS Signer signing profile ARN such as arn:aws:signer:eu-central-1:123456789012:/signing-profiles/release`},
+		{"profile with a placeholder", `{profile: "arn:aws:signer:{region}:123456789012:/signing-profiles/release"}`, "signed_by profile cannot use placeholders: the profile an approver reads is fixed when the job is read"},
+		{"wait not a duration", "{profile: \"" + signingProfileARN + "\", wait: soon}", `signed_by wait "soon" is not a duration such as 30s or 10m`},
+		{"wait above 2h", "{profile: \"" + signingProfileARN + "\", wait: 3h}", `signed_by wait "3h" must be between 1s and 2h`},
+		{"unknown field", "{profile: \"" + signingProfileARN + "\", bogus: 1}", `unknown field "bogus" in signed_by`},
+		{"a string instead of a mapping", "\"" + signingProfileARN + "\"", "signed_by must be a mapping"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			step := "  - {name: p, use: ecr-promote, group: backends, from: apps/api, signed_by: " + tc.signedBy + "}\n"
+			_, problems := ParseJob("jobs/promote.yaml", []byte(jobYAML(promoteGroup, step)))
+			expectProblem(t, problems, tc.fragment)
+		})
+	}
+}
+
+func TestEcrPromoteWithoutSignedByHasNone(t *testing.T) {
+	job, problems := ParseJob("jobs/promote.yaml", []byte(jobYAML(promoteGroup, "  - {name: p, use: ecr-promote, group: backends, from: apps/api}\n")))
+	if len(problems) > 0 {
+		t.Fatalf("parse: %v", problems)
+	}
+	if step, _ := job.Step("p"); step.SignedBy != nil {
+		t.Errorf("signed_by = %+v, want none when the step does not write it", step.SignedBy)
+	}
+}
+
+func TestSignedByIsOnlyForEcrPromote(t *testing.T) {
+	step := "  - {name: d, use: ecs-deploy, group: backends, signed_by: {profile: \"" + signingProfileARN + "\"}}\n"
+	_, problems := ParseJob("jobs/promote.yaml", []byte(jobYAML(promoteGroup, step)))
+	expectProblem(t, problems, `step "d" uses "ecs-deploy"`)
+	expectProblem(t, problems, "signed_by is only allowed on ecr-promote steps")
 }

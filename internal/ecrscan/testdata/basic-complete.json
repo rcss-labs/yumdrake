@@ -1,0 +1,9 @@
+{"imageId":{"imageDigest":"sha256:0000000000000000000000000000000000000000000000000000000000000001"},"registryId":"111111111111","repositoryName":"apps/api",
+ "imageScanStatus":{"status":"COMPLETE","description":"The scan was completed successfully."},
+ "imageScanFindings":{"imageScanCompletedAt":1.7e9,"vulnerabilitySourceUpdatedAt":1.7e9,
+  "findingSeverityCounts":{"CRITICAL":1,"HIGH":1,"MEDIUM":1},
+  "findings":[
+   {"name":"CVE-2024-0001","description":"d","uri":"https://security-tracker.debian.org/tracker/CVE-2024-0001","severity":"HIGH","attributes":[{"key":"package_version","value":"1.1.1"},{"key":"package_name","value":"openssl"},{"key":"CVSS2_VECTOR","value":"AV:N"},{"key":"CVSS2_SCORE","value":"7.5"}]},
+   {"name":"CVE-2024-0002","uri":"https://security-tracker.debian.org/tracker/CVE-2024-0002","severity":"CRITICAL","attributes":[{"key":"package_name","value":"zlib"},{"key":"package_version","value":"1.2.11"},{"key":"CVSS2_SCORE","value":"9.8"}]},
+   {"name":"CVE-2024-0003","uri":"https://security-tracker.debian.org/tracker/CVE-2024-0003","severity":"MEDIUM","attributes":[{"key":"package_name","value":"curl"},{"key":"package_version","value":"7.0"},{"key":"CVSS2_SCORE","value":"5.0"}]}
+  ]}}
