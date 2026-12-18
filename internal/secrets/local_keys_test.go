@@ -120,6 +120,25 @@ func TestSharedAndRunnerPurposes(t *testing.T) {
 	}
 }
 
+func TestTerragruntPlanKeyBelongsToTheRunnerAlone(t *testing.T) {
+	ctx := context.Background()
+	orchestrator, runner, _ := localPair(t)
+
+	sealed, err := runner.Encrypt(ctx, "terragrunt-plan-key", []byte("key"))
+	if err != nil {
+		t.Fatalf("runner Encrypt(terragrunt-plan-key): %v", err)
+	}
+	if got, err := runner.Decrypt(ctx, "terragrunt-plan-key", sealed); err != nil || string(got) != "key" {
+		t.Errorf("runner Decrypt(terragrunt-plan-key) = %q, %v", got, err)
+	}
+	if _, err := orchestrator.Decrypt(ctx, "terragrunt-plan-key", sealed); !errors.Is(err, ErrPurposeNotAllowed) {
+		t.Errorf("orchestrator Decrypt error = %v, want ErrPurposeNotAllowed", err)
+	}
+	if _, err := orchestrator.Encrypt(ctx, "terragrunt-plan-key", []byte("x")); !errors.Is(err, ErrPurposeNotAllowed) {
+		t.Errorf("orchestrator Encrypt error = %v, want ErrPurposeNotAllowed", err)
+	}
+}
+
 func TestUnclassifiedPurposeIsRefusedBothWays(t *testing.T) {
 	ctx := context.Background()
 	orchestrator, runner, _ := localPair(t)
