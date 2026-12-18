@@ -4,56 +4,103 @@ package terraducktel
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	tdt "github.com/rcss-labs/yumdrake/internal/terraducktel"
 )
 
-// Approval states.
-const (
-	ApprovalPending  = "pending"
-	ApprovalApproved = "approved"
-	ApprovalRejected = "rejected"
-	ApprovalExpired  = "expired"
-	// ApprovalWithdrawn: the leg withdrew the request (approved in
-	// TerraDuckTel, cancelled, or the plan turned out to change nothing).
-	ApprovalWithdrawn = "withdrawn"
-)
+// The approval seam below mirrors package internal/approval (approvals PR
+// #179: Leg, Request, Pending, Outcome, Person, Decision, Waiter) one to one,
+// so that wiring it in is a type swap.
+//
+// TODO(approvals): once internal/approval is on main, replace these types
+// with approval.Leg, approval.Request, approval.Pending, approval.Decision
+// and approval.Waiter (From becomes spec.Approvers), and delete them here.
+
+// ApprovalLeg names the leg that waits.
+type ApprovalLeg struct {
+	RunID, LegID int64
+}
 
 // ApprovalRequest asks for a Yumdrake approval between the plan and the apply.
-// Key is the same on every attempt of the leg, so a restarted leg finds its
-// request again instead of opening a second one.
-//
-// TODO(approvals): this is a local seam until the approval engine's contract
-// is on main; then an adapter maps it onto the engine.
+// Key is the same on every attempt of the leg, so a restarted leg re-attaches
+// to its request instead of opening a second one. Required 0 means 1;
+// Expires 0 means 24h. Summary is what the approver reads (counts, addresses),
+// Link the TerraDuckTel run.
 type ApprovalRequest struct {
-	Key     string
-	RunID   int64
-	LegID   int64
-	Step    string
-	Service string
-	Groups  []string
-	Users   []string
-	Expires time.Duration
-	// Summary is what the approver reads: counts, addresses and the link.
-	Summary string
+	Key      string
+	Groups   []string
+	Users    []string
+	Required int
+	Expires  time.Duration
+	Title    string
+	Summary  string
+	Link     string
 }
 
-// ApprovalStatus is where a request stands. By names the person who decided
-// (empty while pending); the run's starter never counts as an approver.
-type ApprovalStatus struct {
-	State   string
-	By      string
-	At      time.Time
+// ApprovalPending is an open request.
+type ApprovalPending struct {
+	ID        int64
+	Key       string
+	ExpiresAt time.Time
+}
+
+// ApprovalOutcome is how a request ended.
+type ApprovalOutcome string
+
+// Outcomes. Approved: carry on. Rejected or Expired: fail the leg. Cancelled
+// (also what Withdraw ends a request as): the leg is cancelled, unless the leg
+// itself withdrew it (approved in TerraDuckTel, or nothing to apply).
+const (
+	ApprovalApproved  ApprovalOutcome = "approved"
+	ApprovalRejected  ApprovalOutcome = "rejected"
+	ApprovalExpired   ApprovalOutcome = "expired"
+	ApprovalCancelled ApprovalOutcome = "cancelled"
+)
+
+// ApprovalPerson is one person who decided.
+type ApprovalPerson struct {
+	UserID      int64
+	Email, Name string
+}
+
+// ApprovalDecision is the end of a request. The run's starter never counts as
+// an approver.
+type ApprovalDecision struct {
+	Outcome ApprovalOutcome
+	By      []ApprovalPerson
 	Comment string
+	At      time.Time
 }
 
-// Approvals is what the apply leg needs of the approval engine. The leg polls
-// Status on the same tick as it polls TerraDuckTel.
+// DecidedBy names who decided, for logs and the approve comment.
+func (d ApprovalDecision) DecidedBy() string {
+	names := make([]string, 0, len(d.By))
+	for _, p := range d.By {
+		switch {
+		case p.Name != "":
+			names = append(names, p.Name)
+		case p.Email != "":
+			names = append(names, p.Email)
+		}
+	}
+	return strings.Join(names, ", ")
+}
+
+// Approvals is what the apply leg needs of the approval engine.
+//   - Open is idempotent per (leg, Key): a later attempt re-attaches.
+//   - Wait blocks until the request is decided; when ctx ends it returns
+//     ctx.Err() and leaves the request open.
+//   - Withdraw ends an open request as Cancelled (and unblocks a Wait).
+//
+// The leg runs Wait in a goroutine and keeps polling TerraDuckTel meanwhile,
+// so a run approved in TerraDuckTel is seen at once and the request withdrawn.
+// A waiting leg holds its runner slot and heartbeats.
 type Approvals interface {
-	Request(ctx context.Context, req ApprovalRequest) (id string, err error)
-	Status(ctx context.Context, id string) (ApprovalStatus, error)
-	Withdraw(ctx context.Context, id, reason string) error
+	Open(ctx context.Context, leg ApprovalLeg, req ApprovalRequest) (ApprovalPending, error)
+	Wait(ctx context.Context, p ApprovalPending) (ApprovalDecision, error)
+	Withdraw(ctx context.Context, p ApprovalPending, reason string) error
 }
 
 // Clock lets tests run the waits without real time.
