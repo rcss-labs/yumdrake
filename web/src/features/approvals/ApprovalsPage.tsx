@@ -7,6 +7,9 @@ import { useAssistantPage } from '../assistant/context'
 import { Button, Card, ConfirmDialog, ErrorState, Loading, Note, PageHeader, Tag, Time } from '../../ui'
 import { approvalsKey, useApprovals } from '../runs/queries'
 import { useRejectRun } from './approvalsActions'
+import { useOpenStepApprovals } from './stepApprovals'
+import { StepApprovalDecision, neededText } from '../runs/StepApprovalsPanel'
+import type { StepApproval } from '../../api/types'
 import './approvals.css'
 
 function ApprovalCard({ item, onReject }: { item: ApprovalItem; onReject: (item: ApprovalItem) => void }) {
@@ -59,9 +62,37 @@ function ApprovalCard({ item, onReject }: { item: ApprovalItem; onReject: (item:
   )
 }
 
+function StepApprovalRow({ approval }: { approval: StepApproval }) {
+  const titleId = `step-approval-${approval.id}`
+  return (
+    <Card className="approvals-card" role="article" aria-labelledby={titleId}>
+      <div className="approvals-text">
+        <div id={titleId} className="approvals-title">
+          {approval.title}
+        </div>
+        <div className="approvals-sub">
+          <span>{approval.job}</span> · <span>{approval.environment}</span> · Step <span className="mono">{approval.step}</span>
+        </div>
+        {neededText(approval.required) && <div className="approvals-sub">{neededText(approval.required)}</div>}
+        <div className="approvals-sub">
+          Expires <Time iso={approval.expires_at} />
+        </div>
+        <StepApprovalDecision approval={approval} />
+      </div>
+      <div className="approvals-actions">
+        <Link className="ui-btn ui-btn-default" to={`/runs/${approval.run_id}`}>
+          Run #{approval.run_id}
+        </Link>
+      </div>
+    </Card>
+  )
+}
+
 export function ApprovalsPage() {
   useAssistantPage({ page: 'approval' })
   const approvals = useApprovals()
+  const stepApprovals = useOpenStepApprovals()
+  const waiting = stepApprovals.data?.step_approvals ?? []
   const reject = useRejectRun()
   const queryClient = useQueryClient()
   const [rejecting, setRejecting] = useState<ApprovalItem | null>(null)
@@ -89,10 +120,21 @@ export function ApprovalsPage() {
       {failure && <Note tone="error">{failure}</Note>}
       {approvals.isPending && <Loading />}
       {approvals.error && <ErrorState error={approvals.error} onRetry={() => void approvals.refetch()} />}
-      {approvals.data && approvals.data.approvals.length === 0 && <Card className="approvals-empty">Nothing is waiting for approval</Card>}
       {approvals.data?.approvals.map((item) => (
         <ApprovalCard key={item.run_id} item={item} onReject={setRejecting} />
       ))}
+      {stepApprovals.error && <ErrorState error={stepApprovals.error} onRetry={() => void stepApprovals.refetch()} />}
+      {waiting.length > 0 && (
+        <section className="approvals-waiting" aria-labelledby="approvals-waiting-heading">
+          <h2 id="approvals-waiting-heading">Waiting in a run</h2>
+          {waiting.map((approval) => (
+            <StepApprovalRow key={approval.id} approval={approval} />
+          ))}
+        </section>
+      )}
+      {approvals.data && approvals.data.approvals.length === 0 && stepApprovals.data && waiting.length === 0 && (
+        <Card className="approvals-empty">Nothing is waiting for approval</Card>
+      )}
       <ConfirmDialog
         open={rejecting !== null}
         title={`Reject run #${rejecting?.run_id ?? ''}?`}
