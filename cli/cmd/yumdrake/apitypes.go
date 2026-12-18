@@ -278,6 +278,8 @@ type stepApprovalItem struct {
 	Title       string     `json:"title"`
 	Required    int        `json:"required"`
 	ExpiresAt   *time.Time `json:"expires_at"`
+	MayDecide   bool       `json:"may_decide"`
+	Reason      string     `json:"reason"`
 }
 
 // manifest is the redacted manifest of GET /runs/{id}/plan (Plan 5 Task 6,

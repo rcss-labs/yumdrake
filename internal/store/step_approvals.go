@@ -207,16 +207,19 @@ func CloseStepApproval(ctx context.Context, db DBTX, id int64, state string, dec
 	default:
 		return fmt.Errorf("close step approval: %w: state %q", ErrInvalid, state)
 	}
-	if decidedBy == nil {
-		decidedBy = []StepApprovalPerson{}
+	// Nobody decided (expired, cancelled): leave decided_by alone, so the runner,
+	// which may not write that column, can withdraw its own request.
+	query, args := `UPDATE step_approvals SET state = $2, comment = $3, decided_at = $4 WHERE id = $1 AND state = 'open'`,
+		[]any{id, state, comment, dbTime(at)}
+	if len(decidedBy) > 0 {
+		encoded, err := json.Marshal(decidedBy)
+		if err != nil { // plain structs cannot fail to encode
+			return fmt.Errorf("close step approval: %w", err)
+		}
+		query = `UPDATE step_approvals SET state = $2, comment = $3, decided_at = $4, decided_by = $5 WHERE id = $1 AND state = 'open'`
+		args = append(args, encoded)
 	}
-	encoded, err := json.Marshal(decidedBy)
-	if err != nil { // plain structs cannot fail to encode
-		return fmt.Errorf("close step approval: %w", err)
-	}
-	tag, err := db.Exec(ctx,
-		`UPDATE step_approvals SET state = $2, decided_by = $3, comment = $4, decided_at = $5 WHERE id = $1 AND state = 'open'`,
-		id, state, encoded, comment, dbTime(at))
+	tag, err := db.Exec(ctx, query, args...)
 	if err != nil {
 		return fmt.Errorf("close step approval: %w", mapError(err))
 	}

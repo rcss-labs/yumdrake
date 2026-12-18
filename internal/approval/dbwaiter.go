@@ -28,6 +28,9 @@ type DBWaiter struct {
 	Poll time.Duration
 	// Now is the clock; nil means time.Now.
 	Now func() time.Time
+
+	// lookup replaces the database read in tests.
+	lookup func(ctx context.Context, id int64) (store.StepApproval, bool, error)
 }
 
 // NewDBWaiter returns a Waiter over db with the default poll interval.
@@ -105,36 +108,64 @@ func (w *DBWaiter) Open(ctx context.Context, leg Leg, req Request) (Pending, err
 	return Pending{ID: row.ID, Key: row.Key, ExpiresAt: row.ExpiresAt}, nil
 }
 
+// MaxConsecutiveFailures is how many looks in a row may fail before Wait gives
+// up: a minute at the default poll. A blip of the database must not end a wait
+// that may last days.
+const MaxConsecutiveFailures = 12
+
+// look reads the request and whether its leg was asked to cancel.
+func (w *DBWaiter) look(ctx context.Context, id int64) (row store.StepApproval, cancelRequested bool, err error) {
+	if w.lookup != nil {
+		return w.lookup(ctx, id)
+	}
+	row, err = store.GetStepApproval(ctx, w.DB, id)
+	if err != nil || row.State != store.StepApprovalOpen {
+		return row, false, err
+	}
+	leg, err := store.GetLeg(ctx, w.DB, row.LegID)
+	if err != nil {
+		return row, false, err
+	}
+	return row, leg.CancelRequested, nil
+}
+
 // Wait polls the request until it has ended and returns how. A cancel request
 // on the leg withdraws the request first and returns Cancelled. It returns
-// ctx's error when ctx ends first, and leaves the request open.
+// ctx's error when ctx ends first, and leaves the request open. A failed look
+// is tried again at the next poll; after MaxConsecutiveFailures in a row Wait
+// returns the last error.
 func (w *DBWaiter) Wait(ctx context.Context, p Pending) (Decision, error) {
 	ticker := time.NewTicker(w.poll())
 	defer ticker.Stop()
+	failures := 0
 	for {
-		row, err := store.GetStepApproval(ctx, w.DB, p.ID)
-		if err != nil {
+		row, cancelRequested, err := w.look(ctx, p.ID)
+		switch {
+		case err != nil:
 			if ctx.Err() != nil {
 				return Decision{}, ctx.Err()
 			}
-			return Decision{}, fmt.Errorf("waiting for approval %d: %w", p.ID, err)
-		}
-		if row.State == store.StepApprovalOpen {
-			leg, err := store.GetLeg(ctx, w.DB, row.LegID)
-			if err != nil {
+			failures++
+			if failures >= MaxConsecutiveFailures {
+				return Decision{}, fmt.Errorf("waiting for approval %d: %w", p.ID, err)
+			}
+		case row.State != store.StepApprovalOpen:
+			return decisionOf(row), nil
+		default:
+			failures = 0
+			if cancelRequested {
+				err := w.Withdraw(ctx, p, withdrawnByCancel)
+				if err == nil {
+					continue // read what it ended as: a decision may have won the race
+				}
 				if ctx.Err() != nil {
 					return Decision{}, ctx.Err()
 				}
-				return Decision{}, fmt.Errorf("waiting for approval %d: %w", p.ID, err)
-			}
-			if leg.CancelRequested {
-				if err := w.Withdraw(ctx, p, withdrawnByCancel); err != nil {
+				failures++
+				if failures >= MaxConsecutiveFailures {
 					return Decision{}, err
 				}
-				continue // read what it ended as: a decision may have won the race
 			}
-		} else {
-			return decisionOf(row), nil
 		}
 		select {
 		case <-ctx.Done():

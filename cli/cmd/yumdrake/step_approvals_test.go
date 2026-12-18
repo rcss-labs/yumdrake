@@ -8,7 +8,9 @@ import (
 func stepApprovalsFixture() map[string]any {
 	return map[string]any{"step_approvals": []map[string]any{
 		{"id": 7, "run_id": 31, "job": "ship-billing", "environment": "prod-01", "step": "gate", "title": "Apply the plan",
-			"required": 2, "expires_at": "2026-11-28T09:00:00Z"},
+			"required": 2, "expires_at": "2026-11-28T09:00:00Z", "may_decide": true, "reason": ""},
+		{"id": 8, "run_id": 32, "job": "ship-ledger", "environment": "prod-01", "step": "gate", "title": "Apply the ledger plan",
+			"required": 1, "expires_at": "2026-11-28T09:00:00Z", "may_decide": false, "reason": "You started this run."},
 	}}
 }
 
@@ -22,7 +24,8 @@ func TestApprovalsListPrintsOpenMidRunApprovalsInASecondTable(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
-	contains(t, "approvals", stdout, "RUN", "wipe", "STEP APPROVAL", "ship-billing", "prod-01", "gate", "Apply the plan", "needs 2")
+	contains(t, "approvals", stdout, "RUN", "wipe", "STEP APPROVAL", "ship-billing", "prod-01", "gate", "Apply the plan", "needs 2",
+		"YOU CAN APPROVE", "yes", "no: You started this run.")
 }
 
 func TestApprovalsListShowsOnlyMidRunApprovalsWhenNoRunWaits(t *testing.T) {

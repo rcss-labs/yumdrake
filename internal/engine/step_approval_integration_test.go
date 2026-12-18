@@ -216,7 +216,7 @@ func TestApprovalStepExpires(t *testing.T) {
 }
 
 func TestApprovalStepNeedsRequiredDistinctApprovers(t *testing.T) {
-	h, _ := gateHarness(t, harnessOptions{steps: gateSteps(approversNamed("approver@example.com", "starter-approver@example.com"), 2, 0)})
+	h, rec := gateHarness(t, harnessOptions{steps: gateSteps(approversNamed("approver@example.com", "starter-approver@example.com"), 2, 0)})
 	run, ap := h.atGate(h.starter)
 
 	if err := h.decideStep(h.approver, ap.ID, true, "one"); err != nil {
@@ -240,6 +240,9 @@ func TestApprovalStepNeedsRequiredDistinctApprovers(t *testing.T) {
 	}
 	if h.gateLeg(run.ID).State != legSucceeded {
 		t.Error("the gate leg did not succeed")
+	}
+	if events := rec.events(); events[len(events)-1] != notify.StepApprovalApproved || rec.notices[len(rec.notices)-1].By != "approver, starter-approver" {
+		t.Errorf("approved message = %+v, want it to name every approver in order", rec.notices[len(rec.notices)-1])
 	}
 }
 
@@ -297,6 +300,12 @@ func TestStepApprovalViewsSayWhoMayDecide(t *testing.T) {
 	if views[0].MayDecide || views[0].Reason == "" {
 		t.Errorf("stranger's view = %+v", views[0])
 	}
+	readOnly := h.approver
+	readOnly.Token = &auth.TokenScope{ReadOnly: true}
+	views, _ = h.eng.StepApprovalsOfRun(ctx, readOnly, run.ID)
+	if views[0].MayDecide || !strings.Contains(views[0].Reason, "read-only") {
+		t.Errorf("read-only token's view = %+v, want it refused with a read-only reason", views[0])
+	}
 	open, err := h.eng.OpenStepApprovals(ctx, h.approver)
 	if err != nil || len(open) != 1 || open[0].ID != ap.ID {
 		t.Errorf("open approvals = %+v, %v", open, err)
@@ -310,6 +319,20 @@ func TestStepApprovalViewsSayWhoMayDecide(t *testing.T) {
 	}
 	if open, _ = h.eng.OpenStepApprovals(ctx, h.approver); len(open) != 0 {
 		t.Errorf("open approvals after the decision = %+v", open)
+	}
+}
+
+func TestStepApprovalViewOfAnOverdueRequestSaysItExpired(t *testing.T) {
+	h, _ := gateHarness(t, harnessOptions{steps: gateSteps(approversNamed("approver@example.com"), 0, 2*time.Hour)})
+	run, _ := h.atGate(h.starter)
+	h.clock.Advance(2*time.Hour + time.Second) // the sweep has not run: the request is still open
+
+	views, err := h.eng.StepApprovalsOfRun(context.Background(), h.approver, run.ID)
+	if err != nil || len(views) != 1 {
+		t.Fatalf("views = %+v, %v", views, err)
+	}
+	if views[0].State != store.StepApprovalOpen || views[0].MayDecide || views[0].Reason != "The request has expired." {
+		t.Errorf("view = %+v, want open, not decidable, with the expired reason", views[0])
 	}
 }
 
@@ -478,5 +501,67 @@ func TestSweepAnnouncesRunnerOpenedRequestsOnce(t *testing.T) {
 	}
 	if got, _ := store.GetStepApproval(context.Background(), h.pool, opened.ID); got.AnnouncedAt == nil {
 		t.Error("the request was not marked announced")
+	}
+}
+
+// A rejected approval step is not a service: the finished message counts the
+// services only, and names the step as what failed.
+func TestRejectedApprovalStepIsNamedByStepInTheFinishedMessage(t *testing.T) {
+	h, _ := gateHarness(t, harnessOptions{steps: gateSteps(approversNamed("approver@example.com"), 0, 0), slackChannel: testSlackChannel})
+	run, ap := h.atGate(h.starter)
+	if err := h.decideStep(h.approver, ap.ID, false, "not today"); err != nil {
+		t.Fatal(err)
+	}
+	h.advance(run.ID)
+
+	var finished string
+	for _, m := range h.notifications(run.ID) {
+		if m.Kind == "finished" {
+			finished = m.Text
+		}
+	}
+	if finished == "" {
+		t.Fatalf("no finished message among %v", kindsOf(h.notifications(run.ID)))
+	}
+	if !strings.Contains(finished, "0 of 1 services") || !strings.Contains(finished, "gate") {
+		t.Errorf("finished message %q: want the one service counted and the gate named", finished)
+	}
+}
+
+func TestRerunDoesNotPutTheApprovalStepInTheSelection(t *testing.T) {
+	h, _ := gateHarness(t, harnessOptions{steps: gateSteps(approversNamed("approver@example.com"), 0, 0)})
+	run, ap := h.atGate(h.starter)
+	if err := h.decideStep(h.approver, ap.ID, false, "not today"); err != nil {
+		t.Fatal(err)
+	}
+	h.advance(run.ID)
+	h.expectState(run.ID, "partially_succeeded")
+
+	_, _, sel, err := h.eng.RerunSelection(context.Background(), h.starter, run.ID)
+	if err != nil {
+		t.Fatalf("RerunSelection: %v", err)
+	}
+	for _, choice := range sel {
+		if _, bad := choice.Services[""]; bad {
+			t.Errorf("selection %+v has a service with an empty name", sel)
+		}
+	}
+}
+
+func TestRerunRefusesARunWhoseOnlyFailureIsTheApprovalStep(t *testing.T) {
+	// The deploy after the gate succeeded in this run, so only the gate did not.
+	h, _ := gateHarness(t, harnessOptions{steps: gateSteps(approversNamed("approver@example.com"), 0, 0)})
+	run, ap := h.atGate(h.starter)
+	if err := h.decideStep(h.approver, ap.ID, false, "not today"); err != nil {
+		t.Fatal(err)
+	}
+	h.advance(run.ID)
+	h.expectState(run.ID, "partially_succeeded")
+	h.setLeg(h.stepLeg(run.ID, "deploy", "s1").ID, "succeeded")
+	h.setLeg(h.stepLeg(run.ID, "config", "s1").ID, "succeeded")
+
+	_, _, _, err := h.eng.RerunSelection(context.Background(), h.starter, run.ID)
+	if !errors.Is(err, ErrWrongState) || !strings.Contains(err.Error(), "only the approval step gate did not succeed; start a new run") {
+		t.Fatalf("RerunSelection error = %v, want a refusal naming the gate", err)
 	}
 }
