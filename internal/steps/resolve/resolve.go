@@ -127,6 +127,10 @@ type Deps struct {
 	// SecretsPrefix (YUMDRAKE_SECRETS_PREFIX) are what a pinned ARN must match.
 	SecretByName                  func(ctx context.Context, name string) (store.Secret, error)
 	SecretsAccount, SecretsPrefix string
+	// TerraDuckTel returns the planner and the stored connection (without its
+	// key) for a connection name; store.ErrNotFound means there is none. Nil
+	// means a terraducktel-* step cannot be planned on this runner.
+	TerraDuckTel func(ctx context.Context, connection string) (TerraDuckTelPlanner, store.TerraDuckTelConnection, error)
 	// Now is the clock the rotate-by dates of secrets are judged by; nil means time.Now.
 	Now func() time.Time
 	// HTTPRequestAllow is the operator's list of private addresses an
@@ -485,7 +489,7 @@ func genericSteps(job spec.Job, group string, runs func(spec.Step) bool) []spec.
 			continue
 		}
 		switch step.Use {
-		case "s3-action", "git-checkout", "ecr-promote", "run-code", "s3-publish", "cf-invalidation", "cf-origin", "route53-record", "ec2-action", "ssm-command", "asg-action", "rds-action", "lambda-deploy", "lambda-invoke", "events-rule", "ecs-scale", "ecs-run-task", "log-check", "github-workflow", "slack-message", "http-request":
+		case "s3-action", "git-checkout", "ecr-promote", "run-code", "s3-publish", "cf-invalidation", "cf-origin", "route53-record", "ec2-action", "ssm-command", "asg-action", "rds-action", "lambda-deploy", "lambda-invoke", "events-rule", "ecs-scale", "ecs-run-task", "log-check", "github-workflow", "slack-message", "http-request", spec.UseTerraDuckTelApply, spec.UseTerraDuckTelPlan, spec.UseTerraDuckTelDrift:
 			steps = append(steps, step)
 		case "verify":
 			if step.URL != "" || step.Health {

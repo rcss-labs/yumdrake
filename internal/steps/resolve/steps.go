@@ -132,6 +132,8 @@ func (s *serviceRun) planSteps(ctx context.Context) {
 			s.planCheckout(ctx, expanded, &plan)
 		case step.Use == "github-workflow":
 			s.planWorkflow(ctx, expanded, &plan)
+		case spec.IsTerraDuckTel(step.Use):
+			s.planTerraDuckTel(ctx, expanded, &plan)
 		case step.Use == "ecr-promote":
 			s.planPromote(ctx, expanded, &plan)
 		case step.Use == "s3-action" && step.Do == "put":
