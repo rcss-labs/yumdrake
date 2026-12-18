@@ -19,6 +19,9 @@ func terragruntStep(use string, fields ...string) string {
 			line += ", " + field
 		}
 	}
+	if use == ActionTerragruntApply && !strings.Contains(given, "approve:") {
+		line += ", approve: {groups: [platform]}"
+	}
 	for _, field := range fields {
 		line += ", " + field
 	}
@@ -113,7 +116,7 @@ func TestTerragruntRefusals(t *testing.T) {
 		{"cache is run-code's", terragruntStep(apply, "cache: true"), `cache is only allowed on run-code steps`},
 		{"all on run-code", `  - {name: x, use: run-code, group: site, image: "alpine:3.20", code: "true", all: true}` + "\n", `all is only allowed on terragrunt-plan and terragrunt-apply steps, but step "x" uses "run-code"`},
 		{"allow_failure on apply", terragruntStep(apply, "allow_failure: true"), "allow_failure is not allowed on terragrunt-apply steps"},
-		{"approve is not here", terragruntStep(apply, "approve: {}"), "approve"},
+		{"apply without approve", strings.Replace(terragruntStep(apply), ", approve: {groups: [platform]}", "", 1), "needs approve"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
