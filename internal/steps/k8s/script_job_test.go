@@ -18,6 +18,7 @@ const jobHandler = `
 case "$yd_args" in
 *"patch --local"*"-p {} "*"{.apiVersion}"*) cat "$d/head" ;;
 *"patch --local"*"-p {} "*"initContainers"*) cat "$d/res" ;;
+*"patch --local"*"-p {} "*"{.spec.activeDeadlineSeconds}"*) cat "$d/deadline" 2>/dev/null || true ;;
 *"patch --local"*"-o yaml"*) printf 'kind: Job\nenv: MANIFEST-BODY SECRET-VALUE\n' ;;
 *" create job "*"--from=cronjob/"*)
 	[ -f "$d/no-cronjob" ] && { echo 'Error from server (NotFound): cronjobs.batch "x" not found' >&2; exit 1; }
@@ -226,6 +227,34 @@ func TestJobScriptFailedPrintsLogTail(t *testing.T) {
 	}
 }
 
+func TestJobScriptCapsTheJobAtTheStepTimeout(t *testing.T) {
+	const capPatch = `-p {"spec":{"activeDeadlineSeconds":300}} -f `
+	for name, tc := range map[string]struct {
+		deadline string
+		capped   bool
+	}{
+		"none in the manifest":     {"", true},
+		"longer than the timeout":  {"900", true},
+		"not a number":             {"x1", true},
+		"too long to be a number":  {"99999999999999999999", true},
+		"shorter than the timeout": {"60", false},
+		"equal to the timeout":     {"300", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for _, in := range []ScriptInput{jobInput(spec.ActionK8sJob), cronInput(spec.K8sCronJobTrigger)} {
+				e := jobEnvFor(t)
+				e.file("deadline", tc.deadline)
+				if code, out := runAct(t, e, in); code != 0 {
+					t.Fatalf("exit %d: %s", code, out)
+				}
+				if got := called(e, capPatch); got != tc.capped {
+					t.Errorf("%s: patch with the step's timeout = %v, want %v:\n%s", in.Plan.Use, got, tc.capped, strings.Join(e.calls(), "\n"))
+				}
+			}
+		})
+	}
+}
+
 func TestJobScriptCompleteDoesNotPrintLogs(t *testing.T) {
 	e := jobEnvFor(t)
 	e.file("logs", "a log line\n")
@@ -430,7 +459,7 @@ func TestJobCleanupScript(t *testing.T) {
 	if code, out := e.run(script, testOut); code != 0 {
 		t.Fatalf("exit %d: %s", code, out)
 	}
-	if !called(e, "-n shop delete job "+testJobName+" --ignore-not-found --wait=false --cascade=background") {
+	if !called(e, "-n shop delete job -l yumdrake.io/run=1042 --field-selector metadata.name="+testJobName+" --ignore-not-found --wait=false --cascade=background") {
 		t.Errorf("Job not deleted:\n%s", strings.Join(e.calls(), "\n"))
 	}
 	if got := e.kept(testOut, ReportFile); got != "deleted=true\n" {

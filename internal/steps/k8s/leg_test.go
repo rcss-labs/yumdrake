@@ -503,7 +503,7 @@ func TestLegExitStatusesAreWorded(t *testing.T) {
 		ExitVersion:     "the image's kubectl is not version 1.31.2",
 		ExitCluster:     "the run location's task role could not reach cluster prod: check its EKS access entry",
 		ExitNotFound:    "the namespace, workload, CronJob or HPA does not exist",
-		ExitRefused:     "the manifest was refused; see the log",
+		ExitRefused:     "refused: see the log for why; nothing was changed",
 		ExitStale:       "the cluster changed since the inspection; nothing was changed; run the job again",
 		ExitKubectl:     "a kubectl command failed; see the log",
 		ExitJobFailed:   "the Job failed; its last log lines are in the log",
@@ -582,6 +582,21 @@ func TestLegApprovalSummaryListsObjectsUpToFiftyThenCounts(t *testing.T) {
 	}
 	if title := h.fake.Opened()[0].Request.Title; !strings.Contains(title, "53 to add, 0 to change, 0 to prune") {
 		t.Errorf("title = %q", title)
+	}
+}
+
+func TestLegShutdownTitleCountsOnlyWhatChanges(t *testing.T) {
+	h := newHarness(t, spec.ActionK8sShutdown).withApprovers()
+	h.inspectReport = "changes=2\nworkloads=3\ncronjobs=2\n"
+	h.inspectObjects = "Deployment\tapi\tchange\t0\t3\t-\t-\t-\t-\t-\n" +
+		"Deployment\tidle\t-\t0\t0\t-\t-\t-\t-\t-\n" +
+		"StatefulSet\tdb\t-\t0\t0\t-\t-\t-\t-\t-\n" +
+		"CronJob\tnightly\tchange\t-\t0\t-\t-\t-\tfalse\t-\n" +
+		"CronJob\tpaused\t-\t-\t1\t-\t-\t-\ttrue\t-\n"
+	wantState(t, h.execute(), "succeeded")
+	want := "Shut down 1 workload and suspend 1 CronJob in shop on prod"
+	if title := h.fake.Opened()[0].Request.Title; title != want {
+		t.Errorf("title = %q, want %q", title, want)
 	}
 }
 

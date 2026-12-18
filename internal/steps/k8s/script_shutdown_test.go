@@ -70,6 +70,14 @@ get)
 		[ -f "$d/hpas" ] && awk '{ print $1 "\t" $2 "\t" $3 "\t" $4 "\t" $5 }' "$d/hpas"; true ;;
 	*/*)
 		yd_ref "$2"
+		case "$4" in
+		*updateStrategy*) if [ -f "$d/ondelete-$yd_name" ]; then echo OnDelete; else echo RollingUpdate; fi; exit 0 ;;
+		*readyReplicas*)
+			yd_want=$(awk -F'\t' -v r="$yd_res" -v n="$yd_name" '$1==r && $2==n { print $3 }' "$d/cluster")
+			yd_have=$yd_want; [ -f "$d/ready-$yd_name" ] && yd_have=$(cat "$d/ready-$yd_name")
+			[ "$yd_have" = 0 ] && yd_have=
+			printf '%s|%s\n' "$yd_want" "$yd_have"; exit 0 ;;
+		esac
 		if [ -f "$d/stuck" ]; then echo 2; else awk -F'\t' -v r="$yd_res" -v n="$yd_name" '$1==r && $2==n && $3 > 0 { print $3 }' "$d/cluster"; fi ;;
 	*) echo "fake: unexpected get $2" >&2; exit 64 ;;
 	esac ;;
@@ -88,6 +96,7 @@ annotate)
 	*) exit 64 ;;
 	esac ;;
 rollout)
+	case "$*" in *statefulset/*) [ -f "$d/ondelete-${2#*/}" ] || [ -f "$d/ondelete-${3#*/}" ] && { echo 'error: rollout status is only available for RollingUpdate strategy type' >&2; exit 1; } ;; esac
 	[ -f "$d/rollout-timeout" ] && { echo 'error: timed out waiting for the condition' >&2; exit 1; }
 	echo "rolled out" ;;
 *) echo "fake: unexpected: $*" >&2; exit 64 ;;
@@ -514,6 +523,66 @@ func TestShutdownTimeout(t *testing.T) {
 	if code != ExitTimeout || !strings.Contains(out, "web") {
 		t.Fatalf("exit %d, want %d: %s", code, ExitTimeout, out)
 	}
+}
+
+// A StatefulSet with updateStrategy OnDelete has no rollout to follow
+// (kubectl rollout status always errors), so resume waits on readyReplicas.
+func TestResumeOnDeleteStatefulSetWaitsOnReadyReplicas(t *testing.T) {
+	e := newShutdownEnv(t, baseCluster)
+	e.file("ondelete-db", "")
+	shut := e.plan("k8s-shutdown", "")
+	e.mustAct(shut, e.mustInspect(shut))
+	res := e.plan("k8s-resume", "")
+	insp := e.mustInspect(res)
+	if code, out := e.act(res, insp); code != 0 {
+		t.Fatalf("exit %d: %s", code, out)
+	}
+	if got, want := e.cluster(), strings.TrimSpace(tabsToBars(baseCluster)); got != want {
+		t.Errorf("after resume:\n%s", got)
+	}
+	for _, c := range e.calls() {
+		if strings.Contains(c, "rollout status statefulset/db") {
+			t.Errorf("rollout status was used on an OnDelete StatefulSet: %s", c)
+		}
+	}
+	t.Run("not ready in time keeps the records", func(t *testing.T) {
+		e := newShutdownEnv(t, baseCluster)
+		e.file("ondelete-db", "")
+		e.mustAct(shut, e.mustInspect(shut))
+		insp := e.mustInspect(res)
+		e.file("ready-db", "0")
+		if code, out := e.act(res, insp); code != ExitTimeout {
+			t.Fatalf("exit %d, want %d: %s", code, ExitTimeout, out)
+		}
+		if !strings.Contains(e.cluster(), "replicas=1/run=7") {
+			t.Errorf("the record was removed:\n%s", e.cluster())
+		}
+	})
+}
+
+func TestShutdownAndResumeRefuseMoreThanMaxObjects(t *testing.T) {
+	var cluster strings.Builder
+	for i := 0; i <= MaxObjects; i++ {
+		fmt.Fprintf(&cluster, "deployment|d%d|1|\n", i)
+	}
+	for _, use := range []string{"k8s-shutdown", "k8s-resume"} {
+		t.Run(use, func(t *testing.T) {
+			e := newShutdownEnv(t, cluster.String())
+			if use == "k8s-resume" {
+				e.setCluster(strings.ReplaceAll(cluster.String(), "|1|", "|0|replicas=1/run=7"))
+			}
+			code, out := e.inspect(e.plan(use, ""))
+			if code != ExitRefused || !strings.Contains(out, "more than 500 objects; narrow it with selector") {
+				t.Fatalf("exit %d, want %d: %s", code, ExitRefused, out)
+			}
+		})
+	}
+	t.Run("exactly the maximum is fine", func(t *testing.T) {
+		e := newShutdownEnv(t, strings.Join(strings.Split(cluster.String(), "\n")[:MaxObjects], "\n"))
+		if code, out := e.inspect(e.plan("k8s-shutdown", "")); code != 0 {
+			t.Fatalf("exit %d: %s", code, out)
+		}
+	})
 }
 
 func TestResumeRolloutTimeoutKeepsRecords(t *testing.T) {

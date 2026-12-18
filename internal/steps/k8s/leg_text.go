@@ -110,12 +110,35 @@ func counts(in *Inspection) (add, change, remove, workloads, cronjobs int) {
 	return
 }
 
+// changingCounts are the workloads and CronJobs a shutdown or resume will
+// change: objects already at 0 or suspended are listed but not counted. The
+// matched totals stay when the inspection lists no objects.
+func changingCounts(in *Inspection, workloads, cronjobs int) (int, int) {
+	if in == nil || len(in.Objects) == 0 {
+		return workloads, cronjobs
+	}
+	workloads, cronjobs = 0, 0
+	for _, o := range in.Objects {
+		switch {
+		case o.Change != "change":
+		case o.Kind == "CronJob":
+			cronjobs++
+		case o.Kind == "Deployment" || o.Kind == "StatefulSet":
+			workloads++
+		}
+	}
+	return workloads, cronjobs
+}
+
 func shortCommit(c string) string { return c[:min(7, len(c))] }
 
 // approvalTitle words the request for the step.
 func approvalTitle(p manifest.PlannedK8s, in *Inspection) string {
 	where := " in " + p.Namespace + " on " + p.Cluster
 	add, change, remove, workloads, cronjobs := counts(in)
+	if p.Use == spec.ActionK8sShutdown || p.Use == spec.ActionK8sResume {
+		workloads, cronjobs = changingCounts(in, workloads, cronjobs)
+	}
 	switch p.Use {
 	case spec.ActionK8sRestart:
 		return "Restart " + p.Workload + where

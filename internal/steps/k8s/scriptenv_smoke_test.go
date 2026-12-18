@@ -30,6 +30,10 @@ func TestBuilderHead(t *testing.T) {
 	}{
 		"wrong kubectl":   {func(e *scriptEnv) { e.file("version", "v1.30.0") }, ExitVersion},
 		"no kubectl":      {func(e *scriptEnv) { e.remove("kubectl") }, ExitMissingTool},
+		"no diff":         {func(e *scriptEnv) { e.remove("diff") }, ExitMissingTool},
+		"no date":         {func(e *scriptEnv) { e.remove("date") }, ExitMissingTool},
+		"no sleep":        {func(e *scriptEnv) { e.remove("sleep") }, ExitMissingTool},
+		"no cut":          {func(e *scriptEnv) { e.remove("cut") }, ExitMissingTool},
 		"cluster refuses": {func(e *scriptEnv) { e.file("eks-fails", "") }, ExitCluster},
 		"no namespace":    {func(e *scriptEnv) { e.file("no-namespace", "") }, ExitNotFound},
 	} {

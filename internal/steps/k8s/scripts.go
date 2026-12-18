@@ -172,7 +172,7 @@ func newBuilder(in ScriptInput) (*builder, error) {
 	}
 	b := &builder{in: in, ns: kubescript.Quote(p.Namespace), out: kubescript.Rel(in.Out),
 		timeoutSeconds: int((p.Timeout + time.Second - 1) / time.Second)}
-	b.Start([]string{"kubectl", "aws", "sha256sum", "awk", "sed", "grep", "cat", "tr", "rm", "mkdir", "mktemp", "sort", "head", "tail", "touch"}, ExitMissingTool)
+	b.Start([]string{"kubectl", "aws", "sha256sum", "awk", "sed", "grep", "cat", "tr", "rm", "mkdir", "mktemp", "sort", "head", "tail", "touch", "diff", "date", "sleep", "cut"}, ExitMissingTool)
 	b.Line(`yd_kv=$(kubectl version --client 2>/dev/null | awk '/^Client Version:/ { print $3; exit }') || yd_kv=`)
 	b.Line(`[ "${yd_kv#v}" = %s ] || yd_fail %d %s`, kubescript.Quote(p.KubectlVersion), ExitVersion, kubescript.Quote("kubectl is not version "+p.KubectlVersion))
 	b.TempDir("yd-k8s", ExitMissingTool)

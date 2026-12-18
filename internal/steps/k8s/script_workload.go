@@ -135,6 +135,13 @@ func restartScript(in ScriptInput) (string, error) {
 	}
 	b.Line(`yd_k get %s %s -o name >/dev/null || { yd_errs; yd_fail %d %s; }`,
 		kubescript.Quote(w.kind), name, ExitNotFound, kubescript.Quote(w.String()+" does not exist"))
+	if w.kind == "statefulset" {
+		// A restart only edits the pod template; an OnDelete StatefulSet never rolls it out.
+		b.Line(`yd_update=$(yd_k get statefulset %s -o jsonpath=%s) || { yd_errs; yd_fail %d %s; }`,
+			name, kubescript.Quote("{.spec.updateStrategy.type}"), ExitKubectl, kubescript.Quote("could not read "+w.String()))
+		b.Line(`[ "$yd_update" != OnDelete ] || yd_fail %d %s`, ExitRefused,
+			kubescript.Quote(w.String()+" has updateStrategy OnDelete, so a restart would change nothing; delete its pods one by one instead; nothing was changed"))
+	}
 	b.Line(`yd_k rollout restart %s >/dev/null || { yd_errs; yd_fail %d %s; }`,
 		target, ExitKubectl, kubescript.Quote("could not restart "+w.String()))
 	b.Line(`yd_k rollout status %s --timeout=%ds >/dev/null || { yd_errs; yd_fail %d %s; }`,
@@ -146,6 +153,36 @@ func restartScript(in ScriptInput) (string, error) {
 	b.report(KeyChanges, "'1'")
 	b.object(kubescript.Quote(kindNames[w.kind]), name, kubescript.Quote("change"), `"$yd_rep"`, none, `"$yd_ready"`, none, none, none, none)
 	return b.keep(), nil
+}
+
+// rollFunc defines yd_roll, which waits for "<kind>/<name>" ($1) to be rolled
+// out within the timeout and returns non-zero when it is not (a timeout
+// leaves "error: timed out waiting for the condition" in $yd_tmp/err).
+// `kubectl rollout status` always fails for a StatefulSet whose updateStrategy
+// is OnDelete (it has no rollout to follow), so such a StatefulSet is waited
+// on until readyReplicas equals replicas instead. Decision, scored 1 to 5 on
+// an honest answer, no hang and no surprise: wait for the ready count 5; skip
+// the wait 2 (the step would say ready too early); keep rollout status 1
+// (always an error, so k8s-scale times out and k8s-resume keeps its records
+// forever).
+func (b *builder) rollFunc() {
+	b.Line(`yd_roll() {`)
+	b.Line(`  case $1 in statefulset/*)`)
+	b.Line(`    yd_update=$(yd_k get "$1" -o 'jsonpath={.spec.updateStrategy.type}' </dev/null) || return 1`)
+	b.Line(`    if [ "$yd_update" = OnDelete ]; then`)
+	b.Line(`      yd_end=$(( $(date +%%s) + %d ))`, b.timeoutSeconds)
+	b.Line(`      while :; do`)
+	b.Line(`        yd_rd=$(yd_k get "$1" -o 'jsonpath={.spec.replicas}{"|"}{.status.readyReplicas}' </dev/null) || return 1`)
+	b.Line(`        yd_want=${yd_rd%%%%|*}; yd_have=${yd_rd#*|}`)
+	b.Line(`        [ -n "$yd_want" ] || yd_want=1; [ -n "$yd_have" ] || yd_have=0`)
+	b.Line(`        [ "$yd_have" = "$yd_want" ] && return 0`)
+	b.Line(`        [ "$(date +%%s)" -lt "$yd_end" ] || { echo 'error: timed out waiting for the condition' > "$yd_tmp/err"; return 1; }`)
+	b.Line(`        sleep 1`)
+	b.Line(`      done`)
+	b.Line(`    fi ;;`)
+	b.Line(`  esac`)
+	b.Line(`  yd_k rollout status "$1" --timeout=%ds </dev/null >/dev/null`, b.timeoutSeconds)
+	b.Line(`}`)
 }
 
 // scaleInspectScript reads what a k8s-scale would change, without changing it.
@@ -235,8 +272,9 @@ func scaleScript(in ScriptInput) (string, error) {
 	b.Line(`[ "$yd_cur" = %s ] || yd_fail %d %s`, kubescript.Quote(prev), ExitStale, stale)
 	b.Line(`yd_k scale %s --replicas=%d >/dev/null || { yd_errs; yd_fail %d %s; }`,
 		kubescript.Quote(w.String()), *in.Plan.Replicas, ExitKubectl, kubescript.Quote("could not scale "+w.String()))
-	b.Line(`yd_k rollout status %s --timeout=%ds >/dev/null || { yd_errs; yd_fail %d %s; }`,
-		kubescript.Quote(w.String()), b.timeoutSeconds, ExitTimeout, kubescript.Quote(fmt.Sprintf("%s did not finish its rollout within %ds", w, b.timeoutSeconds)))
+	b.rollFunc()
+	b.Line(`yd_roll %s || { yd_errs; yd_fail %d %s; }`,
+		kubescript.Quote(w.String()), ExitTimeout, kubescript.Quote(fmt.Sprintf("%s did not finish its rollout within %ds", w, b.timeoutSeconds)))
 	b.report(KeyChanges, "'1'")
 	b.report("previous_replicas", kubescript.Quote(prev))
 	b.object(kubescript.Quote(kindNames[w.kind]), name, kubescript.Quote("change"),

@@ -67,17 +67,23 @@ func (b *Builder) TempDir(prefix string, failExit int) {
 // ErrorFilter defines yd_errs, which prints at most five lines of
 // "$yd_tmp/err" that match the awk regular expression linePattern (for
 // example /^Error:/), each cut to 300 characters, with every value in them
-// redacted: Kubernetes errors quote the value they refuse, so each "..."
-// span and the text after "Invalid value:" go. Nothing else of what a tool
-// prints is ever shown.
+// redacted: Kubernetes, kustomize and YAML errors quote the value they
+// refuse, so each "...", '...' and `...` span and the text after "Invalid
+// value:" go; an unterminated " or ` span goes to the end of the line.
+// Nothing else of what a tool prints is ever shown.
 func (b *Builder) ErrorFilter(linePattern string) {
 	b.Raw(`yd_errs() { [ -f "$yd_tmp/err" ] && awk '
 function redact(s,  i) {
   gsub(/"[^"]*"/, "\001", s)
   i = index(s, "\"")
   if (i) s = substr(s, 1, i - 1) "\001"
+  gsub(/` + "`" + `[^` + "`" + `]*` + "`" + `/, "\003", s)
+  i = index(s, "` + "`" + `")
+  if (i) s = substr(s, 1, i - 1) "\003"
+  gsub("\047[^\047]*\047", "\004", s)
   sub(/Invalid value:.*/, "Invalid value: \002", s)
   gsub(/\001/, "\"***\"", s); gsub(/\002/, "***", s)
+  gsub(/\003/, "` + "`***`" + `", s); gsub(/\004/, "\047***\047", s)
   return s
 }
 ` + linePattern + ` && n < 5 { print substr(redact($0), 1, 300); n++ }' "$yd_tmp/err" >&2 || true; }
