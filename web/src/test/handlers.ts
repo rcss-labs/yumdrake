@@ -1384,6 +1384,83 @@ export const handlers: HttpHandler[] = [
     return json({ ok: true, error_code: '', message: '', version: '2.4.1', workspaces: 3 })
   }),
 
+  // The Snyk connection: one per Yumdrake. The token is never stored here in full: only its last four characters are kept.
+  route('GET', '/api/v1/admin/snyk-connection', manageConnections, () => json(state.snykConnection)),
+
+  route('PUT', '/api/v1/admin/snyk-connection', manageConnections, ({ body }) => {
+    const request = fields(body)
+    const region = text(request.region)
+    const orgId = text(request.org_id).trim()
+    const token = text(request.token)
+    const version = whole(request.version)
+    const current = state.snykConnection
+    if (!['US', 'EU', 'AU'].includes(region)) {
+      return invalid('region must be US, EU or AU')
+    }
+    if (orgId === '') {
+      return invalid('org_id is required')
+    }
+    if (!current.configured) {
+      if (version !== 0) {
+        return conflict(staleEditMessage)
+      }
+      if (token === '') {
+        return invalid('token is required')
+      }
+      state.snykConnection = {
+        configured: true,
+        region,
+        org_id: orgId,
+        token_hint: token.slice(-4),
+        version: 1,
+        created_at: now(),
+        updated_at: now(),
+      }
+      recordAudit('snyk_connection.create', 'snyk_connection', 1, { region, org_id: orgId })
+      return json(state.snykConnection)
+    }
+    if (version !== current.version) {
+      return conflict(staleEditMessage)
+    }
+    if (region !== current.region && token === '') {
+      return invalid('changing the region needs the token again')
+    }
+    current.region = region
+    current.org_id = orgId
+    if (token !== '') {
+      current.token_hint = token.slice(-4)
+    }
+    current.version += 1
+    current.updated_at = now()
+    recordAudit('snyk_connection.update', 'snyk_connection', 1, { region, org_id: orgId })
+    return json(current)
+  }),
+
+  route('DELETE', '/api/v1/admin/snyk-connection', manageConnections, ({ url }) => {
+    const current = state.snykConnection
+    if (!current.configured) {
+      return notFound('Snyk connection')
+    }
+    if (Number(url.searchParams.get('version')) !== current.version) {
+      return conflict(staleEditMessage)
+    }
+    state.snykConnection = { configured: false }
+    recordAudit('snyk_connection.delete', 'snyk_connection', 1, {})
+    return noContent()
+  }),
+
+  // An org ID that starts with "bad" is one Snyk would refuse, so its test fails the way a rejected token does.
+  route('POST', '/api/v1/admin/snyk-connection/test', manageConnections, () => {
+    const current = state.snykConnection
+    if (!current.configured) {
+      return notFound('Snyk connection')
+    }
+    if (current.org_id.startsWith('bad')) {
+      return json({ ok: false, error_code: 'Unauthorized', message: 'Snyk refused the token.', org_name: '' })
+    }
+    return json({ ok: true, error_code: '', message: '', org_name: 'Example Org' })
+  }),
+
   // AWS accounts
   route('GET', '/api/v1/admin/aws-accounts', manageConnections, () => json({ accounts: state.awsAccounts })),
 
