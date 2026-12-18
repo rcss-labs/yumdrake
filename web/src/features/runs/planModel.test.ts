@@ -297,6 +297,153 @@ describe("describeStep", () => {
     expect(there.details).not.toContain("The tag stable is put on it too.");
   });
 
+  it("lists every extra region of ecr-promote and what happens there", () => {
+    const base = {
+      use: "ecr-promote",
+      from: "apps/api",
+      from_account: "555566667777",
+      from_region: "eu-central-1",
+      to: "111122223333.dkr.ecr.eu-west-1.amazonaws.com/api",
+      digest: "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      bytes: 3 * 1024 * 1024,
+      outcome: "copy",
+      tag: "stable",
+    };
+    const words = describeStep(
+      step({
+        ...base,
+        regions: [
+          { region: "us-east-1", to: "111122223333.dkr.ecr.us-east-1.amazonaws.com/api", outcome: "copy" },
+          {
+            region: "ap-south-1",
+            to: "111122223333.dkr.ecr.ap-south-1.amazonaws.com/api",
+            outcome: "already there",
+            tag_was: "sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+          },
+        ],
+      }),
+    );
+    expect(words.details).toEqual([
+      "The tag stable is put on it too.",
+      "Also copied into 111122223333.dkr.ecr.us-east-1.amazonaws.com/api (us-east-1): will be copied",
+      "Also copied into 111122223333.dkr.ecr.ap-south-1.amazonaws.com/api (ap-south-1): already there; tag stable moves from sha256:fedcba987654",
+      "The images already in the repository are never removed, and the version tag is never overwritten.",
+      "Not covered by Restore.",
+    ]);
+    expect(words.headline).toBe(
+      "Copy apps/api (read with account 555566667777, region eu-central-1) into 111122223333.dkr.ecr.eu-west-1.amazonaws.com/api",
+    );
+    expect(words.emphasis).toBe("Image sha256:0123456789ab, 3.0 MB: will be copied");
+  });
+
+  it("words an ecr-promote scan gate and lists its findings as a table", () => {
+    const words = describeStep(
+      step({
+        use: "ecr-promote",
+        from: "apps/api",
+        from_account: "555566667777",
+        from_region: "eu-central-1",
+        to: "111122223333.dkr.ecr.eu-west-1.amazonaws.com/api",
+        digest: "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        bytes: 3 * 1024 * 1024,
+        outcome: "copy",
+        scan: {
+          gate: {
+            fail_on: "high",
+            approve_on: "critical",
+            approve: { groups: ["security", "platform"], users: ["ana"], required: 2 },
+            wait: 90 * 60e9,
+            allow_unscanned: false,
+          },
+          status: "complete",
+          verdict: "fail",
+          reason: "2 critical findings reach the gate",
+          counts: { high: 5, critical: 2, low: 0 },
+          findings: [
+            { cve: "CVE-2024-1", severity: "critical", package: "openssl", version: "3.0.1", fixed_version: "3.0.2" },
+            { cve: "CVE-2024-2", severity: "high", package: "zlib", fixed_version: "" },
+          ],
+        },
+      }),
+    );
+    expect(words.details).toEqual([
+      "Scan gate: fails on high or worse; asks groups security, platform and users ana (2 approvals) for approval on critical or worse; waits up to 1 hour 30 minutes for a scan; an unscanned image fails",
+      "Scan: 2 critical findings reach the gate (2 critical, 5 high)",
+      "The images already in the repository are never removed, and the version tag is never overwritten.",
+      "Not covered by Restore.",
+    ]);
+    expect(words.table).toEqual({
+      columns: ["CVE", "Severity", "Package", "Fixed in"],
+      rows: [
+        ["CVE-2024-1", "critical", "openssl 3.0.1", "3.0.2"],
+        ["CVE-2024-2", "high", "zlib", "no fix known"],
+      ],
+    });
+  });
+
+  it("says an ecr-promote image is not scanned yet", () => {
+    const words = describeStep(
+      step({
+        use: "ecr-promote",
+        digest: "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        bytes: 1024,
+        outcome: "copy",
+        scan: { gate: { fail_on: "high", allow_unscanned: false }, status: "pending" },
+      }),
+    );
+    expect(words.details).toEqual([
+      "Scan gate: fails on high or worse; an unscanned image fails",
+      "Not scanned yet: the leg waits for the scan.",
+      "The images already in the repository are never removed, and the version tag is never overwritten.",
+      "Not covered by Restore.",
+    ]);
+    expect(words.table).toBeUndefined();
+  });
+
+  it("says how many ecr-promote findings are left out", () => {
+    const words = describeStep(
+      step({
+        use: "ecr-promote",
+        digest: "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        bytes: 1024,
+        outcome: "copy",
+        scan: {
+          gate: { fail_on: "critical", allow_unscanned: false },
+          status: "complete",
+          verdict: "pass",
+          reason: "no finding reaches the gate",
+          counts: { medium: 4 },
+          findings: [{ cve: "CVE-2024-9", severity: "medium" }],
+          truncated: 3,
+        },
+      }),
+    );
+    expect(words.details).toContain("3 more findings are not listed.");
+    expect(words.details).toContain("Scan: no finding reaches the gate (4 medium)");
+    expect(words.table).toEqual({
+      columns: ["CVE", "Severity", "Package", "Fixed in"],
+      rows: [["CVE-2024-9", "medium", "", "no fix known"]],
+    });
+  });
+
+  it("words an unscanned image that the gate allows", () => {
+    const words = describeStep(
+      step({
+        use: "ecr-promote",
+        digest: "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        bytes: 1024,
+        outcome: "copy",
+        scan: { gate: { fail_on: "high", allow_unscanned: true }, status: "unscanned", verdict: "pass", reason: "the image has no scan" },
+      }),
+    );
+    expect(words.details).toEqual([
+      "Scan gate: fails on high or worse; an unscanned image is allowed",
+      "Scan: the image has no scan (no findings)",
+      "The images already in the repository are never removed, and the version tag is never overwritten.",
+      "Not covered by Restore.",
+    ]);
+  });
+
   it("words run-code with the shortened code hash, the env as resolved and where the code is shown", () => {
     const words = describeStep(
       step({ use: "run-code", image: "node:22", path: "web", keep: ["dist", "logs"], env: { MODE: "prod" }, code_sha256: "0123456789abcdef0123" }),
