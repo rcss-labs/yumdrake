@@ -673,7 +673,8 @@ Placeholders work in these fields, and only in these:
 | `lambda-invoke` | `payload`, which is JSON: here `{name}` is a placeholder only when `name` is a var or one of the usual names, and any other brace is JSON. The result must be valid JSON; a var that holds a quote or a brace can break it, and the plan then refuses the step. |
 | `http-request` | `url` (vars, `{env}`, `{service}`, `{version}` and the like, but not `{input.x}` or `{steps.x.y}`), the values of `headers` (also `{input.x}`) and `body`, which is JSON like the `payload` of `lambda-invoke`. `method`, the header names and the secret names are written out. |
 | `asg-action` | `min`, `max` and `desired` with `do: set`. The text must fill in to a whole number from 0 to 10000. |
-| `eks-nodegroup` | `nodegroup`, `kubernetes_version`, `release_version` and `min`, `max` and `desired` with `do: scale`; `eks-addon`: `addon` and `version`. Each must fill in to a value of the shape the field has. |
+| `eks-nodegroup` | `nodegroup`, `kubernetes_version`, `release_version`, and `min`, `max` and `desired` with `do: scale`. Each must fill in to a value of the shape the field has. |
+| `eks-addon` | `addon` and `version`. Each must fill in to a value of the shape the field has. |
 | `ecs-scale` | `min`, `max` and `desired`, as for `asg-action`. |
 | `ecs-run-task` | Every item of `command`. |
 | `log-check` | `pattern`. A JSON filter pattern writes its braces doubled, `'{{ $.level = "ERROR" }}'`; a single brace is a placeholder. |

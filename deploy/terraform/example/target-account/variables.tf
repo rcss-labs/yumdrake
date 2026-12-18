@@ -179,7 +179,7 @@ variable "enable_asg_actions" {
 }
 
 variable "enable_eks_actions" {
-  description = "Let the deployment role read EKS clusters, node groups, add-ons and their updates, and update node group versions and sizes and add-on versions of this account, for eks-nodegroup and eks-addon steps. The describe calls cannot be limited to a resource; the reads and updates are limited to clusters, node groups and add-ons of this account. Leave false when no job uses eks-nodegroup or eks-addon here."
+  description = "Let the deployment role read EKS clusters, node groups, add-ons and their updates, and update node group versions and sizes and add-on versions of this account, for eks-nodegroup and eks-addon steps. eks:DescribeAddonVersions cannot be limited to a resource; the other reads and the updates are limited to this account's clusters, node groups and add-ons. Leave false when no job uses eks-nodegroup or eks-addon here."
   type        = bool
   default     = false
 }

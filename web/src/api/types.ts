@@ -2392,8 +2392,9 @@ export interface PlannedEKS {
   cluster: string;
   /** The cluster's Kubernetes version, for example "1.30". */
   cluster_version?: string;
-  /** eks-nodegroup: "update-version" or "scale". */
+  /** eks-nodegroup: the node group, placeholders filled in. */
   nodegroup?: string;
+  /** eks-nodegroup: "update-version" or "scale". */
   do?: string;
   /** update-version targets; absent means not given. */
   kubernetes_version?: string;
