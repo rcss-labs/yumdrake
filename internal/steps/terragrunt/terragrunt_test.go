@@ -3,12 +3,14 @@ package terragrunt
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/rcss-labs/yumdrake/internal/approval"
 	"github.com/rcss-labs/yumdrake/internal/queue"
+	"github.com/rcss-labs/yumdrake/internal/spec"
 	"github.com/rcss-labs/yumdrake/internal/steps/runcode"
 )
 
@@ -527,4 +529,59 @@ func TestNoChangesWithOutputsReadsThem(t *testing.T) {
 		t.Errorf("output task = %+v", task)
 	}
 	h.checkKeyHidden(out)
+}
+
+func TestAppliedNotSavedStillReadsTheOutputs(t *testing.T) {
+	h := newHarness(t, true)
+	h.tg.Outputs = []string{"vpc_id"}
+	h.outputs = `{"vpc_id":{"value":"vpc-1","sensitive":false}}`
+	h.checkpointErr = func(s legState) error {
+		if s.Applied {
+			return errors.New("database unavailable")
+		}
+		return nil
+	}
+	out := h.execute()
+	wantState(t, out, "succeeded")
+	if out.Outputs["vpc_id"] != "vpc-1" || !strings.Contains(h.lines(), "warn: ") {
+		t.Errorf("outputs %v, log:\n%s", out.Outputs, h.lines())
+	}
+}
+
+func TestAppliedNotSavedBecauseTheLeaseWasLostIsUnknown(t *testing.T) {
+	h := newHarness(t, true)
+	h.checkpointErr = func(s legState) error {
+		if s.Applied {
+			return queue.ErrLeaseLost
+		}
+		return nil
+	}
+	wantState(t, h.execute(), "unknown")
+}
+
+func TestApprovalWaitErrorFailsWithTheDetail(t *testing.T) {
+	h := newHarness(t, true)
+	h.waiter.Waiter = failingWaiter{Waiter: h.fake, err: errors.New("database unavailable")}
+	out := h.execute()
+	wantState(t, out, "failed")
+	if out.FailureDetail != "database unavailable" || !strings.Contains(out.FailureShort, "approval") {
+		t.Errorf("failure %q / %q", out.FailureShort, out.FailureDetail)
+	}
+	if strings.Join(h.tasks.phases(), ",") != "plan" {
+		t.Errorf("phases = %v", h.tasks.phases())
+	}
+}
+
+func TestApplyWithoutApproversFailsBeforePlanning(t *testing.T) {
+	for name, approvers := range map[string]*spec.Approvers{"nil": nil, "empty": {}} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t, true)
+			h.step.Approvers = approvers
+			out := h.execute()
+			wantState(t, out, "failed")
+			if out.FailureShort != "terragrunt-apply needs approve:" || len(h.tasks.phases()) != 0 || len(h.fake.Opened()) != 0 {
+				t.Errorf("failure %q, phases %v", out.FailureShort, h.tasks.phases())
+			}
+		})
+	}
 }

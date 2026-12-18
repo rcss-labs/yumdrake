@@ -168,6 +168,10 @@ func (l *legRun) run() queue.Outcome {
 		l.env.Log("error", "There is no approval engine on this runner.")
 		return l.fail(PhaseFailed, "no approval engine on this runner", "terragrunt-apply cannot ask for an approval, so it does not plan")
 	}
+	if l.x.apply && l.step.Approvers.Empty() {
+		l.env.Log("error", "The step has no approvers.")
+		return l.fail(PhaseFailed, "terragrunt-apply needs approve:", "nothing was planned; name who may approve the apply")
+	}
 	if out := l.loadKey(); out != nil {
 		return *out
 	}
@@ -480,10 +484,13 @@ func (l *legRun) approve(summary Summary) *queue.Outcome {
 			out := end("cancelled", "cancelled while waiting for the approval", "the approval request was withdrawn")
 			return &out
 		}
-		out := end("unknown", "the leg ended while waiting for the approval", "the next attempt waits again")
 		if l.ctx.Err() == nil {
-			out = end("unknown", "the approval wait failed", err.Error())
+			// Nothing was applied; the request stays open and a retry re-attaches to it.
+			l.env.Log("error", "The wait for the approval failed: "+err.Error())
+			out := l.fail(PhaseFailed, "the approval wait failed", err.Error())
+			return &out
 		}
+		out := end("unknown", "the leg ended while waiting for the approval", "the next attempt waits again")
 		return &out
 	}
 	switch decision.Outcome {
@@ -560,7 +567,11 @@ func (l *legRun) applyPhase() queue.Outcome {
 		}
 		outputsKept := keptAt(res.Kept, l.outputsPath)
 		if o := l.save(func(s *legState) { s.Applied, s.Outputs = true, outputsKept }); o != nil {
-			return *o
+			if o.State == "unknown" {
+				return *o
+			}
+			// The state is held in memory; a takeover that finds no Applied adopts the finished task.
+			l.env.Log("warn", "The leg could not save that the plan was applied; carrying on.")
 		}
 	}
 	l.setPhase(PhaseApplied)
