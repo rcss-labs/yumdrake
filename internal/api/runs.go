@@ -130,6 +130,10 @@ type legView struct {
 	// said about the deployment: strategy, status, stage, circuit breaker,
 	// rollback); absent for every other leg and before the leg recorded one.
 	ECSRollout json.RawMessage `json:"ecs_rollout,omitempty"`
+	// Terragrunt is the "terragrunt" view a terragrunt-plan or terragrunt-apply
+	// leg recorded (its phase, summary, approvers and commit); absent for every
+	// other leg and before the leg recorded one.
+	Terragrunt json.RawMessage `json:"terragrunt,omitempty"`
 }
 
 type failureView struct {
@@ -445,7 +449,7 @@ func (s *server) buildProgress(ctx context.Context, run store.Run, steps []store
 	}
 	for _, l := range legs {
 		name := ""
-		var ssmResult, ecsRollout json.RawMessage
+		var ssmResult, ecsRollout, terragrunt json.RawMessage
 		if l.StepID != nil {
 			name = stepName[*l.StepID]
 			// Only a leg of an ssm-command step shows its result; no other leg's result is exposed.
@@ -456,16 +460,39 @@ func (s *server) buildProgress(ctx context.Context, run store.Run, steps []store
 			if stepUse[*l.StepID] == "ecs-deploy" {
 				ecsRollout = ecsRolloutOf(l.Result, l.Resume)
 			}
+			// Only a terragrunt-plan or terragrunt-apply leg shows its view: the final result's, or while the leg runs, its checkpoint's.
+			if use := stepUse[*l.StepID]; use == "terragrunt-plan" || use == "terragrunt-apply" {
+				terragrunt = terragruntOf(l.Result, l.Resume)
+			}
 		}
 		view.Legs = append(view.Legs, legView{
 			ID: l.ID, StepID: l.StepID, Step: name, Kind: l.Kind, Service: l.Service, Version: l.Version, State: l.State,
 			Allowed: l.Kind == "step" && l.State == "failed" && l.StepID != nil && allowed[*l.StepID],
 			Attempt: l.Attempt, Try: l.Try, RetryAt: l.RetryAt, Batch: l.Batch, CancelRequested: l.CancelRequested, FailureShort: l.FailureShort, FailureDetail: l.FailureDetail,
 			QueuedAt: l.QueuedAt, StartedAt: l.StartedAt, FinishedAt: l.FinishedAt, Outputs: l.Outputs,
-			SSMCommand: ssmResult, ECSRollout: ecsRollout,
+			SSMCommand: ssmResult, ECSRollout: ecsRollout, Terragrunt: terragrunt,
 		})
 	}
 	return view, nil
+}
+
+// terragruntOf returns the "terragrunt" view of a terragrunt-plan or
+// terragrunt-apply leg: the one in its final result when it has one, otherwise
+// the one in its live checkpoint (resume) while the leg runs. Only that key is
+// read. It is nil when neither document holds a usable block.
+func terragruntOf(result, resume []byte) json.RawMessage {
+	for _, doc := range [][]byte{result, resume} {
+		if len(doc) == 0 || string(doc) == "null" {
+			continue
+		}
+		var recorded struct {
+			Terragrunt json.RawMessage `json:"terragrunt"`
+		}
+		if json.Unmarshal(doc, &recorded) == nil && len(recorded.Terragrunt) > 0 && string(recorded.Terragrunt) != "null" {
+			return recorded.Terragrunt
+		}
+	}
+	return nil
 }
 
 // ecsRolloutOf returns the "rollout" block of an ecs-deploy leg: the one in its

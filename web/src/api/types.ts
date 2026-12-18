@@ -1039,6 +1039,8 @@ export interface RunLeg {
   ssm_command?: SSMCommandResult;
   /** Only for a leg of an ecs-deploy step (or a restore's deploy) once it has read the service after updating it: what ECS said about the deployment. */
   ecs_rollout?: ECSRollout;
+  /** Only for a leg of a terragrunt-plan or terragrunt-apply step: its phase and, once planned, the plan's summary. */
+  terragrunt?: TerragruntView;
 }
 
 /** What a run waited for. approval, lock, freeze and capacity are run-level (step_id null, batch 0); wave is the pause before wave `batch` of step `step_id`. */
@@ -1755,6 +1757,41 @@ export interface ECSRollout {
   hooks?: { id: string; target?: string; target_type?: string; status: string; expires_at?: string }[];
   /** How the leg changed the service: "update", or "ecs-rollback" for a restore that had ECS roll back a deployment in progress. */
   via?: 'update' | 'ecs-rollback';
+}
+
+/** What a terragrunt-plan or terragrunt-apply leg shows: its phase, and once planned, the plan's summary. */
+export interface TerragruntView {
+  phase: string;
+  summary?: TerragruntSummary;
+  /** The approvers, once the apply was approved. */
+  approved_by?: string[];
+  /** The commit of the from folder, when the plan knew it. */
+  commit?: string;
+}
+
+/** The plan of every unit of a leg, sorted by unit; a replace counts as one add and one destroy. */
+export interface TerragruntSummary {
+  units: TerragruntUnit[];
+  add: number;
+  change: number;
+  destroy: number;
+}
+
+export interface TerragruntUnit {
+  /** The unit's folder relative to the step's from ("." for from itself). */
+  unit: string;
+  add: number;
+  change: number;
+  destroy: number;
+  changes?: TerragruntChange[];
+  /** The changes were cut at a fixed number; the counts stay exact. */
+  truncated?: boolean;
+}
+
+export interface TerragruntChange {
+  address: string;
+  /** Terraform's actions: ["create"], ["update"], ["delete"], ["delete", "create"] or ["create", "delete"] (a replace). */
+  actions: string[];
 }
 
 /** The result of an ssm-command leg: the command sent and how it went on each pinned instance. */

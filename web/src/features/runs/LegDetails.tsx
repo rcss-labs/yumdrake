@@ -1,4 +1,4 @@
-// What a leg reported beyond its state and time: why it failed, its ECS rollout, its ssm-command result and its outputs.
+// What a leg reported beyond its state and time: why it failed, its ECS rollout, its ssm-command result, its Terragrunt view and its outputs.
 // It sits in a row of its own under the leg, so long values wrap there and the leg itself stays one line.
 import { useEffect, useState } from 'react'
 import type { RunLeg } from '../../api/types'
@@ -7,6 +7,7 @@ import { needsAttention } from './consoleModel'
 import { rolloutNeedsAttention } from './ecsRollout'
 import { ECSRolloutResult } from './ECSRolloutResult'
 import { SSMCommandResult } from './SSMCommandResult'
+import { TerragruntResult } from './TerragruntResult'
 
 const outputLabels: Record<string, string> = { image_digest: 'Image', task_definition: 'Task definition' }
 const copiedForMs = 2000
@@ -14,7 +15,7 @@ const copiedForMs = 2000
 const failureOf = (leg: RunLeg): string => (needsAttention(leg.state) ? leg.failure_short : '')
 
 export function hasDetails(leg: RunLeg): boolean {
-  return Boolean(failureOf(leg) || leg.ecs_rollout || leg.ssm_command || Object.keys(leg.outputs ?? {}).length > 0)
+  return Boolean(failureOf(leg) || leg.ecs_rollout || leg.ssm_command || leg.terragrunt || Object.keys(leg.outputs ?? {}).length > 0)
 }
 
 /** Trouble shows its details without being asked. */
@@ -30,6 +31,7 @@ export function LegDetails({ leg }: { leg: RunLeg }) {
       {failure !== '' && <p className="rp-failure">{failure}</p>}
       {leg.ecs_rollout && <ECSRolloutResult rollout={leg.ecs_rollout} />}
       {leg.ssm_command && <SSMCommandResult result={leg.ssm_command} />}
+      {leg.terragrunt && <TerragruntResult view={leg.terragrunt} />}
       {outputs.length > 0 && (
         <Facts
           className="rp-facts"
