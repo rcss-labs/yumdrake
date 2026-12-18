@@ -90,6 +90,16 @@ var stepFieldUses = map[string][]string{
 	"method":                  {"http-request"},
 	"headers":                 {"http-request"},
 	"body":                    {"http-request"},
+	"connection":              terraDuckTelUses,
+	"workspace":               terraDuckTelUses,
+	"branch":                  {UseTerraDuckTelApply, UseTerraDuckTelPlan},
+	"variables":               {UseTerraDuckTelApply, UseTerraDuckTelPlan},
+	"secret_variables":        {UseTerraDuckTelApply, UseTerraDuckTelPlan},
+	"allow_destroy":           {UseTerraDuckTelApply},
+	"approve":                 {UseTerraDuckTelApply},
+	"expect":                  {UseTerraDuckTelPlan},
+	"fail_on":                 {UseTerraDuckTelDrift},
+	"max_age":                 {UseTerraDuckTelDrift},
 	"channel":                 {"slack-message"},
 	"text":                    {"slack-message"},
 }
@@ -568,6 +578,8 @@ func (s *Step) templateFields() []templateField {
 			add("alias_target name", &s.AliasTarget.Name)
 			add("alias_target zone", &s.AliasTarget.Zone)
 		}
+	case UseTerraDuckTelApply, UseTerraDuckTelPlan, UseTerraDuckTelDrift:
+		fields = append(fields, s.terraDuckTelTemplateFields()...)
 	case "verify":
 		add("url", &s.URL)
 	case "log-check":
@@ -679,6 +691,8 @@ func (s Step) expandWith(cache *templateCache, values map[string]string) (Step, 
 		}
 	case "route53-record":
 		problems = append(problems, out.expandRoute53Record(cache, values)...)
+	case UseTerraDuckTelApply, UseTerraDuckTelPlan, UseTerraDuckTelDrift:
+		problems = append(problems, out.expandTerraDuckTel(cache, values)...)
 	case "run-job":
 		for name, value := range out.Inputs {
 			filled, err := cache.substitute(value, values)
@@ -782,6 +796,8 @@ func (s Step) CheckExpanded() []string {
 		}
 	case "route53-record":
 		problems = append(problems, s.checkRoute53Expanded()...)
+	case UseTerraDuckTelApply, UseTerraDuckTelPlan, UseTerraDuckTelDrift:
+		problems = append(problems, s.checkTerraDuckTelExpanded()...)
 	case "cf-origin":
 		if !distributionPattern.MatchString(s.Distribution) {
 			problems = append(problems, fmt.Sprintf("distribution %q is not a CloudFront distribution ARN (arn:aws:cloudfront::<account>:distribution/<id>) once the placeholders are filled in", s.Distribution))

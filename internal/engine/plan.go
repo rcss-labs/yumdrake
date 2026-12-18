@@ -352,6 +352,11 @@ func BuildWithInputs(job spec.Job, inv spec.Inventory, envName string, sel Selec
 	// write the same record twice, so it is refused whatever max_parallel says.
 	type recordUse struct{ step, lock string }
 	recordServices := map[recordUse][]string{}
+	// The services of each terraducktel-apply step by workspace lock: two of
+	// them would apply one workspace twice, so it is refused whatever
+	// max_parallel says.
+	type workspaceUse struct{ step, lock string }
+	workspaceServices := map[workspaceUse][]string{}
 	built.Accounts = map[string]string{}
 	needAccount := func(account, why string) {
 		if account != "" && account != environment.AWSAccount && built.Accounts[account] == "" {
@@ -467,6 +472,11 @@ func BuildWithInputs(job spec.Job, inv spec.Inventory, envName string, sel Selec
 					use := recordUse{step.Name, lock}
 					recordServices[use] = append(recordServices[use], c.service)
 				}
+				if lock := expanded.TerraDuckTelLock(); lock != "" {
+					take(step.Name, lock)
+					use := workspaceUse{step.Name, lock}
+					workspaceServices[use] = append(workspaceServices[use], c.service)
+				}
 				for field, account := range expanded.AccountFields() {
 					needAccount(account, fmt.Sprintf("%s of step %s", field, step.Name))
 				}
@@ -495,6 +505,18 @@ func BuildWithInputs(job spec.Job, inv spec.Inventory, envName string, sel Selec
 			quoted[i] = fmt.Sprintf("%q", name)
 		}
 		add("services %s and %s change the same record in step %q",
+			strings.Join(quoted[:len(quoted)-1], ", "), quoted[len(quoted)-1], use.step)
+	}
+	for use, services := range workspaceServices {
+		if len(services) < 2 {
+			continue
+		}
+		sort.Strings(services)
+		quoted := make([]string, len(services))
+		for i, name := range services {
+			quoted[i] = fmt.Sprintf("%q", name)
+		}
+		add("services %s and %s apply the same workspace in step %q: one workspace takes one apply at a time",
 			strings.Join(quoted[:len(quoted)-1], ", "), quoted[len(quoted)-1], use.step)
 	}
 	for use, services := range distributionServices {
