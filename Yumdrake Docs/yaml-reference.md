@@ -625,6 +625,9 @@ These actions give outputs without declaring any: they are always there, `output
 | `route53-record` | `record`, `previous`, `current` |
 | `rds-action` | `snapshot` |
 | `terragrunt-apply` | The names listed in `outputs`, declared like `run-code` outputs |
+| `helm-diff` | `add`, `change`, `remove` |
+| `helm-upgrade` | `revision`, `changed` |
+| `helm-rollback` | `revision` |
 
 - `route53-record`: `record` is the name as filled in, `previous` and `current` the record's weights as `blue=100,green=0` (every set identifier of the record), or the alias target's name. Given also when the step changed nothing.
 - `lambda-deploy`: `version` is the version number the leg published, `code_sha256` the hash of the code it put (or found on the function, when the function already held the package: the step still publishes a version).

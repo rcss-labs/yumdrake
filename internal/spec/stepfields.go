@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -36,14 +37,14 @@ var stepFieldUses = map[string][]string{
 	"strategy":                {"ecs-deploy"},
 	"pattern":                 {"log-check"},
 	"watch":                   {"log-check"},
-	"from":                    {"s3-action", "s3-publish", "ecr-promote", "lambda-deploy", "approval", ActionTerragruntPlan, ActionTerragruntApply},
+	"from":                    {"s3-action", "s3-publish", "ecr-promote", "lambda-deploy", "approval", ActionTerragruntPlan, ActionTerragruntApply, ActionHelmDiff, ActionHelmUpgrade},
 	"required":                {"approval"},
 	"expires":                 {"approval"},
 	"alias":                   {"lambda-deploy"},
 	"payload":                 {"lambda-invoke"},
 	"qualifier":               {"lambda-invoke"},
 	"to":                      {"s3-action", "s3-publish", "git-checkout"},
-	"repo":                    {"git-checkout", "github-workflow"},
+	"repo":                    {"git-checkout", "github-workflow", ActionHelmDiff, ActionHelmUpgrade},
 	"ref":                     {"git-checkout", "github-workflow"},
 	"fallback_ref":            {"git-checkout"},
 	"workflow":                {"github-workflow"},
@@ -60,7 +61,7 @@ var stepFieldUses = map[string][]string{
 	"target":                  {"s3-action"},
 	"account":                 {"s3-action"},
 	"max_objects":             {"s3-action"},
-	"run_in":                  {"run-code", ActionTerragruntPlan, ActionTerragruntApply},
+	"run_in":                  slices.Concat([]string{"run-code", ActionTerragruntPlan, ActionTerragruntApply}, HelmActions),
 	"image":                   {"run-code", ActionTerragruntPlan, ActionTerragruntApply},
 	"code":                    {"run-code"},
 	"path":                    {"run-code", ActionTerragruntPlan, ActionTerragruntApply},
@@ -75,7 +76,7 @@ var stepFieldUses = map[string][]string{
 	"outputs":                 {"run-code", ActionTerragruntApply},
 	"all":                     {ActionTerragruntPlan, ActionTerragruntApply},
 	"allow_destroy":           {ActionTerragruntApply, UseTerraDuckTelApply},
-	"expect":                  {ActionTerragruntPlan, UseTerraDuckTelPlan},
+	"expect":                  {ActionTerragruntPlan, UseTerraDuckTelPlan, ActionHelmDiff},
 	"delete":                  {"s3-publish"},
 	"last":                    {"s3-publish"},
 	"cache_control":           {"s3-publish"},
@@ -105,9 +106,17 @@ var stepFieldUses = map[string][]string{
 	"secret_variables":        {UseTerraDuckTelApply, UseTerraDuckTelPlan},
 	"fail_on":                 {UseTerraDuckTelDrift},
 	"max_age":                 {UseTerraDuckTelDrift},
+	"cluster":                 HelmActions,
+	"namespace":               HelmActions,
+	"release":                 HelmActions,
+	"chart":                   {ActionHelmDiff, ActionHelmUpgrade},
+	"version":                 {ActionHelmDiff, ActionHelmUpgrade},
+	"values":                  {ActionHelmDiff, ActionHelmUpgrade},
+	"set":                     {ActionHelmDiff, ActionHelmUpgrade},
+	"revision":                {ActionHelmRollback},
 	"channel":                 {"slack-message"},
 	"text":                    {"slack-message"},
-	"approve":                 ApproveSteps,
+	"approve":                 slices.Concat(ApproveSteps, OptionalApproveSteps),
 }
 
 // s3ActionFieldDo maps an s3-action field to the do values that take it.
@@ -588,6 +597,8 @@ func (s *Step) templateFields() []templateField {
 		}
 	case UseTerraDuckTelApply, UseTerraDuckTelPlan, UseTerraDuckTelDrift:
 		fields = append(fields, s.terraDuckTelTemplateFields()...)
+	case ActionHelmDiff, ActionHelmUpgrade, ActionHelmRollback, ActionHelmUninstall:
+		fields = append(fields, s.helmTemplateFields()...)
 	case "verify":
 		add("url", &s.URL)
 	case "log-check":
@@ -701,6 +712,8 @@ func (s Step) expandWith(cache *templateCache, values map[string]string) (Step, 
 		problems = append(problems, out.expandRoute53Record(cache, values)...)
 	case UseTerraDuckTelApply, UseTerraDuckTelPlan, UseTerraDuckTelDrift:
 		problems = append(problems, out.expandTerraDuckTel(cache, values)...)
+	case ActionHelmDiff, ActionHelmUpgrade, ActionHelmRollback, ActionHelmUninstall:
+		problems = append(problems, out.expandHelm(cache, values)...)
 	case "run-job":
 		for name, value := range out.Inputs {
 			filled, err := cache.substitute(value, values)
@@ -806,6 +819,8 @@ func (s Step) CheckExpanded() []string {
 		problems = append(problems, s.checkRoute53Expanded()...)
 	case UseTerraDuckTelApply, UseTerraDuckTelPlan, UseTerraDuckTelDrift:
 		problems = append(problems, s.checkTerraDuckTelExpanded()...)
+	case ActionHelmDiff, ActionHelmUpgrade, ActionHelmRollback, ActionHelmUninstall:
+		problems = append(problems, s.checkHelmExpanded()...)
 	case "cf-origin":
 		if !distributionPattern.MatchString(s.Distribution) {
 			problems = append(problems, fmt.Sprintf("distribution %q is not a CloudFront distribution ARN (arn:aws:cloudfront::<account>:distribution/<id>) once the placeholders are filled in", s.Distribution))
@@ -1089,6 +1104,8 @@ func (s Step) UsesWorkspace() bool {
 	switch s.Use {
 	case "run-code", "s3-publish", "git-checkout", ActionTerragruntPlan, ActionTerragruntApply:
 		return true
+	case ActionHelmDiff, ActionHelmUpgrade:
+		return s.From != ""
 	case "s3-action":
 		return s.Do == "get" || s.Do == "put"
 	case "lambda-deploy":
@@ -1100,7 +1117,7 @@ func (s Step) UsesWorkspace() bool {
 // ActionUsesWorkspace says whether some step of the action uses the workspace;
 // an s3-action only does with do: get or put.
 func ActionUsesWorkspace(use string) bool {
-	return use == "run-code" || IsTerragrunt(use) || use == "s3-publish" || use == "s3-action" || use == "git-checkout" || use == "lambda-deploy"
+	return use == "run-code" || IsTerragrunt(use) || use == "s3-publish" || use == "s3-action" || use == "git-checkout" || use == "lambda-deploy" || IsHelmWithChart(use)
 }
 
 // WorkspaceReads lists the workspace paths the step reads.
@@ -1112,6 +1129,10 @@ func (s Step) WorkspaceReads() []string {
 		}
 	case "s3-publish", ActionTerragruntPlan, ActionTerragruntApply:
 		return []string{s.From}
+	case ActionHelmDiff, ActionHelmUpgrade:
+		if s.From != "" {
+			return []string{s.From}
+		}
 	case "lambda-deploy":
 		if s.UsesWorkspace() {
 			return []string{s.From}

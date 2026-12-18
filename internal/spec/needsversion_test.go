@@ -16,26 +16,27 @@ func TestActionNeedsVersion(t *testing.T) {
 		"run-code":     false,
 		"s3-publish":   false,
 
-		"cf-invalidation":    false,
-		"cf-origin":          false,
-		"route53-record":     false,
-		"ec2-action":         false,
-		"asg-action":         false,
-		"rds-action":         false,
-		"ssm-command":        false,
-		"lambda-deploy":      false, // only the image form does, by Step.NeedsVersion
-		"lambda-invoke":      false,
-		"events-rule":        false,
-		"ecs-scale":          false,
-		"ecs-run-task":       false,
-		"log-check":          false,
-		"github-workflow":    false, // only a field that writes {version}, by Step.NeedsVersion
-		"http-request":       false, // only a field that writes {version}, by Step.NeedsVersion
-		"slack-message":      false,
-		"approval":           false,
-		"run-job":            false,
-		"terragrunt-plan":    false,
-		"terragrunt-apply":   false,
+		"cf-invalidation":  false,
+		"cf-origin":        false,
+		"route53-record":   false,
+		"ec2-action":       false,
+		"asg-action":       false,
+		"rds-action":       false,
+		"ssm-command":      false,
+		"lambda-deploy":    false, // only the image form does, by Step.NeedsVersion
+		"lambda-invoke":    false,
+		"events-rule":      false,
+		"ecs-scale":        false,
+		"ecs-run-task":     false,
+		"log-check":        false,
+		"github-workflow":  false, // only a field that writes {version}, by Step.NeedsVersion
+		"http-request":     false, // only a field that writes {version}, by Step.NeedsVersion
+		"slack-message":    false,
+		"approval":         false,
+		"run-job":          false,
+		"terragrunt-plan":  false,
+		"terragrunt-apply": false,
+		"helm-diff":        false, "helm-upgrade": false, "helm-rollback": false, "helm-uninstall": false,
 		"terraducktel-apply": false, "terraducktel-plan": false, "terraducktel-drift": false,
 	}
 	for use, needs := range want {

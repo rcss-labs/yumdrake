@@ -46,7 +46,11 @@ const (
 // ApproveSteps are the actions that pause between their plan and their
 // change for an approval: each must carry an approve field, or the job file
 // is refused.
-var ApproveSteps = []string{"terraducktel-apply", "terragrunt-apply"}
+var ApproveSteps = []string{"terraducktel-apply", "terragrunt-apply", ActionHelmUninstall}
+
+// OptionalApproveSteps are the actions that pause for an approval only when
+// they carry an approve field: helm-upgrade and helm-rollback go ahead without.
+var OptionalApproveSteps = []string{ActionHelmUpgrade, ActionHelmRollback}
 
 // NeedsApprove reports whether steps of the action must carry approve.
 func NeedsApprove(use string) bool { return contains(ApproveSteps, use) }
