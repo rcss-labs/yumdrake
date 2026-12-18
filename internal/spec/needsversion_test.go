@@ -36,7 +36,7 @@ func TestActionNeedsVersion(t *testing.T) {
 		"run-job":            false,
 		"terragrunt-plan":    false,
 		"terragrunt-apply":   false,
-		"terraducktel-apply": false, "terraducktel-plan": false, "terraducktel-drift": false,
+		"terraducktel-apply": false, "terraducktel-plan": false, "terraducktel-drift": false, "snyk-check": false,
 	}
 	for use, needs := range want {
 		if got := ActionNeedsVersion(use); got != needs {

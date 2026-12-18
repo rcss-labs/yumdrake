@@ -67,7 +67,7 @@ func TestApprovalStepRefusals(t *testing.T) {
 		"required 11":            {"  - {name: x, use: approval, from: {users: [a@x.org]}, required: 11}\n", "required is 11, must be between 1 and 10"},
 		"expires 30s":            {"  - {name: x, use: approval, from: {users: [a@x.org]}, expires: 30s}\n", "expires 30s must be between 1m and 168h"},
 		"expires 8d":             {"  - {name: x, use: approval, from: {users: [a@x.org]}, expires: 192h}\n", "expires 192h must be between 1m and 168h"},
-		"required on other step": {"  - {name: x, use: verify, group: site, url: \"https://e.org\", required: 2}\n", "required is only allowed on approval steps"},
+		"required on other step": {"  - {name: x, use: verify, group: site, url: \"https://e.org\", required: 2}\n", "required is only allowed on approval and snyk-check steps"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
