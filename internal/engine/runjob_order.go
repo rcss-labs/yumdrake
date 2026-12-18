@@ -25,13 +25,13 @@ func subtreeResources(child PlannedChild) map[string]string {
 }
 
 // resourcesOverlap says whether two locks name the same thing: the same text,
-// or an S3 prefix and a location inside it (as store.AcquireLocks compares).
+// or a prefix lock (S3 prefix, k8s namespace) and a lock inside it (as store.AcquireLocks compares).
 func resourcesOverlap(a, b string) bool {
 	if a == b {
 		return true
 	}
 	prefix := func(p, q string) bool {
-		return strings.HasPrefix(p, "s3://") && strings.HasSuffix(p, "/") && strings.HasPrefix(q, p)
+		return (strings.HasPrefix(p, "s3://") || strings.HasPrefix(p, "k8s:")) && strings.HasSuffix(p, "/") && strings.HasPrefix(q, p)
 	}
 	return prefix(a, b) || prefix(b, a)
 }

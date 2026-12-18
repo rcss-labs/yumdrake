@@ -107,9 +107,14 @@ type K8sStep struct {
 //
 //   - k8s-job: cronjob/<from_cronjob> or manifest/<manifest>
 //   - k8s-restart, k8s-scale: the workload as written (deployment/api, hpa/api)
-//   - k8s-shutdown, k8s-resume: "*" (the whole namespace; one lock, so a
-//     shutdown and a resume of one namespace never overlap)
-//   - k8s-apply: apply/<manifests>
+//   - k8s-shutdown, k8s-resume: "" (the whole namespace: the lock
+//     k8s:<account>:<cluster>:<namespace>/ ends with "/", so store.AcquireLocks
+//     treats it as a prefix that conflicts with every k8s lock of that
+//     namespace, and a shutdown and a resume never overlap either)
+//   - k8s-apply: apply/<step name>. The ApplySet a prune may delete is derived
+//     from account, cluster, namespace, job and step, not from the manifests
+//     path, so the lock follows the step: two runs of one step never overlap.
+//     Two jobs with the same step name serialise too, the safe side.
 //   - k8s-cronjob: cronjob/<cronjob>
 //
 // Like HelmLock it leaves run_in out.
@@ -129,13 +134,9 @@ func (s Step) K8sLock(account string) string {
 	case ActionK8sRestart, ActionK8sScale:
 		object = strings.ToLower(k.Workload)
 	case ActionK8sShutdown, ActionK8sResume:
-		object = "*"
+		object = "" // the namespace prefix lock
 	case ActionK8sApply:
-		manifests := k.Manifests
-		if manifests == "" {
-			manifests = "."
-		}
-		object = "apply/" + manifests
+		object = "apply/" + s.Name
 	case ActionK8sCronJob:
 		object = "cronjob/" + k.CronJob
 	}

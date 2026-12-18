@@ -294,11 +294,11 @@ func TestK8sLockPerStep(t *testing.T) {
 		{ActionK8sJob, []string{"!manifest", "!from", "from_cronjob: etl"}, "k8s:111:prod-eks:web/cronjob/etl"},
 		{ActionK8sRestart, nil, "k8s:111:prod-eks:web/deployment/api"},
 		{ActionK8sScale, []string{"workload: hpa/api", "!replicas", "min: 1"}, "k8s:111:prod-eks:web/hpa/api"},
-		{ActionK8sShutdown, nil, "k8s:111:prod-eks:web/*"},
-		{ActionK8sResume, nil, "k8s:111:prod-eks:web/*"},
+		{ActionK8sShutdown, nil, "k8s:111:prod-eks:web/"},
+		{ActionK8sResume, nil, "k8s:111:prod-eks:web/"},
 		{ActionK8sWait, nil, ""},
-		{ActionK8sApply, nil, "k8s:111:prod-eks:web/apply/."},
-		{ActionK8sApply, []string{"manifests: deploy"}, "k8s:111:prod-eks:web/apply/deploy"},
+		{ActionK8sApply, nil, "k8s:111:prod-eks:web/apply/k8"},
+		{ActionK8sApply, []string{"manifests: deploy"}, "k8s:111:prod-eks:web/apply/k8"},
 		{ActionK8sCronJob, nil, "k8s:111:prod-eks:web/cronjob/nightly"},
 	}
 	for _, tc := range cases {
