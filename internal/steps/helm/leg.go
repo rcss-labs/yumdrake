@@ -33,8 +33,8 @@ const (
 	// maxApprovalLines bounds the resources an approval request lists.
 	maxApprovalLines = 50
 
-	maxChangesBytes = 16 << 20
-	maxSmallBytes   = 64 << 10
+	// maxKeptSmallBytes bounds the meta and result files the leg reads.
+	maxKeptSmallBytes = 64 << 10
 )
 
 // legRun is one attempt at one leg.
@@ -381,7 +381,7 @@ func (l *legRun) readInspect(kept runcode.KeptOutput) (Summary, Meta, error) {
 			case ChangesFile:
 				changes, err = readBounded(r, maxChangesBytes)
 			case MetaFile:
-				meta, err = readBounded(r, maxSmallBytes)
+				meta, err = readBounded(r, maxKeptSmallBytes)
 			}
 			return err
 		})
@@ -602,7 +602,7 @@ func (l *legRun) readResult(kept runcode.KeptOutput) (int, error) {
 		return 0, err
 	}
 	defer func() { _ = body.Close() }()
-	raw, err := readBounded(body, maxSmallBytes)
+	raw, err := readBounded(body, maxKeptSmallBytes)
 	if err != nil {
 		return 0, err
 	}

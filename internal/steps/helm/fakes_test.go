@@ -170,7 +170,7 @@ func fakeParseChanges(raw []byte) (Summary, error) {
 	return s, nil
 }
 
-func keyValues(raw []byte) map[string]string {
+func fakeKeyValues(raw []byte) map[string]string {
 	out := map[string]string{}
 	for _, line := range strings.Split(string(raw), "\n") {
 		if k, v, ok := strings.Cut(line, "="); ok {
@@ -181,7 +181,7 @@ func keyValues(raw []byte) map[string]string {
 }
 
 func fakeParseMeta(raw []byte) (Meta, error) {
-	kv := keyValues(raw)
+	kv := fakeKeyValues(raw)
 	rev, err := strconv.Atoi(kv["revision"])
 	if err != nil {
 		return Meta{}, errors.New("meta unreadable")
@@ -191,7 +191,7 @@ func fakeParseMeta(raw []byte) (Meta, error) {
 }
 
 func fakeParseResult(raw []byte) (int, error) {
-	rev, err := strconv.Atoi(keyValues(raw)["revision"])
+	rev, err := strconv.Atoi(fakeKeyValues(raw)["revision"])
 	if err != nil {
 		return 0, errors.New("result unreadable")
 	}
@@ -269,8 +269,8 @@ func (c *countingWaiter) Open(ctx context.Context, leg approval.Leg, req approva
 }
 
 const (
-	sampleDigest = "sha256:" + "1d6c2a0b9e4f"
-	sampleRender = "9f86d081884c7d659a2feaa0c55ad015"
+	sampleDigest = "sha256:" + "1d6c2a0b9e4f8a7d3c5b2e1f0a9d8c7b6a5f4e3d2c1b0a9f8e7d6c5b4a3f2e1d"
+	sampleRender = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
 )
 
 type harness struct {

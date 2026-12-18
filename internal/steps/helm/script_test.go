@@ -655,7 +655,7 @@ func TestRollbackScripts(t *testing.T) {
 	})
 }
 
-const manifest = `---
+const releaseManifest = `---
 # Source: web/templates/service.yaml
 apiVersion: v1
 kind: Service
@@ -698,7 +698,7 @@ func TestUninstallScripts(t *testing.T) {
 		e := newScriptEnv(t)
 		e.setRevision(2)
 		path := filepath.Join(e.state, "manifest.yaml")
-		e.write(path, manifest, 0o644)
+		e.write(path, releaseManifest, 0o644)
 		script, err := UninstallInspectScript(in)
 		e.mustRun(mustScript(t, script, err), "FAKE_HELM_MANIFEST="+path)
 		m, err := ParseMeta([]byte(e.read("out/inspect/" + MetaFile)))
