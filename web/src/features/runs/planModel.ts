@@ -741,6 +741,13 @@ function describeAction(step: PlanStep): StepDescription {
         unreadable,
       };
     }
+    case "terraducktel-apply":
+      return {
+        ...base,
+        headline: step.not_restored ? `Terraform applied by ${step.name} is not restored` : `${step.use} ${step.name}`,
+        details: step.not_restored ? [step.not_restored] : [],
+        unreadable,
+      };
     case "verify":
       return {
         ...base,

@@ -391,3 +391,48 @@ func messagePlanOf(run store.Run, service, stepName string) (manifest.StepPlan, 
 	}
 	return manifest.StepPlan{}, false
 }
+
+// alertApprovedOutside queues one alert for each terraducktel-apply leg that
+// ended with a result saying its TerraDuckTel run was approved in TerraDuckTel
+// and not through Yumdrake. The runner only records it in the leg's result: it
+// has no grant on notifications. The alert goes to the job's Slack channel;
+// queuing it again for a leg is a no-op, so every decision may call this.
+func (e *Engine) alertApprovedOutside(ctx context.Context, tx pgx.Tx, run store.Run, steps []store.RunStep, legs []store.Leg) error {
+	stepOf := map[int64]store.RunStep{}
+	for _, s := range steps {
+		if s.Use == spec.UseTerraDuckTelApply {
+			stepOf[s.ID] = s
+		}
+	}
+	if len(stepOf) == 0 {
+		return nil
+	}
+	var channel string
+	var loaded bool
+	for _, l := range legs {
+		if l.Kind != "step" || l.StepID == nil || len(l.Result) == 0 {
+			continue
+		}
+		step, ok := stepOf[*l.StepID]
+		if !ok || (l.State != legSucceeded && l.State != legFailed && l.State != legUnknown) {
+			continue
+		}
+		var result struct {
+			ApprovedOutside string `json:"approved_outside"`
+		}
+		if json.Unmarshal(l.Result, &result) != nil || result.ApprovedOutside == "" {
+			continue
+		}
+		if !loaded {
+			loaded = true
+			var job spec.Job
+			if json.Unmarshal(run.JobSnapshot, &job) == nil {
+				channel = job.SlackChannel
+			}
+		}
+		if err := notify.EnqueueTerraDuckTelApprovedOutside(ctx, tx, run.ID, l.ID, step.Name, result.ApprovedOutside, channel, e.publicURL, e.now()); err != nil {
+			return err
+		}
+	}
+	return nil
+}

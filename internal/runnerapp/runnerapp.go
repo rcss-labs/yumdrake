@@ -9,6 +9,7 @@ package runnerapp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/rcss-labs/yumdrake/internal/app"
+	"github.com/rcss-labs/yumdrake/internal/approval"
 	"github.com/rcss-labs/yumdrake/internal/artifacts"
 	"github.com/rcss-labs/yumdrake/internal/awsx"
 	"github.com/rcss-labs/yumdrake/internal/awsx/deploy"
@@ -52,6 +54,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/steps/s3action"
 	"github.com/rcss-labs/yumdrake/internal/steps/s3publish"
 	"github.com/rcss-labs/yumdrake/internal/steps/ssmcommand"
+	"github.com/rcss-labs/yumdrake/internal/steps/terraducktel"
 	"github.com/rcss-labs/yumdrake/internal/store"
 	"github.com/rcss-labs/yumdrake/internal/workspace"
 )
@@ -114,7 +117,7 @@ func (g guardingRegistrar) Register(kind string, e runner.Executor) {
 // registered earlier under those names: "resolve", "revalidate",
 // "copy-config", "ecr-promote", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown",
 // "ecs-resume", "ecs-scale", "ecs-run-task", "log-check", "ec2-action", "ssm-command", "asg-action", "rds-action", "events-rule", "s3-action", "git-checkout", "run-code",
-// "s3-publish", "cf-invalidation", "cf-origin" (with its generated restore), "github-workflow" and "http-request". The artifact store is built once and shared
+// "s3-publish", "cf-invalidation", "cf-origin" (with its generated restore), "github-workflow", "http-request", "terraducktel-apply", "terraducktel-plan" and "terraducktel-drift". The artifact store is built once and shared
 // by the steps that read or write config copies.
 func RegisterExecutors(ctx context.Context, log *slog.Logger, cfg config.Runner, pool *pgxpool.Pool, r Registrar) error {
 	id, err := newIdentity(ctx, log, cfg, pool)
@@ -133,7 +136,8 @@ func RegisterExecutors(ctx context.Context, log *slog.Logger, cfg config.Runner,
 	// One client cache for every step that reads GitHub, so an edited connection
 	// is noticed by all of them at once.
 	githubClient := app.GitHubClients(pool, id.cipher, cfg.GitHubAPIURL, log)
-	deps := resolveDeps(cfg, pool, id, copies, githubClient)
+	tdtClients := app.NewTerraDuckTelClients(pool, id.cipher, log)
+	deps := resolveDeps(cfg, pool, id, copies, githubClient, tdtClients)
 	r.Register("resolve", resolve.New(deps))
 	r.Register("revalidate", revalidate.New(deps))
 	r.Register("copy-config", copyconfig.New(copyconfig.Deps{
@@ -207,8 +211,48 @@ func RegisterExecutors(ctx context.Context, log *slog.Logger, cfg config.Runner,
 		return fmt.Errorf("the artifact store cannot keep files, which s3-publish needs")
 	}
 	registerGenericSteps(cfg, id, pool, files, githubClient, r)
+	registerTerraDuckTel(r, terraducktelDeps(tdtClients, id.jobSecrets(cfg)))
 	return nil
 }
+
+// terraducktelDeps are what the terraducktel-* executors need: clients built
+// from the stored connections (errors name the connection, never the key),
+// and the Secrets Manager reader run-code and http-request use.
+func terraducktelDeps(clients *app.TerraDuckTelClients, secrets terraducktel.SecretsAPI) terraducktel.Deps {
+	return terraducktel.Deps{
+		Client:  clients.Client,
+		Secrets: secrets,
+		// TODO(approvals): replace with the `approvals` variable from
+		// NewApprovalWaiter(pool) once the approvals PR lands; until then an
+		// apply leg fails cleanly at its approval point.
+		Approval: unavailableApprovals{},
+	}
+}
+
+func registerTerraDuckTel(r Registrar, deps terraducktel.Deps) {
+	r.Register(spec.UseTerraDuckTelApply, terraducktel.NewApply(deps))
+	r.Register(spec.UseTerraDuckTelPlan, terraducktel.NewPlan(deps))
+	r.Register(spec.UseTerraDuckTelDrift, terraducktel.NewDrift(deps))
+}
+
+// unavailableApprovals is the runner's Waiter until the database-backed one
+// lands: Open fails, so terraducktel-apply rejects its TerraDuckTel run and
+// ends the leg at the approval point.
+type unavailableApprovals struct{}
+
+var errApprovalsUnavailable = errors.New("approvals are not available on this runner yet")
+
+func (unavailableApprovals) Open(context.Context, approval.Leg, approval.Request) (approval.Pending, error) {
+	return approval.Pending{}, errApprovalsUnavailable
+}
+
+func (unavailableApprovals) Wait(context.Context, approval.Pending) (approval.Decision, error) {
+	return approval.Decision{}, errApprovalsUnavailable
+}
+
+func (unavailableApprovals) Withdraw(context.Context, approval.Pending, string) error { return nil }
+
+var _ approval.Waiter = unavailableApprovals{}
 
 // registerGenericSteps registers the actions of frontend jobs: s3-action,
 // git-checkout,
@@ -365,7 +409,7 @@ func newIdentity(ctx context.Context, log *slog.Logger, cfg config.Runner, pool 
 // inventory snapshot (not the active one), uses the deployment credentials of
 // the run's account for ECS, ECR and S3, GitHub through the stored connections,
 // and writes config copies to the shared artifact store.
-func resolveDeps(cfg config.Runner, pool *pgxpool.Pool, id identity, copies artifacts.Store, githubClient func(ctx context.Context, owner string) (*github.Client, error)) resolve.Deps {
+func resolveDeps(cfg config.Runner, pool *pgxpool.Pool, id identity, copies artifacts.Store, githubClient func(ctx context.Context, owner string) (*github.Client, error), tdtClients *app.TerraDuckTelClients) resolve.Deps {
 	missing := cfg.RunCode.Missing()
 	if id.awsConfig.Region == "" {
 		missing = append(missing, "AWS_REGION")
@@ -387,6 +431,15 @@ func resolveDeps(cfg config.Runner, pool *pgxpool.Pool, id identity, copies arti
 				return nil, err // a fixed message that names the owner and never a credential
 			}
 			return client, nil
+		},
+		// The plan-time checks of the terraducktel-* steps; the client is cached
+		// per connection version and its errors never carry the key.
+		TerraDuckTel: func(ctx context.Context, connection string) (resolve.TerraDuckTelPlanner, store.TerraDuckTelConnection, error) {
+			client, stored, err := tdtClients.Connection(ctx, connection)
+			if err != nil {
+				return nil, store.TerraDuckTelConnection{}, err
+			}
+			return client, stored, nil
 		},
 		Artifacts: copies,
 		Inventory: inventoryOf(pool),

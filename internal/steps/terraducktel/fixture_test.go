@@ -11,6 +11,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/secretsmanager"
 	"github.com/aws/smithy-go"
 
+	"github.com/rcss-labs/yumdrake/internal/approval"
 	"github.com/rcss-labs/yumdrake/internal/manifest"
 	"github.com/rcss-labs/yumdrake/internal/queue"
 	"github.com/rcss-labs/yumdrake/internal/runner/runnertest"
@@ -56,44 +57,47 @@ func (c *fakeClock) Sleep(ctx context.Context, d time.Duration) error {
 	return nil
 }
 
-// fakeApprovals is a scripted approval engine. Decide is called once by Wait;
+// fakeApprovals is a scripted approval.Waiter. It stays in-package instead of
+// approvaltest.Fake because the tests assert that the leg's Wait goroutine has
+// ended (waitEnded) and count withdrawals, which the shared Fake does not expose.
+// Decide is called once by Wait;
 // with Block set (or Decide nil) Wait blocks until ctx ends or Withdraw.
 type fakeApprovals struct {
 	mu        sync.Mutex
-	decide    func() (ApprovalDecision, bool) // ok=false blocks
-	opened    []ApprovalRequest
+	decide    func() (approval.Decision, bool) // ok=false blocks
+	opened    []approval.Request
 	withdrawn []string
 	waiting   int
 	released  chan struct{}
 	waitEnded int
 }
 
-func newApprovals(decide func() (ApprovalDecision, bool)) *fakeApprovals {
+func newApprovals(decide func() (approval.Decision, bool)) *fakeApprovals {
 	return &fakeApprovals{decide: decide, released: make(chan struct{})}
 }
 
-func decides(outcome ApprovalOutcome, by string) *fakeApprovals {
-	return newApprovals(func() (ApprovalDecision, bool) {
-		d := ApprovalDecision{Outcome: outcome}
+func decides(outcome approval.Outcome, by string) *fakeApprovals {
+	return newApprovals(func() (approval.Decision, bool) {
+		d := approval.Decision{Outcome: outcome}
 		if by != "" {
-			d.By = []ApprovalPerson{{Name: by}}
+			d.By = []approval.Person{{Name: by}}
 		}
 		return d, true
 	})
 }
 
 func blocks() *fakeApprovals {
-	return newApprovals(func() (ApprovalDecision, bool) { return ApprovalDecision{}, false })
+	return newApprovals(func() (approval.Decision, bool) { return approval.Decision{}, false })
 }
 
-func (a *fakeApprovals) Open(_ context.Context, _ ApprovalLeg, req ApprovalRequest) (ApprovalPending, error) {
+func (a *fakeApprovals) Open(_ context.Context, _ approval.Leg, req approval.Request) (approval.Pending, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.opened = append(a.opened, req)
-	return ApprovalPending{ID: 5, Key: req.Key}, nil
+	return approval.Pending{ID: 5, Key: req.Key}, nil
 }
 
-func (a *fakeApprovals) Wait(ctx context.Context, _ ApprovalPending) (ApprovalDecision, error) {
+func (a *fakeApprovals) Wait(ctx context.Context, _ approval.Pending) (approval.Decision, error) {
 	a.mu.Lock()
 	a.waiting++
 	a.mu.Unlock()
@@ -103,13 +107,13 @@ func (a *fakeApprovals) Wait(ctx context.Context, _ ApprovalPending) (ApprovalDe
 	}
 	select {
 	case <-ctx.Done():
-		return ApprovalDecision{}, ctx.Err()
+		return approval.Decision{}, ctx.Err()
 	case <-a.released:
-		return ApprovalDecision{Outcome: ApprovalCancelled}, nil
+		return approval.Decision{Outcome: approval.Cancelled}, nil
 	}
 }
 
-func (a *fakeApprovals) Withdraw(_ context.Context, _ ApprovalPending, reason string) error {
+func (a *fakeApprovals) Withdraw(_ context.Context, _ approval.Pending, reason string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.withdrawn = append(a.withdrawn, reason)
@@ -195,7 +199,7 @@ func (f *fixture) run() queue.Outcome {
 	deps := Deps{Client: func(context.Context, string) (tdt.API, error) { return cl, nil }, Secrets: f.secrets,
 		PollEvery: 10 * time.Second, Clock: f.clock}
 	if f.approvals != nil {
-		deps.Approvals = f.approvals
+		deps.Approval = f.approvals
 	}
 	exec := NewPlan(deps)
 	if f.apply {

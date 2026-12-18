@@ -712,6 +712,18 @@ describe("describeStep for the lambda steps", () => {
   });
 });
 
+describe("describeStep for terraducktel-apply in a restore", () => {
+  it("says the Terraform changes are not undone and links the TerraDuckTel run", () => {
+    const words = describeStep({
+      name: "net",
+      use: "terraducktel-apply",
+      not_restored: "Terraform changes are not undone; see https://tdt.example/runs/r1",
+    });
+    expect(words.headline).toBe("Terraform applied by net is not restored");
+    expect(words.details).toEqual(["Terraform changes are not undone; see https://tdt.example/runs/r1"]);
+  });
+});
+
 describe("describeStep for rds-action", () => {
   const step = (over: Partial<PlanStep>): PlanStep => ({ name: "s", use: "rds-action", ...over });
   const orders = { id: "orders-db", kind: "instance" as const, engine: "postgres", state: "available" };

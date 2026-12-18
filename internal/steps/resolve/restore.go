@@ -150,6 +150,11 @@ func (s *serviceRun) restore(ctx context.Context) {
 	for _, record := range engine.RecordRestores(s.t.restore.scope.Records) {
 		s.restoreRecord(ctx, record)
 	}
+	// Terraform is not undone by a restore; the plan says so, with the link to
+	// the TerraDuckTel run. These entries only inform: no step runs for them.
+	for _, source := range s.t.restore.scope.TerraDuckTel {
+		s.svc.Steps = append(s.svc.Steps, manifest.StepPlan{Name: source.Step, Use: spec.UseTerraDuckTelApply, NotRestored: source.NotRestored()})
+	}
 }
 
 // checkTargetTaskDefinition requires the task definition to restore to to be

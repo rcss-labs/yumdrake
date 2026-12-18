@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rcss-labs/yumdrake/internal/approval"
 	"github.com/rcss-labs/yumdrake/internal/manifest"
 	"github.com/rcss-labs/yumdrake/internal/runner/runnertest"
 	"github.com/rcss-labs/yumdrake/internal/store"
@@ -17,7 +18,7 @@ import (
 
 func TestApplyHappyPathPlansAsksApprovesAndApplies(t *testing.T) {
 	f := newFixture(t, true)
-	f.approvals = decides(ApprovalApproved, "bob")
+	f.approvals = decides(approval.Approved, "bob")
 	f.srv.NextRun(tdtfake.Script{PlanPolls: 1, ApplyPolls: 1, Graph: graph(2, 1, 0),
 		Steps: []tdt.RunStep{{Position: 1, Name: "OPA Policy Check", Status: "success"}, {Position: 2, Name: "Cost Estimation", Status: "success"}, {Position: 3, Name: "Initialize", Status: "success"}}})
 	out := f.run()
@@ -44,7 +45,7 @@ func TestApplyHappyPathPlansAsksApprovesAndApplies(t *testing.T) {
 		t.Errorf("opened %d, wait ended %d", n, ended)
 	}
 	req := f.approvals.opened[0]
-	if len(req.Groups) != 1 || req.Groups[0] != "platform" || !strings.Contains(req.Summary, "OPA Policy Check: success") || !strings.Contains(req.Summary, "create aws_thing.t1") {
+	if len(req.From.Groups) != 1 || req.From.Groups[0] != "platform" || !strings.Contains(req.Summary, "OPA Policy Check: success") || !strings.Contains(req.Summary, "create aws_thing.t1") {
 		t.Errorf("request = %+v", req)
 	}
 	if !strings.Contains(f.log(), "Plan: 2 to add, 1 to change, 0 to destroy") {
@@ -57,7 +58,7 @@ func TestApplyHappyPathPlansAsksApprovesAndApplies(t *testing.T) {
 
 func TestApplyWithNoChangesSucceedsRejectsTheRunAndAsksNoOne(t *testing.T) {
 	f := newFixture(t, true)
-	f.approvals = decides(ApprovalApproved, "bob")
+	f.approvals = decides(approval.Approved, "bob")
 	f.srv.NextRun(tdtfake.Script{Graph: graph(0, 0, 0)})
 	out := f.run()
 	f.want(out, "succeeded")
@@ -78,7 +79,7 @@ func TestApplyWithNoChangesSucceedsRejectsTheRunAndAsksNoOne(t *testing.T) {
 
 func TestApplyThatDestroysIsRejectedUnlessAllowed(t *testing.T) {
 	f := newFixture(t, true)
-	f.approvals = decides(ApprovalApproved, "bob")
+	f.approvals = decides(approval.Approved, "bob")
 	f.srv.NextRun(tdtfake.Script{Graph: graph(0, 0, 1)})
 	out := f.run()
 	f.want(out, "failed")
@@ -95,7 +96,7 @@ func TestApplyThatDestroysIsRejectedUnlessAllowed(t *testing.T) {
 
 	g := newFixture(t, true)
 	g.plan.AllowDestroy = true
-	g.approvals = decides(ApprovalApproved, "bob")
+	g.approvals = decides(approval.Approved, "bob")
 	g.srv.NextRun(tdtfake.Script{Graph: graph(0, 0, 1)})
 	g.want(g.run(), "succeeded")
 }
@@ -134,7 +135,7 @@ func TestApplyApprovedOutsideWithoutReviewerNamesSomeone(t *testing.T) {
 
 func TestApplyRejectedInYumdrakeRejectsTheRunAndFails(t *testing.T) {
 	f := newFixture(t, true)
-	f.approvals = decides(ApprovalRejected, "dave")
+	f.approvals = decides(approval.Rejected, "dave")
 	f.srv.NextRun(tdtfake.Script{Graph: graph(1, 0, 0)})
 	out := f.run()
 	f.want(out, "failed")
@@ -145,7 +146,7 @@ func TestApplyRejectedInYumdrakeRejectsTheRunAndFails(t *testing.T) {
 
 func TestApplyWhoseApprovalExpiresRejectsTheRunAndFails(t *testing.T) {
 	f := newFixture(t, true)
-	f.approvals = decides(ApprovalExpired, "")
+	f.approvals = decides(approval.Expired, "")
 	f.srv.NextRun(tdtfake.Script{Graph: graph(1, 0, 0)})
 	out := f.run()
 	f.want(out, "failed")
@@ -187,7 +188,7 @@ func TestCancelBeforeApplyWithdrawsAndStopsTheRun(t *testing.T) {
 
 func TestCancelDuringApplyingWaitsForTheApplyToFinish(t *testing.T) {
 	f := newFixture(t, true)
-	f.approvals = decides(ApprovalApproved, "bob")
+	f.approvals = decides(approval.Approved, "bob")
 	f.srv.NextRun(tdtfake.Script{Graph: graph(1, 0, 0), ApplyPolls: 3})
 	f.env.AfterDo = func(e *runnertest.Env) {
 		for _, k := range e.DoKeys() {
@@ -208,7 +209,7 @@ func TestCancelDuringApplyingWaitsForTheApplyToFinish(t *testing.T) {
 
 func TestFailedPlanFailsTheLegWithTheErrorOutput(t *testing.T) {
 	f := newFixture(t, true)
-	f.approvals = decides(ApprovalApproved, "bob")
+	f.approvals = decides(approval.Approved, "bob")
 	f.srv.NextRun(tdtfake.Script{PlanEnd: tdt.StatusFailed, ErrorOutput: "Error: invalid provider"})
 	out := f.run()
 	f.want(out, "failed")
@@ -222,7 +223,7 @@ func TestFailedPlanFailsTheLegWithTheErrorOutput(t *testing.T) {
 
 func TestFailedApplyCarriesTheCutErrorOutput(t *testing.T) {
 	f := newFixture(t, true)
-	f.approvals = decides(ApprovalApproved, "bob")
+	f.approvals = decides(approval.Approved, "bob")
 	f.srv.NextRun(tdtfake.Script{Graph: graph(1, 0, 0), ApplyEnd: tdt.StatusFailed, ErrorOutput: "Error: boom " + strings.Repeat("x", 5000)})
 	out := f.run()
 	f.want(out, "failed")
@@ -236,7 +237,7 @@ func TestFailedApplyCarriesTheCutErrorOutput(t *testing.T) {
 
 func TestApplyRefusesWhenTheWorkspaceHasAnActiveRun(t *testing.T) {
 	f := newFixture(t, true)
-	f.approvals = decides(ApprovalApproved, "bob")
+	f.approvals = decides(approval.Approved, "bob")
 	f.srv.AddRun(tdt.Run{ID: "run-ext", WorkspaceID: wsID, Status: tdt.StatusApplying})
 	out := f.run()
 	f.want(out, "failed")
@@ -247,7 +248,7 @@ func TestApplyRefusesWhenTheWorkspaceHasAnActiveRun(t *testing.T) {
 
 func TestResumeAfterRestartContinuesTheCheckpointedRun(t *testing.T) {
 	f := newFixture(t, true)
-	f.approvals = decides(ApprovalApproved, "bob")
+	f.approvals = decides(approval.Approved, "bob")
 	f.srv.NextRun(tdtfake.Script{Graph: graph(1, 0, 0)})
 	cl, _ := tdt.New(f.srv.URL, apiKey, nil)
 	created, err := cl.CreateRun(f.ctx, wsID, tdt.RunRequest{Command: "apply"})
@@ -265,7 +266,7 @@ func TestResumeAfterRestartContinuesTheCheckpointedRun(t *testing.T) {
 
 func TestAnAmbiguousCreateEndsUnknownAndNeverCreatesAgain(t *testing.T) {
 	f := newFixture(t, true)
-	f.approvals = decides(ApprovalApproved, "bob")
+	f.approvals = decides(approval.Approved, "bob")
 	f.env.PresetOps = []store.Op{{ID: 1, Seq: 1, Name: "create-run", Key: fmt.Sprintf("create-run:%d", legID), State: "intended"}}
 	out := f.run()
 	f.want(out, "unknown")
@@ -276,7 +277,7 @@ func TestAnAmbiguousCreateEndsUnknownAndNeverCreatesAgain(t *testing.T) {
 
 func TestARefusedCreateFailsWithoutLeakingTheKey(t *testing.T) {
 	f := newFixture(t, true)
-	f.approvals = decides(ApprovalApproved, "bob")
+	f.approvals = decides(approval.Approved, "bob")
 	f.srv.SetVisible("other")
 	out := f.run()
 	f.want(out, "failed")
@@ -309,7 +310,7 @@ func TestShutdownWhileWaitingForApprovalLeavesTheRequestOpen(t *testing.T) {
 
 func TestSecretVariablesAreSentIsSecretAndNeverLogged(t *testing.T) {
 	f := newFixture(t, true)
-	f.approvals = decides(ApprovalApproved, "bob")
+	f.approvals = decides(approval.Approved, "bob")
 	f.plan.Variables = map[string]string{"image_tag": "1.2.3"}
 	f.plan.SecretVariables = []manifest.PlannedSecret{{Env: "db_password", Name: "payments-db", ARN: secretAR}}
 	f.srv.NextRun(tdtfake.Script{Graph: graph(1, 0, 0), ErrorOutput: "x"})
@@ -350,13 +351,13 @@ func TestTheKeyNeverAppearsInLogsOrTheResult(t *testing.T) {
 	for _, name := range []string{"applied", "failed apply", "rejected"} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t, true)
-			f.approvals = decides(ApprovalApproved, "bob")
+			f.approvals = decides(approval.Approved, "bob")
 			sc := tdtfake.Script{Graph: graph(1, 0, 0)}
 			switch name {
 			case "failed apply":
 				sc.ApplyEnd, sc.ErrorOutput = tdt.StatusFailed, "Error: boom"
 			case "rejected":
-				f.approvals = decides(ApprovalRejected, "dave")
+				f.approvals = decides(approval.Rejected, "dave")
 			}
 			f.srv.NextRun(sc)
 			out := f.run() // run() scans every log line, the outcome, checkpoint and operations
@@ -372,12 +373,29 @@ func TestTheKeyNeverAppearsInLogsOrTheResult(t *testing.T) {
 
 func TestAFailedApplyThatEchoesASecretValueIsMasked(t *testing.T) {
 	f := newFixture(t, true)
-	f.approvals = decides(ApprovalApproved, "bob")
+	f.approvals = decides(approval.Approved, "bob")
 	f.plan.SecretVariables = []manifest.PlannedSecret{{Env: "db_password", Name: "payments-db", ARN: secretAR}}
 	f.srv.NextRun(tdtfake.Script{Graph: graph(1, 0, 0), ApplyEnd: tdt.StatusFailed, ErrorOutput: "Error: login failed for " + dbSecret})
 	out := f.run() // run() fails the test when the value shows in a log line or the outcome
 	f.want(out, "failed")
 	if !strings.Contains(out.FailureDetail, "***") {
 		t.Errorf("detail = %q", out.FailureDetail)
+	}
+}
+
+// Nothing outside the executor bounds a leg (the runner heartbeats its lease
+// and the engine only times out run-job children), so the phases carry the
+// timeouts: waiting for approval is bounded by ApprovalTimeout alone, however
+// short PlanTimeout is.
+func TestApplyWaitingForApprovalLongerThanThePlanTimeoutIsNotTimedOut(t *testing.T) {
+	f := newFixture(t, true)
+	f.approvals = blocks()
+	f.plan.PlanTimeout = time.Minute
+	f.plan.ApprovalTimeout = time.Hour
+	f.srv.NextRun(tdtfake.Script{Graph: graph(1, 0, 0), ApproveOutsideAfter: 200, OutsideReviewer: "carol", ApplyPolls: 1}) // about 33 minutes of 10s polls
+	out := f.run()
+	f.want(out, "succeeded")
+	if waited := f.clock.t.Sub(t0); waited < 30*time.Minute {
+		t.Fatalf("the leg waited only %s; the test no longer exercises a wait beyond the plan timeout", waited)
 	}
 }

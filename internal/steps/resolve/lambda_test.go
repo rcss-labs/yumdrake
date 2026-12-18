@@ -667,3 +667,29 @@ func TestSkippedLambdaStepsReadNothingAndLeaveNoStep(t *testing.T) {
 		t.Errorf("the plan of skipped Lambda steps called Lambda: %v", h.fn.calls)
 	}
 }
+
+// A restore cannot undo Terraform: the plan lists each terraducktel-apply step
+// of the source run as not restored, with the link to its TerraDuckTel run.
+func TestARestoreListsTheTerraDuckTelApplyStepsAsNotRestored(t *testing.T) {
+	h, task := lambdaRestoreHarness(t)
+	scopes := h.deps.RestoreScopes
+	h.deps.RestoreScopes = func(ctx context.Context, run int64) (engine.RestoreScopes, error) {
+		out, err := scopes(ctx, run)
+		out["orders"].TerraDuckTel = []engine.TerraDuckTelSource{{Step: "net", RunURL: "https://tdt.example/runs/r1"}}
+		return out, err
+	}
+	out, m := h.run(t, task)
+	if out.State != "succeeded" {
+		t.Fatalf("State = %q (%s: %s)", out.State, out.FailureShort, out.FailureDetail)
+	}
+	var listed []manifest.StepPlan
+	for _, step := range serviceOf(t, m, "orders").Steps {
+		if step.NotRestored != "" {
+			listed = append(listed, step)
+		}
+	}
+	if len(listed) != 1 || listed[0].Name != "net" || listed[0].Use != "terraducktel-apply" ||
+		listed[0].NotRestored != "Terraform changes are not undone; see https://tdt.example/runs/r1" {
+		t.Fatalf("not restored steps = %+v", listed)
+	}
+}
