@@ -86,13 +86,7 @@ func (p *parser) helmStep(n *yaml.Node, fields map[string]*yaml.Node, step *Step
 // helmNamespaceProblem is "" for a namespace a release may be installed into,
 // else what is wrong. "default" is refused.
 func helmNamespaceProblem(namespace string) string {
-	switch {
-	case namespace == "default":
-		return helmDefaultRefuse
-	case !helmNamespacePattern.MatchString(namespace):
-		return fmt.Sprintf("namespace %q is invalid: %s", namespace, helmNamespaceRule)
-	}
-	return ""
+	return namespaceProblem(namespace, helmDefaultRefuse)
 }
 
 // helmChart reads chart, repo, version, values, from and set.

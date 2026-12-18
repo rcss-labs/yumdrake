@@ -37,6 +37,7 @@ func TestActionNeedsVersion(t *testing.T) {
 		"terragrunt-plan":  false,
 		"terragrunt-apply": false,
 		"helm-diff":        false, "helm-upgrade": false, "helm-rollback": false, "helm-uninstall": false,
+		"k8s-job": false, "k8s-restart": false, "k8s-scale": false, "k8s-shutdown": false, "k8s-resume": false, "k8s-wait": false, "k8s-apply": false, "k8s-cronjob": false,
 		"terraducktel-apply": false, "terraducktel-plan": false, "terraducktel-drift": false, "snyk-check": false,
 	}
 	for use, needs := range want {

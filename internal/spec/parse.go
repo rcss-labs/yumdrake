@@ -89,6 +89,7 @@ var (
 		"connection", "workspace", "branch", "variables", "secret_variables", "fail_on", "max_age",
 		"cluster", "namespace", "release", "chart", "version", "values", "set", "revision",
 		"approve_on", "wait", "allow_unscanned",
+		"manifest", "from_cronjob", "workload", "workloads", "replicas", "condition", "selector", "manifests", "kustomize", "allow_prune", "cronjob",
 	}
 	inputFields        = []string{"type", "title", "help", "default", "required", "min", "max", "max_length", "pattern", "options"}
 	retryFields        = []string{"attempts", "wait"}

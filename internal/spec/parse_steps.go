@@ -81,7 +81,7 @@ func (p *parser) step(n *yaml.Node) Step {
 	if node := fields["timeout"]; node != nil && IsTerragrunt(step.Use) && step.Timeout > maxRunCodeTimeout {
 		p.add(node.Line, "timeout %s is more than 6h on a %s step: the task's presigned links are signed with the runner's role session, which lasts a few hours at most", node.Value, step.Use)
 	}
-	if node := fields["timeout"]; node != nil && IsHelm(step.Use) && step.Timeout > maxRunCodeTimeout {
+	if node := fields["timeout"]; node != nil && (IsHelm(step.Use) || IsK8s(step.Use)) && step.Timeout > maxRunCodeTimeout {
 		p.add(node.Line, "timeout %s is more than 6h on a %s step", node.Value, step.Use)
 	}
 	needItems := p.optionalSequence(fields["needs"], "needs")
@@ -167,6 +167,8 @@ func (p *parser) step(n *yaml.Node) Step {
 		p.terragruntStep(n, fields, &step)
 	case ActionHelmDiff, ActionHelmUpgrade, ActionHelmRollback, ActionHelmUninstall:
 		p.helmStep(n, fields, &step)
+	case ActionK8sJob, ActionK8sRestart, ActionK8sScale, ActionK8sShutdown, ActionK8sResume, ActionK8sWait, ActionK8sApply, ActionK8sCronJob:
+		p.k8sStep(n, fields, &step)
 	case "ssm-command":
 		p.ssmCommandStep(n, fields, &step)
 	case UseSnykCheck:
@@ -225,7 +227,7 @@ func (p *parser) approvalStep(n *yaml.Node, fields map[string]*yaml.Node, step *
 // allowFailureRefused lists the actions that change what runs in production: a
 // failed one must fail the run, so it cannot be allowed to. An approval is
 // refused too: it is a gate, and a failure in front of it must fail the run.
-var allowFailureRefused = []string{"copy-config", "ecs-deploy", "lambda-deploy", "s3-publish", "ecr-promote", "cf-origin", "route53-record", "run-job", "approval", ActionTerragruntApply, UseTerraDuckTelApply, ActionHelmUpgrade, ActionHelmRollback, ActionHelmUninstall}
+var allowFailureRefused = []string{"copy-config", "ecs-deploy", "lambda-deploy", "s3-publish", "ecr-promote", "cf-origin", "route53-record", "run-job", "approval", ActionTerragruntApply, UseTerraDuckTelApply, ActionHelmUpgrade, ActionHelmRollback, ActionHelmUninstall, ActionK8sApply}
 
 // allowFailure reads allow_failure: a literal true or false (a quoted or
 // templated value is not a boolean, so a param can never give it), refused
@@ -252,7 +254,7 @@ func (p *parser) noteTemplate(n *yaml.Node) {
 // retry is refused. A new action opts in by being added here.
 func retryAllowed(step Step) string {
 	switch step.Use {
-	case "verify", "git-checkout", "run-code", "cf-invalidation", "ecs-scale":
+	case "verify", "git-checkout", "run-code", "cf-invalidation", "ecs-scale", ActionK8sWait:
 		return ""
 	case "events-rule":
 		// A new try starts with no recorded operations, and the tag, the
