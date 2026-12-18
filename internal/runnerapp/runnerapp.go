@@ -52,6 +52,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/steps/s3action"
 	"github.com/rcss-labs/yumdrake/internal/steps/s3publish"
 	"github.com/rcss-labs/yumdrake/internal/steps/ssmcommand"
+	"github.com/rcss-labs/yumdrake/internal/steps/terragrunt"
 	"github.com/rcss-labs/yumdrake/internal/store"
 	"github.com/rcss-labs/yumdrake/internal/workspace"
 )
@@ -113,7 +114,7 @@ func (g guardingRegistrar) Register(kind string, e runner.Executor) {
 // RegisterExecutors registers the real executors on r, replacing any fakes
 // registered earlier under those names: "resolve", "revalidate",
 // "copy-config", "ecr-promote", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown",
-// "ecs-resume", "ecs-scale", "ecs-run-task", "log-check", "ec2-action", "ssm-command", "asg-action", "rds-action", "events-rule", "s3-action", "git-checkout", "run-code",
+// "ecs-resume", "ecs-scale", "ecs-run-task", "log-check", "ec2-action", "ssm-command", "asg-action", "rds-action", "events-rule", "s3-action", "git-checkout", "run-code", "terragrunt-plan", "terragrunt-apply",
 // "s3-publish", "cf-invalidation", "cf-origin" (with its generated restore), "github-workflow" and "http-request". The artifact store is built once and shared
 // by the steps that read or write config copies.
 func RegisterExecutors(ctx context.Context, log *slog.Logger, cfg config.Runner, pool *pgxpool.Pool, r Registrar) error {
@@ -255,7 +256,9 @@ func registerGenericSteps(cfg config.Runner, id identity, pool *pgxpool.Pool, co
 		},
 		PollEvery: cfg.RolloutPoll,
 	}))
-	r.Register("run-code", runcode.New(runcode.Deps{
+	// run-code and the Terragrunt steps start their tasks with the same
+	// dependencies, so they never drift apart.
+	runCodeDeps := runcode.Deps{
 		Config:  cfg.RunCode,
 		ECS:     runcode.NewECS(id.awsConfig),
 		Logs:    runcode.NewLogs(id.awsConfig),
@@ -271,7 +274,15 @@ func registerGenericSteps(cfg config.Runner, id identity, pool *pgxpool.Pool, co
 		Region:         id.awsConfig.Region,
 		AWS:            id.credentials.For,
 		PollEvery:      cfg.RolloutPoll,
-	}))
+	}
+	r.Register("run-code", runcode.New(runCodeDeps))
+	// Approvals stays nil until the approval engine's adapter lands: a terragrunt-apply leg then fails before its plan task starts.
+	terragruntDeps := terragrunt.Deps{
+		Tasks: runcode.NewTasks(runCodeDeps), Cipher: id.cipher,
+		Store: runCodeDeps.Store, Workspace: runCodeDeps.Workspace,
+	}
+	r.Register(spec.ActionTerragruntPlan, terragrunt.NewPlan(terragruntDeps))
+	r.Register(spec.ActionTerragruntApply, terragrunt.NewApply(terragruntDeps))
 	workspaceDeps := s3publish.WorkspaceDeps{
 		Client: clientOf(id.awsConfig), Bucket: cfg.Workspace.Bucket, Prefix: cfg.Workspace.Prefix,
 		Limits: workspace.Limits{MaxUnpackedBytes: cfg.Workspace.MaxUnpackedBytes, MaxEntries: cfg.Workspace.MaxEntries},
@@ -374,6 +385,9 @@ func resolveDeps(cfg config.Runner, pool *pgxpool.Pool, id identity, copies arti
 		AWS:             id.credentials.For,
 		WorkspaceBucket: cfg.Workspace.Bucket,
 		RunCodeMissing:  missing,
+		TerragruntSettings: func(ctx context.Context) (store.TerragruntSettings, error) {
+			return store.LoadTerragruntSettings(ctx, pool)
+		},
 		SecretByName: func(ctx context.Context, name string) (store.Secret, error) {
 			return store.SecretByName(ctx, pool, name)
 		},

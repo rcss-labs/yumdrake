@@ -189,6 +189,8 @@ func deploySteps(r Registrar, f *fakes) {
 		{"ecr-promote", "pretending to copy the image into the service's repository", "the image is in the service's repository"},
 		{"git-checkout", "pretending to check out the repository", "the repository is in the workspace"},
 		{"run-code", "running the build in a pretend one-off task", "the code exited with status 0"},
+		{"terragrunt-plan", "pretending to plan the Terragrunt units", "the pretend plan is made"},
+		{"terragrunt-apply", "pretending to plan and apply the Terragrunt units", "the pretend plan is applied"},
 		{"s3-publish", "publishing the folder to the pretend site bucket", "the site is published"},
 		{"restore-publish", "putting the previous site back in the pretend site bucket", "the previous site is back"},
 		{"cf-invalidation", "asking the pretend distribution to invalidate its paths", "the invalidation is complete"},
