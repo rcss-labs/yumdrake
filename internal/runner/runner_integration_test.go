@@ -1261,6 +1261,43 @@ func TestReleasedLegWithNoIntendedOperationIsNotExecutedAfterCancel(t *testing.T
 	}
 }
 
+// A cancel-requested leg whose earlier attempt started a task ("run-task",
+// done) is not settled as cancelled without its executor: the task may still
+// be running, and run-code or terragrunt's apply must stop or wait for it
+// before the run's locks are released.
+func TestCancelledLegWithADoneRunTaskStillRunsTheExecutor(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	ctx := context.Background()
+	leg := h.addLeg("billing")
+	h.abandonedAttempt(func(c *queue.Claimed) {
+		op, err := h.q.Intend(ctx, c.Leg.ID, c.Leg.Generation, "run-task", "run-task:1", []byte(`{}`))
+		if err != nil {
+			t.Fatalf("Intend: %v", err)
+		}
+		if err := h.q.Finish(ctx, c.Leg.ID, c.Leg.Generation, op.ID, true, []byte(`{"task":"arn"}`)); err != nil {
+			t.Fatalf("Finish: %v", err)
+		}
+	})
+	if err := store.FlagLegCancel(ctx, h.pool, leg.ID); err != nil {
+		t.Fatalf("FlagLegCancel: %v", err)
+	}
+	var executed atomic.Int32
+	rr := h.startRunner(h.q, runnerOptions{executors: map[string]Executor{
+		"ecs-deploy": execFunc(func(ctx context.Context, env Env, _ queue.Claimed) queue.Outcome {
+			executed.Add(1)
+			return queue.Outcome{State: "cancelled", FailureShort: "the task was stopped"}
+		}),
+	}})
+	waitFor(t, "the leg to settle", func() bool { return h.leg(leg.ID).State == "cancelled" })
+	if err := rr.stop(t); err != nil {
+		t.Fatalf("Run = %v", err)
+	}
+	if n := executed.Load(); n != 1 {
+		t.Errorf("the executor ran %d times, want 1: a started task may still be running", n)
+	}
+}
+
 // When the log sink refuses lines the leg is stopped, but an executor that
 // answers unknown (it may have changed something) must not be downgraded to
 // failed: failed would release the run's locks over an uncertain change.
