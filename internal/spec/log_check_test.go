@@ -110,7 +110,7 @@ func TestLogCheckParseRejections(t *testing.T) {
 		{"timeout", "{name: a, use: log-check, group: backends, pattern: ERROR, watch: 5m, timeout: 10m}", `timeout is not allowed on log-check steps, because watch is its length`},
 		{"pattern on verify", "{name: a, use: verify, group: backends, pattern: ERROR}", `pattern is only allowed on log-check steps, but step "a" uses "verify"`},
 		{"watch on restart", "{name: a, use: ecs-restart, group: backends, watch: 5m}", `watch is only allowed on log-check steps, but step "a" uses "ecs-restart"`},
-		{"max on restart", "{name: a, use: ecs-restart, group: backends, max: 5}", "max is only allowed on asg-action and ecs-scale and log-check steps"},
+		{"max on restart", "{name: a, use: ecs-restart, group: backends, max: 5}", "max is only allowed on asg-action and ecs-scale and log-check and eks-nodegroup steps"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

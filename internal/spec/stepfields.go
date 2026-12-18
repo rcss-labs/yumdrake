@@ -27,10 +27,10 @@ import (
 var stepFieldUses = map[string][]string{
 	"stable_for":              {"verify"},
 	"count":                   {"ecs-resume", "asg-action"},
-	"do":                      {"s3-action", "ec2-action", "asg-action", "rds-action", "events-rule"},
-	"min":                     {"asg-action", "ecs-scale"},
-	"max":                     {"asg-action", "ecs-scale", "log-check"},
-	"desired":                 {"asg-action", "ecs-scale"},
+	"do":                      {"s3-action", "ec2-action", "asg-action", "rds-action", "events-rule", ActionEKSNodegroup},
+	"min":                     {"asg-action", "ecs-scale", ActionEKSNodegroup},
+	"max":                     {"asg-action", "ecs-scale", "log-check", ActionEKSNodegroup},
+	"desired":                 {"asg-action", "ecs-scale", ActionEKSNodegroup},
 	"command":                 {"ecs-run-task", "ssm-command"},
 	"container":               {"ecs-run-task"},
 	"entrypoint":              {"ecs-run-task"},
@@ -61,7 +61,7 @@ var stepFieldUses = map[string][]string{
 	"target":                  {"s3-action"},
 	"account":                 {"s3-action"},
 	"max_objects":             {"s3-action"},
-	"run_in":                  slices.Concat([]string{"run-code", ActionTerragruntPlan, ActionTerragruntApply}, HelmActions),
+	"run_in":                  slices.Concat([]string{"run-code", ActionTerragruntPlan, ActionTerragruntApply}, HelmActions, EKSActions),
 	"image":                   {"run-code", ActionTerragruntPlan, ActionTerragruntApply, UseSnykCheck},
 	"code":                    {"run-code"},
 	"path":                    {"run-code", ActionTerragruntPlan, ActionTerragruntApply},
@@ -109,11 +109,17 @@ var stepFieldUses = map[string][]string{
 	"wait":                    {UseSnykCheck},
 	"allow_unscanned":         {UseSnykCheck},
 	"max_age":                 {UseTerraDuckTelDrift},
-	"cluster":                 HelmActions,
+	"cluster":                 slices.Concat(HelmActions, EKSActions),
 	"namespace":               HelmActions,
 	"release":                 HelmActions,
 	"chart":                   {ActionHelmDiff, ActionHelmUpgrade},
-	"version":                 {ActionHelmDiff, ActionHelmUpgrade},
+	"version":                 {ActionHelmDiff, ActionHelmUpgrade, ActionEKSAddon},
+	"nodegroup":               {ActionEKSNodegroup},
+	"kubernetes_version":      {ActionEKSNodegroup},
+	"release_version":         {ActionEKSNodegroup},
+	"addon":                   {ActionEKSAddon},
+	"resolve_conflicts":       {ActionEKSAddon},
+	"allow_overwrite":         {ActionEKSAddon},
 	"values":                  {ActionHelmDiff, ActionHelmUpgrade},
 	"set":                     {ActionHelmDiff, ActionHelmUpgrade},
 	"revision":                {ActionHelmRollback},
@@ -141,7 +147,8 @@ var actionDo = map[string][]string{
 	"rds-action": {"stop", "start", "reboot", "snapshot"},
 	// disable switches the matching rules off and writes the yumdrake:resume
 	// tag on each; enable switches on only the rules that carry the tag.
-	"events-rule": {"disable", "enable"},
+	"events-rule":      {"disable", "enable"},
+	ActionEKSNodegroup: {EKSUpdateVersion, EKSScale},
 }
 
 // asgActionFieldDo maps an asg-action field to the do values that take it.
@@ -152,11 +159,21 @@ var asgActionFieldDo = map[string][]string{
 	"desired": {"set"},
 }
 
+// eksNodegroupFieldDo maps an eks-nodegroup field to the do values that take it.
+var eksNodegroupFieldDo = map[string][]string{
+	"kubernetes_version": {EKSUpdateVersion},
+	"release_version":    {EKSUpdateVersion},
+	"min":                {EKSScale},
+	"max":                {EKSScale},
+	"desired":            {EKSScale},
+}
+
 // actionFieldDo maps an action with a do field to the do values each of its
 // optional fields takes.
 var actionFieldDo = map[string]map[string][]string{
-	"s3-action":  s3ActionFieldDo,
-	"asg-action": asgActionFieldDo,
+	"s3-action":        s3ActionFieldDo,
+	"asg-action":       asgActionFieldDo,
+	ActionEKSNodegroup: eksNodegroupFieldDo,
 }
 
 // MaxGroupSize is the largest min, max and desired of an asg-action set or an
@@ -604,6 +621,8 @@ func (s *Step) templateFields() []templateField {
 		fields = append(fields, s.terraDuckTelTemplateFields()...)
 	case ActionHelmDiff, ActionHelmUpgrade, ActionHelmRollback, ActionHelmUninstall:
 		fields = append(fields, s.helmTemplateFields()...)
+	case ActionEKSNodegroup, ActionEKSAddon:
+		fields = append(fields, s.eksTemplateFields()...)
 	case "verify":
 		add("url", &s.URL)
 	case "log-check":
@@ -684,6 +703,10 @@ func (s Step) expandWith(cache *templateCache, values map[string]string) (Step, 
 	if s.AliasTarget != nil {
 		target := *s.AliasTarget
 		out.AliasTarget = &target
+	}
+	if s.EKS != nil {
+		eks := *s.EKS
+		out.EKS = &eks
 	}
 	out.Paths = append([]string(nil), s.Paths...)
 	out.Command = append([]string(nil), s.Command...)
@@ -826,6 +849,8 @@ func (s Step) CheckExpanded() []string {
 		problems = append(problems, s.checkTerraDuckTelExpanded()...)
 	case ActionHelmDiff, ActionHelmUpgrade, ActionHelmRollback, ActionHelmUninstall:
 		problems = append(problems, s.checkHelmExpanded()...)
+	case ActionEKSNodegroup, ActionEKSAddon:
+		problems = append(problems, s.checkEKSExpanded()...)
 	case "cf-origin":
 		if !distributionPattern.MatchString(s.Distribution) {
 			problems = append(problems, fmt.Sprintf("distribution %q is not a CloudFront distribution ARN (arn:aws:cloudfront::<account>:distribution/<id>) once the placeholders are filled in", s.Distribution))

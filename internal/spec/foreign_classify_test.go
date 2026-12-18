@@ -30,6 +30,7 @@ func TestTheClassOfEachAction(t *testing.T) {
 		"verify": ChangesNoAccount, "run-code": ChangesNoAccount,
 		"terragrunt-plan": ChangesNoAccount, "terragrunt-apply": ChangesNoAccount,
 		"helm-diff": ChangesNoAccount, "helm-upgrade": ChangesNoAccount, "helm-rollback": ChangesNoAccount, "helm-uninstall": ChangesNoAccount,
+		"eks-nodegroup": ChangesOwnAccountOnly, "eks-addon": ChangesOwnAccountOnly,
 		"s3-publish": MayChangeNamedAccount, "cf-invalidation": MayChangeNamedAccount,
 		"cf-origin": MayChangeNamedAccount, "restore-cf-origin": MayChangeNamedAccount,
 		"route53-record": MayChangeNamedAccount, "restore-route53-record": MayChangeNamedAccount,
