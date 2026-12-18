@@ -718,7 +718,7 @@ function describeAction(step: PlanStep): StepDescription {
       details.push("Changes nothing: the image is only read, and nothing is copied or locked.");
       return {
         ...base,
-        headline: `Check ${check?.repository ?? ""}${reference} in Snyk`,
+        headline: check ? `Check ${check.repository}${reference} in Snyk` : "Check an image in Snyk",
         details,
         ...scanFindingsTable(step.scan),
         unreadable,

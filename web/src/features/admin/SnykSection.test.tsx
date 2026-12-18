@@ -10,6 +10,9 @@ import { connectionsManagerMe, failNext, mockState, requests, snykConnectionFixt
 const route = '/admin/snyk'
 const path = '/api/v1/admin/snyk-connection'
 const newToken = 'snyk-secret-token-9Z'
+const newOrgId = '5b1d2c3e-4f50-4a61-8b72-93a4b5c6d7e8'
+const otherOrgId = '9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d'
+const badOrgId = 'bad00000-0000-4000-8000-000000000000'
 
 async function openSection(configured: boolean) {
   if (configured) {
@@ -42,17 +45,34 @@ describe('the Snyk section', () => {
 
   it('creates the connection with version 0 and keeps the token out of the page and the mutation cache', async () => {
     const { queryClient } = await openSection(false)
-    await userEvent.type(screen.getByLabelText('Organization ID'), 'org-123')
+    await userEvent.type(screen.getByLabelText('Organization ID'), newOrgId)
     const token = screen.getByLabelText('API token')
     expect(token).toHaveAttribute('type', 'password')
     expect(token).toHaveAttribute('autocomplete', 'off')
     await userEvent.type(token, newToken)
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
-    await waitFor(() => expect(lastRequest('PUT')?.body).toEqual({ version: 0, region: 'us', org_id: 'org-123', token: newToken }))
+    await waitFor(() => expect(lastRequest('PUT')?.body).toEqual({ version: 0, region: 'us', org_id: newOrgId, token: newToken }))
     expect(await screen.findByText(`…${newToken.slice(-4)}`)).toBeInTheDocument()
     expect(screen.getByLabelText('API token')).toHaveValue('')
     expect(document.body.textContent).not.toContain(newToken)
     expect(rememberedMutations(queryClient)).not.toContain(newToken)
+  })
+
+  it('sends the region in lower case when EU is picked on create', async () => {
+    await openSection(false)
+    await chooseOption(userEvent, screen.getByLabelText('Region'), 'eu')
+    await userEvent.type(screen.getByLabelText('Organization ID'), newOrgId)
+    await userEvent.type(screen.getByLabelText('API token'), newToken)
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(lastRequest('PUT')?.body).toEqual({ version: 0, region: 'eu', org_id: newOrgId, token: newToken }))
+  })
+
+  it('refuses an organization ID that is not a UUID, as the server does', async () => {
+    await openSection(false)
+    await userEvent.type(screen.getByLabelText('Organization ID'), 'org-123')
+    await userEvent.type(screen.getByLabelText('API token'), newToken)
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('must be a UUID')
   })
 
   it('shows the stored region and organization, and only the hint of the token', async () => {
@@ -68,9 +88,9 @@ describe('the Snyk section', () => {
   it('saves a changed organization with the stored version and an empty token', async () => {
     await openSection(true)
     await userEvent.clear(screen.getByLabelText('Organization ID'))
-    await userEvent.type(screen.getByLabelText('Organization ID'), 'org-new')
+    await userEvent.type(screen.getByLabelText('Organization ID'), otherOrgId)
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
-    await waitFor(() => expect(lastRequest('PUT')?.body).toEqual({ version: 1, region: 'eu', org_id: 'org-new', token: '' }))
+    await waitFor(() => expect(lastRequest('PUT')?.body).toEqual({ version: 1, region: 'eu', org_id: otherOrgId, token: '' }))
   })
 
   it('shows the server message when the region changes without the token', async () => {
@@ -91,6 +111,44 @@ describe('the Snyk section', () => {
     expect(rememberedMutations(queryClient)).not.toContain(newToken)
   })
 
+  it('shows the stale message after someone else changed the connection', async () => {
+    await openSection(true)
+    const stored = mockState().snykConnection
+    if (stored.configured) stored.version = 2
+    await userEvent.clear(screen.getByLabelText('Organization ID'))
+    await userEvent.type(screen.getByLabelText('Organization ID'), otherOrgId)
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('changed by someone else')
+    // The page read the new version again, so the next save can go through.
+    await waitFor(() => expect(requests.filter((request) => request.method === 'GET' && request.path === path).length).toBeGreaterThan(1))
+    expect(screen.getByRole('alert')).toHaveTextContent('changed by someone else')
+  })
+
+  it('shows the stale message when the connection was removed meanwhile', async () => {
+    await openSection(true)
+    mockState().snykConnection = { configured: false }
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('changed by someone else')
+  })
+
+  it('does not show a token hint line value when the hint is empty', async () => {
+    mockState().snykConnection = { ...snykConnectionFixture, token_hint: '' }
+    renderApp(<App />, { route, me: connectionsManagerMe })
+    await screen.findByLabelText('Organization ID')
+    expect(screen.queryByText(/Stored token/)).not.toBeInTheDocument()
+  })
+
+  it('clears the test result after a save', async () => {
+    await openSection(true)
+    await userEvent.click(screen.getByRole('button', { name: 'Test' }))
+    expect(await screen.findByText(/Connected to Example Org/)).toBeInTheDocument()
+    await userEvent.clear(screen.getByLabelText('Organization ID'))
+    await userEvent.type(screen.getByLabelText('Organization ID'), otherOrgId)
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(lastRequest('PUT')?.body).toMatchObject({ org_id: otherOrgId }))
+    await waitFor(() => expect(screen.queryByText(/Connected to Example Org/)).not.toBeInTheDocument())
+  })
+
   it('tests the stored token and shows the organization name', async () => {
     await openSection(true)
     await userEvent.click(screen.getByRole('button', { name: 'Test' }))
@@ -99,7 +157,7 @@ describe('the Snyk section', () => {
 
   it('shows the message when the test fails', async () => {
     await openSection(true)
-    mockState().snykConnection = { ...snykConnectionFixture, org_id: 'bad-org' }
+    mockState().snykConnection = { ...snykConnectionFixture, org_id: badOrgId }
     await userEvent.click(screen.getByRole('button', { name: 'Test' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Snyk refused the token.')
   })

@@ -1488,6 +1488,11 @@ describe("describeStep, scan sources and snyk-check", () => {
     ]);
   });
 
+  it("names the check without an image when the plan has no snyk_check", () => {
+    const words = describeStep(step({ use: "snyk-check" }));
+    expect(words.headline).toBe("Check an image in Snyk");
+  });
+
   it("tags each finding with its source when there is more than one, and not otherwise", () => {
     const both = describeStep(step({ digest, bytes: 1024, outcome: "copy", scan: bothScan }));
     expect(both.table?.rows).toEqual([
