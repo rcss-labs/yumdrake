@@ -60,6 +60,40 @@ describe("stepFacts for the terragrunt steps", () => {
   });
 });
 
+describe("stepFacts for the eks steps", () => {
+  const eksStep = (over: Partial<JobStep>): JobStep =>
+    ({ name: "upgrade", use: "eks-nodegroup", max_parallel: 0, timeout: 0, run_in: "prod-eu", ...over }) as JobStep;
+
+  it("names the cluster, node group, the Kubernetes and release versions of an update-version, and the run location", () => {
+    expect(
+      stepFacts(
+        eksStep({
+          do: "update-version",
+          eks: { cluster: "prod-1", nodegroup: "workers", kubernetes_version: "1.30", release_version: "1.30.4-20241109" },
+        }),
+      ),
+    ).toEqual(["Does: update-version", "Cluster: prod-1", "Node group: workers", "Kubernetes version: 1.30", "Release version: 1.30.4-20241109", "Run location: prod-eu"]);
+  });
+
+  it("names the sizes a scale sets with the cluster and node group", () => {
+    expect(
+      stepFacts(eksStep({ do: "scale", min: "2", max: "10", desired: "4", eks: { cluster: "prod-1", nodegroup: "workers" } })),
+    ).toEqual(["Does: scale", "Sets: min 2, max 10, desired 4", "Cluster: prod-1", "Node group: workers", "Run location: prod-eu"]);
+  });
+
+  it("names the add-on, its version and how its conflicts are resolved", () => {
+    expect(
+      stepFacts(
+        eksStep({
+          use: "eks-addon",
+          run_in: "prod-eu",
+          eks: { cluster: "prod-1", addon: "vpc-cni", version: "v1.18.3-eksbuild.1", resolve_conflicts: "overwrite", allow_overwrite: true },
+        }),
+      ),
+    ).toEqual(["Cluster: prod-1", "Add-on: vpc-cni", "Version: v1.18.3-eksbuild.1", "Resolve conflicts: overwrite", "Run location: prod-eu"]);
+  });
+});
+
 describe("stepFacts for the helm steps", () => {
   const helmStep = (over: Partial<JobStep>): JobStep =>
     ({ name: "release", use: "helm-upgrade", max_parallel: 0, timeout: 0, run_in: "fargate", ...over }) as JobStep;

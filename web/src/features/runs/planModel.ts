@@ -507,6 +507,58 @@ function helmWords(step: PlanStep): Pick<StepDescription, "headline" | "details"
   return { headline: `${helmVerbs[step.use] ?? "Use"} ${release}`, details };
 }
 
+const EKS_CONFLICTS: Record<string, string> = {
+  none: "none (the update fails on a conflict)",
+  preserve: "preserve (keeps changed values)",
+  overwrite: "overwrite (replaces changed values)",
+};
+
+/** The rows an approver reads for an eks-nodegroup or eks-addon step: the target, what the plan saw now, the run location and what Restore does not cover. */
+function eksWords(step: PlanStep): Pick<StepDescription, "headline" | "details"> {
+  const pinned = step.eks;
+  if (!pinned) return { headline: "The plan pinned no settings for this step", details: [] };
+  const location = `Run location ${pinned.run_in} (${pinned.region})${pinned.cluster_version ? `; cluster on Kubernetes ${pinned.cluster_version}` : ""}.`;
+  const tail = [
+    ...(pinned.in_place ? ["Already in place: nothing will change."] : []),
+    NOT_RESTORED,
+  ];
+  if (step.use === "eks-addon") {
+    const key = pinned.resolve_conflicts ?? "none";
+    return {
+      headline: `Update add-on ${pinned.addon ?? ""} of cluster ${pinned.cluster} to ${pinned.version ?? ""}`,
+      details: [
+        ...(pinned.current_version ? [`Now ${pinned.current_version}.`] : []),
+        `Conflicts: ${EKS_CONFLICTS[key] ?? key}.`,
+        location,
+        ...tail,
+      ],
+    };
+  }
+  const current = pinned.current;
+  if (pinned.do === "scale") {
+    return {
+      headline: `Scale node group ${pinned.nodegroup ?? ""} of cluster ${pinned.cluster} to ${sizes(pinned.min, pinned.max, pinned.desired)}`,
+      details: [
+        ...(current ? [`Now ${sizes(current.min, current.max, current.desired)}.`] : []),
+        location,
+        ...tail,
+      ],
+    };
+  }
+  const target = [
+    ...(pinned.kubernetes_version ? [`Kubernetes ${pinned.kubernetes_version}`] : []),
+    ...(pinned.release_version ? [`release ${pinned.release_version}`] : []),
+  ];
+  return {
+    headline: `Update node group ${pinned.nodegroup ?? ""} of cluster ${pinned.cluster} to ${target.join(", ")}`,
+    details: [
+      ...(current ? [`Now Kubernetes ${current.version}, release ${current.release_version}.`] : []),
+      location,
+      ...tail,
+    ],
+  };
+}
+
 function eventsWords(step: PlanStep): Pick<StepDescription, "headline" | "details"> {
   const rules = step.rules ?? [];
   const verb = { disable: "Disable", enable: "Enable" }[step.do ?? ""] ?? "Act on";
@@ -810,6 +862,9 @@ function describeAction(step: PlanStep): StepDescription {
     case "helm-rollback":
     case "helm-uninstall":
       return { ...base, ...helmWords(step), unreadable };
+    case "eks-nodegroup":
+    case "eks-addon":
+      return { ...base, ...eksWords(step), unreadable };
     case "s3-publish": {
       const lastFiles = step.last && step.last.length > 0 ? `; uploaded last: ${step.last.join(", ")}` : "";
       const details = (step.cache_control ?? []).map((rule) => `Cache-Control for ${rule.match}: ${rule.value}`);
