@@ -17,13 +17,13 @@ const maxApprovalLines = 50
 // them never becomes an output.
 func pickOutputs(use, do string, report map[string]string) map[string]string {
 	var out map[string]string
+	// Every fixed output is given, empty when the report lacks it (an HPA
+	// scale has no previous_replicas), so a reference to it always resolves.
 	for _, key := range spec.FixedOutputs(use, do) {
-		if v, ok := report[key]; ok {
-			if out == nil {
-				out = map[string]string{}
-			}
-			out[key] = v
+		if out == nil {
+			out = map[string]string{}
 		}
+		out[key] = report[key]
 	}
 	return out
 }

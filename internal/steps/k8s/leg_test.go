@@ -30,14 +30,14 @@ func TestLegHappyPathOfEveryUse(t *testing.T) {
 		{name: "restart", use: spec.ActionK8sRestart, approve: true, title: "Restart deployment/api in shop on prod",
 			phases: "act", outputs: nil, retries: 0},
 		{name: "scale", use: spec.ActionK8sScale, approve: true, title: "Scale deployment/api in shop on prod: 3 → 5",
-			phases: "inspect,act", outputs: map[string]string{"previous_replicas": "3"}, finishes: true},
+			phases: "inspect,act", outputs: map[string]string{"previous_replicas": "3", "previous_min": "", "previous_max": ""}, finishes: true},
 		{name: "scale hpa", use: spec.ActionK8sScale, approve: true, title: "Scale hpa/api in shop on prod: min 2 → 3, max ? → 12",
 			setup: func(h *harness) {
 				h.pl.Workload, h.pl.Replicas, h.pl.Min, h.pl.Max = "hpa/api", nil, intp(3), intp(12)
 				h.inspectReport = "changes=1\nprevious_min=2\n"
 				h.actReport = "previous_min=2\n"
 			},
-			phases: "inspect,act", outputs: map[string]string{"previous_min": "2"}, finishes: true},
+			phases: "inspect,act", outputs: map[string]string{"previous_replicas": "", "previous_min": "2", "previous_max": ""}, finishes: true},
 		{name: "shutdown", use: spec.ActionK8sShutdown, approve: true, title: "Shut down 4 workloads and suspend 2 CronJobs in shop on prod",
 			phases: "inspect,act", outputs: map[string]string{"workloads": "4", "cronjobs": "2"}, finishes: true},
 		{name: "resume", use: spec.ActionK8sResume, approve: true, title: "Resume 2 workloads and 1 CronJob in shop on prod",
@@ -51,10 +51,10 @@ func TestLegHappyPathOfEveryUse(t *testing.T) {
 			setup:  func(h *harness) { h.pl.Manifest, h.pl.FromCronJob = "", "nightly" },
 			phases: "act", outputs: map[string]string{"job": "migrate-yd5-77-1", "status": "Complete", "exit_code": "0"}},
 		{name: "cronjob suspend", use: spec.ActionK8sCronJob, approve: true, title: "Suspend cronjob/nightly in shop on prod",
-			phases: "act", outputs: map[string]string{"status": "suspended"}, finishes: true},
+			phases: "act", finishes: true},
 		{name: "cronjob resume", use: spec.ActionK8sCronJob, approve: true, title: "Resume cronjob/nightly in shop on prod",
 			setup:  func(h *harness) { h.pl.Do = spec.K8sCronJobResume },
-			phases: "act", outputs: map[string]string{"status": "suspended"}, finishes: true},
+			phases: "act", finishes: true},
 		{name: "cronjob trigger", use: spec.ActionK8sCronJob, approve: true, title: "Trigger cronjob/nightly in shop on prod",
 			setup: func(h *harness) {
 				h.pl.Do = spec.K8sCronJobTrigger
@@ -187,7 +187,7 @@ func TestLegNoChangesEndsWithoutApprovalOrAct(t *testing.T) {
 		{spec.ActionK8sApply, "changes=0\n", map[string]string{"add": "0", "change": "0", "remove": "0", "changed": "false"}},
 		{spec.ActionK8sShutdown, "changes=0\n", map[string]string{"workloads": "0", "cronjobs": "0"}},
 		{spec.ActionK8sResume, "changes=0\n", map[string]string{"workloads": "0", "cronjobs": "0"}},
-		{spec.ActionK8sScale, "changes=0\nprevious_replicas=5\nsecret=ignored\n", map[string]string{"previous_replicas": "5"}},
+		{spec.ActionK8sScale, "changes=0\nprevious_replicas=5\nsecret=ignored\n", map[string]string{"previous_replicas": "5", "previous_min": "", "previous_max": ""}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.use, func(t *testing.T) {
@@ -595,5 +595,25 @@ func TestLegPlanProblemsFailBeforeAnyTask(t *testing.T) {
 	wantState(t, out, "failed")
 	if !strings.Contains(out.FailureShort, "no Kubernetes block") || len(h.tasks.phases()) != 0 {
 		t.Errorf("short = %q", out.FailureShort)
+	}
+}
+
+// A step always gives every fixed output it has, empty when it does not
+// apply: an HPA scale has no previous_replicas, yet {steps.x.previous_replicas}
+// must still resolve.
+func TestLegGivesEveryFixedOutputEmptyWhenItDoesNotApply(t *testing.T) {
+	h := newHarness(t, spec.ActionK8sScale)
+	h.inspectReport = "changes=1\nprevious_min=2\nprevious_max=5\n"
+	h.actReport = "changes=1\nprevious_min=2\nprevious_max=5\n"
+	out := h.execute()
+	wantState(t, out, "succeeded")
+	want := map[string]string{"previous_replicas": "", "previous_min": "2", "previous_max": "5"}
+	if len(out.Outputs) != len(want) {
+		t.Fatalf("outputs = %v, want %v", out.Outputs, want)
+	}
+	for k, v := range want {
+		if got, ok := out.Outputs[k]; !ok || got != v {
+			t.Errorf("output %s = %q (given %v), want %q", k, got, ok, v)
+		}
 	}
 }

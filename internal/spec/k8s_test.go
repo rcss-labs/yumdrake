@@ -345,3 +345,15 @@ func TestK8sFixedOutputs(t *testing.T) {
 		}
 	}
 }
+
+// k8s-cronjob gives job and status for do: trigger only.
+func TestK8sCronJobOutputsBelongToTrigger(t *testing.T) {
+	if got := FixedOutputs(ActionK8sCronJob, K8sCronJobTrigger); len(got) != 2 {
+		t.Errorf("trigger outputs = %v", got)
+	}
+	for _, do := range []string{K8sCronJobSuspend, K8sCronJobResume} {
+		if got := FixedOutputs(ActionK8sCronJob, do); got != nil {
+			t.Errorf("%s outputs = %v, want none", do, got)
+		}
+	}
+}

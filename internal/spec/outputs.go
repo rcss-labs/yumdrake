@@ -82,8 +82,8 @@ var fixedOutputs = map[string][]string{
 
 // fixedOutputsDo names, for an action whose outputs only some of its do values
 // give, the one do value that gives them: rds-action gives its snapshot output
-// for do: snapshot only. An action that is not here gives its row for every do.
-var fixedOutputsDo = map[string]string{"rds-action": "snapshot"}
+// for do: snapshot only, k8s-cronjob its job and status for do: trigger only. An action that is not here gives its row for every do.
+var fixedOutputsDo = map[string]string{"rds-action": "snapshot", ActionK8sCronJob: K8sCronJobTrigger}
 
 // outsideOutputs are the fixed outputs whose value comes from outside
 // Yumdrake: what a function chose to answer. Every other fixed output is a

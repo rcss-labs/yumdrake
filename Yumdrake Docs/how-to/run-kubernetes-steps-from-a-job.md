@@ -180,7 +180,7 @@ steps:
 - `deployment/` and `statefulset/` take `replicas`, 0 to 1000, and refuse `min` and `max`. `hpa/` takes `min`, `max` or both, 1 to 1000 (and `min` at most `max`), and refuses `replicas`.
 - An inspect task reads the current values first. When they already are what you ask for, the step ends succeeded with nothing asked and nothing changed. Otherwise it waits for `approve` when the step has one, and then changes exactly what the inspect task found: when the workload changed in between, the step stops with exit status 15 and nothing is changed.
 - On a deployment or statefulset the step then waits for the rollout to be ready, up to `timeout` (exit status 17 when it is not). On an HPA it ends once the bounds are patched: an HPA has nothing to wait for. A bound you leave out keeps the HPA's value.
-- **Outputs:** `previous_replicas` (deployment and statefulset) or `previous_min` and `previous_max` (HPA), the values before the change, so a later step can put them back. The ones that do not apply are not given.
+- **Outputs:** `previous_replicas` (deployment and statefulset) or `previous_min` and `previous_max` (HPA), the values before the change, so a later step can put them back. The ones that do not apply are empty.
 
 Scaling a workload that an HPA manages is overridden by the HPA: scale the HPA's `min` and `max` instead.
 
