@@ -23,9 +23,10 @@ const (
 // assistantRunPatterns are the allowed routes about one run: the person's
 // reach is checked against the run's target and the data policy against its label.
 var assistantRunPatterns = map[string]bool{
-	"GET /api/v1/runs/{id}":      true,
-	"GET /api/v1/runs/{id}/log":  true,
-	"GET /api/v1/runs/{id}/plan": true,
+	"GET /api/v1/runs/{id}":                true,
+	"GET /api/v1/runs/{id}/log":            true,
+	"GET /api/v1/runs/{id}/plan":           true,
+	"GET /api/v1/runs/{id}/step-approvals": true,
 }
 
 // assistantJobPatterns are the allowed routes about one job.

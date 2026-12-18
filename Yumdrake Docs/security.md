@@ -215,6 +215,17 @@ Two public encryption keys exist in the repository, for the demo and for the dev
 
 A calendar link (`/api/v1/ical/{token}.ics`) lets a calendar app read a person's freezes and scheduled runs without signing in, so the link is a password. Yumdrake keeps only the SHA-256 hash of its token, shows the link once when it is made, and does not write it to the log: a failed fetch logs the user id and the error, never the token. Every fetch checks the person again, so a disabled or deleted account, or a SAML sign-in that is too old, stops the feed at once. A person may fetch their feed at most 10 times in 10 minutes. Making a new link replaces the old one, and turning the link off takes it away. Because the token is in the path, front-end access logs (reverse proxy, load balancer, ingress) record the link: restrict or scrub those logs for `/api/v1/ical/`. Every "no such feed" case (unknown or malformed link, disabled or deleted person, stale SSO) gives the same `404` body; a `429` or `503` can come before the person is checked. Do not paste a link into a chat, a ticket or a shared calendar. See [Subscribe to the calendar](how-to/subscribe-to-the-calendar.md).
 
+## Mid-run approvals
+
+An `approval` step pauses a run until people approve it (see [approval](yaml-reference.md#approval)). What keeps that a real second opinion:
+
+- **Separation of duties.** The person who started a run never counts as an approver, for a mid-run approval or for a job approval whose job sets `approval.from`. This includes administrators. One rejection ends the request, and each person decides once. A job approval whose label no `approval.from` entry names keeps the plain rules, where an administrator may approve their own run.
+- **Narrowing only.** `from` on a step, or `approval.from` on a job, can only narrow who may approve. An approver also needs the `approve` grant for the environment, so a `from` list never gives anyone approval rights they did not have. Administrators are bound by `from` too. Rejecting a job approval needs only `approve`; rejecting a mid-run approval also needs the person to be named in `from`.
+- **Audit.** Each approve, reject and expire is recorded as `step_approval.approve`, `step_approval.reject` and `step_approval.expire`.
+- **The runner cannot decide.** The runner that holds the run's leg can open a request and cancel its own, and it waits for the answer. It never records a decision: votes are written by the orchestrator only, when an approver acts.
+
+See [Ask for approval in the middle of a run](how-to/ask-for-approval-in-the-middle-of-a-run.md).
+
 ## The audit log
 
 Every change is written to an append-only log: sign-ins and failures, token creation and revocation, user, group, grant and mapping changes, connections, freezes, Slack and SSO changes, inventory and job changes, and every run action (create, start, cancel, approve, reject, restore, reconcile, check again, release locks). It never contains passwords, tokens, keys or secret values. Read it under **Admin, Audit log** with `view_audit`, or with `GET /api/v1/admin/audit`. The log is never pruned.

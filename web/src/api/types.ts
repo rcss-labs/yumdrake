@@ -2986,3 +2986,50 @@ export interface CalendarFeedCreated {
   url: string;
   created_at: string;
 }
+
+/** Someone who decided a mid-run approval. */
+export interface StepApprovalPerson {
+  user_id: number
+  email: string
+  name: string
+}
+
+/** One person's decision on a mid-run approval. */
+export interface StepApprovalVote {
+  person: StepApprovalPerson
+  decision: 'approved' | 'rejected'
+  comment: string
+  at: string
+}
+
+/**
+ * An approval asked for in the middle of a run (an approval step, or a step
+ * such as terraducktel-apply pausing before its change), as the caller sees it.
+ * GET /api/v1/runs/{id}/step-approvals and GET /api/v1/step-approvals return
+ * { step_approvals: StepApproval[] }; POST /api/v1/step-approvals/{id}/approve
+ * and /reject take { comment } and answer 204; read the list again for the new state.
+ */
+export interface StepApproval {
+  id: number
+  run_id: number
+  job: string
+  environment: string
+  step: string
+  key: string
+  title: string
+  summary: string
+  link: string
+  groups: string[]
+  users: string[]
+  required: number
+  requested_by: string
+  requested_at: string
+  expires_at: string
+  state: 'open' | 'approved' | 'rejected' | 'expired' | 'cancelled'
+  decided_at: string | null
+  decided_by: StepApprovalPerson[]
+  comment: string
+  votes: StepApprovalVote[]
+  may_decide: boolean
+  reason: string
+}

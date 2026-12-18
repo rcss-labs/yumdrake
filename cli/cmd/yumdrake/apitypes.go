@@ -267,6 +267,21 @@ type approvalItem struct {
 	Inputs          []runInput      `json:"inputs"`
 }
 
+// stepApprovalItem is a row of GET /step-approvals: an approval a running job
+// asked for between its steps.
+type stepApprovalItem struct {
+	ID          int64      `json:"id"`
+	RunID       int64      `json:"run_id"`
+	Job         string     `json:"job"`
+	Environment string     `json:"environment"`
+	Step        string     `json:"step"`
+	Title       string     `json:"title"`
+	Required    int        `json:"required"`
+	ExpiresAt   *time.Time `json:"expires_at"`
+	MayDecide   bool       `json:"may_decide"`
+	Reason      string     `json:"reason"`
+}
+
 // manifest is the redacted manifest of GET /runs/{id}/plan (Plan 5 Task 6,
 // served by Task 9): the Go type's fields in snake_case.
 type manifest struct {

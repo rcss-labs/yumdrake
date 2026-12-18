@@ -144,6 +144,23 @@ ORDER BY lower(g.name), g.id`, userID)
 	return scanGroups("groups of user", rows)
 }
 
+// UserInAnyGroup reports whether the user belongs, manually or through the
+// identity provider, to a group with one of the names (compared without regard
+// to case).
+func UserInAnyGroup(ctx context.Context, db DBTX, userID int64, names []string) (bool, error) {
+	if len(names) == 0 {
+		return false, nil
+	}
+	var in bool
+	err := db.QueryRow(ctx, `SELECT EXISTS (
+SELECT 1 FROM group_members m JOIN groups g ON g.id = m.group_id
+WHERE m.user_id = $1 AND lower(g.name) IN (SELECT lower(n) FROM unnest($2::text[]) AS n))`, userID, names).Scan(&in)
+	if err != nil {
+		return false, fmt.Errorf("user in any group: %w", err)
+	}
+	return in, nil
+}
+
 // SetIDPMapping maps an identity-provider group name to a group, replacing any
 // earlier mapping of that name. An unknown group gives ErrInvalidReference.
 func SetIDPMapping(ctx context.Context, db DBTX, idpGroup string, groupID int64) error {
