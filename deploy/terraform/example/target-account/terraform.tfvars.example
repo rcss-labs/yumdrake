@@ -37,6 +37,7 @@ passable_role_arns = [
 # ecr_promote_destination_repository_arns = ["arn:aws:ecr:REGION:TARGET-ACCOUNT-ID:repository/REPLACE-ME"] # where this account's environments receive images
 # ecr_promote_source_repository_arns      = ["arn:aws:ecr:REGION:TARGET-ACCOUNT-ID:repository/REPLACE-ME"] # where images built here are read from
 # ecr_promote_read_signing_status = true   # only for ecr-promote steps with signed_by
+# ecr_promote_read_enhanced_findings = true   # only for scan with enhanced (Inspector) scanning
 
 # Jobs that stop, start, resize or refresh machines found by tag (ec2-action, asg-action); leave out what no job uses.
 # enable_ec2_actions = true  # describe, start, stop and reboot EC2 instances of this account

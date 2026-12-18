@@ -234,6 +234,12 @@ variable "ecr_promote_read_signing_status" {
   default     = false
 }
 
+variable "ecr_promote_read_enhanced_findings" {
+  description = "Let the deployment role read Amazon Inspector findings (inspector2:ListFindings and inspector2:ListCoverage, which take no resource ARN), which ECR needs to return enhanced scanning findings to scan on an ecr-promote step. Needs enable_ecr_promote. Leave false with basic scanning, or when no job uses scan."
+  type        = bool
+  default     = false
+}
+
 variable "enable_lambda" {
   description = "Let the deployment role read, update, publish, point an alias of and call the Lambda functions named in lambda_function_names, for lambda-deploy, lambda-invoke and the restore of a lambda-deploy. A zip in S3 is read from the build buckets and an image from the ECR repositories already named in this module. Leave false when no job uses a lambda step here."
   type        = bool

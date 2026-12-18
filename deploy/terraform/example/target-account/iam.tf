@@ -363,6 +363,18 @@ data "aws_iam_policy_document" "deployment" {
     }
   }
 
+  # ecr-promote scan with enhanced scanning: ECR reads the findings from Amazon
+  # Inspector with the caller's permissions. Both calls are read-only and take
+  # no resource ARN.
+  dynamic "statement" {
+    for_each = var.enable_ecr_promote && var.ecr_promote_read_enhanced_findings ? [1] : []
+    content {
+      sid       = "ReadInspectorFindingsForEcrPromote"
+      actions   = ["inspector2:ListFindings", "inspector2:ListCoverage"]
+      resources = ["*"]
+    }
+  }
+
   # ec2-action. The Describe calls take no resource, so they are open to *; the
   # three that change an instance are limited to instances of this account.
   dynamic "statement" {
