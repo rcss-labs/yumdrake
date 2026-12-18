@@ -145,9 +145,15 @@ func (s *serviceRun) planHelm(ctx context.Context, step spec.Step, plan *manifes
 // snapshot. allowed is true when both agree; the location is the snapshot's,
 // for its region.
 func (s *serviceRun) helmLocation(step spec.Step, settings store.HelmSettings, fail func(check, detail string)) (location spec.RunLocation, allowed bool) {
+	return s.clusterLocation("helm", step, settings, fail)
+}
+
+// clusterLocation is helmLocation for any step family that runs in Admin,
+// Helm's clusters; noun ("helm", "k8s") only words the missing run_in detail.
+func (s *serviceRun) clusterLocation(noun string, step spec.Step, settings store.HelmSettings, fail func(check, detail string)) (location spec.RunLocation, allowed bool) {
 	switch {
 	case step.RunIn == "":
-		fail(checkRunLocationAllowed, "a helm step needs run_in, a run location Admin, Helm allows")
+		fail(checkRunLocationAllowed, "a "+noun+" step needs run_in, a run location Admin, Helm allows")
 	case !settings.AllowsRunLocation(step.RunIn):
 		fail(checkRunLocationAllowed, fmt.Sprintf("run location %q has no cluster in Admin, Helm", step.RunIn))
 	default:
