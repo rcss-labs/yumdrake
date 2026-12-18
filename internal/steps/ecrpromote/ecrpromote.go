@@ -274,8 +274,8 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 		timeout = task.Step.Timeout
 	}
 	// The limit counts from the leg's first start, which a takeover keeps, or
-	// from the moment the scan gate passed when that is later: waiting for a
-	// scan or an approval never uses the step's timeout.
+	// from the moment the last gate passed when that is later: waiting for a
+	// signing record, a scan or an approval never uses the step's timeout.
 	started := time.Now()
 	if task.Leg.StartedAt != nil && !task.Leg.StartedAt.IsZero() {
 		started = *task.Leg.StartedAt

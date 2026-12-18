@@ -117,3 +117,19 @@ func TestSignedByIsCheckedBeforeTheScan(t *testing.T) {
 		t.Errorf("the scan was read %d times before signed_by passed", n)
 	}
 }
+
+func TestSigningWaitDoesNotUseTheStepTimeout(t *testing.T) {
+	f := newFixture(t)
+	clock := f.signed(10*time.Minute, signingStatus(signingProfile, ecrtypes.SigningStatusInProgress, "", ""))
+	clock.hook = func(n int) {
+		if n == 3 {
+			f.setSigning(signingStatus(signingProfile, ecrtypes.SigningStatusComplete, "", ""))
+		}
+	}
+	f.deps.DefaultTimeout = time.Minute
+	long := time.Now().Add(-2 * time.Minute)
+	f.startedAt = &long
+	f.attempt = 2
+	out := f.run()
+	f.want(out, "succeeded")
+}

@@ -36,6 +36,7 @@ type checkpoint struct {
 
 	SigningDigest        string    `json:"signing_digest,omitempty"`
 	SigningPassed        bool      `json:"signing_passed,omitempty"`
+	SigningPassedAt      time.Time `json:"signing_passed_at"`
 	SigningWaitStartedAt time.Time `json:"signing_wait_started_at"`
 }
 
@@ -44,8 +45,8 @@ type gateResult struct {
 	scan       *manifest.ScanPlan
 	signing    *manifest.SigningPlan
 	approvedBy []string
-	// passedAt is when the scan gate passed (zero without a scan gate): the
-	// copy's time limit counts from it.
+	// passedAt is when the last gate passed (zero without gates): the copy's
+	// time limit counts from it.
 	passedAt time.Time
 }
 
@@ -107,13 +108,17 @@ func (g *gates) run(ctx context.Context) (gateResult, *queue.Outcome) {
 			return result, out
 		}
 		result.signing = signing
+		result.passedAt = g.cp.SigningPassedAt
 	}
 	if g.plan.Scan == nil {
 		return result, nil
 	}
 	if g.cp.GateDigest == digest && !g.cp.GatePassedAt.IsZero() {
 		g.env.Log("info", "The scan gate passed on an earlier attempt.")
-		result.passedAt, result.approvedBy = g.cp.GatePassedAt, g.cp.ApprovedBy
+		result.approvedBy = g.cp.ApprovedBy
+		if g.cp.GatePassedAt.After(result.passedAt) {
+			result.passedAt = g.cp.GatePassedAt
+		}
 		return result, nil
 	}
 	image, err := ecrimage.Load(ctx, g.from, g.source, digest)
@@ -334,7 +339,7 @@ func (g *gates) checkSigning(ctx context.Context) (*manifest.SigningPlan, *queue
 			return &seen, g.fail("signed_by: "+seen.Reason, "")
 		}
 		g.env.Log("info", "The image is signed with "+want.Profile+" (ECR's signing record is COMPLETE).")
-		g.cp.SigningDigest, g.cp.SigningPassed = digest, true
+		g.cp.SigningDigest, g.cp.SigningPassed, g.cp.SigningPassedAt = digest, true, g.x.d.Clock.Now()
 		g.save(ctx)
 		return &seen, nil
 	}
