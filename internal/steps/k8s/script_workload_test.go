@@ -48,8 +48,6 @@ func workloadInput(use string, edit func(*manifest.PlannedK8s)) ScriptInput {
 	return ScriptInput{Plan: p, Out: testOut}
 }
 
-func intPtr(n int) *int { return &n }
-
 // handler is the fake kubectl's handler: cases match the call's arguments
 // ($yd_args); anything else exits 64.
 func handler(cases ...string) string {
