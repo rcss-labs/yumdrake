@@ -1504,6 +1504,27 @@ export interface PlanStep {
   digest?: string;
   bytes?: number;
   outcome?: string;
+  /** ecr-promote: the extra regions the image is copied into besides the service's own; outcome is "copy" or "already there", tag_was the digest the tag held there before it moved. */
+  regions?: { region: string; to: string; outcome?: string; tag_was?: string }[];
+  /** ecr-promote: the scan gate the leg runs, and what the plan saw of the scan. wait is in nanoseconds. */
+  scan?: {
+    gate: {
+      fail_on?: string;
+      approve_on?: string;
+      approve?: { groups?: string[]; users?: string[]; required?: number };
+      wait?: number;
+      allow_unscanned?: boolean;
+    };
+    /** "pending" while the scan has not finished; "unscanned" when the image has no scan at all. */
+    status?: "complete" | "pending" | "unscanned";
+    verdict?: "pass" | "approve" | "fail" | "wait";
+    reason?: string;
+    /** Findings counted by severity, for example { critical: 2, high: 5 }. */
+    counts?: Record<string, number>;
+    findings?: { cve: string; severity: string; package?: string; version?: string; fixed_version?: string; uri?: string }[];
+    /** How many findings the plan did not list. */
+    truncated?: number;
+  };
   image?: string;
   code_sha256?: string;
   path?: string;
