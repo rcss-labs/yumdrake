@@ -49,7 +49,9 @@ account Yumdrake itself runs in).
   With `enable_ecr_promote` (default false) it takes part in `ecr-promote`: it uploads layers and puts
   images into `ecr_promote_destination_repository_arns` (the account that receives the image), and reads
   manifests and layers of `ecr_promote_source_repository_arns` (the account the image comes from; the
-  source account needs this same module with its own source list, and nothing is written there).
+  source account needs this same module with its own source list, and nothing is written there). The source
+  statement includes `ecr:DescribeImageScanFindings` for `scan`; `ecr_promote_read_signing_status` adds
+  `ecr:DescribeImageSigningStatus` for `signed_by`.
   No authorization token is needed, because the calls go through the ECR API and not a Docker client.
   With `enable_ssm_command` (default false) it sends the `AWS-RunShellScript` document through
   Systems Manager to the instances of this account that carry `ssm_command_instance_tag`

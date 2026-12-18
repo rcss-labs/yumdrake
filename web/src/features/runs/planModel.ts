@@ -551,9 +551,9 @@ function signingDetail(signing: NonNullable<PlanStep["signing"]>): string {
       return `ECR is still signing the image for ${profile}; the leg ${wait && wait > 0 ? `waits up to ${formatDuration(wait)}` : "waits for it"}.`;
     case "failed":
     case "missing":
-      return `Not signed by ${profile}: ${reason ?? ""}.`;
+      return `Not signed by ${profile}${reason ? `: ${reason.replace(/\.$/, "")}` : ""}.`;
     default:
-      return `Signing record of ${profile} is read when the leg starts.`;
+      return `Signing record of ${profile} was not read (see the plan's checks).`;
   }
 }
 
@@ -568,6 +568,8 @@ function scanDetails(scan: PlanScan): string[] {
   const details = [`Scan gate: ${gateParts.join("; ")}`];
   if (scan.status === "pending") {
     details.push("Not scanned yet: the leg waits for the scan.");
+  } else if (scan.status === undefined) {
+    details.push("Scan findings were not read (see the plan's checks).");
   } else {
     const counts = countWords(scan.counts ?? {});
     details.push(`Scan: ${scan.reason ?? ""} (${counts || "no findings"})`);

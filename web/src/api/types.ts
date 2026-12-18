@@ -1517,7 +1517,7 @@ export interface PlanStep {
       wait?: number;
       allow_unscanned?: boolean;
     };
-    /** "pending" while the scan has not finished; "unscanned" when the image has no scan at all. */
+    /** "pending" while the scan has not finished or no scan has started yet; "unscanned" when the scan failed, the image is unsupported, scan eligibility expired, findings are unavailable, or ECR reports another status. */
     status?: "complete" | "pending" | "unscanned";
     verdict?: "pass" | "approve" | "fail" | "wait";
     reason?: string;
