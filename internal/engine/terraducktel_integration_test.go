@@ -108,7 +108,7 @@ func TestRestoreScopeListsEachSucceededTerraDuckTelApplyAsNotUndone(t *testing.T
 	h.setUse(source.ID, "build-web", spec.UseTerraDuckTelApply)
 	leg := h.stepLeg(source.ID, "build-web", "web")
 	h.setLeg(leg.ID, "succeeded")
-	if _, err := h.pool.Exec(context.Background(), `UPDATE legs SET result = $2 WHERE id = $1`, leg.ID, `{"run_url":"https://tdt.example/runs/r1"}`); err != nil {
+	if _, err := h.pool.Exec(context.Background(), `UPDATE legs SET result = $2 WHERE id = $1`, leg.ID, `{"run_url":"https://tdt.example/runs/r1","not_undone":true}`); err != nil {
 		t.Fatal(err)
 	}
 
@@ -122,12 +122,47 @@ func TestRestoreScopeListsEachSucceededTerraDuckTelApplyAsNotUndone(t *testing.T
 	}
 }
 
+// An apply that failed or was cut off after TerraDuckTel began applying may
+// have changed things, and says so with not_undone; one that never reached the
+// apply says nothing and is not listed.
+func TestRestoreScopeListsAnApplyThatMayHaveChangedThingsWhateverItsState(t *testing.T) {
+	h := newSiteHarness(t, harnessOptions{})
+	source := h.finishedRecordRun(testAWSAccount, recordStep{"publish", 100, 0})
+	h.setUse(source.ID, "build-web", spec.UseTerraDuckTelApply)
+	leg := h.stepLeg(source.ID, "build-web", "web")
+	h.setLeg(leg.ID, "failed")
+	if _, err := h.pool.Exec(context.Background(), `UPDATE legs SET result = $2 WHERE id = $1`, leg.ID, `{"run_url":"https://tdt.example/runs/r2","not_undone":true}`); err != nil {
+		t.Fatal(err)
+	}
+	scopes, err := LoadRestoreScopes(context.Background(), h.pool, source.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := scopes["web"].TerraDuckTel; len(got) != 1 || got[0].Step != "build-web" || got[0].RunURL != "https://tdt.example/runs/r2" {
+		t.Fatalf("terraducktel sources = %+v, want the failed apply that set not_undone", got)
+	}
+
+	if _, err := h.pool.Exec(context.Background(), `UPDATE legs SET result = $2 WHERE id = $1`, leg.ID, `{"run_url":"https://tdt.example/runs/r2"}`); err != nil {
+		t.Fatal(err)
+	}
+	scopes, err = LoadRestoreScopes(context.Background(), h.pool, source.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := scopes["web"].TerraDuckTel; len(got) != 0 {
+		t.Fatalf("terraducktel sources = %+v, want none for an apply that never changed anything", got)
+	}
+}
+
 func TestARunThatOnlyAppliedTerraformHasNothingToRestore(t *testing.T) {
 	h := newSiteHarness(t, harnessOptions{})
 	source := h.finishedRecordRun(testAWSAccount, recordStep{"publish", 100, 0})
 	h.setUse(source.ID, "publish", spec.UseTerraDuckTelApply)
 	leg := h.stepLeg(source.ID, "publish", "web")
 	h.setLeg(leg.ID, "succeeded")
+	if _, err := h.pool.Exec(context.Background(), `UPDATE legs SET result = '{"not_undone":true}' WHERE id = $1`, leg.ID); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := h.pool.Exec(context.Background(), `DELETE FROM operations WHERE leg_id = $1`, leg.ID); err != nil {
 		t.Fatal(err)
 	}

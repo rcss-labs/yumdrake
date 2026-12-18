@@ -15,8 +15,8 @@ import (
 )
 
 // TerraDuckTelClients builds TerraDuckTel API clients from stored connections,
-// one cached client per connection name, rebuilt when the row's version
-// changes. Its errors are shown to users and written to run logs, so each
+// one cached client per connection name, rebuilt when the row's id or
+// version changes. Its errors are shown to users and written to run logs, so each
 // failure maps to a fixed message that names the connection and never the key.
 type TerraDuckTelClients struct {
 	pool   *pgxpool.Pool
@@ -29,6 +29,7 @@ type TerraDuckTelClients struct {
 
 type cachedTerraDuckTelClient struct {
 	client  *terraducktel.Client
+	id      int64 // a deleted and recreated connection restarts at version 1
 	version int64
 }
 
@@ -49,18 +50,26 @@ func (c *TerraDuckTelClients) Client(ctx context.Context, name string) (terraduc
 // Connection returns the client and the stored row (without its key). A
 // missing connection is an error that wraps store.ErrNotFound.
 func (c *TerraDuckTelClients) Connection(ctx context.Context, name string) (*terraducktel.Client, store.TerraDuckTelConnection, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	// The lock covers the cache only, never the database or the decryption, so
+	// one slow lookup does not hold up the legs of the runner.
 	stored, ciphertext, err := store.TerraDuckTelConnectionByName(ctx, c.pool, name)
 	if errors.Is(err, store.ErrNotFound) {
+		c.mu.Lock()
 		delete(c.clients, name)
+		c.mu.Unlock()
 		return nil, store.TerraDuckTelConnection{}, fmt.Errorf("no TerraDuckTel connection named %q: %w", name, store.ErrNotFound)
 	}
 	if err != nil {
 		c.log.Warn("could not load TerraDuckTel connection", "connection", name, "error", err.Error())
 		return nil, store.TerraDuckTelConnection{}, fmt.Errorf("cannot load the TerraDuckTel connection %q", name)
 	}
-	if cached, ok := c.clients[name]; ok && cached.version == stored.Version {
+	current := func(cached cachedTerraDuckTelClient, ok bool) bool {
+		return ok && cached.id == stored.ID && cached.version == stored.Version
+	}
+	c.mu.Lock()
+	cached, ok := c.clients[name]
+	c.mu.Unlock()
+	if current(cached, ok) {
 		return cached.client, stored, nil
 	}
 	key, err := c.cipher.Decrypt(ctx, terraducktel.KeyPurpose, ciphertext)
@@ -72,7 +81,12 @@ func (c *TerraDuckTelClients) Connection(ctx context.Context, name string) (*ter
 		c.log.Warn("stored TerraDuckTel connection is unusable", "connection", name)
 		return nil, store.TerraDuckTelConnection{}, fmt.Errorf("the stored TerraDuckTel connection %q is unusable", name)
 	}
-	c.clients[name] = cachedTerraDuckTelClient{client: client, version: stored.Version}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if raced, ok := c.clients[name]; current(raced, ok) {
+		return raced.client, stored, nil // another leg built it meanwhile: keep one client per version
+	}
+	c.clients[name] = cachedTerraDuckTelClient{client: client, id: stored.ID, version: stored.Version}
 	return client, stored, nil
 }
 

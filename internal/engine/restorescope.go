@@ -199,7 +199,8 @@ type RestoreScope struct {
 	// Records are the steps that changed Route 53 records, in the order the run
 	// applied them.
 	Records []RecordSource
-	// TerraDuckTel are the terraducktel-apply steps that succeeded. A restore
+	// TerraDuckTel are the terraducktel-apply steps whose legs report changes a
+	// restore cannot undo (not_undone), whatever the leg's final state. A restore
 	// cannot undo Terraform; it only lists them as not restored. They never make
 	// a service restorable on their own.
 	TerraDuckTel []TerraDuckTelSource
@@ -384,7 +385,7 @@ func LoadRestoreScopes(ctx context.Context, db store.DBTX, runID int64) (Restore
 	return scopes, nil
 }
 
-// addTerraDuckTelSources notes the succeeded terraducktel-apply legs on the
+// addTerraDuckTelSources notes the terraducktel-apply legs that report not_undone on the
 // services the restore already touches. A service only Terraform changed gets
 // no scope: there is nothing a restore could do for it.
 func addTerraDuckTelSources(ctx context.Context, db store.DBTX, runID int64, scopes RestoreScopes) error {
@@ -411,13 +412,19 @@ func addTerraDuckTelSources(ctx context.Context, db store.DBTX, runID int64, sco
 	for _, l := range legs {
 		name, ok := stepName[derefID(l.StepID)]
 		scope := scopes[l.Service]
-		if !ok || l.Kind != "step" || l.State != legSucceeded || scope == nil {
+		if !ok || l.Kind != "step" || scope == nil {
 			continue
 		}
 		var result struct {
-			RunURL string `json:"run_url"`
+			RunURL    string `json:"run_url"`
+			NotUndone bool   `json:"not_undone"`
 		}
-		_ = json.Unmarshal(l.Result, &result) // a result that cannot be read only loses the link
+		// Whatever its state, a leg that says it changed Terraform is listed: a
+		// failed or cut-off apply may have changed things too. A result that
+		// cannot be read says nothing, so the leg is left out.
+		if json.Unmarshal(l.Result, &result) != nil || !result.NotUndone {
+			continue
+		}
 		scope.TerraDuckTel = append(scope.TerraDuckTel, TerraDuckTelSource{Step: name, RunURL: result.RunURL})
 	}
 	return nil

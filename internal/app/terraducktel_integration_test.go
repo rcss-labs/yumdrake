@@ -77,3 +77,51 @@ func TestTerraDuckTelClientsAreCachedPerVersionAndNeverCarryTheKey(t *testing.T)
 		t.Errorf("undecryptable connection error = %v", err)
 	}
 }
+
+// A connection deleted and created again under the same name starts at
+// version 1 again; its old client (old url, old key) must not be reused.
+func TestTerraDuckTelClientIsNotReusedForARecreatedConnection(t *testing.T) {
+	ctx := context.Background()
+	pool, err := db.Open(ctx, migrateddb.New(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	cipher, err := secrets.NewLocal([]byte("0123456789abcdef0123456789abcdef"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	create := func(key, url string) store.TerraDuckTelConnection {
+		t.Helper()
+		ciphertext, err := cipher.Encrypt(ctx, tdt.KeyPurpose, []byte(key))
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := store.CreateTerraDuckTelConnection(ctx, pool, store.TerraDuckTelConnection{Name: "main", URL: url, KeyHint: tdt.KeyHint(key), AllowedLabels: []string{"prod"}, PlanTimeout: time.Minute, ApprovalTimeout: time.Hour, ApplyTimeout: time.Minute}, ciphertext)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	clients := NewTerraDuckTelClients(pool, cipher, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+	old := create("tdt_oldkey123456789", tdtfake.New(t, "tdt_oldkey123456789").URL)
+	first, _, err := clients.Connection(ctx, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DeleteTerraDuckTelConnection(ctx, pool, old.ID, old.Version); err != nil {
+		t.Fatal(err)
+	}
+	recreated := create("tdt_newkey123456789", tdtfake.New(t, "tdt_newkey123456789").URL)
+	if recreated.Version != old.Version {
+		t.Fatalf("versions %d and %d; the test needs both to be equal", old.Version, recreated.Version)
+	}
+	second, stored, err := clients.Connection(ctx, "main")
+	if err != nil || stored.ID != recreated.ID {
+		t.Fatalf("Connection = %v, %+v", err, stored)
+	}
+	if second == first {
+		t.Fatal("the recreated connection got the client of the deleted one")
+	}
+}

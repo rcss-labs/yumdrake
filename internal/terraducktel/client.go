@@ -71,14 +71,23 @@ func New(baseURL, key string, hc *http.Client) (*Client, error) {
 	return &Client{base: base, key: &secret{value: key}, hc: &own}, nil
 }
 
-func validateKey(key string) error {
+// KeyProblem says why New refuses key, or "" when it is acceptable. The text
+// never repeats the key.
+func KeyProblem(key string) string {
 	if !strings.HasPrefix(key, keyPrefix) || len(key) == len(keyPrefix) {
-		return errors.New("terraducktel: API key must start with " + keyPrefix)
+		return `API key must start with "` + keyPrefix + `"`
 	}
 	for _, r := range key {
 		if r <= ' ' || r == 0x7f || r > '~' {
-			return errors.New("terraducktel: API key has a character that is not allowed")
+			return "API key has a character that is not allowed"
 		}
+	}
+	return ""
+}
+
+func validateKey(key string) error {
+	if problem := KeyProblem(key); problem != "" {
+		return errors.New("terraducktel: " + problem)
 	}
 	return nil
 }
