@@ -1527,6 +1527,13 @@ export interface PlanStep {
     /** How many findings the plan did not list. */
     truncated?: number;
   };
+  /** ecr-promote: the signing record the leg requires, and what the plan saw of it. wait is in nanoseconds. */
+  signing?: {
+    profile: string;
+    wait?: number;
+    status?: "complete" | "pending" | "failed" | "missing";
+    reason?: string;
+  };
   image?: string;
   code_sha256?: string;
   path?: string;
