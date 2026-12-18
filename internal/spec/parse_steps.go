@@ -91,6 +91,8 @@ func (p *parser) step(n *yaml.Node) Step {
 		step.When = p.when(node, fmt.Sprintf("step %q", step.Name))
 	}
 
+	p.refuseSnykRepoMode(fields, &step)
+
 	// Fields of one action only: refuse them on any other.
 	for _, key := range stepFields {
 		node := fields[key]
@@ -162,6 +164,8 @@ func (p *parser) step(n *yaml.Node) Step {
 		p.terragruntStep(n, fields, &step)
 	case "ssm-command":
 		p.ssmCommandStep(n, fields, &step)
+	case UseSnykCheck:
+		p.snykCheckStep(n, fields, &step)
 	case UseTerraDuckTelApply, UseTerraDuckTelPlan, UseTerraDuckTelDrift:
 		p.terraDuckTelStep(n, fields, &step)
 	}
