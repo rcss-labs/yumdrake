@@ -445,6 +445,54 @@ describe("describeStep", () => {
     ]);
   });
 
+  it.each([
+    [
+      "complete",
+      { status: "complete" as const },
+      "Signed by arn:aws:signer:eu-central-1:111122223333:/signing-profiles/images: ECR's signing record is COMPLETE.",
+    ],
+    [
+      "pending",
+      { status: "pending" as const, wait: 600_000_000_000 },
+      "ECR is still signing the image for arn:aws:signer:eu-central-1:111122223333:/signing-profiles/images; the leg waits up to 10 minutes.",
+    ],
+    [
+      "failed",
+      { status: "failed" as const, reason: "FAILED (SigningError): the signer rejected the image" },
+      "Not signed by arn:aws:signer:eu-central-1:111122223333:/signing-profiles/images: FAILED (SigningError): the signer rejected the image.",
+    ],
+    [
+      "missing",
+      { status: "missing" as const, reason: "no signing record for this profile" },
+      "Not signed by arn:aws:signer:eu-central-1:111122223333:/signing-profiles/images: no signing record for this profile.",
+    ],
+  ])("words each ecr-promote signing status, %s, before the scan gate", (_status, signing, line) => {
+    const words = describeStep(
+      step({
+        use: "ecr-promote",
+        digest: "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        bytes: 1024,
+        outcome: "copy",
+        signing: { profile: "arn:aws:signer:eu-central-1:111122223333:/signing-profiles/images", ...signing },
+        scan: { gate: { fail_on: "high", allow_unscanned: false }, status: "complete", verdict: "pass", reason: "no finding reaches the gate" },
+      }),
+    );
+    expect(words.details).toContain(line);
+    expect(words.details.indexOf(line)).toBeLessThan(words.details.indexOf("Scan gate: fails on high or worse; an unscanned image fails"));
+  });
+
+  it("says nothing about signing when ecr-promote has no signed_by", () => {
+    const words = describeStep(
+      step({
+        use: "ecr-promote",
+        digest: "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        bytes: 1024,
+        outcome: "copy",
+      }),
+    );
+    expect(words.details.some((detail) => /sign/i.test(detail))).toBe(false);
+  });
+
   it("words run-code with the shortened code hash, the env as resolved and where the code is shown", () => {
     const words = describeStep(
       step({ use: "run-code", image: "node:22", path: "web", keep: ["dist", "logs"], env: { MODE: "prod" }, code_sha256: "0123456789abcdef0123" }),

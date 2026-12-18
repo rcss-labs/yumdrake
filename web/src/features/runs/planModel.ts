@@ -541,6 +541,22 @@ function approverWords(approve: NonNullable<PlanScan["gate"]["approve"]>, requir
   return who && required && required > 1 ? `${who} (${required} approvals)` : who;
 }
 
+/** The line that says what ECR's signing record of the image shows, read before the scan gate. */
+function signingDetail(signing: NonNullable<PlanStep["signing"]>): string {
+  const { profile, wait, status, reason } = signing;
+  switch (status) {
+    case "complete":
+      return `Signed by ${profile}: ECR's signing record is COMPLETE.`;
+    case "pending":
+      return `ECR is still signing the image for ${profile}; the leg ${wait && wait > 0 ? `waits up to ${formatDuration(wait)}` : "waits for it"}.`;
+    case "failed":
+    case "missing":
+      return `Not signed by ${profile}: ${reason ?? ""}.`;
+    default:
+      return `Signing record of ${profile} is read when the leg starts.`;
+  }
+}
+
 function scanDetails(scan: PlanScan): string[] {
   const gate = scan.gate;
   const gateParts = [];
@@ -580,6 +596,7 @@ function describeAction(step: PlanStep): StepDescription {
             : line,
         );
       }
+      if (step.signing) details.push(signingDetail(step.signing));
       if (step.scan) details.push(...scanDetails(step.scan));
       details.push("The images already in the repository are never removed, and the version tag is never overwritten.", NOT_RESTORED);
       const findings = step.scan?.findings ?? [];
