@@ -56,8 +56,9 @@ type World struct {
 	BlobHook func(digest string, request int) BlobFault
 	requests map[string]int
 	scans    map[string]scanAnswer // by account/region/name/digest
-	links    int                   // links handed out
-	linkUses map[string]int        // requests answered per link
+	signings map[string]signingAnswer
+	links    int            // links handed out
+	linkUses map[string]int // requests answered per link
 }
 
 // BlobFault says how a layer download misbehaves.
@@ -99,6 +100,12 @@ type repository struct {
 type scanAnswer struct {
 	pages []*ecr.DescribeImageScanFindingsOutput
 	err   error
+}
+
+// signingAnswer is what DescribeImageSigningStatus answers for one image digest.
+type signingAnswer struct {
+	out *ecr.DescribeImageSigningStatusOutput
+	err error
 }
 
 type storedImage struct {
@@ -802,4 +809,59 @@ func (c *Client) DescribeImageScanFindings(_ context.Context, in *ecr.DescribeIm
 		page.NextToken = aws.String("page-" + strconv.Itoa(index+1))
 	}
 	return &page, finish(fault, nil)
+}
+
+// SetSigning sets what DescribeImageSigningStatus answers for an image digest.
+// It replaces any earlier answer; nil clears it, and the digest then answers an
+// empty list.
+func (w *World) SetSigning(account, region, repo, digest string, out *ecr.DescribeImageSigningStatusOutput) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.signings == nil {
+		w.signings = map[string]signingAnswer{}
+	}
+	if out == nil {
+		delete(w.signings, scanKey(account, region, repo, digest))
+		return
+	}
+	w.signings[scanKey(account, region, repo, digest)] = signingAnswer{out: out}
+}
+
+// SetSigningError makes DescribeImageSigningStatus of the digest fail with err
+// (nil clears it), replacing any earlier answer.
+func (w *World) SetSigningError(account, region, repo, digest string, err error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.signings == nil {
+		w.signings = map[string]signingAnswer{}
+	}
+	if err == nil {
+		delete(w.signings, scanKey(account, region, repo, digest))
+		return
+	}
+	w.signings[scanKey(account, region, repo, digest)] = signingAnswer{err: err}
+}
+
+// DescribeImageSigningStatus answers what SetSigning or SetSigningError set for
+// the digest, and an empty SigningStatuses list when nothing was set.
+func (c *Client) DescribeImageSigningStatus(_ context.Context, in *ecr.DescribeImageSigningStatusInput, _ ...func(*ecr.Options)) (*ecr.DescribeImageSigningStatusOutput, error) {
+	_, fault, err := c.begin("DescribeImageSigningStatus", in.RegistryId, in.RepositoryName)
+	if err != nil {
+		return nil, err
+	}
+	c.w.mu.Lock()
+	defer c.w.mu.Unlock()
+	digest := ""
+	if in.ImageId != nil {
+		digest = aws.ToString(in.ImageId.ImageDigest)
+	}
+	answer, ok := c.w.signings[scanKey(c.account, c.region, aws.ToString(in.RepositoryName), digest)]
+	if !ok {
+		return &ecr.DescribeImageSigningStatusOutput{SigningStatuses: []ecrtypes.ImageSigningStatus{}}, finish(fault, nil)
+	}
+	if answer.err != nil {
+		return nil, finish(fault, answer.err)
+	}
+	out := *answer.out
+	return &out, finish(fault, nil)
 }
