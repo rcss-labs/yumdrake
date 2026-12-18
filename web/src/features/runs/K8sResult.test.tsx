@@ -28,7 +28,7 @@ describe('K8sResult', () => {
   it('names the namespace and the cluster, and the target when there is one', () => {
     render(<K8sResult view={view} />)
     expect(screen.getByText('Namespace shop on cluster prod-cluster')).toBeInTheDocument()
-    expect(screen.getByText('Target deploy/manifests')).toBeInTheDocument()
+    expect(screen.getByText('Target manifests: deploy/manifests')).toBeInTheDocument()
   })
 
   it('leaves the target out when the step works on the whole namespace', () => {

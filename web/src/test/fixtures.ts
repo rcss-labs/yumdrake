@@ -914,7 +914,7 @@ export const k8sViewFixture: K8sView = {
   use: 'k8s-apply',
   cluster: 'prod-cluster',
   namespace: 'shop',
-  target: 'deploy/manifests',
+  target: 'manifests: deploy/manifests',
   add: 1,
   change: 1,
   remove: 0,
