@@ -258,7 +258,12 @@ func TestSnykCheckFieldsAreOnlyForSnykCheck(t *testing.T) {
 	for _, field := range []string{"approve_on: high", "wait: 5m", "allow_unscanned: true"} {
 		t.Run(field, func(t *testing.T) {
 			_, problems := parseSnyk(t, "  - {name: d, use: ecs-deploy, group: backends, "+field+"}\n")
-			expectProblem(t, problems, strings.Split(field, ":")[0]+" is only allowed on snyk-check steps")
+			key := strings.Split(field, ":")[0]
+			want := key + " is only allowed on snyk-check steps"
+			if key == "wait" {
+				want = "wait is only allowed on snyk-check and k8s-cronjob steps"
+			}
+			expectProblem(t, problems, want)
 		})
 	}
 }
