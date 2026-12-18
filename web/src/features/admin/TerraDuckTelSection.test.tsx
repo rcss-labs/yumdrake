@@ -94,12 +94,55 @@ describe('the TerraDuckTel section', () => {
 
   it('shows the server message for a rejected key on the form', async () => {
     await openForm()
-    failNext('POST', path, 400, 'invalid', 'key must start with tdt_')
+    failNext('POST', path, 400, 'invalid', 'key must start with "tdt_"')
     await userEvent.type(screen.getByLabelText('Name'), 'tdt-bad')
     await userEvent.type(screen.getByLabelText('URL'), 'https://tdt.example.com')
     await userEvent.type(screen.getByLabelText('API key'), 'nope')
     await userEvent.click(screen.getByRole('button', { name: 'Save connection' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('key must start with tdt_')
+    expect(await screen.findByRole('alert')).toHaveTextContent('key must start with "tdt_"')
+  })
+
+  it('clears the typed key and leaves it out of the page and the mutation cache when adding fails', async () => {
+    const { queryClient } = await openForm()
+    failNext('POST', path, 400, 'invalid', 'url must start with http')
+    await userEvent.type(screen.getByLabelText('Name'), 'tdt-bad')
+    await userEvent.type(screen.getByLabelText('URL'), 'ftp://nope')
+    await userEvent.type(screen.getByLabelText('API key'), newKey)
+    await userEvent.click(screen.getByRole('button', { name: 'Save connection' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('url must start with http')
+    expect(screen.getByLabelText('API key')).toHaveValue('')
+    expect(document.body.textContent).not.toContain(newKey)
+    expect(rememberedMutations(queryClient)).not.toContain(newKey)
+  })
+
+  it('clears a replaced key and leaves it out of the mutation cache when editing fails', async () => {
+    const { queryClient } = await openList()
+    await userEvent.click(screen.getByRole('button', { name: 'Edit tdt-prod' }))
+    failNext('PUT', `${path}/1`, 409, 'conflict', 'This connection was changed by someone else since you opened it.')
+    await userEvent.type(screen.getByLabelText('API key'), newKey)
+    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('changed by someone else')
+    expect(screen.getByLabelText('API key')).toHaveValue('')
+    expect(document.body.textContent).not.toContain(newKey)
+    expect(rememberedMutations(queryClient)).not.toContain(newKey)
+  })
+
+  it.each(['abc', '1h', '0', '-5', '0.001'])('refuses "%s" minutes with a field error and sends nothing', async (minutes) => {
+    await openForm()
+    await userEvent.type(screen.getByLabelText('Name'), 'tdt-minutes')
+    await userEvent.type(screen.getByLabelText('URL'), 'https://tdt.example.com')
+    await userEvent.type(screen.getByLabelText('API key'), newKey)
+    await userEvent.type(screen.getByLabelText('Apply timeout (minutes)'), minutes)
+    await userEvent.click(screen.getByRole('button', { name: 'Save connection' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Apply timeout must be a number of minutes above 0')
+    expect(screen.getByLabelText('Apply timeout (minutes)')).toHaveAttribute('aria-invalid', 'true')
+    expect(lastRequest('POST', path)).toBeUndefined()
+  })
+
+  it('hints at the name rule and that a connection without labels is unusable', async () => {
+    await openForm()
+    expect(screen.getByText(/lower-case letters, digits and hyphens, at most 63/i)).toBeInTheDocument()
+    expect(screen.getByText(/A connection with no labels cannot be used by any job/)).toBeInTheDocument()
   })
 
   it('edits a connection and sends an empty key so the stored key is kept', async () => {
@@ -144,7 +187,16 @@ describe('the TerraDuckTel section', () => {
   it('shows the message when the test fails', async () => {
     await openList()
     await userEvent.click(screen.getByRole('button', { name: 'Test tdt-lab' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('Nothing answered at http://localhost:8080')
+    expect(await screen.findByRole('alert')).toHaveTextContent('TerraDuckTel could not be reached.')
+  })
+
+  it('shows the server message and keeps the row when the connection changed since it was listed', async () => {
+    await openList()
+    mockState().terraDuckTelConnections.find((connection) => connection.name === 'tdt-lab')!.version = 2
+    await userEvent.click(screen.getByRole('button', { name: 'Delete tdt-lab' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Delete connection' }))
+    expect(await screen.findByText(/changed by someone else/)).toBeInTheDocument()
+    expect(screen.getByRole('row', { name: /tdt-lab/ })).toBeInTheDocument()
   })
 
   it('deletes a connection after confirmation, sending its version', async () => {

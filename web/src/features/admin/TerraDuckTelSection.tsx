@@ -16,9 +16,17 @@ import './connections.css'
 
 const defaultMinutes = { plan: 30, approval: 1440, apply: 60 }
 
-/** Blank or unreadable minutes become 0, which the server reads as its default. */
-function minutesToSeconds(minutes: string): number {
-  return Math.round(Number(minutes) * 60) || 0
+/** Blank minutes become 0, which the server reads as its default; anything else must be a number above 0 (null: refused). */
+function minutesToSeconds(minutes: string): number | null {
+  const trimmed = minutes.trim()
+  if (trimmed === '') {
+    return 0
+  }
+  if (!/^\d+(\.\d+)?$/.test(trimmed)) {
+    return null
+  }
+  const seconds = Math.round(Number(trimmed) * 60)
+  return seconds >= 1 ? seconds : null
 }
 
 function splitLabels(text: string): string[] {
@@ -47,14 +55,26 @@ function ConnectionForm({ connection, onClose }: { connection?: TerraDuckTelConn
   const [approval, setApproval] = useState(connection ? String(connection.approval_timeout_seconds / 60) : '')
   const [apply, setApply] = useState(connection ? String(connection.apply_timeout_seconds / 60) : '')
   const [error, setError] = useState<ApiError | null>(null)
+  const [refused, setRefused] = useState<{ plan?: string; approval?: string; apply?: string }>({})
 
   async function submit(event: FormEvent) {
     event.preventDefault()
     const sentKey = key
+    const seconds = { plan: minutesToSeconds(plan), approval: minutesToSeconds(approval), apply: minutesToSeconds(apply) }
+    const refusal = (name: string, value: number | null) => (value === null ? `${name} must be a number of minutes above 0.` : undefined)
+    const problems = {
+      plan: refusal('Plan timeout', seconds.plan),
+      approval: refusal('Approval timeout', seconds.approval),
+      apply: refusal('Apply timeout', seconds.apply),
+    }
+    setRefused(problems)
+    if (problems.plan || problems.approval || problems.apply) {
+      return
+    }
     const timeouts = {
-      plan_timeout_seconds: minutesToSeconds(plan),
-      approval_timeout_seconds: minutesToSeconds(approval),
-      apply_timeout_seconds: minutesToSeconds(apply),
+      plan_timeout_seconds: seconds.plan ?? 0,
+      approval_timeout_seconds: seconds.approval ?? 0,
+      apply_timeout_seconds: seconds.apply ?? 0,
     }
     // The key never stays in the form, whatever the result.
     setKey('')
@@ -91,7 +111,10 @@ function ConnectionForm({ connection, onClose }: { connection?: TerraDuckTelConn
       <form className="conn-form" onSubmit={(event) => void submit(event)} noValidate>
         <h2>{connection ? `Edit ${connection.name}` : 'Add TerraDuckTel connection'}</h2>
         <div className="conn-grid">
-          <Field label="Name" hint={connection ? 'It cannot change. For another server, add a new connection.' : undefined}>
+          <Field
+            label="Name"
+            hint={connection ? 'It cannot change. For another server, add a new connection.' : 'Lower-case letters, digits and hyphens, at most 63.'}
+          >
             <TextInput
               autoComplete="off"
               readOnly={connection !== undefined}
@@ -121,17 +144,17 @@ function ConnectionForm({ connection, onClose }: { connection?: TerraDuckTelConn
           />
         </Field>
         <p className="conn-hint">Use an apply-tier key with a workspace allowlist and an expiry.</p>
-        <Field label="Allowed labels" hint="Separate labels with commas, for example prod, staging.">
+        <Field label="Allowed labels" hint="Separate labels with commas, for example prod, staging. A connection with no labels cannot be used by any job.">
           <TextInput autoComplete="off" value={labels} onChange={(event) => setLabels(event.target.value)} />
         </Field>
         <div className="conn-grid">
-          <Field label="Plan timeout (minutes)">
+          <Field label="Plan timeout (minutes)" error={refused.plan}>
             <TextInput inputMode="numeric" autoComplete="off" value={plan} onChange={(event) => setPlan(event.target.value)} />
           </Field>
-          <Field label="Approval timeout (minutes)">
+          <Field label="Approval timeout (minutes)" error={refused.approval}>
             <TextInput inputMode="numeric" autoComplete="off" value={approval} onChange={(event) => setApproval(event.target.value)} />
           </Field>
-          <Field label="Apply timeout (minutes)">
+          <Field label="Apply timeout (minutes)" error={refused.apply}>
             <TextInput inputMode="numeric" autoComplete="off" value={apply} onChange={(event) => setApply(event.target.value)} />
           </Field>
         </div>
