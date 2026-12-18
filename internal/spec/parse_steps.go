@@ -2,6 +2,7 @@ package spec
 
 import (
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -837,7 +838,8 @@ func (p *parser) workflowInputs(n *yaml.Node) map[string]string {
 
 // ecrPromoteStep reads from (the source repository name), from_account,
 // from_region and tag. Each may use placeholders; a field written out is
-// checked now, the rest once the placeholders are filled in.
+// checked now, the rest once the placeholders are filled in. to_regions (1 to
+// 10 literal regions, sorted) and scan (the scan gate) never use placeholders.
 func (p *parser) ecrPromoteStep(n *yaml.Node, fields map[string]*yaml.Node, step *Step) {
 	if node := p.require(fields, n, "from"); node != nil {
 		step.From = p.template(node, "from")
@@ -862,6 +864,38 @@ func (p *parser) ecrPromoteStep(n *yaml.Node, fields map[string]*yaml.Node, step
 		if step.Tag != "" && !strings.ContainsAny(step.Tag, "{}") && !imageTagPattern.MatchString(step.Tag) {
 			p.add(node.Line, "tag %q is invalid: use letters, digits, '_', '.' and '-' (at most 128 characters, not starting with '.' or '-')", step.Tag)
 		}
+	}
+	if node := fields["to_regions"]; node != nil {
+		items := p.sequenceOrEmpty(node, "to_regions")
+		if node.Kind == yaml.SequenceNode && len(items) == 0 {
+			p.add(node.Line, "to_regions needs at least one region")
+		}
+		if len(items) > maxToRegions {
+			p.add(node.Line, "to_regions lists %d regions, at most %d are allowed", len(items), maxToRegions)
+		}
+		seen := map[string]bool{}
+		for _, item := range items {
+			region := p.text(item, "to_regions")
+			switch {
+			case region == "":
+			case strings.Contains(region, "{"):
+				p.add(item.Line, "to_regions cannot use placeholders: the regions decide the plan's locks")
+			case !awsRegionPattern.MatchString(region):
+				p.add(item.Line, "to_regions %q is invalid: expected a region such as eu-central-1", region)
+			case seen[region]:
+				p.add(item.Line, "to_regions lists %s twice", region)
+			default:
+				seen[region] = true
+				step.ToRegions = append(step.ToRegions, region)
+			}
+		}
+		sort.Strings(step.ToRegions)
+	}
+	if node := fields["scan"]; node != nil {
+		step.Scan = p.scanGate(node)
+	}
+	if node := fields["signed_by"]; node != nil {
+		step.SignedBy = p.signedBy(node)
 	}
 }
 

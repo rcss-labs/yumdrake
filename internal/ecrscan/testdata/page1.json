@@ -1,0 +1,4 @@
+{"imageId":{"imageDigest":"sha256:0000000000000000000000000000000000000000000000000000000000000001"},"registryId":"111111111111","repositoryName":"apps/api","nextToken":"token-2",
+ "imageScanStatus":{"status":"COMPLETE","description":"ok"},
+ "imageScanFindings":{"findingSeverityCounts":{"HIGH":1},
+  "findings":[{"name":"CVE-2024-0100","uri":"u1","severity":"HIGH","attributes":[{"key":"package_name","value":"a"},{"key":"package_version","value":"1"}]}]}}

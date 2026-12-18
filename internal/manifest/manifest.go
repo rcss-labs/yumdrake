@@ -200,6 +200,19 @@ type StepPlan struct {
 	Bytes      int64  `json:"bytes,omitempty"`
 	Outcome    string `json:"outcome,omitempty"`
 	TagWas     string `json:"tag_was,omitempty"`
+	// Regions are the step's to_regions, each copied into a repository of the
+	// same name in the destination account: the primary region (To) is not
+	// among them. Region and To are pinned; Outcome and TagWas are what the
+	// plan saw there, outside Identity like the primary's.
+	Regions []PromoteRegion `json:"regions,omitempty"`
+	// Scan is the step's scan gate and what the plan saw of the source
+	// digest's findings. The gate is pinned; what was seen is not part of
+	// Identity, since the leg reads the findings again.
+	Scan *ScanPlan `json:"scan,omitempty"`
+	// Signing is the step's signed_by and what the plan saw of ECR's signing
+	// record of the pinned digest; nil when the step has no signed_by. Profile
+	// and Wait are pinned; the rest is outside Identity.
+	Signing *SigningPlan `json:"signing,omitempty"`
 
 	// slack-message: the channel and the message with the placeholders filled
 	// in. Values from vars and the like are already escaped for Slack, so the
@@ -595,7 +608,8 @@ type LeftAlone struct {
 // sizes, recorded sizes, a refresh under way, a database's engine, state, members and snapshots, a rule's state and schedule and
 // the managed rules left out), while the instance ids, group names and rule
 // names stay; so is what an ecr-promote plan saw of the destination (bytes,
-// outcome, where the extra tag pointed), while the digest it pinned stays; so
+// outcome, where the extra tag pointed, in every region; the findings its scan
+// gate saw), while the digest it pinned, the regions and the gate stay; so
 // are the log groups a log-check plan saw in the task definition, which the leg
 // reads again when it starts.
 func identitySteps(steps []StepPlan) []StepPlan {
@@ -610,6 +624,22 @@ func identitySteps(steps []StepPlan) []StepPlan {
 		}
 		if step.Use == "ecr-promote" && (step.Bytes != 0 || step.Outcome != "" || step.TagWas != "") {
 			step.Bytes, step.Outcome, step.TagWas = 0, "", ""
+			changed = true
+		}
+		if len(step.Regions) > 0 {
+			pinned := make([]PromoteRegion, len(step.Regions))
+			for i, region := range step.Regions {
+				pinned[i] = PromoteRegion{Region: region.Region, To: region.To}
+			}
+			step.Regions = pinned
+			changed = true
+		}
+		if step.Scan != nil {
+			step.Scan = &ScanPlan{Gate: step.Scan.Gate}
+			changed = true
+		}
+		if step.Signing != nil {
+			step.Signing = &SigningPlan{Profile: step.Signing.Profile, Wait: step.Signing.Wait}
 			changed = true
 		}
 		if step.Use == "log-check" && step.LogsFromTaskDefinition && len(step.LogGroups) > 0 {
@@ -993,4 +1023,88 @@ type PlannedTerragrunt struct {
 	// Retention is when the plan files are deleted: "run" (with the run's
 	// workspace, at the end of the run) or "leg" (at the end of the leg).
 	Retention string `json:"retention"`
+}
+
+// PromoteRegion is one more region an ecr-promote step copies the image to.
+type PromoteRegion struct {
+	Region  string `json:"region"`
+	To      string `json:"to"`                // repository URI in that region
+	Outcome string `json:"outcome,omitempty"` // "copy" or "already there"
+	TagWas  string `json:"tag_was,omitempty"`
+}
+
+// ScanGate is an ecr-promote step's scan gate as the plan pins it (see
+// spec.ScanGate; Wait is in nanoseconds like every duration here).
+type ScanGate struct {
+	FailOn         string        `json:"fail_on,omitempty"`
+	ApproveOn      string        `json:"approve_on,omitempty"`
+	Approve        *ScanApprover `json:"approve,omitempty"`
+	Required       int           `json:"required,omitempty"` // distinct approvers; 0 means 1
+	Wait           time.Duration `json:"wait,omitempty"`
+	AllowUnscanned bool          `json:"allow_unscanned,omitempty"`
+}
+
+// ScanApprover is who may approve what the gate asks about: spec.Approvers
+// as the plan pins it (this package does not import spec).
+type ScanApprover struct {
+	Groups []string `json:"groups,omitempty"`
+	Users  []string `json:"users,omitempty"`
+}
+
+// Scan statuses, as the plan and the leg name them.
+const (
+	ScanComplete  = "complete"  // findings are final for now
+	ScanPending   = "pending"   // not scanned yet or in progress: wait
+	ScanUnscanned = "unscanned" // will not be scanned (failed, unsupported, expired, unavailable)
+)
+
+// Scan verdicts.
+const (
+	ScanPass    = "pass"    // no finding at or above approve_on or fail_on
+	ScanApprove = "approve" // an approval is needed before the copy
+	ScanFail    = "fail"    // a finding at or above fail_on, or unscanned and not allowed
+	ScanWait    = "wait"    // the scan is pending
+)
+
+// MaxScanFindings is how many findings a plan keeps; Counts has them all.
+const MaxScanFindings = 100
+
+// ScanPlan is what a plan or a leg saw of the scan of the pinned digest (all
+// images of a list).
+type ScanPlan struct {
+	Gate    ScanGate       `json:"gate"`
+	Status  string         `json:"status,omitempty"`  // ScanComplete, ScanPending or ScanUnscanned
+	Verdict string         `json:"verdict,omitempty"` // ScanPass, ScanApprove, ScanFail or ScanWait
+	Reason  string         `json:"reason,omitempty"`  // one line saying why, for people
+	Counts  map[string]int `json:"counts,omitempty"`  // by lower-case severity, every finding
+	// Findings are the most severe first, then by CVE; at most MaxScanFindings.
+	Findings  []ScanFinding `json:"findings,omitempty"`
+	Truncated int           `json:"truncated,omitempty"` // findings left out
+}
+
+// ScanFinding is one vulnerability in one package.
+type ScanFinding struct {
+	CVE          string `json:"cve"`
+	Severity     string `json:"severity"` // lower case: critical, high, medium, low, informational, undefined, untriaged
+	Package      string `json:"package,omitempty"`
+	Version      string `json:"version,omitempty"`
+	FixedVersion string `json:"fixed_version,omitempty"` // "" when none is known (basic scanning never says)
+	URI          string `json:"uri,omitempty"`
+}
+
+// Signing statuses, as the plan and the leg name them.
+const (
+	SigningComplete = "complete" // ECR's record for the profile is COMPLETE
+	SigningPending  = "pending"  // IN_PROGRESS: wait
+	SigningFailed   = "failed"   // FAILED, with ECR's failure code and reason
+	SigningMissing  = "missing"  // no record for the profile, or one without a status
+)
+
+// SigningPlan is an ecr-promote step's signed_by and what was seen of it.
+type SigningPlan struct {
+	Profile string        `json:"profile"`
+	Wait    time.Duration `json:"wait,omitempty"`
+	Status  string        `json:"status,omitempty"` // a Signing* value
+	// Reason is one line for people, such as "FAILED (SIGNING_FAILED): …".
+	Reason string `json:"reason,omitempty"`
 }
