@@ -83,11 +83,39 @@ func TestStepApprovalsRoutesDecisionOnAClosedApprovalIs409(t *testing.T) {
 	starter := f.newUser("starter")
 	_, approvalID := f.openStepApproval(starter.ID, "approver@example.com")
 	f.exec(`UPDATE step_approvals SET state = 'expired' WHERE id = $1`, approvalID)
-	approver := f.userWith("approver", store.Grant{Action: "approve", Label: "prod"})
+	approver := f.namedApprover(approvalID)
 	code, body := f.post(approver, stepApprovalPath(approvalID, "approve"), map[string]any{})
 	if code != http.StatusConflict || errorCode(t, body) != "conflict" {
 		t.Errorf("approve a closed approval = %d %v, want 409 conflict", code, body)
 	}
+}
+
+// A second decision by the same person (two tabs) is a conflict, not a server error.
+func TestStepApprovalsRoutesSecondDecisionBySamePersonIs409(t *testing.T) {
+	f := newRunFixture(t)
+	starter := f.newUser("starter")
+	_, approvalID := f.openStepApproval(starter.ID, "approver@example.com")
+	f.exec(`UPDATE step_approvals SET required = 2 WHERE id = $1`, approvalID)
+	approver := f.namedApprover(approvalID)
+	if code, raw := f.doRaw("POST", stepApprovalPath(approvalID, "approve"), approver, map[string]any{}); code != http.StatusNoContent {
+		t.Fatalf("first approve = %d %s, want 204", code, raw)
+	}
+	code, body := f.post(approver, stepApprovalPath(approvalID, "approve"), map[string]any{})
+	if code != http.StatusConflict || errorCode(t, body) != "conflict" {
+		t.Errorf("second approve = %d %v, want 409 conflict", code, body)
+	}
+}
+
+// namedApprover makes a user with the approve grant on prod whom the request names by email.
+func (f *runFixture) namedApprover(approvalID int64) string {
+	f.t.Helper()
+	token, id := f.userWithID("approver", store.Grant{Action: "approve", Label: "prod"})
+	user, err := store.UserByID(context.Background(), f.pool, id)
+	if err != nil {
+		f.t.Fatalf("UserByID: %v", err)
+	}
+	f.exec(`UPDATE step_approvals SET approver_users = ARRAY[$2]::text[] WHERE id = $1`, approvalID, strings.ToLower(user.Email))
+	return token
 }
 
 func TestStepApprovalsRoutesBadAndUnknownIDs(t *testing.T) {

@@ -106,7 +106,7 @@ func (s *server) stepApprovalError(w http.ResponseWriter, r *http.Request, err e
 	switch {
 	case errors.Is(err, engine.ErrForbidden):
 		writeError(w, http.StatusForbidden, codeForbidden, errorMessageOf(err))
-	case errors.Is(err, engine.ErrStepApprovalClosed):
+	case errors.Is(err, engine.ErrStepApprovalClosed), errors.Is(err, store.ErrAlreadyDecided):
 		writeError(w, http.StatusConflict, codeConflict, errorMessageOf(err))
 	case errors.Is(err, store.ErrNotFound):
 		notFound(w, "approval")
