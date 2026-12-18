@@ -49,6 +49,9 @@ var purposeClasses = map[string]purposeClass{
 	"github-connection":   classShared,
 	// The TerraDuckTel API key: Admin stores it, the runner calls TerraDuckTel with it.
 	"terraducktel-connection": classShared,
+	// Admin, Helm private chart repository credentials: Admin stores them, the
+	// runner gives them to the Helm task.
+	"helm-repository": classShared,
 }
 
 // LocalKeys holds the keys of local secrets mode. Each service gets only its
