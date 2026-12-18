@@ -14,6 +14,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/awsx"
 	"github.com/rcss-labs/yumdrake/internal/ecrimage"
 	"github.com/rcss-labs/yumdrake/internal/ecrscan"
+	"github.com/rcss-labs/yumdrake/internal/ecrsigning"
 	"github.com/rcss-labs/yumdrake/internal/manifest"
 	"github.com/rcss-labs/yumdrake/internal/spec"
 )
@@ -208,6 +209,7 @@ func (s *serviceRun) planPromote(ctx context.Context, step spec.Step, plan *mani
 			}
 		}
 	}
+	s.planPromoteSigning(ctx, step, plan, sourceClients, source, digest)
 	s.planPromoteScan(ctx, step, plan, sourceClients, source, image)
 }
 
@@ -346,6 +348,51 @@ func (s *serviceRun) planPromoteRegion(ctx context.Context, step spec.Step, plan
 	}
 	s.add(&s.dest, destCheck, "passed", what+extraNote+"; nothing is removed, and a copy is not restored")
 	return true
+}
+
+// planPromoteSigning reads ECR's managed-signing record of the pinned source
+// digest for the step's profile, as one check. It is not a verification: it
+// says what ECR's own signing did.
+func (s *serviceRun) planPromoteSigning(ctx context.Context, step spec.Step, plan *manifest.StepPlan, sourceClients Clients, source ecrimage.Repository, digest string) {
+	if plan.Signing == nil {
+		return
+	}
+	name := "signature " + step.Name
+	api, ok := sourceClients.ECR.(ecrsigning.API)
+	if !ok {
+		s.add(&s.sources, name, "failed", "the ECR client cannot read signing records")
+		return
+	}
+	var seen manifest.SigningPlan
+	err := s.call(ctx, "ecr:DescribeImageSigningStatus", source.Name+"@"+digest, func(ctx context.Context) (callErr error) {
+		seen, callErr = ecrsigning.Read(ctx, api, source, digest, plan.Signing.Profile)
+		return callErr
+	})
+	if err != nil {
+		s.add(&s.sources, name, "failed", ErrorDetail("ecr:DescribeImageSigningStatus", err))
+		return
+	}
+	plan.Signing.Status, plan.Signing.Reason = seen.Status, seen.Reason
+	switch seen.Status {
+	case manifest.SigningComplete:
+		s.add(&s.sources, name, "passed", fmt.Sprintf("signed by %s (ECR managed signing record COMPLETE)", plan.Signing.Profile))
+	case manifest.SigningPending:
+		s.add(&s.sources, name, "passed", fmt.Sprintf("ECR is still signing %s; the leg waits up to %s", digest, plan.Signing.Wait))
+	default:
+		s.add(&s.sources, name, "failed", seen.Reason)
+	}
+}
+
+// signingPlanOf pins a step's signed_by in a plan; Wait defaults.
+func signingPlanOf(signedBy *spec.SignedBy) *manifest.SigningPlan {
+	if signedBy == nil {
+		return nil
+	}
+	wait := signedBy.Wait
+	if wait == 0 {
+		wait = spec.DefaultSigningWait
+	}
+	return &manifest.SigningPlan{Profile: signedBy.Profile, Wait: wait}
 }
 
 // planPromoteScan reads the findings of the pinned source image and judges

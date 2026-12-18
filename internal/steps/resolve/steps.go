@@ -302,6 +302,7 @@ func (s *serviceRun) stepPlanOf(step spec.Step) manifest.StepPlan {
 			}
 		}
 		plan.Scan = scanPlanOf(step.Scan)
+		plan.Signing = signingPlanOf(step.SignedBy)
 	case "slack-message":
 		plan.Channel, plan.Text = step.Channel, step.Text
 	case "run-code":

@@ -274,3 +274,81 @@ func TestPromotePlanReadsTheFindingsOnce(t *testing.T) {
 		t.Errorf("the findings were read %d times, want 1", n)
 	}
 }
+
+const signingProfile = "arn:aws:signer:eu-central-1:333344445555:/signing-profiles/release"
+
+func signingSteps(wait time.Duration) []spec.Step {
+	steps := promoteSteps()
+	steps[0].SignedBy = &spec.SignedBy{Profile: signingProfile, Wait: wait}
+	return steps
+}
+
+func signingRecord(status ecrtypes.SigningStatus, code, reason string) *ecr.DescribeImageSigningStatusOutput {
+	entry := ecrtypes.ImageSigningStatus{SigningProfileArn: aws.String(signingProfile), Status: status}
+	if code != "" {
+		entry.FailureCode = aws.String(code)
+		entry.FailureReason = aws.String(reason)
+	}
+	return &ecr.DescribeImageSigningStatusOutput{SigningStatuses: []ecrtypes.ImageSigningStatus{entry}}
+}
+
+func TestPromotePlanShowsTheSigningStatus(t *testing.T) {
+	cases := []struct {
+		name     string
+		record   *ecr.DescribeImageSigningStatusOutput
+		status   string
+		failed   bool
+		fragment string
+	}{
+		{"complete", signingRecord(ecrtypes.SigningStatusComplete, "", ""), manifest.SigningComplete, false, "signed by " + signingProfile + " (ECR managed signing record COMPLETE)"},
+		{"pending", signingRecord(ecrtypes.SigningStatusInProgress, "", ""), manifest.SigningPending, false, "ECR is still signing %DIGEST%; the leg waits up to 4m0s"},
+		{"failed", signingRecord(ecrtypes.SigningStatusFailed, "SIGNER_ERROR", "no key"), manifest.SigningFailed, true, "FAILED (SIGNER_ERROR): no key"},
+		{"missing", nil, manifest.SigningMissing, true, "no ECR signing record for " + signingProfile},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h, task := newPromoteHarness(t, signingSteps(4*time.Minute))
+			h.world.SetSigning(buildAccount, promoteSourceRegion, apiSourceRepo, h.digest, tc.record)
+			out, m := h.run(t, task)
+			c, ok := check(m, "api", "signature promote")
+			want := strings.ReplaceAll(tc.fragment, "%DIGEST%", h.digest)
+			if !ok || (c.Status == "failed") != tc.failed || (out.State == "failed") != tc.failed || !strings.Contains(c.Detail, want) {
+				t.Fatalf("State = %q, check = %+v (%v), want detail containing %q", out.State, c, ok, want)
+			}
+			signing := h.planStep(t, m).Signing
+			if signing == nil || signing.Status != tc.status || signing.Profile != signingProfile || signing.Wait != 4*time.Minute {
+				t.Errorf("Signing = %+v", signing)
+			}
+		})
+	}
+}
+
+func TestPromotePlanSigningWaitDefaults(t *testing.T) {
+	h, task := newPromoteHarness(t, signingSteps(0))
+	h.world.SetSigning(buildAccount, promoteSourceRegion, apiSourceRepo, h.digest, signingRecord(ecrtypes.SigningStatusComplete, "", ""))
+	_, m := h.run(t, task)
+	if signing := h.planStep(t, m).Signing; signing == nil || signing.Wait != spec.DefaultSigningWait {
+		t.Errorf("Signing = %+v", signing)
+	}
+}
+
+func TestPromotePlanWithoutSignedByNeverReadsTheSigningStatus(t *testing.T) {
+	h, task := newPromoteHarness(t, promoteSteps())
+	out, m := h.run(t, task)
+	if out.State != "succeeded" || h.world.Count("DescribeImageSigningStatus") != 0 {
+		t.Fatalf("State = %q, reads = %d", out.State, h.world.Count("DescribeImageSigningStatus"))
+	}
+	if _, ok := check(m, "api", "signature promote"); ok || h.planStep(t, m).Signing != nil {
+		t.Error("no signed_by: no check and no signing plan")
+	}
+}
+
+func TestPromotePlanFailsWhenTheSigningStatusCannotBeRead(t *testing.T) {
+	h, task := newPromoteHarness(t, signingSteps(0))
+	h.world.SetSigningError(buildAccount, promoteSourceRegion, apiSourceRepo, h.digest, &smithy.GenericAPIError{Code: "AccessDeniedException"})
+	out, m := h.run(t, task)
+	c, ok := check(m, "api", "signature promote")
+	if out.State != "failed" || !ok || c.Status != "failed" || !strings.Contains(c.Detail, "ecr:DescribeImageSigningStatus failed: AccessDeniedException") {
+		t.Fatalf("State = %q, check = %+v (%v)", out.State, c, ok)
+	}
+}
