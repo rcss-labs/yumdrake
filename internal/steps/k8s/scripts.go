@@ -193,9 +193,6 @@ func (b *builder) report(key, value string) {
 // objectsPath is the quoted path of the Out folder's ObjectsFile.
 func (b *builder) objectsPath() string { return kubescript.Rel(path.Join(b.in.Out, ObjectsFile)) }
 
-// logPath is the quoted path of the Out folder's LogFile.
-func (b *builder) logPath() string { return kubescript.Rel(path.Join(b.in.Out, LogFile)) }
-
 // keep makes sure the report exists, so an empty one still reads.
 func (b *builder) keep() string {
 	b.Line(`touch %s`, kubescript.Rel(path.Join(b.in.Out, ReportFile)))

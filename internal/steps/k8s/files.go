@@ -21,7 +21,3 @@ func ParseReport(data []byte) (map[string]string, error) {
 func ParseObjects(data []byte) (objects []Object, truncated bool, err error) {
 	return nil, false, errors.New("k8s: not implemented")
 }
-
-// SanitizeLogLine makes one line of a Job's log safe to show: control
-// characters and invalid UTF-8 go, and the line is cut to 500 bytes with "…".
-func SanitizeLogLine(line string) string { return "" }

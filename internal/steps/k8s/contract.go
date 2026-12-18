@@ -7,7 +7,7 @@
 // task checks its kubectl is the version Admin, Helm pins.
 //
 // A leg runs up to three tasks, each writing one small folder in the
-// workspace (ReportFile, and ObjectsFile and LogFile when it has them):
+// workspace (ReportFile, and ObjectsFile when it lists objects):
 //
 //   - inspect (k8s-scale, k8s-shutdown, k8s-resume, k8s-apply): reads what
 //     the change would do. A report with changes=0 ends the leg succeeded,
@@ -24,8 +24,10 @@
 // replica numbers. Secret and ConfigMap data are never read, rendered
 // manifests and diffs never printed or kept (only their SHA-256), and a
 // tool's error lines are printed with every quoted value redacted
-// (kubescript.ErrorFilter). k8s-job keeps the last LogTailLines lines of a
-// failed Job's log, the policy ecs-run-task follows.
+// (kubescript.ErrorFilter). A failed or timed-out Job's last LogTailLines
+// log lines are printed to stderr (control characters removed, each line cut
+// to 500 bytes), so they reach the leg's log as ecs-run-task's log tail does;
+// nothing of a Job's log is kept otherwise.
 package k8s
 
 import "time"
@@ -70,8 +72,6 @@ const (
 	ReportFile = "report"
 	// ObjectsFile holds one tab-separated Object per line; ParseObjects reads it.
 	ObjectsFile = "objects"
-	// LogFile holds the last LogTailLines lines of a failed Job's log.
-	LogFile = "log"
 )
 
 // Report keys every script may write. A step's fixed outputs (spec.fixedOutputs)
@@ -103,7 +103,7 @@ const (
 	// JobTTLSeconds is the ttlSecondsAfterFinished every Job Yumdrake
 	// creates gets: Kubernetes deletes it an hour after it ends.
 	JobTTLSeconds = 3600
-	// LogTailLines bounds the Job log a failed k8s-job keeps (as ecs-run-task).
+	// LogTailLines bounds the Job log a failed k8s-job prints (as ecs-run-task).
 	LogTailLines = 50
 	// MaxObjects bounds the objects a file lists; the counts stay exact.
 	MaxObjects = 500
