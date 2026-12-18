@@ -24,6 +24,10 @@ import (
 // applies only when the render hash, the diffed identities and the prune
 // candidates are exactly the inspected ones.
 
+// KeyRenderDiff is the hex SHA-256 of the server-side diff's body, its file
+// headers (temp paths and times) left out; the act task requires the same.
+const KeyRenderDiff = "render_diff"
+
 var (
 	applySetPattern = regexp.MustCompile(`^[A-Za-z0-9]([-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?$`)
 	renderPattern   = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -65,17 +69,15 @@ yd_render() {
   else
     yd_fail @RENDER@ 'the manifests path does not exist in the workspace'
   fi
-  kubectl label --local -f "$yd_raw" --overwrite -o yaml "$yd_label" > "$yd_res" 2>"$yd_tmp/err" || { yd_errs; yd_fail @RENDER@ 'the manifests could not be read or labelled'; }
-  awk '
-function val(s) { sub(/^[^:]*:[ ]*/, "", s); gsub(/"/, "", s); return s }
-function flush(  k) { if (kind != "") print grp "/" kind, (name == "" ? "-" : name), (ns == "" ? "-" : ns); kind = ""; grp = ""; name = ""; ns = ""; meta = 0 }
-/^---/ { flush(); next }
-/^[^ #]/ { meta = ($0 ~ /^metadata:/) }
-/^apiVersion:/ { v = val($0); i = index(v, "/"); grp = (i ? substr(v, 1, i - 1) : "") }
-/^kind:/ { kind = val($0) }
-meta && /^  name:/ { name = val($0) }
-meta && /^  namespace:/ { ns = val($0) }
-END { flush() }' "$yd_res" > "$yd_tmp/objs"
+  kubectl label --local -f "$yd_raw" --overwrite -o json "$yd_label" > "$yd_res" 2>"$yd_tmp/err" || { yd_errs; yd_fail @RENDER@ 'the manifests could not be read or labelled'; }
+  kubectl patch --local --type=merge -p '{}' -f "$yd_res" -o 'jsonpath={.apiVersion}|{.kind}|{.metadata.name}|{.metadata.namespace}{"\n"}' > "$yd_tmp/idl" 2>"$yd_tmp/err" || { yd_errs; yd_fail @RENDER@ 'the objects could not be listed'; }
+  awk -F'|' '
+{
+  if (NF != 4 || $0 ~ /[ \t]/) { bad = 1; next }
+  i = index($1, "/")
+  print (i ? substr($1, 1, i - 1) : "") "/" $2, ($3 == "" ? "-" : $3), ($4 == "" ? "-" : $4)
+}
+END { exit bad }' "$yd_tmp/idl" > "$yd_tmp/objs" || yd_fail @RENDER@ 'an object identity in the manifests could not be read'
   [ -s "$yd_tmp/objs" ] || yd_fail @RENDER@ 'the manifests hold no object'
   kubectl api-resources --namespaced=true --no-headers -o wide > "$yd_tmp/nsres" 2>"$yd_tmp/err" || [ -s "$yd_tmp/nsres" ] || { yd_errs; yd_fail @KUBECTL@ 'kubectl api-resources failed'; }
   awk -v ns="$yd_ns" '
@@ -98,7 +100,8 @@ END { exit bad }' "$yd_tmp/nsres" "$yd_tmp/objs" > "$yd_tmp/refused" || { head -
   [ "${#yd_render_hash}" -eq 64 ] || yd_fail @RENDER@ 'could not hash the render'
 }
 yd_diff() {
-  { kubectl --request-timeout=60s -n "$yd_ns" diff --server-side --field-manager=yumdrake -f "$yd_res" 2>"$yd_tmp/err" && echo 0 > "$yd_tmp/rc" || echo $? > "$yd_tmp/rc"; } | awk '
+  kubectl --request-timeout=60s -n "$yd_ns" diff --server-side --field-manager=yumdrake -f "$yd_res" > "$yd_tmp/diff.out" 2>"$yd_tmp/err" && echo 0 > "$yd_tmp/rc" || echo $? > "$yd_tmp/rc"
+  awk '
 function emit() { if (id != "") print (add ? "add" : "change"), kind, name; id = "" }
 /^diff / {
   emit(); id = "x"; add = 0
@@ -110,9 +113,13 @@ function emit() { if (id != "") print (add ? "add" : "change"), kind, name; id =
   next
 }
 /^@@ -0,0 / { add = 1 }
-END { emit() }' > "$yd_tmp/ids.raw"
+END { emit() }' "$yd_tmp/diff.out" > "$yd_tmp/ids.raw"
   yd_rc=$(cat "$yd_tmp/rc")
   case $yd_rc in 0|1) ;; *) yd_errs; yd_fail @KUBECTL@ 'kubectl diff failed' ;; esac
+  yd_diff_hash=$(awk '/^diff / { h = 1; next } /^@@/ { h = 0 } h && /^(---|\+\+\+) / { next } { print }' "$yd_tmp/diff.out" | sha256sum | awk '{ print $1 }')
+  rm -f "$yd_tmp/diff.out"
+  case $yd_diff_hash in *[!0-9a-f]*) yd_diff_hash= ;; esac
+  [ "${#yd_diff_hash}" -eq 64 ] || yd_fail @KUBECTL@ 'could not hash the diff'
   LC_ALL=C sort -u "$yd_tmp/ids.raw" > "$yd_tmp/ids"
   if [ "$(awk '$1 == "bad" { n++ } END { print n + 0 }' "$yd_tmp/ids")" -gt 0 ]; then yd_fail @KUBECTL@ 'could not read the identities in the diff'; fi
   if [ "$yd_rc" = 1 ] && [ ! -s "$yd_tmp/ids" ]; then yd_fail @KUBECTL@ 'kubectl diff found a change but named no object'; fi
@@ -198,6 +205,7 @@ func applyInspectScript(in ScriptInput) (string, error) {
 	b.report("change", `"$yd_chg"`)
 	b.report("remove", `"$yd_rm"`)
 	b.report(KeyRender, `"$yd_render_hash"`)
+	b.report(KeyRenderDiff, `"$yd_diff_hash"`)
 	b.Line(`head -n %d "$yd_tmp/list" | awk '{ printf "%%s\t%%s\t%%s\t-\t-\t-\t-\t-\t-\t-\n", $2, $3, $1 }' > %s`, MaxObjects+1, b.objectsPath())
 	return b.keep(), nil
 }
@@ -207,8 +215,8 @@ func applyInspectScript(in ScriptInput) (string, error) {
 func expectedList(in ScriptInput) (lines []string, add, change, remove int, render string, err error) {
 	ins := in.Inspected
 	render = ins.Report[KeyRender]
-	if !renderPattern.MatchString(render) {
-		return nil, 0, 0, 0, "", errors.New("k8s: the inspection has no usable render hash")
+	if !renderPattern.MatchString(render) || !renderPattern.MatchString(ins.Report[KeyRenderDiff]) {
+		return nil, 0, 0, 0, "", errors.New("k8s: the inspection has no usable render or diff hash")
 	}
 	counts := map[string]*int{"add": &add, "change": &change, "remove": &remove}
 	for k, p := range counts {
@@ -264,6 +272,7 @@ func applyScript(in ScriptInput) (string, error) {
 	for _, l := range lines {
 		b.Line(`printf '%%s\n' %s >> "$yd_tmp/expected"`, kubescript.Quote(l))
 	}
+	b.Line(`[ "$yd_diff_hash" = %s ] || yd_fail %d %s`, kubescript.Quote(in.Inspected.Report[KeyRenderDiff]), ExitStale, stale)
 	b.Line(`[ "$yd_add" -eq %d ] && [ "$yd_chg" -eq %d ] && [ "$yd_rm" -eq %d ] || yd_fail %d %s`, add, change, remove, ExitStale, stale)
 	b.Line(`[ "$(head -n %d "$yd_tmp/list")" = "$(cat "$yd_tmp/expected")" ] || yd_fail %d %s`, MaxObjects, ExitStale, stale)
 	b.Line(`yd_k apply --server-side --field-manager=yumdrake -f "$yd_res" >/dev/null || { yd_errs; yd_fail %d 'kubectl apply failed'; }`, ExitKubectl)

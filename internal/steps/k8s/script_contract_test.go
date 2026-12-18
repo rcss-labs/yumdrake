@@ -131,7 +131,7 @@ func TestScriptsKeepWhatTheLegReads(t *testing.T) {
 					t.Errorf("inspect report has no %q: %v", KeyChanges, inspected.Report)
 				}
 				if tc.use == spec.ActionK8sApply {
-					for _, key := range []string{KeyRender, "add", "change", "remove"} {
+					for _, key := range []string{KeyRender, KeyRenderDiff, "add", "change", "remove"} {
 						if _, ok := inspected.Report[key]; !ok {
 							t.Errorf("apply inspect report has no %q: %v", key, inspected.Report)
 						}

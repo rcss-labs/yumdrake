@@ -3,6 +3,8 @@ package k8s
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -35,24 +37,117 @@ diff -u -N /tmp/LIVE-1/v1.Service.shop.web.v2 /tmp/MERGED-1/v1.Service.shop.web.
 +MANIFEST-BODY
 `
 
+// fakeLabelAwk and fakePatchAwk make the fake kubectl label and patch the way
+// the real one prints offline: with -o json, one object after the other and
+// no separator between them (the real kubectl prints none with -o yaml either).
+// The label output is one compact JSON object per line, with the manifest text
+// kept in "x-raw" so a changed manifest changes the render.
+const fakeLabelAwk = `
+function esc(s) { gsub(/[\\"]/, "", s); return s }
+function val(s) { sub(/^[^:]*:[ ]*/, "", s); gsub(/"/, "", s); return s }
+function flush(  m, k) {
+  if (kind != "") {
+    k = index(lbl, "=")
+    m = "\"labels\":{\"" substr(lbl, 1, k - 1) "\":\"" substr(lbl, k + 1) "\"}"
+    if (name != "") m = m ",\"name\":\"" name "\""
+    if (ns != "") m = m ",\"namespace\":\"" ns "\""
+    printf "{\"apiVersion\":\"%s\",\"kind\":\"%s\",\"metadata\":{%s},\"x-raw\":\"%s\"}\n", api, kind, m, raw
+  }
+  api = ""; kind = ""; name = ""; ns = ""; raw = ""; meta = 0
+}
+/^---$/ { flush(); next }
+{ raw = raw esc($0) "\\n" }
+/^[^ #]/ { meta = ($0 ~ /^metadata:/) }
+/^apiVersion:/ { api = val($0) }
+/^kind:/ { kind = val($0) }
+meta && /^  name:/ { name = val($0) }
+meta && /^  namespace:/ { ns = val($0) }
+END { flush() }`
+
+const fakePatchAwk = `
+function g(k,  s) {
+  if (match($0, "\"" k "\":\"[^\"]*\"")) return substr($0, RSTART + length(k) + 4, RLENGTH - length(k) - 5)
+  return ""
+}
+{ print g("apiVersion") "|" g("kind") "|" g("name") "|" g("namespace") }`
+
+// fakeLabeled is what the fake kubectl prints for label --local -o json of raw.
+func fakeLabeled(raw string) string {
+	var out strings.Builder
+	field := func(line, key string) string {
+		m := regexp.MustCompile(`^` + key + `:[ ]*(.*)$`).FindStringSubmatch(line)
+		if m == nil {
+			return ""
+		}
+		return strings.ReplaceAll(m[1], `"`, "")
+	}
+	var api, kind, name, ns, body string
+	meta := false
+	flush := func() {
+		if kind != "" {
+			md := `"labels":{"yumdrake.io/apply-set":"shop-set"}`
+			if name != "" {
+				md += `,"name":"` + name + `"`
+			}
+			if ns != "" {
+				md += `,"namespace":"` + ns + `"`
+			}
+			fmt.Fprintf(&out, "{\"apiVersion\":\"%s\",\"kind\":\"%s\",\"metadata\":{%s},\"x-raw\":\"%s\"}\n", api, kind, md, body)
+		}
+		api, kind, name, ns, body, meta = "", "", "", "", "", false
+	}
+	for _, line := range strings.Split(strings.TrimSuffix(raw, "\n"), "\n") {
+		if line == "---" {
+			flush()
+			continue
+		}
+		body += strings.NewReplacer(`\`, "", `"`, "").Replace(line) + `\n`
+		if line != "" && line[0] != ' ' && line[0] != '#' {
+			meta = strings.HasPrefix(line, "metadata:")
+		}
+		switch {
+		case strings.HasPrefix(line, "apiVersion:"):
+			api = field(line, "apiVersion")
+		case strings.HasPrefix(line, "kind:"):
+			kind = field(line, "kind")
+		case meta && strings.HasPrefix(line, "  name:"):
+			name = field(line, `  name`)
+		case meta && strings.HasPrefix(line, "  namespace:"):
+			ns = field(line, `  namespace`)
+		}
+	}
+	flush()
+	return out.String()
+}
+
 // applyEnv is a script env whose fake kubectl behaves like a cluster for k8s-apply.
-func applyEnv(t *testing.T) *scriptEnv {
+func applyEnv(t *testing.T) *scriptEnv { return applyEnvWith(t, "") }
+
+// applyEnvWith runs the offline commands (label, patch, kustomize) through the
+// kubectl binary at realKubectl when it is not empty, and through the fake otherwise.
+func applyEnvWith(t *testing.T, realKubectl string) *scriptEnv {
 	t.Helper()
 	e := newScriptEnv(t)
 	e.file("ns-res", nsResources)
 	e.file("prune-res", nsResources)
 	e.file("diff-out", diffOut)
 	e.file("diff-rc", "1")
+	offline := `
+*" label --local "*) awk -v lbl="$yd_last" '` + fakeLabelAwk + `' "$yd_f"; exit 0 ;;
+*" patch --local "*) awk '` + fakePatchAwk + `' "$yd_f"; exit 0 ;;
+*" kustomize "*) cat "$d/kustomized"; exit 0 ;;`
+	if realKubectl != "" {
+		offline = `
+*" label --local "*|*" patch --local "*|*" kustomize "*) KUBECONFIG=/dev/null exec ` + realKubectl + ` "$@" ;;`
+	}
 	e.handle(`
-yd_prev=; yd_f=; yd_res=
+yd_prev=; yd_f=; yd_res=; yd_last=
 for a in "$@"; do
   [ "$yd_prev" = -f ] && yd_f=$a
   [ "$yd_prev" = get ] && yd_res=$a
-  yd_prev=$a
+  yd_prev=$a; yd_last=$a
 done
-case " $yd_args " in
-*" label --local "*) cat "$yd_f"; exit 0 ;;
-*" kustomize "*) cat "$d/kustomized"; exit 0 ;;
+case " $yd_args " in` + offline + `
 *" api-resources "*"--verbs=list,delete"*) cat "$d/prune-res"; exit 0 ;;
 *" api-resources "*) cat "$d/ns-res"; exit 0 ;;
 *" diff "*) cat "$d/diff-out"; exit "$(cat "$d/diff-rc")" ;;
@@ -117,8 +212,8 @@ func TestApplyInspectPlainFolder(t *testing.T) {
 	e.workspace("src/deploy/sub/c.yaml", "kind: Ignored\n") // not recursive
 	ins := inspect(t, e, applyInput(nil))
 
-	want := deployYML + "\n---\n" + secretYML + "\n" // sorted: a.yml, b.yaml
-	if got := ins.Report[KeyRender]; got != hexSum(want) {
+	want := fakeLabeled(deployYML + "\n---\n" + secretYML + "\n") // sorted: a.yml, b.yaml
+	if got := ins.Report[KeyRender]; got != hexSum(want) || strings.Count(want, "\n") != 2 {
 		t.Errorf("render = %s, want the hash of the sorted, joined, labelled render", got)
 	}
 	for k, v := range map[string]string{KeyChanges: "2", "add": "1", "change": "1", "remove": "0"} {
@@ -132,7 +227,7 @@ func TestApplyInspectPlainFolder(t *testing.T) {
 	}
 	var label bool
 	for _, c := range e.calls() {
-		if strings.Contains(c, "label --local") && strings.HasSuffix(c, "yumdrake.io/apply-set=shop-set") {
+		if strings.Contains(c, "label --local") && strings.Contains(c, " -o json ") && strings.HasSuffix(c, "yumdrake.io/apply-set=shop-set") {
 			label = true
 		}
 		if strings.Contains(c, " get ") && !strings.Contains(c, "get namespace ") {
@@ -148,7 +243,7 @@ func TestApplyInspectSingleFile(t *testing.T) {
 	e := applyEnv(t)
 	e.workspace("src/app.yaml", deployYML)
 	ins := inspect(t, e, applyInput(func(in *ScriptInput) { in.Plan.Manifests = "app.yaml" }))
-	if ins.Report[KeyRender] != hexSum(deployYML) {
+	if ins.Report[KeyRender] != hexSum(fakeLabeled(deployYML)) {
 		t.Errorf("render = %s", ins.Report[KeyRender])
 	}
 }
@@ -160,7 +255,7 @@ func TestApplyKustomize(t *testing.T) {
 		e.workspace("src/deploy/ignored.yaml", "kind: Ignored\n")
 		e.file("kustomized", deployYML)
 		ins := inspect(t, e, applyInput(nil))
-		if ins.Report[KeyRender] != hexSum(deployYML) {
+		if ins.Report[KeyRender] != hexSum(fakeLabeled(deployYML)) {
 			t.Errorf("render = %s", ins.Report[KeyRender])
 		}
 		if !strings.Contains(strings.Join(e.calls(), "\n"), "kustomize ./src/deploy") {
@@ -195,7 +290,7 @@ func TestApplyRefused(t *testing.T) {
 			e := applyEnv(t)
 			e.workspace("src/deploy/a.yaml", tc.manifest)
 			for _, mk := range []func(ScriptInput) (string, error){applyInspectScript, func(in ScriptInput) (string, error) {
-				in.Inspected = &Inspection{Report: map[string]string{KeyRender: hexSum("x"), "add": "0", "change": "0", "remove": "0"}}
+				in.Inspected = &Inspection{Report: map[string]string{KeyRender: hexSum("x"), KeyRenderDiff: hexSum("y"), "add": "0", "change": "0", "remove": "0"}}
 				return applyScript(in)
 			}} {
 				code, out := e.run(mustScript(t, mk, applyInput(nil)), applyOut)
@@ -218,7 +313,7 @@ func TestApplyInspectNoDiff(t *testing.T) {
 	e.file("diff-out", "")
 	e.file("diff-rc", "0")
 	ins := inspect(t, e, applyInput(nil))
-	if ins.Report[KeyChanges] != "0" || len(ins.Objects) != 0 || ins.Report[KeyRender] != hexSum(deployYML+"\n") {
+	if ins.Report[KeyChanges] != "0" || len(ins.Objects) != 0 || ins.Report[KeyRender] != hexSum(fakeLabeled(deployYML+"\n")) {
 		t.Errorf("inspection = %+v", ins)
 	}
 }
@@ -361,6 +456,46 @@ func TestApplyAct(t *testing.T) {
 		}
 		noApply(t, e)
 	})
+	t.Run("stale: the same counts but another object to prune", func(t *testing.T) {
+		e := pruneEnv(t)
+		in := applyInput(prune)
+		ins := inspect(t, e, in)
+		e.file("get-configmaps", "ConfigMap old o=\nConfigMap other o=\n")
+		if code, out := act(t, e, in, ins); code != ExitStale {
+			t.Fatalf("exit %d: %s", code, out)
+		}
+		noApply(t, e)
+	})
+	t.Run("stale: the same objects but another diff body", func(t *testing.T) {
+		e := pruneEnv(t)
+		in := applyInput(prune)
+		ins := inspect(t, e, in)
+		e.file("diff-out", strings.Replace(diffOut, "+  note: SECRET-VALUE", "+  note: ANOTHER-VALUE", 1))
+		if code, out := act(t, e, in, ins); code != ExitStale {
+			t.Fatalf("exit %d: %s", code, out)
+		}
+		noApply(t, e)
+	})
+	t.Run("the diff's temp paths and times moving is not stale", func(t *testing.T) {
+		e := pruneEnv(t)
+		in := applyInput(prune)
+		ins := inspect(t, e, in)
+		moved := strings.NewReplacer("LIVE-1", "LIVE-2", "MERGED-1", "MERGED-2", "2024-01-01", "2025-05-05").Replace(diffOut)
+		e.file("diff-out", moved)
+		if code, out := act(t, e, in, ins); code != 0 {
+			t.Fatalf("exit %d: %s", code, out)
+		}
+	})
+	t.Run("act needs the diff hash", func(t *testing.T) {
+		e := pruneEnv(t)
+		in := applyInput(prune)
+		ins := inspect(t, e, in)
+		delete(ins.Report, KeyRenderDiff)
+		in.Out, in.Inspected = applyAct, ins
+		if _, err := applyScript(in); err == nil {
+			t.Error("no error")
+		}
+	})
 	t.Run("apply failure", func(t *testing.T) {
 		e := pruneEnv(t)
 		in := applyInput(nil)
@@ -372,7 +507,7 @@ func TestApplyAct(t *testing.T) {
 	})
 	t.Run("a prune the plan does not allow is not scripted", func(t *testing.T) {
 		in := applyInput(nil)
-		in.Inspected = &Inspection{Report: map[string]string{KeyRender: hexSum("x"), "add": "0", "change": "0", "remove": "1"},
+		in.Inspected = &Inspection{Report: map[string]string{KeyRender: hexSum("x"), KeyRenderDiff: hexSum("y"), "add": "0", "change": "0", "remove": "1"},
 			Objects: []Object{{Kind: "ConfigMap", Name: "old", Change: "prune"}}}
 		if _, err := applyScript(in); err == nil {
 			t.Error("no error")
@@ -395,4 +530,63 @@ func TestApplyScriptRefusesBadValues(t *testing.T) {
 			t.Errorf("%s: no error", name)
 		}
 	}
+}
+
+// stripDiffHeaders is the diff body the scripts hash: every line but the
+// file headers of each object (diff, ---, +++), which carry temp paths and times.
+func stripDiffHeaders(diff string) string {
+	var out strings.Builder
+	header := false
+	for _, l := range strings.SplitAfter(diff, "\n") {
+		switch {
+		case strings.HasPrefix(l, "diff "):
+			header = true
+		case strings.HasPrefix(l, "@@"):
+			header = false
+			out.WriteString(l)
+		case header && (strings.HasPrefix(l, "--- ") || strings.HasPrefix(l, "+++ ")):
+		default:
+			out.WriteString(l)
+		}
+	}
+	return out.String()
+}
+
+func TestApplyInspectKeepsTheDiffBodyHash(t *testing.T) {
+	e := applyEnv(t)
+	e.workspace("src/deploy/a.yaml", deployYML)
+	ins := inspect(t, e, applyInput(nil))
+	want := hexSum(stripDiffHeaders(diffOut))
+	if got := ins.Report[KeyRenderDiff]; got != want {
+		t.Errorf("%s = %s, want the hash of the diff without its file headers (%s)", KeyRenderDiff, got, want)
+	}
+	if strings.Contains(stripDiffHeaders(diffOut), "/tmp/") || !strings.Contains(stripDiffHeaders(diffOut), "SECRET-VALUE") {
+		t.Fatal("test helper does not strip what it should")
+	}
+}
+
+// Every object of a multi-object render is checked and kept out of the prune
+// set; real kubectl prints no separator between labelled objects.
+func TestApplyEveryObjectOfTheRenderCounts(t *testing.T) {
+	t.Run("a refused object that is not the last", func(t *testing.T) {
+		e := applyEnv(t)
+		e.workspace("src/deploy/a.yaml", strings.Replace(deployYML, "namespace: shop", "namespace: other", 1))
+		e.workspace("src/deploy/b.yaml", secretYML)
+		if code, out := e.run(mustScript(t, applyInspectScript, applyInput(nil)), applyOut); code != ExitRefused || !strings.Contains(out, "Deployment/web is in another namespace") {
+			t.Fatalf("exit %d: %s", code, out)
+		}
+	})
+	t.Run("an earlier rendered object is not pruned", func(t *testing.T) {
+		e := pruneEnv(t)
+		e.workspace("src/deploy/z.yaml", "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: old\n")
+		ins := inspect(t, e, applyInput(func(in *ScriptInput) { in.Plan.AllowPrune = true }))
+		for _, o := range ins.Objects {
+			if o.Change == "prune" && o.Name == "old" {
+				t.Errorf("the rendered ConfigMap old is a prune candidate: %+v", ins.Objects)
+			}
+		}
+		if ins.Report["remove"] != "1" {
+			t.Errorf("report = %v", ins.Report)
+		}
+	})
 }
