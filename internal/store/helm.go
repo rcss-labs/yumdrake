@@ -3,16 +3,16 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // HelmRepositoryPurpose is the cipher purpose a private chart repository's
 // password is stored under. Admin encrypts it; the runner decrypts it to give
 // it to the Helm task.
 const HelmRepositoryPurpose = "helm-repository"
-
-// errHelmNotImplemented marks the contract stubs the store task replaces.
-var errHelmNotImplemented = errors.New("helm store: not implemented")
 
 // HelmCluster is one EKS cluster that helm-* steps running in RunLocation may name.
 type HelmCluster struct {
@@ -91,7 +91,31 @@ func (s HelmSettings) AllowsRunLocation(runLocation string) bool {
 // run location, then cluster), or the defaults when none are stored. Nil
 // lists read as empty ones.
 func LoadHelmSettings(ctx context.Context, db DBTX) (HelmSettings, error) {
-	return HelmSettings{}, errHelmNotImplemented
+	s := DefaultHelmSettings()
+	err := db.QueryRow(ctx, `SELECT image, helm_version, diff_version, diff_timeout_seconds,
+approval_timeout_seconds, helm_timeout_seconds, updated_at, updated_by
+FROM helm_settings WHERE id = 1`).Scan(&s.Image, &s.HelmVersion, &s.DiffVersion,
+		&s.DiffTimeoutSeconds, &s.ApprovalTimeoutSeconds, &s.HelmTimeoutSeconds, &s.UpdatedAt, &s.UpdatedBy)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return HelmSettings{}, fmt.Errorf("load helm settings: %w", err)
+	}
+	rows, err := db.Query(ctx, `SELECT run_location, cluster FROM helm_clusters ORDER BY run_location, cluster`)
+	if err != nil {
+		return HelmSettings{}, fmt.Errorf("load helm clusters: %w", err)
+	}
+	defer rows.Close()
+	s.Clusters = []HelmCluster{}
+	for rows.Next() {
+		var c HelmCluster
+		if err := rows.Scan(&c.RunLocation, &c.Cluster); err != nil {
+			return HelmSettings{}, fmt.Errorf("scan helm cluster: %w", err)
+		}
+		s.Clusters = append(s.Clusters, c)
+	}
+	if err := rows.Err(); err != nil {
+		return HelmSettings{}, fmt.Errorf("load helm clusters: %w", err)
+	}
+	return s, nil
 }
 
 // SaveHelmSettings stores or replaces the settings row and replaces the
@@ -99,7 +123,30 @@ func LoadHelmSettings(ctx context.Context, db DBTX) (HelmSettings, error) {
 // transaction: the row and the clusters change together, with the audit
 // entry. It does not validate.
 func SaveHelmSettings(ctx context.Context, db DBTX, s HelmSettings, by string) error {
-	return errHelmNotImplemented
+	if _, err := db.Exec(ctx, `INSERT INTO helm_settings (id, image, helm_version, diff_version,
+diff_timeout_seconds, approval_timeout_seconds, helm_timeout_seconds, updated_at, updated_by)
+VALUES (1, $1, $2, $3, $4, $5, $6, now(), $7)
+ON CONFLICT (id) DO UPDATE SET image = EXCLUDED.image, helm_version = EXCLUDED.helm_version,
+diff_version = EXCLUDED.diff_version, diff_timeout_seconds = EXCLUDED.diff_timeout_seconds,
+approval_timeout_seconds = EXCLUDED.approval_timeout_seconds, helm_timeout_seconds = EXCLUDED.helm_timeout_seconds,
+updated_at = now(), updated_by = EXCLUDED.updated_by`,
+		s.Image, s.HelmVersion, s.DiffVersion, s.DiffTimeoutSeconds, s.ApprovalTimeoutSeconds, s.HelmTimeoutSeconds, by); err != nil {
+		return fmt.Errorf("save helm settings: %w", err)
+	}
+	if _, err := db.Exec(ctx, "DELETE FROM helm_clusters"); err != nil {
+		return fmt.Errorf("replace helm clusters: %w", err)
+	}
+	seen := map[HelmCluster]bool{}
+	for _, c := range s.Clusters {
+		if seen[c] {
+			continue
+		}
+		seen[c] = true
+		if _, err := db.Exec(ctx, "INSERT INTO helm_clusters (run_location, cluster) VALUES ($1, $2)", c.RunLocation, c.Cluster); err != nil {
+			return fmt.Errorf("save helm cluster: %w", err)
+		}
+	}
+	return nil
 }
 
 // HelmRepository is one private chart repository of Admin, Helm, without its
@@ -120,14 +167,48 @@ type HelmRepository struct {
 
 // ListHelmRepositories returns every repository, sorted by name.
 func ListHelmRepositories(ctx context.Context, db DBTX) ([]HelmRepository, error) {
-	return nil, errHelmNotImplemented
+	rows, err := db.Query(ctx, "SELECT "+helmRepositoryColumns+" FROM helm_repositories ORDER BY name")
+	if err != nil {
+		return nil, fmt.Errorf("list helm repositories: %w", err)
+	}
+	defer rows.Close()
+	out := []HelmRepository{}
+	for rows.Next() {
+		r, err := scanHelmRepository(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan helm repository: %w", err)
+		}
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list helm repositories: %w", err)
+	}
+	return out, nil
+}
+
+const helmRepositoryColumns = `id, name, url, username, password_hint, version, created_at, updated_at`
+
+func scanHelmRepository(row interface{ Scan(...any) error }, extra ...any) (HelmRepository, error) {
+	var r HelmRepository
+	dest := append([]any{&r.ID, &r.Name, &r.URL, &r.Username, &r.PasswordHint, &r.Version, &r.CreatedAt, &r.UpdatedAt}, extra...)
+	if err := row.Scan(dest...); err != nil {
+		return HelmRepository{}, err
+	}
+	return r, nil
 }
 
 // CreateHelmRepository stores a repository with its already-encrypted
 // password (HelmRepositoryPurpose). It returns ErrDuplicate when the name or
 // the URL is taken.
 func CreateHelmRepository(ctx context.Context, db DBTX, r HelmRepository, passwordCiphertext []byte) (HelmRepository, error) {
-	return HelmRepository{}, errHelmNotImplemented
+	created, err := scanHelmRepository(db.QueryRow(ctx,
+		`INSERT INTO helm_repositories (name, url, username, password_ciphertext, password_hint)
+		 VALUES ($1, $2, $3, $4, $5) RETURNING `+helmRepositoryColumns,
+		r.Name, r.URL, r.Username, passwordCiphertext, r.PasswordHint))
+	if err != nil {
+		return HelmRepository{}, fmt.Errorf("create helm repository: %w", mapError(err))
+	}
+	return created, nil
 }
 
 // UpdateHelmRepository changes the URL and username of repository r.ID, and
@@ -135,16 +216,47 @@ func CreateHelmRepository(ctx context.Context, db DBTX, r HelmRepository, passwo
 // r.Version. It returns ErrNotFound for an unknown id, ErrStale for a stale
 // version and ErrDuplicate for a URL another repository has.
 func UpdateHelmRepository(ctx context.Context, db DBTX, r HelmRepository, passwordCiphertext []byte) (HelmRepository, error) {
-	return HelmRepository{}, errHelmNotImplemented
+	query := `UPDATE helm_repositories SET url = $3, username = $4, version = version + 1, updated_at = now()
+		WHERE id = $1 AND version = $2 RETURNING ` + helmRepositoryColumns
+	args := []any{r.ID, r.Version, r.URL, r.Username}
+	if passwordCiphertext != nil {
+		query = `UPDATE helm_repositories SET url = $3, username = $4, password_ciphertext = $5, password_hint = $6,
+			version = version + 1, updated_at = now() WHERE id = $1 AND version = $2 RETURNING ` + helmRepositoryColumns
+		args = append(args, passwordCiphertext, r.PasswordHint)
+	}
+	updated, err := scanHelmRepository(db.QueryRow(ctx, query, args...))
+	if err == nil {
+		return updated, nil
+	}
+	err = mapError(err)
+	if !errors.Is(err, ErrNotFound) {
+		return HelmRepository{}, fmt.Errorf("update helm repository: %w", err)
+	}
+	var current int64
+	if err := db.QueryRow(ctx, "SELECT version FROM helm_repositories WHERE id = $1", r.ID).Scan(&current); err != nil {
+		return HelmRepository{}, fmt.Errorf("update helm repository: %w", mapError(err))
+	}
+	return HelmRepository{}, fmt.Errorf("update helm repository: %w", ErrStale)
 }
 
 // DeleteHelmRepository removes a repository; ErrNotFound when there is none.
 func DeleteHelmRepository(ctx context.Context, db DBTX, id int64) (HelmRepository, error) {
-	return HelmRepository{}, errHelmNotImplemented
+	deleted, err := scanHelmRepository(db.QueryRow(ctx,
+		"DELETE FROM helm_repositories WHERE id = $1 RETURNING "+helmRepositoryColumns, id))
+	if err != nil {
+		return HelmRepository{}, fmt.Errorf("delete helm repository: %w", mapError(err))
+	}
+	return deleted, nil
 }
 
 // HelmRepositoryByName returns a repository and its encrypted password, for
 // the runner; ErrNotFound when there is none.
 func HelmRepositoryByName(ctx context.Context, db DBTX, name string) (HelmRepository, []byte, error) {
-	return HelmRepository{}, nil, errHelmNotImplemented
+	var ciphertext []byte
+	r, err := scanHelmRepository(db.QueryRow(ctx,
+		"SELECT "+helmRepositoryColumns+", password_ciphertext FROM helm_repositories WHERE name = $1", name), &ciphertext)
+	if err != nil {
+		return HelmRepository{}, nil, fmt.Errorf("get helm repository: %w", mapError(err))
+	}
+	return r, ciphertext, nil
 }
