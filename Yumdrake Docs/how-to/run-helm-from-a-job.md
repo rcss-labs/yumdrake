@@ -61,6 +61,7 @@ Admin, Helm holds the settings that the plan and the tasks check:
 
 - **Image:** pinned by digest. Admin refuses an image that is not pinned by digest.
 - **Versions:** the Helm and helm-diff versions, each an exact `x.y.z` such as `3.16.2`, required once an image is set.
+- **kubectl version:** optional, an exact `x.y.z`. Only the k8s steps use it: see [Run Kubernetes steps from a job](run-kubernetes-steps-from-a-job.md).
 - **Clusters per run location:** at most 100 in all. A run location is lower-case letters, digits and hyphens. A cluster name follows the EKS rule `^[0-9A-Za-z][A-Za-z0-9_-]{0,99}$`. A run location with no cluster is not allowed.
 - **Timeouts:** the diff timeout 1 to 360 minutes, the approval timeout 5 to 10080 minutes, and the helm timeout 0.5 to 360 minutes.
 - **Private repositories:** a name of lower-case letters, digits and hyphens, at most 63 characters, fixed after creation. The URL is `https://host[/path]` or `oci://host[:port][/path]`, without user info, query, fragment, tag or digest. The user name is at most 256 characters. The password is write-only and stored encrypted; it is shown as its last four characters only when it is 8 characters or longer. Changing the URL needs the password again.
