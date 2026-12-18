@@ -52,6 +52,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/steps/runcode"
 	"github.com/rcss-labs/yumdrake/internal/steps/s3action"
 	"github.com/rcss-labs/yumdrake/internal/steps/s3publish"
+	"github.com/rcss-labs/yumdrake/internal/steps/snykcheck"
 	"github.com/rcss-labs/yumdrake/internal/steps/ssmcommand"
 	"github.com/rcss-labs/yumdrake/internal/steps/terraducktel"
 	"github.com/rcss-labs/yumdrake/internal/steps/terragrunt"
@@ -125,7 +126,7 @@ func NewApprovalWaiter(pool *pgxpool.Pool) approval.Waiter {
 // registered earlier under those names: "resolve", "revalidate",
 // "copy-config", "ecr-promote", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown",
 // "ecs-resume", "ecs-scale", "ecs-run-task", "log-check", "ec2-action", "ssm-command", "asg-action", "rds-action", "events-rule", "s3-action", "git-checkout", "run-code", "terragrunt-plan", "terragrunt-apply",
-// "s3-publish", "cf-invalidation", "cf-origin" (with its generated restore), "github-workflow", "http-request", "terraducktel-apply", "terraducktel-plan" and "terraducktel-drift". The artifact store is built once and shared
+// "s3-publish", "cf-invalidation", "cf-origin" (with its generated restore), "github-workflow", "http-request", "terraducktel-apply", "terraducktel-plan", "terraducktel-drift" and "snyk-check". The artifact store is built once and shared
 // by the steps that read or write config copies.
 func RegisterExecutors(ctx context.Context, log *slog.Logger, cfg config.Runner, pool *pgxpool.Pool, r Registrar) error {
 	id, err := newIdentity(ctx, log, cfg, pool)
@@ -146,6 +147,10 @@ func RegisterExecutors(ctx context.Context, log *slog.Logger, cfg config.Runner,
 	githubClient := app.GitHubClients(pool, id.cipher, cfg.GitHubAPIURL, log)
 	tdtClients := app.NewTerraDuckTelClients(pool, id.cipher, log)
 	deps := resolveDeps(cfg, pool, id, copies, githubClient, tdtClients)
+	// One Snyk client, rebuilt when the connection changes; its errors never
+	// carry the token. The plan and the legs read findings through it.
+	snykClients := app.NewSnykClients(pool, id.cipher, log)
+	deps.Snyk = snykClients.Client
 	// The steps that pause for an approval put this in their Deps as they are registered below.
 	approvals := NewApprovalWaiter(pool)
 	r.Register("resolve", resolve.New(deps))
@@ -212,6 +217,13 @@ func RegisterExecutors(ctx context.Context, log *slog.Logger, cfg config.Runner,
 		MaxBytes:       cfg.PromoteMaxBytes,
 		DefaultTimeout: cfg.RolloutTimeout,
 		Approvals:      approvals,
+		Snyk:           snykClients.Client,
+	}))
+	r.Register(spec.UseSnykCheck, snykcheck.New(snykcheck.Deps{
+		AWS:       id.credentials.For,
+		Options:   cfg.AWS,
+		Snyk:      snykClients.Client,
+		Approvals: approvals,
 	}))
 	r.Register("events-rule", eventsrule.New(eventsrule.Deps{
 		AWS:     id.credentials.For,
