@@ -326,6 +326,11 @@ export interface JobStep {
   cache?: string;
   /** run-code: the names of the values the code writes to $YUMDRAKE_OUTPUTS for later steps. */
   outputs?: string[];
+  /** terragrunt-plan and terragrunt-apply (path, from, image, cpu, memory and outputs are shared with run-code). */
+  run_in?: string;
+  all?: boolean;
+  allow_destroy?: boolean;
+  expect?: string;
   /** s3-publish (from, to and to_account are shared with s3-action). */
   delete?: boolean;
   last?: string[];
@@ -1476,6 +1481,29 @@ export interface PlanSource {
 }
 
 /** The resolved form of one generic step for one service (manifest.StepPlan). */
+/** A terragrunt-plan or terragrunt-apply step as the plan pinned it. Timeouts and approval_timeout are nanoseconds. */
+export interface PlannedTerragrunt {
+  from: string;
+  repo?: string;
+  commit?: string;
+  path: string;
+  all?: boolean;
+  run_in: string;
+  region?: string;
+  image: string;
+  cpu: number;
+  memory: number;
+  parallelism: number;
+  plan_timeout: number;
+  apply_timeout?: number;
+  approval_timeout?: number;
+  allow_destroy?: boolean;
+  expect?: string;
+  outputs?: string[];
+  /** "run": the plan files are deleted at the end of the run; "leg": at the end of the step. */
+  retention: string;
+}
+
 export interface PlanStep {
   name: string;
   use: string;
@@ -1560,6 +1588,8 @@ export interface PlanStep {
   set?: PlanGroupSizes;
   /** asg-action start: the instances an empty group with nothing recorded gets. */
   count?: number;
+  /** terragrunt-plan and terragrunt-apply: what the plan pinned. */
+  terragrunt?: PlannedTerragrunt;
   /** lambda-deploy and lambda-invoke: the function and what the plan saw of it. */
   lambda?: PlanLambda;
   /** lambda-invoke: the JSON sent, placeholders filled in, and the alias or version called. */

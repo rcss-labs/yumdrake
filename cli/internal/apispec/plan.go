@@ -145,6 +145,34 @@ type PlannedOrigin struct {
 	TargetGroup bool `json:"target_group,omitempty"`
 }
 
+// Terragrunt is a terragrunt-plan or terragrunt-apply step as the plan pinned
+// it. Repo and Commit are for people to read; the timeouts are nanoseconds.
+type Terragrunt struct {
+	From   string `json:"from"`
+	Repo   string `json:"repo,omitempty"`
+	Commit string `json:"commit,omitempty"`
+	Path   string `json:"path"`
+	All    bool   `json:"all,omitempty"`
+	RunIn  string `json:"run_in"`
+	Region string `json:"region,omitempty"`
+	Image  string `json:"image"`
+
+	CPU         int           `json:"cpu"`
+	Memory      int           `json:"memory"`
+	Parallelism int           `json:"parallelism"`
+	PlanTimeout time.Duration `json:"plan_timeout"`
+	// ApplyTimeout and ApprovalTimeout are for terragrunt-apply.
+	ApplyTimeout    time.Duration `json:"apply_timeout,omitempty"`
+	ApprovalTimeout time.Duration `json:"approval_timeout,omitempty"`
+	AllowDestroy    bool          `json:"allow_destroy,omitempty"`
+	// Expect is "no-changes" or "" (terragrunt-plan only).
+	Expect  string   `json:"expect,omitempty"`
+	Outputs []string `json:"outputs,omitempty"`
+	// Retention is "run" (plan files deleted at the end of the run) or "leg"
+	// (at the end of the step).
+	Retention string `json:"retention"`
+}
+
 // PlannedRecord is what a route53-record plan pinned. Changes holds only the
 // records the step changes; SetIdentifiers (sorted) every record of a weighted
 // set; Others the records not changed, with their weight. Unchanged says the
@@ -281,6 +309,8 @@ type StepPlan struct {
 	CPU     int             `json:"cpu,omitempty"`
 	Memory  int             `json:"memory,omitempty"`
 	Cache   bool            `json:"cache,omitempty"`
+	// Terragrunt is set for a terragrunt-plan or terragrunt-apply step.
+	Terragrunt *Terragrunt `json:"terragrunt,omitempty"`
 
 	Delete *bool    `json:"delete,omitempty"`
 	Last   []string `json:"last,omitempty"`

@@ -881,6 +881,48 @@ func TestDescribeStepSaysWhatEachGenericStepWillDoInPlainWords(t *testing.T) {
 	}
 }
 
+func TestDescribeStepSaysWhatTheTerragruntStepsWillDo(t *testing.T) {
+	cases := []struct {
+		name   string
+		step   apispec.StepPlan
+		want   []string
+		absent []string
+	}{
+		{"minimal plan has no repository or parallelism", apispec.StepPlan{Name: "plan", Use: "terragrunt-plan", Terragrunt: &apispec.Terragrunt{
+			From: "app", Path: "prod/net", RunIn: "fargate", Image: "registry.example.com/tg@sha256:0123", CPU: 1024, Memory: 2048,
+			PlanTimeout: 10 * time.Minute, Retention: "run"}},
+			[]string{`plan unit "prod/net" in folder "app"`, "run in fargate", "image registry.example.com/tg@sha256:0123", "1024 cpu units, 2048 MiB", "plan timeout 10m0s", "plan files deleted at the end of the run"},
+			[]string{"repository", "parallelism", "destroy", "expect"}},
+		{"apply of every unit with repository, parallelism, destroy and outputs", apispec.StepPlan{Name: "apply", Use: "terragrunt-apply", Terragrunt: &apispec.Terragrunt{
+			From: "infra", Repo: "rcss-labs/infra", Commit: "0123456789abcdef0123", Path: "prod", All: true, RunIn: "fargate", Region: "eu-west-1",
+			Image: "registry.example.com/tg@sha256:0123", CPU: 2048, Memory: 4096, Parallelism: 4, PlanTimeout: 10 * time.Minute, ApplyTimeout: 30 * time.Minute,
+			AllowDestroy: true, Outputs: []string{"vpc_id", "subnet_ids"}, Retention: "leg"}},
+			[]string{`apply every unit under "prod" in folder "infra"`, "repository rcss-labs/infra at 0123456789ab", "run in fargate, region eu-west-1",
+				"parallelism 4 at a time", "plan timeout 10m0s, apply timeout 30m0s", "destroy allowed", "outputs vpc_id, subnet_ids", "plan files deleted at the end of the step"}, nil},
+		{"apply that refuses a destroy", apispec.StepPlan{Name: "apply", Use: "terragrunt-apply", Terragrunt: &apispec.Terragrunt{
+			From: "infra", Path: ".", RunIn: "fargate", Image: "x", Retention: "leg"}},
+			[]string{"destroy refused"}, nil},
+		{"plan expecting no changes", apispec.StepPlan{Name: "plan", Use: "terragrunt-plan", Terragrunt: &apispec.Terragrunt{
+			From: "infra", Path: ".", RunIn: "fargate", Image: "x", Expect: "no-changes", Retention: "leg"}},
+			[]string{"expect no changes"}, nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := describeStep(tc.step)
+			for _, fragment := range tc.want {
+				if !strings.Contains(got, fragment) {
+					t.Errorf("describeStep = %q, want it to contain %q", got, fragment)
+				}
+			}
+			for _, fragment := range tc.absent {
+				if strings.Contains(got, fragment) {
+					t.Errorf("describeStep = %q, want it not to contain %q", got, fragment)
+				}
+			}
+		})
+	}
+}
+
 func i32(n int32) *int32 { return &n }
 
 func TestDescribeStepSaysWhatTheLambdaStepsWillDo(t *testing.T) {
