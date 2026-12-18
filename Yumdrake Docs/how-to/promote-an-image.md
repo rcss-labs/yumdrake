@@ -82,7 +82,7 @@ If the step ends **unknown**, use **Check again**: the step reads the destinatio
 - `wait` (default `10m`, from `1s` to `2h`) is how long the leg waits for a scan that has not finished. After that the image counts as unscanned.
 - `allow_unscanned` (default `false`): an unscanned image fails unless it is `true`. A failed scan, an unsupported image and expired scan eligibility also count as unscanned, and fail at once without waiting.
 - Informational, undefined and untriaged findings are listed but never decide.
-- The plan lists the findings (CVE, severity, package and fixed version; at most 100, with the counts of all of them). A plan whose scan is complete and already reaches `fail_on` fails its check, so the run does not start.
+- The plan lists the findings (CVE, severity, package and fixed version; at most 100, with the counts of all of them). A plan whose scan is complete and already reaches `fail_on`, or whose image will not be scanned (failed, unsupported or expired) while `allow_unscanned` is `false`, fails its check, so the run does not start. A scan that has not finished passes the plan: the leg waits for it.
 - For a multi-architecture image, the findings of every image in it are judged.
 - The leg reads the findings again before copying. The gate runs even when the image is already in the destination.
 - The time spent waiting for a scan or an approval does not count against the step's `timeout`.
