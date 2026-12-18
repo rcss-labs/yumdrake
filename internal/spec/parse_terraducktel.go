@@ -65,11 +65,7 @@ func (p *parser) terraDuckTelStep(n *yaml.Node, fields map[string]*yaml.Node, st
 		}
 	}
 	if step.Use == UseTerraDuckTelApply {
-		if node := fields["approve"]; node != nil {
-			t.Approve = parseTerraDuckTelApprove(p, node)
-		} else {
-			p.add(n.Line, "terraducktel-apply needs approve: (groups and/or users) — a person approves between the plan and the apply")
-		}
+		t.Approve = parseTerraDuckTelApprove(p, n, fields["approve"])
 	}
 	if node := fields["expect"]; node != nil {
 		t.Expect = p.oneOf(node, "expect", []string{TerraDuckTelExpectNoChanges})
@@ -82,13 +78,20 @@ func (p *parser) terraDuckTelStep(n *yaml.Node, fields map[string]*yaml.Node, st
 	}
 }
 
-// parseTerraDuckTelApprove reads approve: groups and users, each a list of
-// names, at least one entry in all.
+// parseTerraDuckTelApprove reads approve: of a terraducktel-apply step (stepNode
+// is the step, node its approve value or nil): required, groups and users each
+// a list of names, at least one entry in all. Both the parse and the "approve
+// required" rule live here, so wiring in the approval engine deletes this one
+// function.
 //
 // TODO(approvals): temporary. The approval engine will own this parse; when
 // its contract is on main, replace this function with the engine's parser and
 // TerraDuckTelApprove with its type. The YAML shape stays.
-func parseTerraDuckTelApprove(p *parser, n *yaml.Node) *TerraDuckTelApprove {
+func parseTerraDuckTelApprove(p *parser, stepNode, n *yaml.Node) *TerraDuckTelApprove {
+	if n == nil {
+		p.add(stepNode.Line, "terraducktel-apply needs approve: (groups and/or users) — a person approves between the plan and the apply")
+		return nil
+	}
 	fields := p.fields(n, "approve", "groups", "users")
 	if fields == nil {
 		return nil
