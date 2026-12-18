@@ -88,6 +88,22 @@ If the step ends **unknown**, use **Check again**: the step reads the destinatio
 - The time spent waiting for a scan or an approval does not count against the step's `timeout`.
 - The source account's deployment role needs `ecr:DescribeImageScanFindings` on the source repositories. See [Access for ecr-promote](connect-an-aws-account.md#access-for-ecr-promote).
 
+## Require ECR's signing record
+
+`signed_by` reads ECR's own managed-signing record for the exact source digest and requires it before anything is copied:
+
+```yaml
+    signed_by: {profile: "arn:aws:signer:eu-central-1:111122223333:/signing-profiles/yumdrake_images", wait: 10m}
+```
+
+- `profile` is an AWS Signer signing profile ARN, `arn:aws:signer:<region>:<account>:/signing-profiles/<name>`, optionally followed by `/<version>`. The value is literal.
+- The record must be `COMPLETE` for that profile. `IN_PROGRESS` is waited for up to `wait` (default `10m`, from `1s` to `2h`), and then the leg fails.
+- `FAILED`, no record for the profile, or a record without a status fails the leg before anything is copied. The error carries the status, for example `FAILED (code): reason`.
+- This checks ECR's own signing record (ECR managed signing, where registry signing rules sign images on push). It is not a cryptographic verification of the signature. An image signed by hand with the notation CLI has no record, so it fails.
+- The record is read in the source account and region with that account's deployment role, which needs `ecr:DescribeImageSigningStatus` on the source repository. See [Access for ecr-promote](connect-an-aws-account.md#access-for-ecr-promote).
+- The leg checks `signed_by`, then `scan`, then copies. The time spent waiting for a signing does not count against the step's `timeout`.
+- Without `signed_by` there is no signing check, and the plan does not mention signing. The plan shows the profile and the status, and fails its check at once on `FAILED` or a missing record.
+
 ## Things to know
 
 - Restore does not cover `ecr-promote`: nothing is removed. An extra `tag` that moved is not moved back (the log says where it was).
