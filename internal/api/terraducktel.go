@@ -4,9 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
-	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
@@ -21,10 +19,6 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/store"
 	"github.com/rcss-labs/yumdrake/internal/terraducktel"
 )
-
-// terraDuckTelKeyPurpose binds the ciphertext of a TerraDuckTel key to its use.
-// TODO(terraducktel): use terraducktel.KeyPurpose
-const terraDuckTelKeyPurpose = "terraducktel-connection"
 
 const (
 	terraDuckTelKeyPrefix        = "tdt_"
@@ -53,31 +47,14 @@ func (s *server) terraDuckTelRoutes() []routeDef {
 }
 
 // terraDuckTelURLProblem says why a server address is refused, or "" when it
-// is fine: https for any host, http only for a loopback host; no user info,
-// query or fragment.
-// TODO(terraducktel): use terraducktel.ValidateURL
+// is fine (the rule is terraducktel.ValidateURL's). The message never repeats
+// the address, which could carry user info.
 func terraDuckTelURLProblem(raw string) string {
 	const rule = "url must be an https address (http only for localhost, 127.0.0.0/8 or ::1) without user info, query or fragment"
-	if raw == "" || len(raw) > maxTerraDuckTelURLLength {
+	if raw == "" || len(raw) > maxTerraDuckTelURLLength || terraducktel.ValidateURL(raw) != nil {
 		return rule
 	}
-	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.Contains(raw, "#") {
-		return rule
-	}
-	switch u.Scheme {
-	case "https":
-		return ""
-	case "http":
-		host := u.Hostname()
-		if host == "localhost" {
-			return ""
-		}
-		if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
-			return ""
-		}
-	}
-	return rule
+	return ""
 }
 
 // terraDuckTelKeyProblem checks the shape of a key. The message never repeats it.
@@ -217,7 +194,7 @@ func (s *server) createTerraDuckTelConnection(w http.ResponseWriter, r *http.Req
 		return
 	}
 	c.Name, c.KeyHint = name, terraDuckTelKeyHint(req.Key)
-	ciphertext, err := s.Cipher.Encrypt(r.Context(), terraDuckTelKeyPurpose, []byte(req.Key))
+	ciphertext, err := s.Cipher.Encrypt(r.Context(), terraducktel.KeyPurpose, []byte(req.Key))
 	if err != nil {
 		s.internalError(w, r, fmt.Errorf("encrypt terraducktel key: %w", err))
 		return
@@ -284,7 +261,7 @@ func (s *server) updateTerraDuckTelConnection(w http.ResponseWriter, r *http.Req
 	c.ID = id
 	change := store.SecretChange{}
 	if req.Key != "" {
-		ciphertext, err := s.Cipher.Encrypt(r.Context(), terraDuckTelKeyPurpose, []byte(req.Key))
+		ciphertext, err := s.Cipher.Encrypt(r.Context(), terraducktel.KeyPurpose, []byte(req.Key))
 		if err != nil {
 			s.internalError(w, r, fmt.Errorf("encrypt terraducktel key: %w", err))
 			return
@@ -423,7 +400,7 @@ func (s *server) testTerraDuckTelConnection(w http.ResponseWriter, r *http.Reque
 			s.internalError(w, r, err)
 			return
 		}
-		key, err := s.Cipher.Decrypt(r.Context(), terraDuckTelKeyPurpose, ciphertext)
+		key, err := s.Cipher.Decrypt(r.Context(), terraducktel.KeyPurpose, ciphertext)
 		if err != nil {
 			s.internalError(w, r, fmt.Errorf("decrypt terraducktel key: %w", err))
 			return
