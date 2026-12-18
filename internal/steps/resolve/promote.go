@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -16,6 +17,8 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/ecrscan"
 	"github.com/rcss-labs/yumdrake/internal/ecrsigning"
 	"github.com/rcss-labs/yumdrake/internal/manifest"
+	"github.com/rcss-labs/yumdrake/internal/scangate"
+	"github.com/rcss-labs/yumdrake/internal/snykscan"
 	"github.com/rcss-labs/yumdrake/internal/spec"
 )
 
@@ -402,32 +405,86 @@ func (s *serviceRun) planPromoteScan(ctx context.Context, step spec.Step, plan *
 	if plan.Scan == nil {
 		return
 	}
-	name := "scan " + step.Name
-	api, ok := sourceClients.ECR.(ecrscan.API)
-	if !ok {
-		s.add(&s.sources, name, "failed", "the ECR client cannot read scan findings")
-		return
+	s.planScanGate(ctx, "scan "+step.Name, "before the copy", plan, sourceClients, source, image)
+}
+
+// planScanGate reads the findings of the image from every source the plan's
+// gate names, merges them, judges them against the gate and records the
+// verdict in plan.Scan, all as one check called name. before says what the
+// approval comes before ("before the copy"). A gate that names a source that
+// cannot be read here (no Snyk connection) fails the check and makes the plan
+// unreadable; a refusal by the gate fails the check only.
+func (s *serviceRun) planScanGate(ctx context.Context, name, before string, plan *manifest.StepPlan, clients Clients, source ecrimage.Repository, image ecrimage.Image) {
+	gate := plan.Scan.Gate
+	sources := gate.SourcesOrDefault()
+	var readers scangate.Readers
+	// failedSource and failure are the raw error of the source that failed, so
+	// its text is the one a single-source gate always had.
+	var failedSource string
+	var failure error
+	if slices.Contains(sources, manifest.ScanSourceECR) {
+		api, ok := clients.ECR.(ecrscan.API)
+		if !ok {
+			s.add(&s.sources, name, "failed", "the ECR client cannot read scan findings")
+			return
+		}
+		readers.ECR = func(ctx context.Context, image ecrimage.Image) (manifest.ScanPlan, error) {
+			read, err := ecrscan.ReadImage(ctx, api, source, image)
+			if err != nil {
+				failedSource, failure = manifest.ScanSourceECR, err
+			}
+			return read, err
+		}
+	}
+	if slices.Contains(sources, manifest.ScanSourceSnyk) {
+		api, problem := s.snykClient(ctx)
+		if problem != "" {
+			plan.Unreadable = true
+			s.add(&s.sources, name, "failed", problem)
+			return
+		}
+		readers.Snyk = func(ctx context.Context, image ecrimage.Image) (manifest.ScanPlan, error) {
+			read, err := snykscan.Read(ctx, api, image)
+			if err != nil {
+				failedSource, failure = manifest.ScanSourceSnyk, err
+			}
+			return read, err
+		}
+	}
+	operation := "scan:Read"
+	if len(sources) == 1 && sources[0] == manifest.ScanSourceECR {
+		operation = "ecr:DescribeImageScanFindings"
 	}
 	var seen manifest.ScanPlan
-	err := s.call(ctx, "ecr:DescribeImageScanFindings", source.Name+"@"+image.Digest, func(ctx context.Context) (callErr error) {
-		seen, callErr = ecrscan.ReadImage(ctx, api, source, image)
+	err := s.call(ctx, operation, source.Name+"@"+image.Digest, func(ctx context.Context) (callErr error) {
+		seen, callErr = scangate.Read(ctx, gate, readers, image)
 		return callErr
 	})
 	if err != nil {
-		s.add(&s.sources, name, "failed", ErrorDetail("ecr:DescribeImageScanFindings", err))
+		if failedSource == manifest.ScanSourceSnyk {
+			s.add(&s.sources, name, "failed", snykReadProblem(failure))
+		} else if failure != nil {
+			s.add(&s.sources, name, "failed", ErrorDetail("ecr:DescribeImageScanFindings", failure))
+		} else {
+			s.add(&s.sources, name, "failed", ErrorDetail(operation, err))
+		}
 		return
 	}
-	*plan.Scan = ecrscan.Judge(plan.Scan.Gate, seen)
+	*plan.Scan = ecrscan.Judge(gate, seen)
 	scan := *plan.Scan
+	named := ""
+	if len(sources) > 1 {
+		named = "; sources: " + strings.Join(sources, ", ")
+	}
 	switch scan.Verdict {
 	case manifest.ScanFail:
 		s.add(&s.sources, name, "failed", scan.Reason)
 	case manifest.ScanApprove:
-		s.add(&s.sources, name, "passed", fmt.Sprintf("%s; before the copy, %s will be asked to approve (%s)", scan.Reason, approversPhrase(scan.Gate), approvalsPhrase(scan.Gate.Required)))
+		s.add(&s.sources, name, "passed", fmt.Sprintf("%s; %s, %s will be asked to approve (%s)", scan.Reason, before, approversPhrase(scan.Gate), approvalsPhrase(scan.Gate.Required)))
 	case manifest.ScanWait:
-		s.add(&s.sources, name, "passed", fmt.Sprintf("the scan of %s has not finished; the leg waits up to %s for it", image.Digest, scan.Gate.Wait))
+		s.add(&s.sources, name, "passed", fmt.Sprintf("the scan of %s has not finished; the leg waits up to %s for it%s", image.Digest, scan.Gate.Wait, named))
 	default:
-		s.add(&s.sources, name, "passed", scan.Reason+countsPhrase(scan.Counts))
+		s.add(&s.sources, name, "passed", scan.Reason+countsPhrase(scan.Counts)+named)
 	}
 }
 
@@ -472,7 +529,7 @@ func scanPlanOf(gate *spec.ScanGate) *manifest.ScanPlan {
 	}
 	pinned := manifest.ScanGate{
 		FailOn: gate.FailOn, ApproveOn: gate.ApproveOn, Required: gate.Required,
-		Wait: gate.Wait, AllowUnscanned: gate.AllowUnscanned,
+		Wait: gate.Wait, AllowUnscanned: gate.AllowUnscanned, Sources: slices.Clone(gate.Sources),
 	}
 	if pinned.Wait == 0 {
 		pinned.Wait = spec.DefaultScanWait
