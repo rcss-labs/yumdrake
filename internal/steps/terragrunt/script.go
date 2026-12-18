@@ -212,8 +212,8 @@ func rel(p string) string { return quote("./" + p) }
 type scriptBuilder struct{ strings.Builder }
 
 func (b *scriptBuilder) line(format string, args ...any) {
-	fmt.Fprintf(b, format, args...)
-	b.WriteByte('\n')
+	_, _ = fmt.Fprintf(b, format, args...)
+	_ = b.WriteByte('\n')
 }
 
 // newScriptBuilder starts a script with the parts both scripts share: the

@@ -37,7 +37,7 @@ func TestOpenMatchesOpenSSL(t *testing.T) {
 		t.Fatal(err)
 	}
 	iv := "00112233445566778899aabbccddeeff"
-	cmd := exec.Command("openssl", "enc", "-aes-256-cbc", "-K", key.Hex(), "-iv", iv, "-a", "-in", plain)
+	cmd := exec.Command("openssl", "enc", "-aes-256-cbc", "-K", key.Hex(), "-iv", iv, "-a", "-in", plain) //nolint:gosec // openssl with this test's own key and files
 	body, err := cmd.Output()
 	if err != nil {
 		t.Fatalf("openssl: %v", err)
@@ -240,7 +240,7 @@ func requireOpenSSL(t *testing.T) {
 func sealWithOpenSSL(t *testing.T, key PlanKey, plain []byte) []byte {
 	t.Helper()
 	iv := "0123456789abcdef0123456789abcdef"
-	cmd := exec.Command("openssl", "enc", "-aes-256-cbc", "-K", key.Hex(), "-iv", iv, "-a")
+	cmd := exec.Command("openssl", "enc", "-aes-256-cbc", "-K", key.Hex(), "-iv", iv, "-a") //nolint:gosec // openssl with this test's own key and files
 	cmd.Stdin = bytes.NewReader(plain)
 	body, err := cmd.Output()
 	if err != nil {

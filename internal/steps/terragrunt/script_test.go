@@ -20,7 +20,6 @@ type scriptEnv struct {
 	log     string // the fake terragrunt's call log
 	applied string // the fake terragrunt's applied plans
 	key     PlanKey
-	extra   []string
 }
 
 var coreTools = []string{"openssl", "find", "sed", "awk", "mktemp", "grep", "cat", "rm", "mkdir"}
@@ -32,7 +31,7 @@ func newScriptEnv(t *testing.T) *scriptEnv {
 	e := &scriptEnv{t: t, root: filepath.Join(dir, "ws"), tools: filepath.Join(dir, "bin"), tmp: filepath.Join(dir, "tmp"),
 		log: filepath.Join(dir, "tg.log"), applied: filepath.Join(dir, "applied.log")}
 	for _, d := range []string{e.root, e.tools, e.tmp} {
-		if err := os.MkdirAll(d, 0o755); err != nil {
+		if err := os.MkdirAll(d, 0o750); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -59,10 +58,10 @@ func newScriptEnv(t *testing.T) *scriptEnv {
 
 func (e *scriptEnv) write(path, content string, mode os.FileMode) {
 	e.t.Helper()
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		e.t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte(content), mode); err != nil {
+	if err := os.WriteFile(path, []byte(content), mode); err != nil { //nolint:gosec // a path in this test's temp dir
 		e.t.Fatal(err)
 	}
 }
@@ -82,7 +81,7 @@ func (e *scriptEnv) remove(tool string) {
 // returns its exit status and combined output.
 func (e *scriptEnv) run(script string, env ...string) (int, string) {
 	e.t.Helper()
-	cmd := exec.Command("/bin/sh", "-e", "-c", script)
+	cmd := exec.Command("/bin/sh", "-e", "-c", script) //nolint:gosec // the script under test
 	cmd.Dir = e.root
 	cmd.Env = append([]string{"PATH=" + e.tools, "TMPDIR=" + e.tmp, "HOME=" + e.tmp,
 		"FAKE_TG_LOG=" + e.log, "FAKE_TG_APPLIED=" + e.applied, KeyVar + "=" + e.key.Hex()}, env...)
@@ -306,7 +305,7 @@ func TestScriptsRefuseABadKey(t *testing.T) {
 	for _, key := range []string{"", "abc", strings.Repeat("g", 64)} {
 		e.key = PlanKey{}
 		script := mustScript(t, PlanScript, planInput("live/vpc"))
-		cmd := exec.Command("/bin/sh", "-e", "-c", script)
+		cmd := exec.Command("/bin/sh", "-e", "-c", script) //nolint:gosec // the script under test
 		cmd.Dir = e.root
 		cmd.Env = []string{"PATH=" + e.tools, "TMPDIR=" + e.tmp, "FAKE_TG_LOG=" + e.log, KeyVar + "=" + key}
 		err := cmd.Run()
