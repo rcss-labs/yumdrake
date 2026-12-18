@@ -1,0 +1,15 @@
+{"imageId":{"imageDigest":"sha256:0000000000000000000000000000000000000000000000000000000000000001"},"registryId":"111111111111","repositoryName":"apps/api",
+ "imageScanStatus":{"status":"ACTIVE","description":"SCAN_ELIGIBILITY_ACTIVE"},
+ "imageScanFindings":{"imageScanCompletedAt":1.7e9,
+  "findingSeverityCounts":{"HIGH":2,"CRITICAL":1},
+  "enhancedFindings":[
+   {"awsAccountId":"111111111111","title":"CVE-2024-1000 - openssl, libssl","severity":"HIGH","status":"ACTIVE","type":"PACKAGE_VULNERABILITY","score":7.5,
+    "packageVulnerabilityDetails":{"vulnerabilityId":"CVE-2024-1000","source":"NVD","sourceUrl":"https://nvd.nist.gov/vuln/detail/CVE-2024-1000",
+     "vulnerablePackages":[{"name":"openssl","version":"3.0.1","fixedInVersion":"3.0.2","packageManager":"OS","arch":"X86_64","release":"1"},{"name":"libssl","version":"3.0.1","fixedInVersion":"NotAvailable","packageManager":"OS"}]}},
+   {"title":"CVE-2024-2000 - glibc","severity":"CRITICAL","status":"ACTIVE","type":"PACKAGE_VULNERABILITY",
+    "packageVulnerabilityDetails":{"vulnerabilityId":"CVE-2024-2000","sourceUrl":"https://nvd.nist.gov/vuln/detail/CVE-2024-2000",
+     "vulnerablePackages":[{"name":"glibc","version":"2.31"}]}},
+   {"title":"CVE-2024-3000 - busybox","severity":"HIGH","status":"SUPPRESSED","type":"PACKAGE_VULNERABILITY",
+    "packageVulnerabilityDetails":{"vulnerabilityId":"CVE-2024-3000","sourceUrl":"https://nvd.nist.gov/vuln/detail/CVE-2024-3000",
+     "vulnerablePackages":[{"name":"busybox","version":"1.0","fixedInVersion":"1.1"}]}}
+  ]}}
