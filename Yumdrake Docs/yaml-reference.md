@@ -435,7 +435,7 @@ The fields of the actions for files, builds and websites. Each is allowed only o
 | `steps[].allow_destroy` | boolean | `terraducktel-apply` | Default `false`. `false`: a plan that would destroy anything is rejected in TerraDuckTel and the step fails. `true`: destroys are allowed. |
 | `steps[].approve` | mapping | `terraducktel-apply` | Required on `terraducktel-apply`, and refused on the other two. Who may approve between the plan and the apply: `groups` (Yumdrake group names) and/or `users` (email addresses), at least one entry, no placeholders. It only narrows who may approve: an approver also needs the approve grant for the run's environment. The person who started the run never counts, administrators included. |
 | `steps[].expect` | text | `terraducktel-plan` | Optional. `no-changes`: the step fails on any change in the plan, which makes it a drift gate. Left out, any plan passes. |
-| `steps[].fail_on` | text | `terraducktel-drift` | Optional. `drifted`: the step fails when the latest drift report shows drift. Left out, the step succeeds whatever the report says. |
+| `steps[].fail_on` | text | `terraducktel-drift` | Optional. `drifted`: the step fails when the latest drift report shows drift. Left out, the step succeeds whatever the report shows; a workspace with no drift report yet always fails the step. |
 | `steps[].max_age` | duration | `terraducktel-drift` | Optional. A duration greater than zero, such as `24h`. The latest drift report must be no older than this, and must have a detection time, or the step fails. Left out, the age is not checked. |
 
 A bare name in `needs`, as in `needs: [config-backends]`, means `scope: step`.
@@ -897,7 +897,7 @@ Plans a TerraDuckTel workspace without applying it. The run ends `planned` in Te
 
 Reads the latest drift report of a workspace. It starts no run and changes nothing.
 
-- **Drift.** With `fail_on: drifted` the step fails when the report shows drift, and lists the counts and up to 20 addresses in its log. Left out, the step succeeds whatever the report says.
+- **Drift.** With `fail_on: drifted` the step fails when the report shows drift, and its failure names the counts and up to 20 drifted addresses. Left out, the step succeeds whatever the report shows, as long as there is a report.
 - **Age.** With `max_age` the step fails when the report is older than it, or has no detection time. A missing report (404) fails the step whether or not `max_age` is set.
 - **Outputs.** `workspace_id`, `drifted` and `detected_at`.
 - **Timeouts.** Not allowed, as on `terraducktel-apply`.
