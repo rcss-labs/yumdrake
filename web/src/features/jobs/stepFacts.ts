@@ -67,6 +67,25 @@ function actionFacts(step: JobStep): string[] {
     if (setKeys.length > 0) facts.push(`Sets: ${list(setKeys)}`);
     if (helm.revision) facts.push(`Revision: ${helm.revision}`);
   }
+  if (step.k8s) {
+    const k8s = step.k8s;
+    facts.push(`Cluster: ${k8s.cluster}`, `Namespace: ${k8s.namespace}`);
+    if (k8s.workload) facts.push(`Workload: ${k8s.workload}`);
+    if (k8s.replicas !== undefined) facts.push(`Replicas: ${k8s.replicas}`);
+    if (k8s.min !== undefined) facts.push(`Min: ${k8s.min}`);
+    if (k8s.max !== undefined) facts.push(`Max: ${k8s.max}`);
+    if (k8s.workloads && k8s.workloads.length > 0) facts.push(`Workloads: ${list(k8s.workloads)}`);
+    if (k8s.condition) facts.push(`Condition: ${k8s.condition}`);
+    if (k8s.selector) facts.push(`Selector: ${k8s.selector}`);
+    if (k8s.manifest) facts.push(`Manifest: ${k8s.manifest}`);
+    if (k8s.from_cronjob) facts.push(`From CronJob: ${k8s.from_cronjob}`);
+    if (k8s.manifests) facts.push(`Manifests: ${k8s.manifests}`);
+    if (k8s.kustomize) facts.push("Kustomize: yes");
+    if (k8s.allow_prune) facts.push("Prune: allowed");
+    if (k8s.cronjob) facts.push(`CronJob: ${k8s.cronjob}`);
+    if (k8s.do) facts.push(`Does: ${k8s.do}`);
+    if (k8s.wait) facts.push("Waits for the Job");
+  }
   if (step.eks) {
     const eks = step.eks;
     facts.push(`Cluster: ${eks.cluster}`);

@@ -26,8 +26,8 @@ const maxAcquireAttempts = 5
 // savepoint so the rows inserted before the conflict do not survive, even if
 // the caller commits the surrounding transaction.
 //
-// S3 prefixes: a resource that starts with "s3://" and ends with "/" is a
-// prefix lock. It also conflicts with another run's lock on any resource
+// Prefix locks: a resource that starts with "s3://" or "k8s:" and ends with
+// "/" is a prefix lock (an S3 prefix, or a whole Kubernetes namespace). It also conflicts with another run's lock on any resource
 // inside it, and a wanted resource inside another run's prefix lock. The check
 // is starts_with over run_locks (no pattern, so a "%", "_" or backslash in a
 // key means itself). The table holds one row per resource of an active run, so
@@ -60,7 +60,7 @@ func tryAcquire(ctx context.Context, tx DBTX, runID int64, sorted []string, at t
 	}
 	defer func() { _ = sp.Rollback(ctx) }() // no-op after Commit
 
-	if anyS3(sorted) {
+	if anyPrefixKind(sorted) {
 		if _, err := sp.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, s3PrefixLockKey); err != nil {
 			return nil, false, err
 		}
@@ -114,12 +114,12 @@ func tryAcquire(ctx context.Context, tx DBTX, runID int64, sorted []string, at t
 	return held, false, sp.Commit(ctx)
 }
 
-// s3PrefixLockKey is the advisory lock that orders acquisitions involving S3 resources.
+// s3PrefixLockKey is the advisory lock that orders acquisitions involving S3 or k8s resources.
 const s3PrefixLockKey int64 = 0x796473327078 // "yds3px"
 
-func anyS3(resources []string) bool {
+func anyPrefixKind(resources []string) bool {
 	for _, resource := range resources {
-		if strings.HasPrefix(resource, "s3://") {
+		if strings.HasPrefix(resource, "s3://") || strings.HasPrefix(resource, "k8s:") {
 			return true
 		}
 	}
@@ -135,8 +135,8 @@ func s3PrefixConflicts(ctx context.Context, tx DBTX, runID int64, wanted []strin
 		SELECT t.r, min(l.run_id)
 		FROM unnest($1::text[]) AS t(r)
 		JOIN run_locks l ON l.run_id <> $2 AND l.resource <> t.r AND (
-			(l.resource LIKE 's3://%/' AND starts_with(t.r, l.resource))
-			OR (t.r LIKE 's3://%/' AND starts_with(l.resource, t.r)))
+			((l.resource LIKE 's3://%/' OR l.resource LIKE 'k8s:%/') AND starts_with(t.r, l.resource))
+			OR ((t.r LIKE 's3://%/' OR t.r LIKE 'k8s:%/') AND starts_with(l.resource, t.r)))
 		GROUP BY t.r`, wanted, runID)
 	if err != nil {
 		return nil, err

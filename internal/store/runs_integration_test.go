@@ -930,6 +930,49 @@ func TestAcquireLocksComparesS3Prefixes(t *testing.T) {
 	}
 }
 
+func TestAcquireLocksK8sNamespaceLockCoversItsObjects(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := newPool(t)
+	fx := newRunFixture(t, pool)
+	at := nanosecondNow()
+
+	const ns = "k8s:1:prod-eks:web/"
+	cases := []struct {
+		name         string
+		held, wanted string
+		conflict     bool
+	}{
+		{"shutdown blocks a scale in its namespace", ns, ns + "deployment/api", true},
+		{"a scale blocks a shutdown of its namespace", ns + "deployment/api", ns, true},
+		{"shutdown blocks an apply in its namespace", ns, ns + "apply/deploy", true},
+		{"another namespace", ns, "k8s:1:prod-eks:web2/deployment/api", false},
+		{"another namespace, shutdown", "k8s:1:prod-eks:web2/", ns + "deployment/api", false},
+		{"another cluster", ns, "k8s:1:other-eks:web/deployment/api", false},
+		{"two objects of one namespace", ns + "deployment/api", ns + "deployment/worker", false},
+		{"the same object", ns + "deployment/api", ns + "deployment/api", true},
+	}
+	for _, tc := range cases {
+		holder, waiter := fx.insert(t, pool, "queued"), fx.insert(t, pool, "queued")
+		if held, err := AcquireLocks(ctx, pool, holder.ID, []string{tc.held}, at); err != nil || len(held) != 0 {
+			t.Fatalf("%s: holder = %v, %v", tc.name, held, err)
+		}
+		held, err := AcquireLocks(ctx, pool, waiter.ID, []string{tc.wanted}, at)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if tc.conflict != (len(held) > 0) {
+			t.Errorf("%s: heldBy = %v, conflict wanted = %v", tc.name, held, tc.conflict)
+		}
+		if err := ReleaseLocks(ctx, pool, holder.ID); err != nil {
+			t.Fatal(err)
+		}
+		if err := ReleaseLocks(ctx, pool, waiter.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // A run's own locks never block it, and two runs that ask at once for a prefix
 // and a key inside it cannot both win.
 func TestAcquireLocksPrefixAndNestedConcurrentlyOneWinner(t *testing.T) {

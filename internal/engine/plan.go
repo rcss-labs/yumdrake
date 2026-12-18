@@ -359,7 +359,11 @@ func BuildWithInputs(job spec.Job, inv spec.Inventory, envName string, sel Selec
 	type workspaceUse struct{ step, lock string }
 	workspaceServices := map[workspaceUse][]string{}
 	helmServices := map[workspaceUse][]string{} // the services that change one helm release in a step
-	eksServices := map[workspaceUse][]string{}  // the services that change one node group or add-on in a step
+	k8sServices := map[workspaceUse][]string{}  // the services that change one Kubernetes object in a step
+	// The services each step takes each k8s lock for, to order the steps that
+	// meet in one namespace.
+	k8sStepLocks := map[string]map[string]map[string]bool{}
+	eksServices := map[workspaceUse][]string{} // the services that change one node group or add-on in a step
 	// The steps that apply each workspace lock, and the services they apply it for.
 	lockSteps := map[string]map[string]map[string]bool{}
 	built.Accounts = map[string]string{}
@@ -482,6 +486,18 @@ func BuildWithInputs(job spec.Job, inv spec.Inventory, envName string, sel Selec
 					use := workspaceUse{step.Name, lock}
 					helmServices[use] = append(helmServices[use], c.service)
 				}
+				if lock := expanded.K8sLock(environment.AWSAccount); lock != "" {
+					take(step.Name, lock)
+					use := workspaceUse{step.Name, lock}
+					k8sServices[use] = append(k8sServices[use], c.service)
+					if k8sStepLocks[step.Name] == nil {
+						k8sStepLocks[step.Name] = map[string]map[string]bool{}
+					}
+					if k8sStepLocks[step.Name][lock] == nil {
+						k8sStepLocks[step.Name][lock] = map[string]bool{}
+					}
+					k8sStepLocks[step.Name][lock][c.service] = true
+				}
 				if lock := expanded.EKSLock(environment.AWSAccount); lock != "" {
 					take(step.Name, lock)
 					use := workspaceUse{step.Name, lock}
@@ -552,6 +568,39 @@ func BuildWithInputs(job spec.Job, inv spec.Inventory, envName string, sel Selec
 		}
 		add("services %s and %s change the same release in step %q: one release takes one change at a time",
 			strings.Join(quoted[:len(quoted)-1], ", "), quoted[len(quoted)-1], use.step)
+	}
+	for use, services := range k8sServices {
+		if len(services) < 2 {
+			continue
+		}
+		sort.Strings(services)
+		quoted := make([]string, len(services))
+		for i, name := range services {
+			quoted[i] = fmt.Sprintf("%q", name)
+		}
+		add("services %s and %s change the same Kubernetes object in step %q: one object takes one change at a time",
+			strings.Join(quoted[:len(quoted)-1], ", "), quoted[len(quoted)-1], use.step)
+	}
+	// A namespace lock ends with "/" and covers every k8s lock of the
+	// namespace; the store makes runs wait for each other, but the locks of
+	// one run never conflict, so the steps that meet in a namespace must be
+	// ordered by needs.
+	k8sStepNames := sortedKeys(k8sStepLocks)
+	for i, first := range k8sStepNames {
+		for _, second := range k8sStepNames[i+1:] {
+			if lock, clash := k8sNamespaceClash(k8sStepLocks[first], k8sStepLocks[second]); clash {
+				firstServices, secondServices := map[string]bool{}, map[string]bool{}
+				for _, services := range k8sStepLocks[first] {
+					maps.Copy(firstServices, services)
+				}
+				for _, services := range k8sStepLocks[second] {
+					maps.Copy(secondServices, services)
+				}
+				if !applyStepsOrdered(job, first, second, firstServices, secondServices) {
+					add("steps %q and %q change the same Kubernetes namespace (%s): one must need the other", first, second, lock)
+				}
+			}
+		}
 	}
 	for use, services := range eksServices {
 		if len(services) < 2 {
@@ -636,6 +685,24 @@ func BuildWithInputs(job spec.Job, inv spec.Inventory, envName string, sel Selec
 		built.StepResources[name] = sortedKeys(set)
 	}
 	return built, nil
+}
+
+// k8sNamespaceClash finds a namespace prefix lock (ending with "/") taken by
+// one step that the other step's locks fall under, the same prefix included.
+func k8sNamespaceClash(first, second map[string]map[string]bool) (string, bool) {
+	for _, pair := range [][2]map[string]map[string]bool{{first, second}, {second, first}} {
+		for _, outer := range sortedKeys(pair[0]) {
+			if !strings.HasSuffix(outer, "/") {
+				continue
+			}
+			for _, inner := range sortedKeys(pair[1]) {
+				if strings.HasPrefix(inner, outer) {
+					return outer, true
+				}
+			}
+		}
+	}
+	return "", false
 }
 
 // applyStepsOrdered says whether one of two steps runs after the other for

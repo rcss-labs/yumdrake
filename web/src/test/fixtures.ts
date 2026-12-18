@@ -36,6 +36,7 @@ import type {
   SsoSettings,
   HelmRepository,
   HelmSettings,
+  K8sView,
   TeamDigests,
   TerragruntSettings,
 } from '../api/types'
@@ -900,10 +901,28 @@ export const helmFixture: HelmSettings = {
   image: '',
   helm_version: '',
   diff_version: '',
+  kubectl_version: '',
   clusters: [],
   diff_timeout_seconds: 900,
   approval_timeout_seconds: 86400,
   helm_timeout_seconds: 600,
+}
+
+/** A k8s-apply leg waiting for its approval: counts, a few objects and the commit of the folder. */
+export const k8sViewFixture: K8sView = {
+  phase: 'awaiting_approval',
+  use: 'k8s-apply',
+  cluster: 'prod-cluster',
+  namespace: 'shop',
+  target: 'manifests: deploy/manifests',
+  add: 1,
+  change: 1,
+  remove: 0,
+  objects: [
+    { kind: 'Deployment', name: 'api', namespace: 'shop', change: 'change', replicas: 3 },
+    { kind: 'Service', name: 'api', namespace: 'shop', change: 'add' },
+  ],
+  commit: '0123456789abcdef0123',
 }
 
 export const helmRepositoriesFixture: HelmRepository[] = []

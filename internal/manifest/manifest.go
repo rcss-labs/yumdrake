@@ -305,6 +305,9 @@ type StepPlan struct {
 	// job and Admin, Helm.
 	Helm *PlannedHelm `json:"helm,omitempty"`
 
+	// K8s is what a k8s-* step will run, as the plan pinned it from the job
+	// and Admin, Helm.
+	K8s *PlannedK8s `json:"k8s,omitempty"`
 	// EKS is what an eks-* step will change, as the plan pinned it from the
 	// job, Admin, Helm (the allowed clusters) and what the cluster showed.
 	EKS *PlannedEKS `json:"eks,omitempty"`

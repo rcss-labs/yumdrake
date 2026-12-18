@@ -9,6 +9,7 @@ var Actions = []string{
 	"terraducktel-apply", "terraducktel-plan", "terraducktel-drift", UseSnykCheck,
 	"slack-message", "approval", "run-job", ActionTerragruntPlan, ActionTerragruntApply,
 	ActionHelmDiff, ActionHelmUpgrade, ActionHelmRollback, ActionHelmUninstall,
+	ActionK8sJob, ActionK8sRestart, ActionK8sScale, ActionK8sShutdown, ActionK8sResume, ActionK8sWait, ActionK8sApply, ActionK8sCronJob,
 	ActionEKSNodegroup, ActionEKSAddon,
 }
 

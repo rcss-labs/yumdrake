@@ -115,7 +115,7 @@ func TestRegisterCoversEveryKind(t *testing.T) {
 	}
 }
 
-var versionlessKinds = []string{"ecs-restart", "verify", "ecs-shutdown", "ecs-resume", "s3-action", "run-code", "terragrunt-plan", "terragrunt-apply", "helm-diff", "helm-upgrade", "helm-rollback", "helm-uninstall", "s3-publish", "restore-publish", "cf-invalidation", "cf-origin", "restore-cf-origin", "ec2-action", "ssm-command", "asg-action", "eks-nodegroup", "eks-addon", "rds-action", "lambda-deploy", "lambda-invoke", "http-request", "restore-lambda", "events-rule", "ecs-scale", "ecs-run-task", "log-check", "github-workflow"}
+var versionlessKinds = []string{"ecs-restart", "verify", "ecs-shutdown", "ecs-resume", "s3-action", "run-code", "terragrunt-plan", "terragrunt-apply", "helm-diff", "helm-upgrade", "helm-rollback", "helm-uninstall", "k8s-job", "k8s-restart", "k8s-scale", "k8s-shutdown", "k8s-resume", "k8s-wait", "k8s-apply", "k8s-cronjob", "s3-publish", "restore-publish", "cf-invalidation", "cf-origin", "restore-cf-origin", "ec2-action", "ssm-command", "asg-action", "eks-nodegroup", "eks-addon", "rds-action", "lambda-deploy", "lambda-invoke", "http-request", "restore-lambda", "events-rule", "ecs-scale", "ecs-run-task", "log-check", "github-workflow"}
 
 // versionlessClaim is a step leg of a group that deploys no version: the
 // outcome words come from the service name.

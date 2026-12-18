@@ -138,6 +138,10 @@ type legView struct {
 	// helm-uninstall leg recorded (kinds, names and counts, never values or
 	// manifests); absent for every other leg and before the leg recorded one.
 	Helm json.RawMessage `json:"helm,omitempty"`
+	// K8s is the "k8s" view a k8s-* leg recorded (the workload, the counts and
+	// the phase, never manifests or Secret values); absent for every other leg
+	// and before the leg recorded one.
+	K8s json.RawMessage `json:"k8s,omitempty"`
 }
 
 type failureView struct {
@@ -453,7 +457,7 @@ func (s *server) buildProgress(ctx context.Context, run store.Run, steps []store
 	}
 	for _, l := range legs {
 		name := ""
-		var ssmResult, ecsRollout, terragrunt, helm json.RawMessage
+		var ssmResult, ecsRollout, terragrunt, helm, k8s json.RawMessage
 		if l.StepID != nil {
 			name = stepName[*l.StepID]
 			// Only a leg of an ssm-command step shows its result; no other leg's result is exposed.
@@ -472,13 +476,17 @@ func (s *server) buildProgress(ctx context.Context, run store.Run, steps []store
 			if spec.IsHelm(stepUse[*l.StepID]) {
 				helm = helmOf(l.Result, l.Resume)
 			}
+			// Only a k8s-* leg shows its view, from the same two documents.
+			if spec.IsK8s(stepUse[*l.StepID]) {
+				k8s = recordedBlock("k8s", l.Result, l.Resume)
+			}
 		}
 		view.Legs = append(view.Legs, legView{
 			ID: l.ID, StepID: l.StepID, Step: name, Kind: l.Kind, Service: l.Service, Version: l.Version, State: l.State,
 			Allowed: l.Kind == "step" && l.State == "failed" && l.StepID != nil && allowed[*l.StepID],
 			Attempt: l.Attempt, Try: l.Try, RetryAt: l.RetryAt, Batch: l.Batch, CancelRequested: l.CancelRequested, FailureShort: l.FailureShort, FailureDetail: l.FailureDetail,
 			QueuedAt: l.QueuedAt, StartedAt: l.StartedAt, FinishedAt: l.FinishedAt, Outputs: l.Outputs,
-			SSMCommand: ssmResult, ECSRollout: ecsRollout, Terragrunt: terragrunt, Helm: helm,
+			SSMCommand: ssmResult, ECSRollout: ecsRollout, Terragrunt: terragrunt, Helm: helm, K8s: k8s,
 		})
 	}
 	return view, nil

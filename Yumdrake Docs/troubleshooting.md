@@ -171,6 +171,26 @@ The task of a `helm-diff`, `helm-upgrade`, `helm-rollback` or `helm-uninstall` s
 
 A `helm-diff` step with `expect: no-changes` fails with `the diff changes N resources; expect: no-changes` when the diff changes anything. That is the drift gate working, not an error in the task.
 
+## Kubernetes steps
+
+The task of a k8s step ends with one of these exit statuses (10 to 20). The run page words each failure, and the status is in the step's log. Nothing in the log or on the run page shows a Secret or ConfigMap value, an environment value or a rendered manifest; only a failed Job's last 50 log lines are printed. Error lines are shown with every "…", '…' and `…` span redacted (an unterminated quote hides the rest of the line).
+
+| Status | Meaning | What to do |
+| --- | --- | --- |
+| 10 | The image lacks `kubectl`, `aws`, `sha256sum` or a shell tool the task uses (`diff`, `date`, `sleep` and `cut` among them). | Use the image built as in [Run Helm from a job](how-to/run-helm-from-a-job.md#build-the-runner-image), with `kubectl` added. |
+| 11 | The image's `kubectl` is not the version Admin, Helm pins. | Rebuild the image with the version in Admin, Helm, or change the kubectl version there. |
+| 12 | The kubeconfig could not be made, or the cluster refused the run location's task role. | Check the EKS access entry and the access policy of the task role, as in [Give the task role access to the cluster](how-to/run-kubernetes-steps-from-a-job.md#give-the-task-role-access-to-the-cluster). |
+| 13 | The namespace, workload, CronJob or HPA the step names does not exist (or the role cannot read it). A role that may not read namespaces does not fail on the namespace: the missing object does. | Check `namespace` and the object's name, and the role's `get` rules. |
+| 14 | Refused: see the log for why; nothing was changed. The causes: not exactly one object, not a `batch/v1` Job, a container without `cpu` and `memory` requests and limits, another namespace, a cluster-wide kind, a `List` or an object without a name, more than 500 objects to prune (`k8s-apply`) or to shut down or resume (narrow it with `selector`), a Job of that name that this run did not create, a `yumdrake.io/resume` annotation that cannot be read, or a StatefulSet with `updateStrategy` `OnDelete` given to `k8s-restart`. | Fix the manifest, the annotation or the workload, or narrow the `selector`. Every container of a Job needs `cpu` and `memory` requests and limits. |
+| 15 | The cluster changed since the inspect task (or the render's SHA-256 or the live diff differs). Nothing was changed. | Run the job again, so the inspection and the approval are of the current state. If it recurs on `k8s-apply`, the manifests render differently each time (a random or time-based generator). |
+| 16 | A `kubectl` command failed. | Read the log's error line; usually a missing Kubernetes permission or a rejected object. Fix it, then run again. |
+| 17 | The Job, rollout or readiness did not finish within `timeout` (a Job still running is deleted; `k8s-shutdown` and `k8s-resume` keep their records). | Look at the workload (`kubectl describe`), or raise `timeout` (at most 6 hours). |
+| 18 | The Job failed (a Job that ran past the step's `timeout` fails too, as Yumdrake caps `spec.activeDeadlineSeconds` at it). The last 50 lines of its log are in the step's log. | Read the log tail and fix the Job. |
+| 19 | The manifests could not be read, or Kustomize failed: the file or folder is missing, the folder holds no `.yaml` or `.yml` file or no object, or `kustomize: true` was given for a file or for a folder without a kustomization file. | Check `from`, `manifests` and the kustomization, and that the checkout step wrote the folder. |
+| 20 | The change was started but not finished, for example some workloads were scaled and then a command failed, or `k8s-apply` applied and then a prune delete failed. The log names how far it got. | Read the log. For `k8s-shutdown` and `k8s-resume`, the records are kept: run the step again, or run `k8s-resume` after a shutdown (the annotation `yumdrake.io/resume` on each object holds what it was). Do not run the rest of the job again blindly. |
+
+A `k8s-apply` step with `expect: no-changes` fails when the diff finds anything to change. That is the drift gate working, not an error in the task.
+
 ## EKS steps
 
 `eks-nodegroup` and `eks-addon` call EKS from the runner with the deployment role of the run's account. They start no task, so there is no exit status; the plan and the run page name the failure.

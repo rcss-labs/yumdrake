@@ -73,7 +73,7 @@
         },
         "use": {
           "description": "Step type.",
-          "enum": ["copy-config", "ecr-promote", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume", "s3-action", "git-checkout", "run-code", "s3-publish", "cf-invalidation", "cf-origin", "route53-record", "ec2-action", "asg-action", "rds-action", "lambda-deploy", "lambda-invoke", "events-rule", "ecs-scale", "ecs-run-task", "log-check", "github-workflow", "http-request", "ssm-command", "slack-message", "approval", "run-job", "terragrunt-plan", "terragrunt-apply", "helm-diff", "helm-upgrade", "helm-rollback", "helm-uninstall", "eks-nodegroup", "eks-addon", "terraducktel-apply", "terraducktel-plan", "terraducktel-drift", "snyk-check"]
+          "enum": ["copy-config", "ecr-promote", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume", "s3-action", "git-checkout", "run-code", "s3-publish", "cf-invalidation", "cf-origin", "route53-record", "ec2-action", "asg-action", "rds-action", "lambda-deploy", "lambda-invoke", "events-rule", "ecs-scale", "ecs-run-task", "log-check", "github-workflow", "http-request", "ssm-command", "slack-message", "approval", "run-job", "terragrunt-plan", "terragrunt-apply", "helm-diff", "helm-upgrade", "helm-rollback", "helm-uninstall", "k8s-job", "k8s-restart", "k8s-scale", "k8s-shutdown", "k8s-resume", "k8s-wait", "k8s-apply", "k8s-cronjob", "eks-nodegroup", "eks-addon", "terraducktel-apply", "terraducktel-plan", "terraducktel-drift", "snyk-check"]
         },
         "group": {
           "type": "string",
@@ -91,7 +91,7 @@
         },
         "timeout": {
           "type": "string",
-          "description": "Go duration such as 15m. Valid for every action except copy-config; the Go validator enforces that. A cf-origin step takes at most 1h (default 20m); a route53-record step at most 30m (default 5m). An http-request step takes at most 5m (default 30s). An ssm-command step takes 30s to 1h per instance (default 10m). A terragrunt-plan or terragrunt-apply step takes at most 6h; a helm-* step takes at most 6h (Helm's --timeout). An eks-nodegroup step waits at most its timeout for the update (default 1h) and an eks-addon step too (default 20m); at most 6h. Not allowed on terraducktel-* steps: their waits come from the TerraDuckTel connection in Admin.",
+          "description": "Go duration such as 15m. Valid for every action except copy-config; the Go validator enforces that. A cf-origin step takes at most 1h (default 20m); a route53-record step at most 30m (default 5m). An http-request step takes at most 5m (default 30s). An ssm-command step takes 30s to 1h per instance (default 10m). A terragrunt-plan or terragrunt-apply step takes at most 6h; a helm-* or k8s-* step takes at most 6h (Helm's --timeout; for k8s-* how long the step waits for the Job, the rollout or the readiness). An eks-nodegroup step waits at most its timeout for the update (default 1h) and an eks-addon step too (default 20m); at most 6h. Not allowed on terraducktel-* steps: their waits come from the TerraDuckTel connection in Admin.",
           "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h))+$"
         },
         "stable_for": {
@@ -106,18 +106,18 @@
           "maximum": 10000
         },
         "do": {
-          "description": "s3-action: get copies from S3 into the workspace, put copies from the workspace to S3, delete removes objects. ec2-action: start, stop or reboot the instances found by the service's ec2 tags. asg-action: start restores the recorded sizes, stop records them and scales to 0, refresh replaces the instances, set gives min, max and desired. rds-action: stop, start or reboot the RDS databases (instances and clusters) found by the service's rds tags, or take a snapshot of each; snapshot also gives the output snapshot. events-rule: disable switches off the enabled EventBridge rules found by the service's events tags and tags each with yumdrake:resume, enable switches on only the rules carrying that tag. eks-nodegroup (required): update-version moves the node group to kubernetes_version and/or release_version, scale sets its min, max and desired size.",
-          "enum": ["get", "put", "delete", "start", "stop", "reboot", "refresh", "set", "disable", "enable", "snapshot", "update-version", "scale"]
+          "description": "s3-action: get copies from S3 into the workspace, put copies from the workspace to S3, delete removes objects. ec2-action: start, stop or reboot the instances found by the service's ec2 tags. asg-action: start restores the recorded sizes, stop records them and scales to 0, refresh replaces the instances, set gives min, max and desired. rds-action: stop, start or reboot the RDS databases (instances and clusters) found by the service's rds tags, or take a snapshot of each; snapshot also gives the output snapshot. events-rule: disable switches off the enabled EventBridge rules found by the service's events tags and tags each with yumdrake:resume, enable switches on only the rules carrying that tag. k8s-cronjob (required): suspend or resume the CronJob, or trigger a Job from it now. eks-nodegroup (required): update-version moves the node group to kubernetes_version and/or release_version, scale sets its min, max and desired size.",
+          "enum": ["get", "put", "delete", "start", "stop", "reboot", "refresh", "set", "disable", "enable", "snapshot", "suspend", "resume", "trigger", "update-version", "scale"]
         },
         "min": {
-          "description": "asg-action with do: set, eks-nodegroup with do: scale, and ecs-scale (the auto scaling minimum): the minimum size, 0 to 10000, or a placeholder that fills in to one.",
+          "description": "asg-action with do: set, eks-nodegroup with do: scale, and ecs-scale (the auto scaling minimum): the minimum size, 0 to 10000, or a placeholder that fills in to one. k8s-scale on an hpa workload: the HPA minReplicas, a whole number 1 to 1000 (no placeholder), at most max.",
           "oneOf": [
             {"type": "integer", "minimum": 0, "maximum": 10000},
             {"type": "string", "pattern": "\\{[a-z][a-z0-9_]*\\}"}
           ]
         },
         "max": {
-          "description": "asg-action with do: set, eks-nodegroup with do: scale (at least 1), and ecs-scale (the auto scaling maximum): the maximum size, 0 to 10000, or a placeholder that fills in to one. log-check: how many matching log lines are allowed, a whole number from 0 to 10000 (default 0), no placeholder; the Go validator enforces the ranges.",
+          "description": "asg-action with do: set, eks-nodegroup with do: scale (at least 1), and ecs-scale (the auto scaling maximum): the maximum size, 0 to 10000, or a placeholder that fills in to one. k8s-scale on an hpa workload: the HPA maxReplicas, a whole number 1 to 1000 (no placeholder), at least min. log-check: how many matching log lines are allowed, a whole number from 0 to 10000 (default 0), no placeholder; the Go validator enforces the ranges.",
           "oneOf": [
             {"type": "integer", "minimum": 0, "maximum": 10000},
             {"type": "string", "pattern": "\\{[a-z][a-z0-9_]*\\}"}
@@ -134,7 +134,7 @@
           "oneOf": [
             {
               "type": "string",
-              "description": "s3-action get: an s3:// location (a trailing / is a prefix). s3-action put and s3-publish: a workspace path. lambda-deploy: an s3:// object holding the zip, or a workspace folder (zipped) or .zip file; leave it out to deploy the image of the group's version. Placeholders {name} are allowed in an s3:// location. ecr-promote: the source ECR repository name, such as apps/{service}; the image tagged with the group's version in it is copied, by digest, into the service's own repository. terragrunt-plan and terragrunt-apply (required): the folder a git-checkout step (or another step it needs) writes, exactly; Terragrunt runs inside it. helm-diff and helm-upgrade: the folder a git-checkout step writes, exactly; required with a local chart or values, refused otherwise."
+              "description": "s3-action get: an s3:// location (a trailing / is a prefix). s3-action put and s3-publish: a workspace path. lambda-deploy: an s3:// object holding the zip, or a workspace folder (zipped) or .zip file; leave it out to deploy the image of the group's version. Placeholders {name} are allowed in an s3:// location. ecr-promote: the source ECR repository name, such as apps/{service}; the image tagged with the group's version in it is copied, by digest, into the service's own repository. terragrunt-plan and terragrunt-apply (required): the folder a git-checkout step (or another step it needs) writes, exactly; Terragrunt runs inside it. helm-diff and helm-upgrade: the folder a git-checkout step writes, exactly; required with a local chart or values, refused otherwise. k8s-job: the same, required with manifest and refused with from_cronjob. k8s-apply: the same, required."
             },
             {
               "type": "object",
@@ -503,7 +503,7 @@
         "run_in": {
           "type": "string",
           "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
-          "description": "run-code, and required on terragrunt-plan, terragrunt-apply the helm-* steps and the eks-* steps: the name of a run location in accounts.yaml. The task starts in the environment's own account at that location instead of in the runner's account. Written out: no placeholders. Not together with cache: true. Every account the job can run in needs that location."
+          "description": "run-code, and required on terragrunt-plan, terragrunt-apply and the helm-*, k8s-* and eks-* steps: the name of a run location in accounts.yaml. The task starts in the environment's own account at that location instead of in the runner's account. Written out: no placeholders. Not together with cache: true. Every account the job can run in needs that location."
         },
         "all": {
           "type": "boolean",
@@ -516,7 +516,7 @@
         "expect": {
           "type": "string",
           "enum": ["no-changes"],
-          "description": "terragrunt-plan, terraducktel-plan and helm-diff only: no-changes fails the step when the plan has any change (drift check)."
+          "description": "terragrunt-plan, terraducktel-plan, helm-diff and k8s-apply: no-changes fails the step when the plan has any change (drift check)."
         },
         "entrypoint": {
           "type": "array",
@@ -701,9 +701,11 @@
           "description": "snyk-check only: a finding of this severity or worse, below fail_on, asks for an approval. Needs approve."
         },
         "wait": {
-          "type": "string",
-          "description": "snyk-check only: how long the step waits for a Snyk scan that has not finished, 1s to 2h. Default 10m.",
-          "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h))+$"
+          "description": "snyk-check: how long the step waits for a Snyk scan that has not finished, 1s to 2h (a duration such as 10m; default 10m). k8s-cronjob with do: trigger: true waits for the Job to end (a boolean).",
+          "oneOf": [
+            {"type": "string", "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h))+$"},
+            {"type": "boolean"}
+          ]
         },
         "allow_unscanned": {
           "type": "boolean",
@@ -728,7 +730,7 @@
         "approve": {
           "type": "object",
           "additionalProperties": false,
-          "description": "terraducktel-apply and terragrunt-apply, and required there: who approves the change between the plan and the apply. helm-uninstall: required, who approves the uninstall. helm-upgrade, helm-rollback, eks-nodegroup and eks-addon: optional, when given the step waits for an approval first. snyk-check: who may approve a finding at approve_on (the step itself does not pause for an approval; use it with approve_on). Name groups, users or both. It only narrows who may approve: an approver also needs the approve grant for the environment, and the person who started the run never counts.",
+          "description": "terraducktel-apply and terragrunt-apply, and required there: who approves the change between the plan and the apply. helm-uninstall: required, who approves the uninstall. helm-upgrade, helm-rollback, every k8s-* step but k8s-wait, eks-nodegroup and eks-addon: optional, when given the step waits for an approval first (k8s-wait refuses it). snyk-check: who may approve a finding at approve_on (the step itself does not pause for an approval; use it with approve_on). Name groups, users or both. It only narrows who may approve: an approver also needs the approve grant for the environment, and the person who started the run never counts.",
           "properties": {
             "groups": {
               "type": "array",
@@ -745,11 +747,11 @@
         "cluster": {
           "type": "string",
           "pattern": "^[0-9A-Za-z][A-Za-z0-9_-]{0,99}$",
-          "description": "helm-* and eks-* steps, required: the name of the EKS cluster the step acts on, in the region of the run location. Written out: no placeholders. Admin, Helm lists the clusters each run location may use."
+          "description": "helm-*, k8s-* and eks-* steps, required: the name of the EKS cluster the step acts on, in the region of the run location. Written out: no placeholders. Admin, Helm lists the clusters each run location may use."
         },
         "namespace": {
           "type": "string",
-          "description": "helm-* steps, required: the Kubernetes namespace of the release. Once placeholders are filled in it is a DNS-1123 label (lower-case letters, digits and '-', at most 63 characters); default is refused."
+          "description": "helm-* and k8s-* steps, required: the Kubernetes namespace of the release or objects. Once placeholders are filled in it is a DNS-1123 label (lower-case letters, digits and '-', at most 63 characters); default is refused."
         },
         "release": {
           "type": "string",
@@ -787,6 +789,59 @@
           "maximum": 2147483647,
           "description": "helm-rollback only: the revision to go back to. Left out means the one before the current."
         },
+        "manifest": {
+          "type": "string",
+          "maxLength": 512,
+          "pattern": "^[^{}]+\\.ya?ml$",
+          "description": "k8s-job: a .yaml or .yml file inside from that holds exactly one batch/v1 Job. Exactly one of manifest and from_cronjob. Written out: no placeholders."
+        },
+        "from_cronjob": {
+          "type": "string",
+          "description": "k8s-job: the name of a CronJob in the namespace to start a Job from. Exactly one of manifest and from_cronjob. Placeholders {name} are allowed; once filled in it is a DNS-1123 subdomain (at most 253 characters)."
+        },
+        "workload": {
+          "type": "string",
+          "description": "k8s-restart (required): kind/name with kind deployment, statefulset or daemonset. k8s-scale (required): deployment/name or statefulset/name (with replicas) or hpa/name (with min and/or max). The kind is lower case and written out; the name allows placeholders {name} and once filled in is a DNS-1123 subdomain."
+        },
+        "workloads": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 20,
+          "items": {"type": "string"},
+          "description": "k8s-wait (required): 1 to 20 kind/name entries with kind deployment, statefulset or daemonset; job and pod also, but only with condition. The name allows placeholders {name}."
+        },
+        "replicas": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000,
+          "description": "k8s-scale on a deployment or statefulset (required): the number of replicas, 0 to 1000. Refused with an hpa workload."
+        },
+        "condition": {
+          "type": "string",
+          "pattern": "^[A-Z][A-Za-z0-9]{0,62}$",
+          "description": "k8s-wait: the condition to wait for (kubectl wait --for=condition=<condition>), such as Available, Ready or Complete. Left out, deployments, statefulsets and daemonsets wait for their rollout. Required for job and pod workloads."
+        },
+        "selector": {
+          "type": "string",
+          "description": "k8s-shutdown and k8s-resume: only the workloads and CronJobs with these labels. Equality-based only: 1 to 10 comma-separated key=value, key==value or key!=value (set-based forms such as in (...) are refused). Left out means the whole namespace. Written out: no placeholders."
+        },
+        "manifests": {
+          "type": "string",
+          "maxLength": 512,
+          "description": "k8s-apply: a file or folder inside from, or . for all of from. Default . Written out: no placeholders."
+        },
+        "kustomize": {
+          "type": "boolean",
+          "description": "k8s-apply: render the manifests with kustomize before applying (also done when the folder holds kustomization.yaml)."
+        },
+        "allow_prune": {
+          "type": "boolean",
+          "description": "k8s-apply: let the apply delete objects that the manifests no longer hold (kubectl apply --prune). Default false."
+        },
+        "cronjob": {
+          "type": "string",
+          "description": "k8s-cronjob (required): the name of the CronJob. Placeholders {name} are allowed; once filled in it is a DNS-1123 subdomain (at most 253 characters)."
+        },
         "nodegroup": {
           "type": "string",
           "description": "eks-nodegroup, required: the name of the managed node group. Once placeholders are filled in it is letters, digits, '-' and '_', starting with a letter or digit, at most 63 characters."
@@ -815,7 +870,7 @@
         },
         "allow_failure": {
           "type": "boolean",
-          "description": "true: when a service's leg of this step fails (after its retry tries), the run goes on and does not fail because of it; the run can still end succeeded, shown as succeeded with warnings. An unknown outcome or a cancel is never allowed. Not on copy-config, ecs-deploy, lambda-deploy, s3-publish, ecr-promote, cf-origin, terraducktel-apply, helm-upgrade, helm-rollback or helm-uninstall steps, and a later step cannot read what the step writes (workspace files or outputs). Written as true or false, never from a param."
+          "description": "true: when a service's leg of this step fails (after its retry tries), the run goes on and does not fail because of it; the run can still end succeeded, shown as succeeded with warnings. An unknown outcome or a cancel is never allowed. Not on copy-config, ecs-deploy, lambda-deploy, s3-publish, ecr-promote, cf-origin, terraducktel-apply, helm-upgrade, helm-rollback, helm-uninstall or k8s-apply steps, and a later step cannot read what the step writes (workspace files or outputs). Written as true or false, never from a param."
         },
         "needs": { "$ref": "#/$defs/needs" }
       }

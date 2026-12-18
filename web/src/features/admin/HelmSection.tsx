@@ -12,6 +12,9 @@ import './connections.css'
 
 const secondsPerMinute = 60
 
+/** The same rule as the server: an exact version, three numbers. */
+const exactVersion = /^\d+\.\d+\.\d+$/
+
 /** A cluster row of the form; id keeps React's key stable while rows are added and removed. */
 interface ClusterRow extends HelmCluster {
   id: number
@@ -22,6 +25,7 @@ function HelmSettingsForm({ settings }: { settings: HelmSettings }) {
   const [image, setImage] = useState(settings.image)
   const [helmVersion, setHelmVersion] = useState(settings.helm_version)
   const [diffVersion, setDiffVersion] = useState(settings.diff_version)
+  const [kubectlVersion, setKubectlVersion] = useState(settings.kubectl_version)
   const [rows, setRows] = useState<ClusterRow[]>(() => settings.clusters.map((cluster, id) => ({ id, ...cluster })))
   const [nextId, setNextId] = useState(settings.clusters.length)
   const [diffMinutes, setDiffMinutes] = useState(String(settings.diff_timeout_seconds / secondsPerMinute))
@@ -43,10 +47,15 @@ function HelmSettingsForm({ settings }: { settings: HelmSettings }) {
     event.preventDefault()
     setError('')
     setSaved(false)
+    if (kubectlVersion.trim() !== '' && !exactVersion.test(kubectlVersion.trim())) {
+      setError('The kubectl version must be exact, for example 1.31.2.')
+      return
+    }
     const body: HelmSettingsInput = {
       image: image.trim(),
       helm_version: helmVersion.trim(),
       diff_version: diffVersion.trim(),
+      kubectl_version: kubectlVersion.trim(),
       clusters: rows.map((row) => ({ run_location: row.run_location.trim(), cluster: row.cluster.trim() })),
       diff_timeout_seconds: Math.round(Number(diffMinutes) * secondsPerMinute),
       approval_timeout_seconds: Math.round(Number(approvalMinutes) * secondsPerMinute),
@@ -72,6 +81,12 @@ function HelmSettingsForm({ settings }: { settings: HelmSettings }) {
         </Field>
         <Field label="helm-diff version" hint="The exact plugin version, for example 3.9.11">
           <TextInput autoComplete="off" spellCheck={false} value={diffVersion} onChange={(event) => setDiffVersion(event.target.value)} />
+        </Field>
+        <Field
+          label="kubectl version"
+          hint="Optional. The exact version, for example 1.31.2. The k8s-* steps use the same image and clusters and need it; without it they fail their plan."
+        >
+          <TextInput autoComplete="off" spellCheck={false} value={kubectlVersion} onChange={(event) => setKubectlVersion(event.target.value)} />
         </Field>
       </div>
       <div className="ui-field">
@@ -322,8 +337,10 @@ export function HelmSection() {
     <>
       <div className="conn-intro">
         <p>
-          What Helm steps may use: the image they run in, the versions of Helm and its diff plugin, the clusters each run location may
-          name and their timeouts. The clusters and the approval timeout also apply to eks-nodegroup and eks-addon steps, which need no EKS access entry because they call EKS with the deployment role. Steps hold no credentials of their own.
+          What the helm-* and k8s-* steps may use: the image they run in, the versions of Helm, its diff plugin and kubectl, the
+          clusters each run location may name and their timeouts. The clusters and the approval timeout also apply to eks-nodegroup and
+          eks-addon steps, which need no EKS access entry because they call EKS with the deployment role. Steps hold no credentials of
+          their own.
         </p>
       </div>
       <HelmSettingsCard />

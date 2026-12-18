@@ -27,9 +27,9 @@ import (
 var stepFieldUses = map[string][]string{
 	"stable_for":              {"verify"},
 	"count":                   {"ecs-resume", "asg-action"},
-	"do":                      {"s3-action", "ec2-action", "asg-action", "rds-action", "events-rule", ActionEKSNodegroup},
-	"min":                     {"asg-action", "ecs-scale", ActionEKSNodegroup},
-	"max":                     {"asg-action", "ecs-scale", "log-check", ActionEKSNodegroup},
+	"do":                      {"s3-action", "ec2-action", "asg-action", "rds-action", "events-rule", ActionEKSNodegroup, ActionK8sCronJob},
+	"min":                     {"asg-action", "ecs-scale", ActionEKSNodegroup, ActionK8sScale},
+	"max":                     {"asg-action", "ecs-scale", "log-check", ActionEKSNodegroup, ActionK8sScale},
 	"desired":                 {"asg-action", "ecs-scale", ActionEKSNodegroup},
 	"command":                 {"ecs-run-task", "ssm-command"},
 	"container":               {"ecs-run-task"},
@@ -37,7 +37,7 @@ var stepFieldUses = map[string][]string{
 	"strategy":                {"ecs-deploy"},
 	"pattern":                 {"log-check"},
 	"watch":                   {"log-check"},
-	"from":                    {"s3-action", "s3-publish", "ecr-promote", "lambda-deploy", "approval", ActionTerragruntPlan, ActionTerragruntApply, ActionHelmDiff, ActionHelmUpgrade},
+	"from":                    {"s3-action", "s3-publish", "ecr-promote", "lambda-deploy", "approval", ActionTerragruntPlan, ActionTerragruntApply, ActionHelmDiff, ActionHelmUpgrade, ActionK8sJob, ActionK8sApply},
 	"required":                {"approval", UseSnykCheck},
 	"expires":                 {"approval"},
 	"alias":                   {"lambda-deploy"},
@@ -61,7 +61,7 @@ var stepFieldUses = map[string][]string{
 	"target":                  {"s3-action"},
 	"account":                 {"s3-action"},
 	"max_objects":             {"s3-action"},
-	"run_in":                  slices.Concat([]string{"run-code", ActionTerragruntPlan, ActionTerragruntApply}, HelmActions, EKSActions),
+	"run_in":                  slices.Concat([]string{"run-code", ActionTerragruntPlan, ActionTerragruntApply}, HelmActions, K8sActions, EKSActions),
 	"image":                   {"run-code", ActionTerragruntPlan, ActionTerragruntApply, UseSnykCheck},
 	"code":                    {"run-code"},
 	"path":                    {"run-code", ActionTerragruntPlan, ActionTerragruntApply},
@@ -76,7 +76,7 @@ var stepFieldUses = map[string][]string{
 	"outputs":                 {"run-code", ActionTerragruntApply},
 	"all":                     {ActionTerragruntPlan, ActionTerragruntApply},
 	"allow_destroy":           {ActionTerragruntApply, UseTerraDuckTelApply},
-	"expect":                  {ActionTerragruntPlan, UseTerraDuckTelPlan, ActionHelmDiff},
+	"expect":                  {ActionTerragruntPlan, UseTerraDuckTelPlan, ActionHelmDiff, ActionK8sApply},
 	"delete":                  {"s3-publish"},
 	"last":                    {"s3-publish"},
 	"cache_control":           {"s3-publish"},
@@ -106,11 +106,11 @@ var stepFieldUses = map[string][]string{
 	"secret_variables":        {UseTerraDuckTelApply, UseTerraDuckTelPlan},
 	"fail_on":                 {UseTerraDuckTelDrift, UseSnykCheck},
 	"approve_on":              {UseSnykCheck},
-	"wait":                    {UseSnykCheck},
+	"wait":                    {UseSnykCheck, ActionK8sCronJob},
 	"allow_unscanned":         {UseSnykCheck},
 	"max_age":                 {UseTerraDuckTelDrift},
-	"cluster":                 slices.Concat(HelmActions, EKSActions),
-	"namespace":               HelmActions,
+	"cluster":                 slices.Concat(HelmActions, K8sActions, EKSActions),
+	"namespace":               slices.Concat(HelmActions, K8sActions),
 	"release":                 HelmActions,
 	"chart":                   {ActionHelmDiff, ActionHelmUpgrade},
 	"version":                 {ActionHelmDiff, ActionHelmUpgrade, ActionEKSAddon},
@@ -123,6 +123,17 @@ var stepFieldUses = map[string][]string{
 	"values":                  {ActionHelmDiff, ActionHelmUpgrade},
 	"set":                     {ActionHelmDiff, ActionHelmUpgrade},
 	"revision":                {ActionHelmRollback},
+	"manifest":                {ActionK8sJob},
+	"from_cronjob":            {ActionK8sJob},
+	"workload":                {ActionK8sRestart, ActionK8sScale},
+	"workloads":               {ActionK8sWait},
+	"replicas":                {ActionK8sScale},
+	"condition":               {ActionK8sWait},
+	"selector":                {ActionK8sShutdown, ActionK8sResume},
+	"manifests":               {ActionK8sApply},
+	"kustomize":               {ActionK8sApply},
+	"allow_prune":             {ActionK8sApply},
+	"cronjob":                 {ActionK8sCronJob},
 	"channel":                 {"slack-message"},
 	"text":                    {"slack-message"},
 	"approve":                 append(slices.Concat(ApproveSteps, OptionalApproveSteps), UseSnykCheck),
@@ -621,6 +632,8 @@ func (s *Step) templateFields() []templateField {
 		fields = append(fields, s.terraDuckTelTemplateFields()...)
 	case ActionHelmDiff, ActionHelmUpgrade, ActionHelmRollback, ActionHelmUninstall:
 		fields = append(fields, s.helmTemplateFields()...)
+	case ActionK8sJob, ActionK8sRestart, ActionK8sScale, ActionK8sShutdown, ActionK8sResume, ActionK8sWait, ActionK8sApply, ActionK8sCronJob:
+		fields = append(fields, s.k8sTemplateFields()...)
 	case ActionEKSNodegroup, ActionEKSAddon:
 		fields = append(fields, s.eksTemplateFields()...)
 	case "verify":
@@ -742,6 +755,8 @@ func (s Step) expandWith(cache *templateCache, values map[string]string) (Step, 
 		problems = append(problems, out.expandTerraDuckTel(cache, values)...)
 	case ActionHelmDiff, ActionHelmUpgrade, ActionHelmRollback, ActionHelmUninstall:
 		problems = append(problems, out.expandHelm(cache, values)...)
+	case ActionK8sJob, ActionK8sRestart, ActionK8sScale, ActionK8sShutdown, ActionK8sResume, ActionK8sWait, ActionK8sApply, ActionK8sCronJob:
+		problems = append(problems, out.expandK8s(cache, values)...)
 	case "run-job":
 		for name, value := range out.Inputs {
 			filled, err := cache.substitute(value, values)
@@ -849,6 +864,8 @@ func (s Step) CheckExpanded() []string {
 		problems = append(problems, s.checkTerraDuckTelExpanded()...)
 	case ActionHelmDiff, ActionHelmUpgrade, ActionHelmRollback, ActionHelmUninstall:
 		problems = append(problems, s.checkHelmExpanded()...)
+	case ActionK8sJob, ActionK8sRestart, ActionK8sScale, ActionK8sShutdown, ActionK8sResume, ActionK8sWait, ActionK8sApply, ActionK8sCronJob:
+		problems = append(problems, s.checkK8sExpanded()...)
 	case ActionEKSNodegroup, ActionEKSAddon:
 		problems = append(problems, s.checkEKSExpanded()...)
 	case "cf-origin":
@@ -1140,6 +1157,9 @@ func (s Step) UsesWorkspace() bool {
 		ActionHelmDiff, ActionHelmUpgrade, ActionHelmRollback, ActionHelmUninstall:
 		// Every helm step keeps files in the run workspace (inspect folder, act result).
 		return true
+	case ActionK8sJob, ActionK8sRestart, ActionK8sScale, ActionK8sShutdown, ActionK8sResume, ActionK8sWait, ActionK8sApply, ActionK8sCronJob:
+		// Every k8s step keeps a task folder in the run workspace too.
+		return true
 	case "s3-action":
 		return s.Do == "get" || s.Do == "put"
 	case "lambda-deploy":
@@ -1151,7 +1171,7 @@ func (s Step) UsesWorkspace() bool {
 // ActionUsesWorkspace says whether some step of the action uses the workspace;
 // an s3-action only does with do: get or put.
 func ActionUsesWorkspace(use string) bool {
-	return use == "run-code" || IsTerragrunt(use) || use == "s3-publish" || use == "s3-action" || use == "git-checkout" || use == "lambda-deploy" || IsHelm(use)
+	return use == "run-code" || IsTerragrunt(use) || use == "s3-publish" || use == "s3-action" || use == "git-checkout" || use == "lambda-deploy" || IsHelm(use) || IsK8s(use)
 }
 
 // WorkspaceReads lists the workspace paths the step reads.
@@ -1163,7 +1183,7 @@ func (s Step) WorkspaceReads() []string {
 		}
 	case "s3-publish", ActionTerragruntPlan, ActionTerragruntApply:
 		return []string{s.From}
-	case ActionHelmDiff, ActionHelmUpgrade:
+	case ActionHelmDiff, ActionHelmUpgrade, ActionK8sJob, ActionK8sApply:
 		if s.From != "" {
 			return []string{s.From}
 		}

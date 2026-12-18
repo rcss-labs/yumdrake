@@ -187,7 +187,7 @@ func TestRunInLocationMustExist(t *testing.T) {
 
 func TestRunInRefusals(t *testing.T) {
 	cases := []struct{ name, step, fragment string }{
-		{"only on run-code", `  - {name: x, use: s3-action, do: delete, group: site, target: "s3://b/k/", account: "111111111111", run_in: ai-use1}` + "\n", `run_in is only allowed on run-code and terragrunt-plan and terragrunt-apply and helm-diff and helm-upgrade and helm-rollback and helm-uninstall and eks-nodegroup and eks-addon steps, but step "x" uses "s3-action"`},
+		{"only on run-code", `  - {name: x, use: s3-action, do: delete, group: site, target: "s3://b/k/", account: "111111111111", run_in: ai-use1}` + "\n", `run_in is only allowed on run-code and terragrunt-plan and terragrunt-apply and helm-diff and helm-upgrade and helm-rollback and helm-uninstall and k8s-job and k8s-restart and k8s-scale and k8s-shutdown and k8s-resume and k8s-wait and k8s-apply and k8s-cronjob and eks-nodegroup and eks-addon steps, but step "x" uses "s3-action"`},
 		{"must be a name", strings.Replace(runInStep(""), "run_in: ai-use1", "run_in: Not_A_Name", 1), `run_in "Not_A_Name" is invalid`},
 		{"takes no placeholders", strings.Replace(runInStep(""), "run_in: ai-use1", `run_in: "{env}"`, 1), `step "dump": run_in is written out: it takes no placeholders`},
 		{"not together with cache", runInStep(", cache: true"), "run_in cannot be used together with cache: true"},
