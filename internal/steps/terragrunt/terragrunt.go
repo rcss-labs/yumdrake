@@ -30,12 +30,12 @@
 package terragrunt
 
 import (
-	"context"
 	"time"
 
 	"github.com/rcss-labs/yumdrake/internal/runner"
 	"github.com/rcss-labs/yumdrake/internal/secrets"
 	"github.com/rcss-labs/yumdrake/internal/steps/runcode"
+	"github.com/rcss-labs/yumdrake/internal/steps/taskleg"
 )
 
 // Phases of a leg, as View.Phase shows them.
@@ -66,25 +66,7 @@ type View struct {
 }
 
 // Clock lets tests run the waits without real time.
-type Clock interface {
-	Now() time.Time
-	// Sleep waits d or until ctx ends, and returns ctx's error in that case.
-	Sleep(ctx context.Context, d time.Duration) error
-}
-
-type realClock struct{}
-
-func (realClock) Now() time.Time { return time.Now() }
-func (realClock) Sleep(ctx context.Context, d time.Duration) error {
-	timer := time.NewTimer(d)
-	defer timer.Stop()
-	select {
-	case <-timer.C:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-}
+type Clock = taskleg.Clock
 
 // Deps are what both executors need.
 type Deps struct {
@@ -112,7 +94,7 @@ func NewApply(d Deps) runner.Executor { return &executor{d: withDefaults(d), app
 
 func withDefaults(d Deps) Deps {
 	if d.Clock == nil {
-		d.Clock = realClock{}
+		d.Clock = taskleg.RealClock()
 	}
 	if d.PollEvery <= 0 {
 		d.PollEvery = 5 * time.Second
