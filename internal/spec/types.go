@@ -381,6 +381,8 @@ type Step struct {
 
 	// K8s holds the fields of the k8s-* steps; nil otherwise.
 	K8s *K8sStep `json:"k8s,omitempty"`
+	// EKS holds the fields of the eks-* steps; nil otherwise.
+	EKS *EKSStep `json:"eks,omitempty"`
 
 	// run-job: Job is the id of the job whose run it starts. Versions is "same"
 	// (each group of that job gets the version of the group of this job with

@@ -178,6 +178,12 @@ variable "enable_asg_actions" {
   default     = false
 }
 
+variable "enable_eks_actions" {
+  description = "Let the deployment role read EKS clusters, node groups, add-ons and their updates, and update node group versions and sizes and add-on versions of this account, for eks-nodegroup and eks-addon steps. eks:DescribeAddonVersions cannot be limited to a resource; the other reads and the updates are limited to this account's clusters, node groups and add-ons. Leave false when no job uses eks-nodegroup or eks-addon here."
+  type        = bool
+  default     = false
+}
+
 variable "enable_ssm_command" {
   description = "Let the deployment role send the AWS-RunShellScript document through Systems Manager to the instances of this account that carry ssm_command_instance_tag, and read and cancel those commands, for ssm-command steps. The reads cannot be limited to a resource; sending is limited to that document and to instances with the tag. A command runs as root on each instance, so set the tag only on instances a job may run commands on. Leave false when no job uses ssm-command here."
   type        = bool

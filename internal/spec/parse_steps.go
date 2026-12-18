@@ -84,6 +84,9 @@ func (p *parser) step(n *yaml.Node) Step {
 	if node := fields["timeout"]; node != nil && (IsHelm(step.Use) || IsK8s(step.Use)) && step.Timeout > maxRunCodeTimeout {
 		p.add(node.Line, "timeout %s is more than 6h on a %s step", node.Value, step.Use)
 	}
+	if node := fields["timeout"]; node != nil && IsEKS(step.Use) && step.Timeout > maxEKSTimeout {
+		p.add(node.Line, "timeout %s is more than 6h on an %s step", node.Value, step.Use)
+	}
 	needItems := p.optionalSequence(fields["needs"], "needs")
 	p.limitEntries(fields["needs"], len(needItems), "needs", maxNeedsPerStep)
 	for _, item := range needItems {
@@ -169,6 +172,8 @@ func (p *parser) step(n *yaml.Node) Step {
 		p.helmStep(n, fields, &step)
 	case ActionK8sJob, ActionK8sRestart, ActionK8sScale, ActionK8sShutdown, ActionK8sResume, ActionK8sWait, ActionK8sApply, ActionK8sCronJob:
 		p.k8sStep(n, fields, &step)
+	case ActionEKSNodegroup, ActionEKSAddon:
+		p.eksStep(n, fields, &step)
 	case "ssm-command":
 		p.ssmCommandStep(n, fields, &step)
 	case UseSnykCheck:

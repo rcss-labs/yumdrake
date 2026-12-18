@@ -86,6 +86,16 @@ function actionFacts(step: JobStep): string[] {
     if (k8s.do) facts.push(`Does: ${k8s.do}`);
     if (k8s.wait) facts.push("Waits for the Job");
   }
+  if (step.eks) {
+    const eks = step.eks;
+    facts.push(`Cluster: ${eks.cluster}`);
+    if (eks.nodegroup) facts.push(`Node group: ${eks.nodegroup}`);
+    if (eks.kubernetes_version) facts.push(`Kubernetes version: ${eks.kubernetes_version}`);
+    if (eks.release_version) facts.push(`Release version: ${eks.release_version}`);
+    if (eks.addon) facts.push(`Add-on: ${eks.addon}`);
+    if (eks.version) facts.push(`Version: ${eks.version}`);
+    if (eks.resolve_conflicts) facts.push(`Resolve conflicts: ${eks.resolve_conflicts}`);
+  }
   if (step.all) facts.push("Every unit under the path");
   if (step.run_in) facts.push(`Run location: ${step.run_in}`);
   if (step.expect) facts.push(`Expect: ${step.expect}`);

@@ -218,7 +218,7 @@ func TestRunnerRegistersRealStepsByDefault(t *testing.T) {
 	_, _, runnerURL := testroles.New(t)
 	env := runnerEnv(t, runnerURL, freeAddr(t), "30s")
 	kinds := registeredKinds(t, env)
-	want := []string{"resolve", "revalidate", "copy-config", "ecr-promote", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume", "s3-action", "git-checkout", "run-code", "s3-publish", "restore-publish", "cf-invalidation", "cf-origin", "restore-cf-origin", "route53-record", "restore-route53-record", "ec2-action", "ssm-command", "asg-action", "rds-action", "lambda-deploy", "restore-lambda", "lambda-invoke", "http-request", "events-rule", "ecs-scale", "ecs-run-task", "log-check", "github-workflow", "terragrunt-plan", "terragrunt-apply", "helm-diff", "helm-upgrade", "helm-rollback", "helm-uninstall", "k8s-job", "k8s-restart", "k8s-scale", "k8s-shutdown", "k8s-resume", "k8s-wait", "k8s-apply", "k8s-cronjob", "terraducktel-apply", "terraducktel-plan", "terraducktel-drift", "snyk-check"}
+	want := []string{"resolve", "revalidate", "copy-config", "ecr-promote", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume", "s3-action", "git-checkout", "run-code", "s3-publish", "restore-publish", "cf-invalidation", "cf-origin", "restore-cf-origin", "route53-record", "restore-route53-record", "ec2-action", "ssm-command", "asg-action", "eks-nodegroup", "eks-addon", "rds-action", "lambda-deploy", "restore-lambda", "lambda-invoke", "http-request", "events-rule", "ecs-scale", "ecs-run-task", "log-check", "github-workflow", "terragrunt-plan", "terragrunt-apply", "helm-diff", "helm-upgrade", "helm-rollback", "helm-uninstall", "k8s-job", "k8s-restart", "k8s-scale", "k8s-shutdown", "k8s-resume", "k8s-wait", "k8s-apply", "k8s-cronjob", "terraducktel-apply", "terraducktel-plan", "terraducktel-drift", "snyk-check"}
 	if len(kinds) != len(want) {
 		t.Errorf("registered kinds = %v, want exactly %v", kinds, want)
 	}
@@ -251,7 +251,7 @@ func TestRunnerRegistersRealPublishAndInvalidationExecutors(t *testing.T) {
 		t.Fatalf("registerExecutors: %v", err)
 	}
 	executors := r.Executors()
-	for _, kind := range []string{"s3-publish", "restore-publish", "cf-invalidation", "cf-origin", "restore-cf-origin", "route53-record", "restore-route53-record", "ec2-action", "ssm-command", "asg-action", "rds-action", "lambda-deploy", "restore-lambda", "lambda-invoke", "http-request", "events-rule", "ecs-scale", "ecs-run-task", "log-check", "github-workflow", "terragrunt-plan", "terragrunt-apply", "helm-diff", "helm-upgrade", "helm-rollback", "helm-uninstall", "k8s-job", "k8s-restart", "k8s-scale", "k8s-shutdown", "k8s-resume", "k8s-wait", "k8s-apply", "k8s-cronjob", "terraducktel-apply", "terraducktel-plan", "terraducktel-drift", "snyk-check"} {
+	for _, kind := range []string{"s3-publish", "restore-publish", "cf-invalidation", "cf-origin", "restore-cf-origin", "route53-record", "restore-route53-record", "ec2-action", "ssm-command", "asg-action", "eks-nodegroup", "eks-addon", "rds-action", "lambda-deploy", "restore-lambda", "lambda-invoke", "http-request", "events-rule", "ecs-scale", "ecs-run-task", "log-check", "github-workflow", "terragrunt-plan", "terragrunt-apply", "helm-diff", "helm-upgrade", "helm-rollback", "helm-uninstall", "k8s-job", "k8s-restart", "k8s-scale", "k8s-shutdown", "k8s-resume", "k8s-wait", "k8s-apply", "k8s-cronjob", "terraducktel-apply", "terraducktel-plan", "terraducktel-drift", "snyk-check"} {
 		if executors[kind] == nil || isFakeExecutor(executors[kind]) {
 			t.Errorf("kind %q is not a real executor: %T", kind, executors[kind])
 		}
@@ -288,7 +288,7 @@ func TestFakeModeKeepsFakeDeploySteps(t *testing.T) {
 		t.Fatalf("registerExecutors: %v", err)
 	}
 	executors := r.Executors()
-	for _, kind := range []string{"copy-config", "ecr-promote", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume", "s3-action", "git-checkout", "run-code", "s3-publish", "restore-publish", "cf-invalidation", "cf-origin", "restore-cf-origin", "route53-record", "restore-route53-record", "ec2-action", "ssm-command", "asg-action", "rds-action", "events-rule", "ecs-scale", "ecs-run-task", "log-check", "github-workflow", "terragrunt-plan", "terragrunt-apply", "helm-diff", "helm-upgrade", "helm-rollback", "helm-uninstall", "k8s-job", "k8s-restart", "k8s-scale", "k8s-shutdown", "k8s-resume", "k8s-wait", "k8s-apply", "k8s-cronjob", "terraducktel-apply", "terraducktel-plan", "terraducktel-drift", "snyk-check"} {
+	for _, kind := range []string{"copy-config", "ecr-promote", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume", "s3-action", "git-checkout", "run-code", "s3-publish", "restore-publish", "cf-invalidation", "cf-origin", "restore-cf-origin", "route53-record", "restore-route53-record", "ec2-action", "ssm-command", "asg-action", "eks-nodegroup", "eks-addon", "rds-action", "events-rule", "ecs-scale", "ecs-run-task", "log-check", "github-workflow", "terragrunt-plan", "terragrunt-apply", "helm-diff", "helm-upgrade", "helm-rollback", "helm-uninstall", "k8s-job", "k8s-restart", "k8s-scale", "k8s-shutdown", "k8s-resume", "k8s-wait", "k8s-apply", "k8s-cronjob", "terraducktel-apply", "terraducktel-plan", "terraducktel-drift", "snyk-check"} {
 		if !isFakeExecutor(executors[kind]) {
 			t.Errorf("kind %q should be the fake in dev fake mode", kind)
 		}

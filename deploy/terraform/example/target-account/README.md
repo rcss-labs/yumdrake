@@ -40,7 +40,9 @@ account Yumdrake itself runs in).
   describes Auto Scaling groups and their refreshes, and resizes, tags and
   refreshes those of this account (`asg-action`); with `enable_events_rules` it lists
   EventBridge rules, reads, disables, enables, tags and untags those of this account
-  (`events-rule`). Those three variables default to false.
+  (`events-rule`); with `enable_eks_actions` it reads EKS clusters, node groups, add-ons and their updates,
+  updates the versions and sizes of node groups and the versions of add-ons of this account
+  (`eks-nodegroup`, `eks-addon`). Those four variables default to false.
   With `enable_rds_actions` (default false) it describes RDS instances, clusters and snapshots, starts, stops
   and reboots the instances and starts and stops the clusters of this account (`rds-action`), and creates
   snapshots of them and tags those snapshots, with names starting with `yumdrake-`; it cannot delete a

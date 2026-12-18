@@ -363,6 +363,7 @@ func BuildWithInputs(job spec.Job, inv spec.Inventory, envName string, sel Selec
 	// The services each step takes each k8s lock for, to order the steps that
 	// meet in one namespace.
 	k8sStepLocks := map[string]map[string]map[string]bool{}
+	eksServices := map[workspaceUse][]string{} // the services that change one node group or add-on in a step
 	// The steps that apply each workspace lock, and the services they apply it for.
 	lockSteps := map[string]map[string]map[string]bool{}
 	built.Accounts = map[string]string{}
@@ -497,6 +498,11 @@ func BuildWithInputs(job spec.Job, inv spec.Inventory, envName string, sel Selec
 					}
 					k8sStepLocks[step.Name][lock][c.service] = true
 				}
+				if lock := expanded.EKSLock(environment.AWSAccount); lock != "" {
+					take(step.Name, lock)
+					use := workspaceUse{step.Name, lock}
+					eksServices[use] = append(eksServices[use], c.service)
+				}
 				if lock := expanded.TerraDuckTelLock(); lock != "" {
 					take(step.Name, lock)
 					use := workspaceUse{step.Name, lock}
@@ -595,6 +601,22 @@ func BuildWithInputs(job spec.Job, inv spec.Inventory, envName string, sel Selec
 				}
 			}
 		}
+	}
+	for use, services := range eksServices {
+		if len(services) < 2 {
+			continue
+		}
+		sort.Strings(services)
+		quoted := make([]string, len(services))
+		for i, name := range services {
+			quoted[i] = fmt.Sprintf("%q", name)
+		}
+		noun := "node group"
+		if strings.Contains(use.lock, ":addon/") {
+			noun = "add-on"
+		}
+		add("services %s and %s change the same %s in step %q: one %s takes one change at a time",
+			strings.Join(quoted[:len(quoted)-1], ", "), quoted[len(quoted)-1], noun, use.step, noun)
 	}
 	for _, lock := range sortedKeys(lockSteps) {
 		names := sortedKeys(lockSteps[lock])

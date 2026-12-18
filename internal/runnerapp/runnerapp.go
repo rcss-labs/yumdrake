@@ -1,6 +1,7 @@
 // Package runnerapp wires the runner's real step executors (resolve,
 // revalidate, copy-config, ecs-deploy, ecs-restart, verify, ecs-shutdown and
-// ecs-resume, ec2-action, ssm-command, asg-action and events-rule). cmd/runner and the
+// ecs-resume, ec2-action, ssm-command, asg-action, eks-nodegroup, eks-addon
+// and events-rule). cmd/runner and the
 // end-to-end tests both call RegisterExecutors, so the tests cover the same
 // wiring production uses. Only the runner may import it: it builds deployment
 // credentials (internal/awsx/deploy), which the orchestrator must never reach.
@@ -37,6 +38,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/steps/ecsdeploy"
 	"github.com/rcss-labs/yumdrake/internal/steps/ecsruntask"
 	"github.com/rcss-labs/yumdrake/internal/steps/ecsservice"
+	"github.com/rcss-labs/yumdrake/internal/steps/eksaction"
 	"github.com/rcss-labs/yumdrake/internal/steps/eventsrule"
 	"github.com/rcss-labs/yumdrake/internal/steps/gitcheckout"
 	"github.com/rcss-labs/yumdrake/internal/steps/githubworkflow"
@@ -214,6 +216,14 @@ func RegisterExecutors(ctx context.Context, log *slog.Logger, cfg config.Runner,
 		PollEvery:      cfg.RolloutPoll,
 		DefaultTimeout: cfg.RolloutTimeout,
 	}))
+	eksDeps := eksaction.Deps{
+		AWS:       id.credentials.For,
+		Options:   cfg.AWS,
+		PollEvery: cfg.RolloutPoll,
+		Approvals: approvals,
+	}
+	r.Register(spec.ActionEKSNodegroup, eksaction.NewNodegroup(eksDeps))
+	r.Register(spec.ActionEKSAddon, eksaction.NewAddon(eksDeps))
 	r.Register("ecr-promote", ecrpromote.New(ecrpromote.Deps{
 		AWS:            id.credentials.For,
 		Options:        cfg.AWS,

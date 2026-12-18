@@ -91,7 +91,7 @@ function HelmSettingsForm({ settings }: { settings: HelmSettings }) {
       </div>
       <div className="ui-field">
         <span className="ui-field-label">Clusters</span>
-        <p className="conn-hint">Each run location may name only the clusters listed for it. Its task role needs an EKS access entry on each.</p>
+        <p className="conn-hint">Each run location may name only the clusters listed for it. For helm steps, its task role needs an EKS access entry on each. eks-nodegroup and eks-addon steps use the same clusters but need no access entry: they call EKS with the deployment role.</p>
         {rows.map((row) => (
           <div className="conn-grid" key={row.id}>
             <Field label="Run location">
@@ -338,7 +338,9 @@ export function HelmSection() {
       <div className="conn-intro">
         <p>
           What the helm-* and k8s-* steps may use: the image they run in, the versions of Helm, its diff plugin and kubectl, the
-          clusters each run location may name and their timeouts. Steps hold no credentials of their own.
+          clusters each run location may name and their timeouts. The clusters and the approval timeout also apply to eks-nodegroup and
+          eks-addon steps, which need no EKS access entry because they call EKS with the deployment role. Steps hold no credentials of
+          their own.
         </p>
       </div>
       <HelmSettingsCard />

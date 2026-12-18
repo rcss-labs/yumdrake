@@ -504,6 +504,10 @@ func describeAction(step apispec.StepPlan) string {
 		return describeSSMCommand(step)
 	case "asg-action":
 		return describeGroups(step)
+	case "eks-nodegroup":
+		return describeEKSNodegroup(step) + "\n      " + notRestored
+	case "eks-addon":
+		return describeEKSAddon(step) + "\n      " + notRestored
 	case "lambda-deploy":
 		return describeLambdaDeploy(step)
 	case "lambda-invoke":
@@ -655,7 +659,7 @@ func describeWorkflow(step apispec.StepPlan) string {
 	return fmt.Sprintf("Start workflow %s of %s at %s %s, and wait for its run; only a run that ends in success passes. A start that got no answer is never started twice. %s", step.Workflow, step.Repo, step.Ref, inputs, notRestored)
 }
 
-// notRestored ends the line of every EC2, RDS reboot and snapshot, Auto Scaling, ecs-scale and ecs-run-task step: a run of these is never offered a Restore.
+// notRestored ends the line of every EC2, RDS reboot and snapshot, Auto Scaling, EKS node group and add-on, ecs-scale and ecs-run-task step: a run of these is never offered a Restore.
 // An RDS stop or start ends with its own line that says the same.
 const notRestored = "Not covered by Restore."
 
@@ -909,6 +913,78 @@ func describeGroups(step apispec.StepPlan) string {
 		return step.Use
 	}
 	return strings.Join(lines, "\n      ") + "\n      " + notRestored
+}
+
+// describeEKSNodegroup says which node group changes to what, and what it is
+// now when the plan read it.
+func describeEKSNodegroup(step apispec.StepPlan) string {
+	pin := step.EKS
+	if pin == nil {
+		return "update the node group"
+	}
+	switch pin.Do {
+	case "update-version":
+		return describeNodegroupVersion(pin) + inPlaceSuffix(pin)
+	case "scale":
+		return describeNodegroupSizes(pin) + inPlaceSuffix(pin)
+	}
+	return step.Use
+}
+
+func describeNodegroupVersion(pin *apispec.PlannedEKS) string {
+	target := "release " + pin.ReleaseVersion
+	switch {
+	case pin.KubernetesVersion != "" && pin.ReleaseVersion != "":
+		target = "Kubernetes " + pin.KubernetesVersion + ", release " + pin.ReleaseVersion
+	case pin.KubernetesVersion != "":
+		target = "Kubernetes " + pin.KubernetesVersion
+	}
+	text := fmt.Sprintf("update node group %s of cluster %s to %s", pin.Nodegroup, pin.Cluster, target)
+	if current := pin.Current; current != nil {
+		now := "now release " + current.ReleaseVersion
+		if pin.KubernetesVersion != "" {
+			now = "now " + current.Version + ", release " + current.ReleaseVersion
+		}
+		text += " (" + now + ")"
+	}
+	return text
+}
+
+func describeNodegroupSizes(pin *apispec.PlannedEKS) string {
+	text := fmt.Sprintf("scale node group %s of cluster %s to %s", pin.Nodegroup, pin.Cluster, sizeList(pin.Min, pin.Max, pin.Desired))
+	if current := pin.Current; current != nil {
+		minSize, maxSize, desiredSize := current.Min, current.Max, current.Desired
+		text += " (now " + sizeList(&minSize, &maxSize, &desiredSize) + ")"
+	}
+	return text
+}
+
+// describeEKSAddon says which add-on changes to which version, what it is now
+// and how conflicts with changes made in the cluster are resolved.
+func describeEKSAddon(step apispec.StepPlan) string {
+	pin := step.EKS
+	if pin == nil {
+		return "update the add-on"
+	}
+	text := fmt.Sprintf("update add-on %s of cluster %s to %s", pin.Addon, pin.Cluster, pin.Version)
+	var details []string
+	if pin.CurrentVersion != "" {
+		details = append(details, "now "+pin.CurrentVersion)
+	}
+	if pin.ResolveConflicts != "" {
+		details = append(details, "conflicts: "+pin.ResolveConflicts)
+	}
+	if len(details) > 0 {
+		text += " (" + strings.Join(details, "; ") + ")"
+	}
+	return text + inPlaceSuffix(pin)
+}
+
+func inPlaceSuffix(pin *apispec.PlannedEKS) string {
+	if pin.InPlace {
+		return "; already in place, nothing will change"
+	}
+	return ""
 }
 
 func describePinned(step apispec.StepPlan) string {

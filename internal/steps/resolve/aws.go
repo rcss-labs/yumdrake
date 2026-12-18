@@ -16,6 +16,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
 	"github.com/aws/aws-sdk-go-v2/service/ecr"
 	"github.com/aws/aws-sdk-go-v2/service/ecs"
+	"github.com/aws/aws-sdk-go-v2/service/eks"
 	"github.com/aws/aws-sdk-go-v2/service/eventbridge"
 	"github.com/aws/aws-sdk-go-v2/service/lambda"
 	"github.com/aws/aws-sdk-go-v2/service/rds"
@@ -158,6 +159,20 @@ type SSMAPI interface {
 	CancelCommand(ctx context.Context, in *ssm.CancelCommandInput, opts ...func(*ssm.Options)) (*ssm.CancelCommandOutput, error)
 }
 
+// EKSAPI is the part of the EKS client the eks-nodegroup and eks-addon plans
+// and executors use. *eks.Client satisfies it.
+type EKSAPI interface {
+	DescribeCluster(ctx context.Context, in *eks.DescribeClusterInput, opts ...func(*eks.Options)) (*eks.DescribeClusterOutput, error)
+	DescribeNodegroup(ctx context.Context, in *eks.DescribeNodegroupInput, opts ...func(*eks.Options)) (*eks.DescribeNodegroupOutput, error)
+	UpdateNodegroupVersion(ctx context.Context, in *eks.UpdateNodegroupVersionInput, opts ...func(*eks.Options)) (*eks.UpdateNodegroupVersionOutput, error)
+	UpdateNodegroupConfig(ctx context.Context, in *eks.UpdateNodegroupConfigInput, opts ...func(*eks.Options)) (*eks.UpdateNodegroupConfigOutput, error)
+	DescribeAddon(ctx context.Context, in *eks.DescribeAddonInput, opts ...func(*eks.Options)) (*eks.DescribeAddonOutput, error)
+	DescribeAddonVersions(ctx context.Context, in *eks.DescribeAddonVersionsInput, opts ...func(*eks.Options)) (*eks.DescribeAddonVersionsOutput, error)
+	UpdateAddon(ctx context.Context, in *eks.UpdateAddonInput, opts ...func(*eks.Options)) (*eks.UpdateAddonOutput, error)
+	ListUpdates(ctx context.Context, in *eks.ListUpdatesInput, opts ...func(*eks.Options)) (*eks.ListUpdatesOutput, error)
+	DescribeUpdate(ctx context.Context, in *eks.DescribeUpdateInput, opts ...func(*eks.Options)) (*eks.DescribeUpdateOutput, error)
+}
+
 // STSAPI is the part of the STS client the steps use: asking which account a
 // credential signs in to. *sts.Client satisfies it.
 type STSAPI interface {
@@ -187,6 +202,8 @@ type Clients struct {
 	RDS RDSAPI
 	// SSM is only used for ssm-command steps.
 	SSM SSMAPI
+	// EKS is only used for eks-nodegroup and eks-addon steps.
+	EKS EKSAPI
 }
 
 // NewClients builds the SDK clients over cfg. S3 uses path-style addressing
@@ -210,6 +227,7 @@ func NewClients(cfg aws.Config, o awsx.Options) Clients {
 		Events:      eventbridge.NewFromConfig(cfg),
 		RDS:         rds.NewFromConfig(cfg),
 		SSM:         ssm.NewFromConfig(cfg),
+		EKS:         eks.NewFromConfig(cfg),
 	}
 }
 

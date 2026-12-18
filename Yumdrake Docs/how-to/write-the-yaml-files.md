@@ -673,6 +673,8 @@ Placeholders work in these fields, and only in these:
 | `lambda-invoke` | `payload`, which is JSON: here `{name}` is a placeholder only when `name` is a var or one of the usual names, and any other brace is JSON. The result must be valid JSON; a var that holds a quote or a brace can break it, and the plan then refuses the step. |
 | `http-request` | `url` (vars, `{env}`, `{service}`, `{version}` and the like, but not `{input.x}` or `{steps.x.y}`), the values of `headers` (also `{input.x}`) and `body`, which is JSON like the `payload` of `lambda-invoke`. `method`, the header names and the secret names are written out. |
 | `asg-action` | `min`, `max` and `desired` with `do: set`. The text must fill in to a whole number from 0 to 10000. |
+| `eks-nodegroup` | `nodegroup`, `kubernetes_version`, `release_version`, and `min`, `max` and `desired` with `do: scale`. Each must fill in to a value of the shape the field has. |
+| `eks-addon` | `addon` and `version`. Each must fill in to a value of the shape the field has. |
 | `ecs-scale` | `min`, `max` and `desired`, as for `asg-action`. |
 | `ecs-run-task` | Every item of `command`. |
 | `log-check` | `pattern`. A JSON filter pattern writes its braces doubled, `'{{ $.level = "ERROR" }}'`; a single brace is a placeholder. |
@@ -1197,6 +1199,48 @@ The tag is written before any size changes, so if Yumdrake stops halfway the siz
 `min`, `max` and `desired` are whole numbers from 0 to 10000, or a [placeholder](#placeholders) that fills in to one. `count` is from 1 to 10000.
 
 The same rules as for `ec2-action` apply to the limit of changes at plan time, to the locks (per tag selector), to Restore (not covered) and to the permissions (`enable_asg_actions = true`).
+
+### Action: eks-nodegroup
+
+`eks-nodegroup` updates the version of an EKS managed node group, or changes its sizes. It runs no task: the runner calls EKS with the deployment role of the run's account, in the region of the run location `run_in`. `cluster` must be allowed for that location in Admin, Helm. The whole guide is [Update EKS node groups and add-ons](update-eks-node-groups-and-add-ons.md).
+
+```yaml
+steps:
+  - name: upgrade-workers
+    use: eks-nodegroup
+    group: platform
+    run_in: prod-eu
+    cluster: prod-1
+    nodegroup: workers
+    do: update-version
+    kubernetes_version: "1.30"
+    approve: {groups: [platform]}
+    timeout: 90m
+```
+
+| `do` | What it does | The step is done when |
+| --- | --- | --- |
+| `update-version` | Moves the node group to `kubernetes_version` and/or `release_version` (at least one). | The EKS update is `Successful`. |
+| `scale` | Sets the `min`, `max` and `desired` you give (at least one). | The EKS update is `Successful`. |
+
+Write `kubernetes_version` in quotes (`"1.30"`): an unquoted `1.30` is refused. `approve` is optional; `timeout` defaults to 1 hour. The step gives `update_id`, `status` and `changed`, and is not restored by Restore. It needs `enable_eks_actions = true` in the target-account Terraform.
+
+### Action: eks-addon
+
+`eks-addon` updates an EKS add-on of a cluster to an exact version, from the runner, with the deployment role of the run's account.
+
+```yaml
+steps:
+  - name: cni
+    use: eks-addon
+    run_in: prod-eu
+    cluster: prod-1
+    addon: vpc-cni
+    version: v1.18.3-eksbuild.1
+    resolve_conflicts: preserve
+```
+
+`version` is exact (`latest` is refused). `resolve_conflicts` is `none` (default), `preserve` or `overwrite`; `overwrite` needs `allow_overwrite: true` in the step. `approve` is optional; `timeout` defaults to 20 minutes. The step gives `update_id`, `version` and `changed`, and is not restored by Restore. It needs `enable_eks_actions = true`. See [Update EKS node groups and add-ons](update-eks-node-groups-and-add-ons.md).
 
 ### Action: events-rule
 
@@ -2717,7 +2761,7 @@ If a pushed file has a problem, Yumdrake keeps using the last good version and s
 | `approval.slack` | No | A channel starting with `#`, in quotes, or `none`. |
 | `notify.slack` | No | A channel name starting with `#`, in quotes. Also used for approval messages when `approval.slack` is not set. |
 | `steps[].name` | Yes | A name, unique in the job. |
-| `steps[].use` | Yes | An action: `copy-config`, `ecr-promote`, `ecs-deploy`, `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `ecs-scale`, `ecs-run-task`, `log-check`, `ec2-action`, `ssm-command`, `asg-action`, `events-rule`, `rds-action`, `lambda-deploy`, `lambda-invoke`, `github-workflow`, `http-request`, `s3-action`, `run-code`, `s3-publish`, `cf-invalidation`, `cf-origin`, `route53-record` or `slack-message`. |
+| `steps[].use` | Yes | An action: `copy-config`, `ecr-promote`, `ecs-deploy`, `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `ecs-scale`, `ecs-run-task`, `log-check`, `ec2-action`, `ssm-command`, `asg-action`, `eks-nodegroup`, `eks-addon`, `events-rule`, `rds-action`, `lambda-deploy`, `lambda-invoke`, `github-workflow`, `http-request`, `s3-action`, `run-code`, `s3-publish`, `cf-invalidation`, `cf-origin`, `route53-record` or `slack-message`. |
 | `steps[].method`, `steps[].url`, `steps[].headers`, `steps[].secrets`, `steps[].body` | With `http-request` (`method` and `url`) | `method` is `POST`, `PUT`, `PATCH` or `DELETE`; `url` is one `https` address (`http` only without `secrets`); `headers` are at most 10 plain headers; `secrets` is at most 5 entries of header name to secret name; `body` is JSON. See [Action: http-request](#action-http-request). (`secrets` and `url` also exist on `run-code` and `verify`, with other rules.) |
 | `steps[].alias`, `steps[].qualifier`, `steps[].payload` | No | `alias` on `lambda-deploy`; `qualifier` and `payload` on `lambda-invoke`. See [Action: lambda-deploy](#action-lambda-deploy). |
 | `steps[].group` | Yes | A group id from `groups`. |
@@ -2730,11 +2774,13 @@ If a pushed file has a problem, Yumdrake keeps using the last good version and s
 | `steps[].channel`, `steps[].text` | With `slack-message` | The channel, starting with `#` and in quotes, and the message (1 to 2000 characters; placeholders work). |
 | `steps[].stable_for` | No | A duration from 1 second to 1 hour. Only on `verify` steps. Left out: 30 seconds. |
 | `steps[].count` | No | A whole number from 1 to 10000. Only on `ecs-resume` and `asg-action` steps. Used only when nothing was recorded. |
-| `steps[].do` | With `s3-action`, `ec2-action`, `asg-action`, `events-rule` and `rds-action` | `s3-action`: `get`, `put` or `delete`. `ec2-action`: `start`, `stop` or `reboot`. `asg-action`: `start`, `stop`, `refresh` or `set`. `events-rule`: `disable` or `enable`. `rds-action`: `stop`, `start`, `reboot` or `snapshot`. |
-| `steps[].min`, `steps[].max`, `steps[].desired` | With `asg-action` `set` and `ecs-scale`, at least one | A whole number from 0 to 10000, or a placeholder that fills in to one. |
+| `steps[].do` | With `s3-action`, `ec2-action`, `asg-action`, `eks-nodegroup`, `events-rule` and `rds-action` | `s3-action`: `get`, `put` or `delete`. `ec2-action`: `start`, `stop` or `reboot`. `asg-action`: `start`, `stop`, `refresh` or `set`. `eks-nodegroup`: `update-version` or `scale`. `events-rule`: `disable` or `enable`. `rds-action`: `stop`, `start`, `reboot` or `snapshot`. |
+| `steps[].min`, `steps[].max`, `steps[].desired` | With `asg-action` `set`, `eks-nodegroup` `scale` and `ecs-scale`, at least one | A whole number from 0 to 10000, or a placeholder that fills in to one. |
+| `steps[].nodegroup`, `steps[].kubernetes_version`, `steps[].release_version` | With `eks-nodegroup` | The node group's name (required); with `update-version`, at least one of the quoted Kubernetes version (`"1.30"`) and the AMI release version (`1.30.4-20241109`). |
+| `steps[].addon`, `steps[].version`, `steps[].resolve_conflicts`, `steps[].allow_overwrite` | With `eks-addon` | The add-on's name and its exact version (both required; `latest` is refused); `resolve_conflicts` is `none` (default), `preserve` or `overwrite`, and `overwrite` needs `allow_overwrite: true`. |
 | `steps[].pattern` | With `log-check` | A CloudWatch Logs filter pattern, 1 to 500 characters; placeholders work. |
 | `steps[].watch` | With `log-check` | A duration from `1m` to `1h`. |
-| `steps[].max` | No | On `log-check`: how many matching lines are allowed, 0 to 10000, default 0. (On `asg-action` `set` and `ecs-scale` it is a size: see above.) |
+| `steps[].max` | No | On `log-check`: how many matching lines are allowed, 0 to 10000, default 0. (On `asg-action` `set`, `eks-nodegroup` `scale` and `ecs-scale` it is a size: see above.) |
 | `steps[].command` | With `ecs-run-task` | A list of 1 to 50 texts of at most 1024 characters; placeholders in each. One item is one argument. |
 | `steps[].command`, `env`, `max_concurrency` | With `ssm-command` | `command` is one text (1 to 8000 characters), plain text and never a template. `env` is at most 20 variables, read as `$NAME`. `max_concurrency` is 1 to 50, default 1. |
 | `steps[].container` | No | `ecs-run-task` only: the container that runs `command`. Left out: the only essential container. |

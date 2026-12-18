@@ -74,6 +74,8 @@ var fixedOutputs = map[string][]string{
 	ActionK8sResume:      {"workloads", "cronjobs"},
 	ActionK8sApply:       {"add", "change", "remove", "changed"},
 	ActionK8sCronJob:     {"job", "status"},
+	ActionEKSNodegroup:   {"update_id", "status", "changed"},
+	ActionEKSAddon:       {"update_id", "version", "changed"},
 	UseTerraDuckTelApply: terraDuckTelRunOutputs,
 	UseTerraDuckTelPlan:  terraDuckTelRunOutputs,
 	UseTerraDuckTelDrift: {"workspace_id", "drifted", "detected_at"},

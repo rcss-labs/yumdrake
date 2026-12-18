@@ -174,6 +174,8 @@ func (s *serviceRun) planSteps(ctx context.Context) {
 			s.planHelm(ctx, expanded, &plan)
 		case spec.IsK8s(step.Use):
 			s.planK8s(ctx, expanded, &plan)
+		case spec.IsEKS(step.Use):
+			s.planEKS(ctx, expanded, &plan)
 		case step.Use == "log-check":
 			s.planLogCheck(&plan)
 		case step.Use == spec.ActionHTTPRequest:

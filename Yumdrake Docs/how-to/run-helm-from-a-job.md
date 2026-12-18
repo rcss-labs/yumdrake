@@ -68,6 +68,8 @@ Admin, Helm holds the settings that the plan and the tasks check:
 
 A step's `timeout` is its usual time limit, at most 6 hours. On `helm-upgrade`, `helm-rollback` and `helm-uninstall` it is also Helm's own `--timeout`, which defaults to the helm timeout above. It does not change the diff timeout, which bounds the inspect task.
 
+The clusters each run location may name and the approval timeout also apply to `eks-nodegroup` and `eks-addon`. Those steps run no task and need no EKS access entry: they call EKS with the deployment role. See [Update EKS node groups and add-ons](update-eks-node-groups-and-add-ons.md).
+
 When a run is planned, a step is matched to a repository by URL: a `repo:` chart by an equal URL, and an `oci://` chart under the repository's URL by the longest match.
 
 ## Give the task role access to the cluster

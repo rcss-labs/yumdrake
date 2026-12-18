@@ -10,6 +10,7 @@ var Actions = []string{
 	"slack-message", "approval", "run-job", ActionTerragruntPlan, ActionTerragruntApply,
 	ActionHelmDiff, ActionHelmUpgrade, ActionHelmRollback, ActionHelmUninstall,
 	ActionK8sJob, ActionK8sRestart, ActionK8sScale, ActionK8sShutdown, ActionK8sResume, ActionK8sWait, ActionK8sApply, ActionK8sCronJob,
+	ActionEKSNodegroup, ActionEKSAddon,
 }
 
 // OrchestratorActions are the actions the orchestrator carries out itself while

@@ -191,6 +191,17 @@ The task of a k8s step ends with one of these exit statuses (10 to 20). The run 
 
 A `k8s-apply` step with `expect: no-changes` fails when the diff finds anything to change. That is the drift gate working, not an error in the task.
 
+## EKS steps
+
+`eks-nodegroup` and `eks-addon` call EKS from the runner with the deployment role of the run's account. They start no task, so there is no exit status; the plan and the run page name the failure.
+
+| What you see | What to do |
+| --- | --- |
+| `AccessDenied` in the plan or the run page, naming an `eks:` action | The deployment role lacks the EKS permissions. Set `enable_eks_actions = true` in the target-account Terraform and have it applied. See [Update EKS node groups and add-ons](how-to/update-eks-node-groups-and-add-ons.md#iam-actions). |
+| The check `cluster is allowed` fails | The cluster is not allowed for the step's `run_in` in Admin, Helm. Add it there. |
+| The check `node group is ready` or `add-on is installed` fails | The node group or add-on was not found, or is in a status the step refuses (for example `UPDATING`). Check it in the EKS console and run again when it is settled. |
+| The run page says the update was still `InProgress` after the timeout | The step's `timeout` passed. The EKS update goes on; check it in the EKS console, and raise `timeout` next time. |
+
 ## Data and encryption
 
 | Symptom | Likely cause and fix |
