@@ -478,3 +478,29 @@ func TestRetentionLegKeepsPlansWhenTheAttemptIsEnding(t *testing.T) {
 		t.Error("the next attempt needs the plans, but they were deleted")
 	}
 }
+
+func TestRetentionLegKeepsPlansWhenTheApplyOutcomeIsUnknown(t *testing.T) {
+	h := newHarness(t, true)
+	h.tg.Retention = "leg"
+	h.tasks.onTask = lostFirstApply
+	wantState(t, h.execute(), "unknown")
+	if _, there := h.s3.objects[h.ws().FolderKey(h.plansPath())]; !there {
+		t.Fatal("an unknown apply outcome deleted the plans")
+	}
+	out := h.execute()
+	wantState(t, out, "succeeded")
+	if got := strings.Join(h.tasks.phases(), ","); got != "plan,apply,apply" {
+		t.Errorf("phases = %s", got)
+	}
+	if _, there := h.s3.objects[h.ws().FolderKey(h.plansPath())]; there {
+		t.Error("the plans were kept after the leg succeeded")
+	}
+}
+
+func TestTakeoverAfterApplyStartedDoesNotReadThePlans(t *testing.T) {
+	h := newHarness(t, true)
+	h.tasks.onTask = lostFirstApply
+	wantState(t, h.execute(), "unknown")
+	delete(h.s3.objects, h.ws().FolderKey(h.plansPath()))
+	wantState(t, h.execute(), "succeeded")
+}

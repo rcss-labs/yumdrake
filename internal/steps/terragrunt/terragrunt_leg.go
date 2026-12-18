@@ -49,7 +49,9 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 		return *out
 	}
 	out := l.run()
-	l.cleanup()
+	if out.State != "unknown" {
+		l.cleanup()
+	}
 	return l.finish(out)
 }
 
@@ -168,6 +170,13 @@ func (l *legRun) run() queue.Outcome {
 	}
 	if out := l.loadKey(); out != nil {
 		return *out
+	}
+	if started := l.st.get(); l.x.apply && started.ApplyStarted && started.Plan != nil {
+		// The apply may still be running: the plans were checked and approved
+		// by an earlier attempt, and the checkpoint holds the summary, so do
+		// not read them again.
+		l.env.Log("info", "Taking over the apply an earlier attempt started.")
+		return l.applyPhase()
 	}
 	plans, out := l.planPhase()
 	if out != nil {
@@ -546,7 +555,8 @@ func (l *legRun) applyPhase() queue.Outcome {
 }
 
 // cleanup removes the plan files at the end of a leg whose plans are kept
-// only for it. A leg whose context ended is not over: the next attempt needs them.
+// only for it. Execute calls it only when the outcome is final; an unknown
+// outcome, or a leg whose context ended, is not over: the next attempt needs them.
 func (l *legRun) cleanup() {
 	if l.tg.Retention != "leg" || l.ctx.Err() != nil {
 		return
