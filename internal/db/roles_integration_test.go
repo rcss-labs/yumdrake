@@ -200,6 +200,8 @@ var expectedPrivileges = map[string]struct{ orchestrator, runner string }{
 	"runs":                {"SELECT INSERT UPDATE DELETE", "SELECT"},
 	"schedule_firings":    {"SELECT INSERT UPDATE DELETE", ""},
 	"schedules":           {"SELECT INSERT UPDATE DELETE", ""},
+	// The runner reads the connection and its encrypted token to call Snyk.
+	"snyk_connection": {"SELECT INSERT UPDATE DELETE", "SELECT"},
 	// The runner opens its leg's mid-run approvals and cancels them. Its UPDATE is a
 	// column grant (state, comment, decided_at) that has_table_privilege does not
 	// report, like aws_accounts' columns; TestRunnerRoleCannotForgeStepApprovals
