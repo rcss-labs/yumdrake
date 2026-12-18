@@ -164,6 +164,9 @@ const invalid = (message: string) => errorResponse(400, 'invalid', message)
 const notFound = (what: string) => errorResponse(404, 'not_found', `${what} not found`)
 const conflict = (message: string) => errorResponse(409, 'conflict', message)
 
+// A password under 8 characters leaves no hint: the table then says only that a password is set.
+const passwordHint = (password: string) => (password.length < 8 ? '' : password.slice(-4))
+
 type Fields = Record<string, unknown>
 
 function fields(body: unknown): Fields {
@@ -2788,13 +2791,16 @@ export const handlers: HttpHandler[] = [
 
   route('GET', '/api/v1/admin/helm-repositories', manageConnections, () => json({ repositories: state.helmRepositories })),
 
-  // Only the last four characters of a password are kept; the password itself is never sent back.
+  // Only the last four characters of a password of 8 characters or more are kept; the password itself is never sent back.
   route('POST', '/api/v1/admin/helm-repositories', manageConnections, ({ body }) => {
     const request = fields(body)
     const name = text(request.name).trim()
     const password = text(request.password)
     if (name === '') {
       return invalid('name is required')
+    }
+    if (password === '') {
+      return invalid('password is required')
     }
     if (state.helmRepositories.some((repository) => repository.name === name)) {
       return conflict(`name "${name}" is already used`)
@@ -2804,7 +2810,7 @@ export const handlers: HttpHandler[] = [
       name,
       url: text(request.url),
       username: text(request.username),
-      password_hint: password.slice(-4),
+      password_hint: passwordHint(password),
       version: 1,
       created_at: now(),
       updated_at: now(),
@@ -2823,11 +2829,15 @@ export const handlers: HttpHandler[] = [
     if (whole(request.version) !== repository.version) {
       return conflict(staleEditMessage)
     }
-    repository.url = text(request.url)
-    repository.username = text(request.username)
+    const url = text(request.url)
     const password = text(request.password)
+    if (url !== repository.url && password === '') {
+      return invalid('a new url needs the password sent again')
+    }
+    repository.url = url
+    repository.username = text(request.username)
     if (password !== '') {
-      repository.password_hint = password.slice(-4)
+      repository.password_hint = passwordHint(password)
     }
     repository.version += 1
     repository.updated_at = now()

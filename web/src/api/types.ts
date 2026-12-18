@@ -2301,7 +2301,7 @@ export interface PlannedHelm {
   from_repo?: string;
   commit?: string;
   values?: string[];
-  /** --set keys and values as the plan filled them in; the run page shows the keys only. */
+  /** --set keys and values as the plan filled them in. The values are visible in the plan API, so never put a secret in set; the web app shows the keys only. */
   set?: Record<string, string>;
   revision?: number;
   image: string;

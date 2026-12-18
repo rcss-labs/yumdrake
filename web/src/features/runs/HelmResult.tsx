@@ -44,7 +44,7 @@ export function HelmResult({ view }: { view: HelmView }) {
             </thead>
             <tbody>
               {resources.map((resource) => (
-                <tr key={`${resource.kind}/${resource.namespace ?? ''}/${resource.name}`}>
+                <tr key={`${resource.api ?? ''}/${resource.kind}/${resource.namespace ?? ''}/${resource.name}`}>
                   <td>{resource.change}</td>
                   <td>{resource.kind}</td>
                   <td>{resource.namespace ?? ''}</td>
