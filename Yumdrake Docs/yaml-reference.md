@@ -405,10 +405,10 @@ The fields of the actions for files, builds and websites. Each is allowed only o
 | `steps[].secrets` | mapping | `run-code` | Up to 32 entries of environment variable name to secret name, for example `NPM_TOKEN: npm_token`. Names follow the rules of `env` names and may not also be in `env`; a value is a secret defined under **Admin, Secrets** (`[a-z][a-z0-9_]{0,62}`). Placeholders are not filled in on either side. The plan pins each secret's ARN; the code gets the value as the variable, and the value is masked as `***` in the run log. A value shorter than 4 characters is refused. A step may only use a secret that lives in the account its task runs in: Yumdrake's own account, or, with `run_in`, the environment's account (`secret "x" is in account 111111111111, but step "dump" runs in account 222222222222`). See [Manage secrets](how-to/manage-secrets.md). |
 | `steps[].run_in` | text | `run-code`, `terragrunt-plan`, `terragrunt-apply` | A [run location](#run-locations) name, written out (no placeholders). The task starts in that location of the environment's account instead of Yumdrake's own account. Every account of an environment the job may run in must have the location: `step "dump" runs in "ai-use1", but account 222222222222 (environment "dev-02") has no run location "ai-use1"`. Not together with `cache: true`. |
 | `steps[].cpu`, `steps[].memory` | integer | `run-code`, `terragrunt-plan`, `terragrunt-apply` | A Fargate size, memory in MiB. Default 2048 and 4096. |
-| `steps[].from` | string | `terragrunt-plan`, `terragrunt-apply` | Required. A workspace path: the folder of a repository that a `git-checkout` step writes (`to`), or any folder a needed step writes exactly. The plan and the apply read the same files. |
+| `steps[].from` | string | `terragrunt-plan`, `terragrunt-apply` | Required. A workspace path: the folder a `git-checkout` step (or another step it needs) writes, exactly. The plan and the apply read the same files. |
 | `steps[].path` | string | `terragrunt-plan`, `terragrunt-apply` | A folder inside `from`: relative, `/`-separated, with no empty, `.` or `..` part (the whole value `.` is `from` itself). Default `.`. Placeholders work and are filled in when the run is planned, so `live/{label}/vpc` serves each environment. |
 | `steps[].all` | boolean | `terragrunt-plan`, `terragrunt-apply` | `true` plans or applies every unit below `path` in one run. Default `false`: `path` is one unit, a folder with a `terragrunt.hcl`. |
-| `steps[].image` | string | `terragrunt-plan`, `terragrunt-apply` | Optional. A tag or a `sha256:` digest. Left out, the image set in Admin, Terragrunt is used. It must be that image or one of its other images: `image is allowed <step>` in the plan. See [Run Terragrunt from a job](how-to/run-terragrunt-from-a-job.md). |
+| `steps[].image` | string | `terragrunt-plan`, `terragrunt-apply` | Optional. One of the images in Admin, Terragrunt, written exactly as there (pinned by digest); default the Admin image. Any other value fails the plan check `image is allowed <step>`. See [Run Terragrunt from a job](how-to/run-terragrunt-from-a-job.md). |
 | `steps[].expect` | text | `terragrunt-plan` | Only `no-changes`: the step fails when the plan adds, changes or destroys anything. Left out, a plan with changes succeeds. Another value is refused: `expect "x" is invalid: the only value is no-changes`. |
 | `steps[].allow_destroy` | boolean | `terragrunt-apply` | Default `false`. A plan that destroys anything fails the leg before any approval is asked, unless this is `true`. |
 | `steps[].outputs` | list | `terragrunt-apply` | The Terraform output names (`[a-z][a-z0-9_]*`) to give later steps as `{steps.<step>.<name>}`. Refused with `all: true`. An output the plan marks sensitive fails the leg before the approval. See [Outputs](#outputs). |
@@ -1136,15 +1136,15 @@ Tells a channel something at a chosen point of a run. Today Slack otherwise hear
 
 1. The plan task runs, and its plan files are kept encrypted in the run's workspace.
 2. A plan that destroys anything fails the leg before any approval, unless `allow_destroy: true`.
-3. A plan with no change ends the leg succeeded. Nothing is asked of an approver.
+3. A plan with no change ends the leg succeeded. Nothing is asked of an approver. With `outputs`, the outputs are still read, in a short output task, so later steps get them.
 4. Otherwise the leg waits for the approval named by `approve`. The request shows the path, the commit and one line per unit with its counts; it shows no value. Rejected or expired, the leg fails. Cancelled, the leg is cancelled.
-5. The apply task runs the saved plan files, with `terragrunt run -- apply <plan file>` (or `terragrunt run --all ... apply` with `all: true`). It never plans again. A saved plan that Terraform refuses as stale fails the leg with `the saved plan is stale: Terraform refused it; nothing was planned again`; run the job again to plan and approve a new change.
+5. The apply task runs the saved plan files, with `terragrunt run -- apply <plan file>` (or `terragrunt run --all ... apply` with `all: true`). It never plans again. A saved plan that Terraform refuses as stale fails the leg with `the saved plan is stale: Terraform refused it, and Yumdrake never plans again in the same leg; run the job again`.
 6. With `outputs`, the listed Terraform outputs are read and given to later steps as `{steps.<step>.<name>}`.
 
 The rules:
 
 - **Retries.** None. A reclaimed apply task fails the leg, because an apply is never repeated. `allow_failure` is refused (`allow_failure is not allowed on terragrunt-apply steps: a failed deploy must fail the run`).
-- **Timeouts.** The apply timeout of Admin, Terragrunt, unless `timeout` is set (at most `6h`). The approval waits for the approval timeout of Admin, Terragrunt, and is then expired.
+- **Timeouts.** Without `timeout`, the plan task has the plan timeout of Admin, Terragrunt and the apply task has its apply timeout. `timeout` (at most `6h`) replaces both the plan and the apply timeout of the step's tasks. The approval waits for the approval timeout of Admin, Terragrunt, and is then expired.
 - **Outputs.** Each name in `outputs` is one Terraform output of the unit, `[a-z][a-z0-9_]*`. `outputs` is refused with `all: true` (`outputs cannot be used together with all: true: with all, every unit has its own outputs`). An output the plan marks sensitive fails the leg before the approval, and a sensitive value is never given.
 - **Cancel.** A cancel before the apply task starts ends the leg; the plan task is stopped, and the pending approval is withdrawn. Once the apply task has started, the leg waits for it to end.
 - **Not restorable.** A run of the step cannot be undone by Restore.
@@ -1256,7 +1256,7 @@ Two steps of one run may not write the same S3 location, and a folder may not be
 | `approve must name groups or users` | Name at least one group or person. |
 | `allow_failure is not allowed on terragrunt-apply steps: a failed deploy must fail the run` | Remove `allow_failure`. |
 | `timeout 7h is more than 6h on a terragrunt-apply step: ...` | Set `timeout` to 6h or less. |
-| `the saved plan is stale: Terraform refused it; nothing was planned again` | The state or the code changed after the plan was approved. Run the job again to plan and approve the change. |
+| `the saved plan is stale: Terraform refused it, and Yumdrake never plans again in the same leg; run the job again` | The state or the code changed after the plan was approved. Run the job again to plan and approve the change. |
 | `timeout ... is more than 6h on a run-code step: ...` | A `run-code` step is at most 6 hours. |
 | `versions.from "..." must contain {version} exactly once` | One `{version}`, as a whole path segment. |
 | `versions.sort: pushed cannot be used with versions.from` | Use `semver`. |
