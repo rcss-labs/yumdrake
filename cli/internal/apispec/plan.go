@@ -311,6 +311,8 @@ type StepPlan struct {
 	Cache   bool            `json:"cache,omitempty"`
 	// Terragrunt is set for a terragrunt-plan or terragrunt-apply step.
 	Terragrunt *Terragrunt `json:"terragrunt,omitempty"`
+	// EKS is set for an eks-nodegroup or eks-addon step.
+	EKS *PlannedEKS `json:"eks,omitempty"`
 
 	Delete *bool    `json:"delete,omitempty"`
 	Last   []string `json:"last,omitempty"`
@@ -458,4 +460,46 @@ type StepPlan struct {
 type UnsupportedRule struct {
 	Name  string `json:"name"`
 	State string `json:"state"`
+}
+
+// PlannedEKS is an eks-* step as the plan pinned it. The targets are the
+// step's, placeholders filled in; the Current* fields are what the cluster
+// showed when the run was planned.
+type PlannedEKS struct {
+	RunIn          string `json:"run_in"`
+	Region         string `json:"region"`
+	Cluster        string `json:"cluster"`
+	ClusterVersion string `json:"cluster_version,omitempty"`
+
+	// eks-nodegroup: Do is "update-version" or "scale".
+	Nodegroup         string `json:"nodegroup,omitempty"`
+	Do                string `json:"do,omitempty"`
+	KubernetesVersion string `json:"kubernetes_version,omitempty"`
+	ReleaseVersion    string `json:"release_version,omitempty"`
+	Min               *int32 `json:"min,omitempty"`
+	Max               *int32 `json:"max,omitempty"`
+	Desired           *int32 `json:"desired,omitempty"`
+	// Current is the node group as the plan saw it; nil for eks-addon.
+	Current *EKSNodegroupState `json:"current,omitempty"`
+
+	// eks-addon: Version is the exact add-on version to update to;
+	// ResolveConflicts is "none", "preserve" or "overwrite".
+	Addon            string `json:"addon,omitempty"`
+	Version          string `json:"version,omitempty"`
+	ResolveConflicts string `json:"resolve_conflicts,omitempty"`
+	CurrentVersion   string `json:"current_version,omitempty"`
+
+	// InPlace says the plan found the targets already in place.
+	InPlace         bool          `json:"in_place,omitempty"`
+	ApprovalTimeout time.Duration `json:"approval_timeout,omitempty"`
+}
+
+// EKSNodegroupState is what a node group showed when the plan read it.
+type EKSNodegroupState struct {
+	Status         string `json:"status"`
+	Version        string `json:"version"`
+	ReleaseVersion string `json:"release_version"`
+	Min            int32  `json:"min"`
+	Max            int32  `json:"max"`
+	Desired        int32  `json:"desired"`
 }
