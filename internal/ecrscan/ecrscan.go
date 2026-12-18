@@ -252,6 +252,14 @@ func finish(reads []scanRead) manifest.ScanPlan {
 	for _, f := range all {
 		plan.Counts[f.Severity]++
 	}
+	plan.Findings, plan.Truncated = SortAndCut(all)
+	return plan
+}
+
+// SortAndCut sorts findings most severe first, then by CVE, package and
+// source, and cuts them to manifest.MaxScanFindings; cut says how many were
+// left out. It sorts in place.
+func SortAndCut(all []manifest.ScanFinding) (kept []manifest.ScanFinding, cut int) {
 	sort.SliceStable(all, func(i, j int) bool {
 		a, b := all[i], all[j]
 		if oa, ob := severityOrder(a.Severity), severityOrder(b.Severity); oa != ob {
@@ -260,14 +268,16 @@ func finish(reads []scanRead) manifest.ScanPlan {
 		if a.CVE != b.CVE {
 			return a.CVE < b.CVE
 		}
-		return a.Package < b.Package
+		if a.Package != b.Package {
+			return a.Package < b.Package
+		}
+		return a.Source < b.Source
 	})
 	if len(all) > manifest.MaxScanFindings {
-		plan.Truncated = len(all) - manifest.MaxScanFindings
+		cut = len(all) - manifest.MaxScanFindings
 		all = all[:manifest.MaxScanFindings]
 	}
-	plan.Findings = all
-	return plan
+	return all, cut
 }
 
 // Judge fills in seen's Gate, Verdict and Reason from the gate. A pending scan
