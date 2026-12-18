@@ -74,6 +74,8 @@ func TestHelmRepositoryURLProblem(t *testing.T) {
 		"ftp://charts.example.com":                   false,
 		"charts.example.com":                         false,
 		"https://":                                   false,
+		"https://exa_mple.com":                       false,
+		"https://charts.example.com/a+b":             false,
 		"https://user:pw@charts.example.com":         false,
 		"https://user@charts.example.com":            false,
 		"https://charts.example.com?x=1":             false,
@@ -144,7 +146,7 @@ func TestHelmRepositoryCredentialProblems(t *testing.T) {
 }
 
 func TestHelmPasswordHint(t *testing.T) {
-	for password, want := range map[string]string{"abcdefgh1234": "1234", "12345678": "5678", "1234567": "", "abc": ""} {
+	for password, want := range map[string]string{"abcdefgh1234": "1234", "12345678": "5678", "1234567": "", "abc": "", "éééé": "", "abcdéèçà": "éèçà"} {
 		if got := helmPasswordHint(password); got != want {
 			t.Errorf("hint(%q) = %q, want %q", password, got, want)
 		}

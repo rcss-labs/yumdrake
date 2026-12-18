@@ -203,7 +203,7 @@ func (p *parser) helmRepo(n *yaml.Node) string {
 	if value == "" {
 		return ""
 	}
-	if problem := helmRepoProblem(value); problem != "" {
+	if problem := HelmRepoURLProblem(value); problem != "" {
 		if strings.Contains(value, "@") {
 			p.add(n.Line, "repo is invalid: %s", problem)
 		} else {
@@ -213,7 +213,14 @@ func (p *parser) helmRepo(n *yaml.Node) string {
 	return value
 }
 
-func helmRepoProblem(value string) string {
+// helmRepoURLPattern is the one shape of an https chart repository URL:
+// https://host[:port][/path], with no user info, query or fragment. The task
+// script and the repository API check the same pattern.
+var helmRepoURLPattern = regexp.MustCompile(`^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~%/-]*)?$`)
+
+// HelmRepoURLProblem says why value is not an acceptable https repository
+// URL, or "" when it is. The text never repeats the value.
+func HelmRepoURLProblem(value string) string {
 	rest, ok := strings.CutPrefix(value, "https://")
 	switch {
 	case !ok:
@@ -229,6 +236,8 @@ func helmRepoProblem(value string) string {
 		return "it must not have user info"
 	case host == "":
 		return "it needs a host"
+	case !helmRepoURLPattern.MatchString(value):
+		return "it must be https://host[:port][/path], with letters, digits and . _ ~ % - in the host and path"
 	}
 	return ""
 }

@@ -21,7 +21,6 @@ var (
 	chartVersion     = regexp.MustCompile(`^v?[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]*)?$`)
 	ociChartPattern  = regexp.MustCompile(`^oci://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._-]+)+$`)
 	chartNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,99}$`)
-	httpsURLPattern  = regexp.MustCompile(`^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~%/-]*)?$`)
 	ociURLPattern    = regexp.MustCompile(`^oci://([A-Za-z0-9.-]+(:[0-9]+)?)(/[A-Za-z0-9._/-]*)?$`)
 	setKeyPattern    = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.\-\[\]]{0,252}$`)
 	ecrHostPattern   = regexp.MustCompile(`^[0-9]+\.dkr\.ecr\.([a-z0-9-]+)\.amazonaws\.com(\.cn)?$`)
@@ -90,7 +89,7 @@ func (c *checked) checkChart() error {
 		if !chartNamePattern.MatchString(in.Chart) {
 			return errors.New("helm: Chart is not a chart name")
 		}
-		if !httpsURLPattern.MatchString(in.Repo) {
+		if spec.HelmRepoURLProblem(in.Repo) != "" {
 			return errors.New("helm: Repo is not an https:// URL")
 		}
 	case spec.HelmChartLocal:
@@ -139,7 +138,7 @@ func (c *checked) checkLogin() error {
 	in := c.in
 	switch {
 	case in.Login && in.ChartKind == spec.HelmChartRepo:
-		if in.RepositoryURL != in.Repo && !httpsURLPattern.MatchString(in.RepositoryURL) {
+		if in.RepositoryURL != in.Repo && spec.HelmRepoURLProblem(in.RepositoryURL) != "" {
 			return errors.New("helm: RepositoryURL is not an https:// URL")
 		}
 	case in.Login && in.ChartKind == spec.HelmChartOCI:

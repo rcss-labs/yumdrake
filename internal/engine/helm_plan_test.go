@@ -36,7 +36,7 @@ func TestBuildLocksTheReleaseOfAHelmUpgrade(t *testing.T) {
 			t.Fatalf("%s: problems = %v", use, problems)
 		}
 		for _, service := range []string{"site", "docs"} {
-			want := "helm:" + testAccount + ":ai-use1:prod-eks:web/web-" + service
+			want := "helm:" + testAccount + ":prod-eks:web/web-" + service
 			if !slices.Contains(built.Resources, want) || !slices.Contains(built.StepResources["roll"], want) {
 				t.Errorf("%s: resources = %v, step resources = %v, want %q", use, built.Resources, built.StepResources, want)
 			}

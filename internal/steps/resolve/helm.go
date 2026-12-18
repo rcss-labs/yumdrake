@@ -63,7 +63,7 @@ func (s *serviceRun) planHelm(ctx context.Context, step spec.Step, plan *manifes
 		fail(checkHelmConfigured, "the step has no helm fields")
 		return
 	}
-	if step.From != "" && s.r.x.d.WorkspaceBucket == "" {
+	if s.r.x.d.WorkspaceBucket == "" {
 		// spec.UsesWorkspace may already have said so for this step.
 		already := false
 		for _, c := range s.core {

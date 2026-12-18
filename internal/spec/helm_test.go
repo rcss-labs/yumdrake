@@ -252,22 +252,18 @@ func TestHelmFieldsOnOtherStepsAreRefused(t *testing.T) {
 	}
 }
 
-func TestHelmStepsUseTheWorkspaceOnlyWithFrom(t *testing.T) {
+func TestHelmStepsAlwaysUseTheWorkspaceButReadOnlyFrom(t *testing.T) {
 	for _, use := range HelmActions {
-		if !ActionUsesWorkspace(use) && (use == ActionHelmDiff || use == ActionHelmUpgrade) {
-			t.Errorf("ActionUsesWorkspace(%s) = false", use)
+		if !ActionUsesWorkspace(use) {
+			t.Errorf("ActionUsesWorkspace(%s) = false: every helm step keeps files in the workspace", use)
 		}
-	}
-	if ActionUsesWorkspace(ActionHelmRollback) || ActionUsesWorkspace(ActionHelmUninstall) {
-		t.Error("rollback and uninstall never read the workspace")
+		if step := helmStepOf(t, use); !step.UsesWorkspace() || len(step.WorkspaceReads()) != 0 {
+			t.Errorf("%s without from: uses %v reads %v", use, step.UsesWorkspace(), step.WorkspaceReads())
+		}
 	}
 	local := helmStepOf(t, ActionHelmUpgrade, "chart: charts/web", "from: infra", "!version")
 	if !local.UsesWorkspace() || !slices.Equal(local.WorkspaceReads(), []string{"infra"}) || len(local.WorkspaceWrites()) != 0 {
 		t.Errorf("local chart: uses %v reads %v writes %v", local.UsesWorkspace(), local.WorkspaceReads(), local.WorkspaceWrites())
-	}
-	oci := helmStepOf(t, ActionHelmDiff)
-	if oci.UsesWorkspace() || len(oci.WorkspaceReads()) != 0 {
-		t.Errorf("oci chart without from: uses %v reads %v", oci.UsesWorkspace(), oci.WorkspaceReads())
 	}
 	for _, use := range HelmActions {
 		step := helmStepOf(t, use)
@@ -312,10 +308,29 @@ func TestHelmFromMustBeWrittenByANeededStep(t *testing.T) {
 	}
 }
 
+// The script's chart check and the API's repository check use this rule, so a
+// job the plan accepts never fails in the leg on the shape of the URL.
+func TestHelmRepoURLProblemIsTheSharedRule(t *testing.T) {
+	good := []string{"https://charts.example.org", "https://charts.example.org/stable/", "https://charts.example.org:8443/a/b~c%20d_e"}
+	for _, raw := range good {
+		if got := HelmRepoURLProblem(raw); got != "" {
+			t.Errorf("HelmRepoURLProblem(%q) = %q, want none", raw, got)
+		}
+	}
+	bad := []string{"http://charts.example.org", "https://", "https://u:p@charts.example.org", "https://exa_mple.org",
+		"https://charts.example.org/a+b", "https://charts.example.org/?a=b", "https://charts.example.org/#x",
+		"https://charts.example.org/a b", "https://charts.example.org/" + strings.Repeat("a", 512), "https://[::1]/x"}
+	for _, raw := range bad {
+		if got := HelmRepoURLProblem(raw); got == "" {
+			t.Errorf("HelmRepoURLProblem(%q) = none, want a problem", raw)
+		}
+	}
+}
+
 func TestHelmLock(t *testing.T) {
 	for _, use := range []string{ActionHelmUpgrade, ActionHelmRollback, ActionHelmUninstall} {
 		step := helmStepOf(t, use)
-		if got, want := step.HelmLock("111111111111"), "helm:111111111111:ai-use1:prod-eks:web/web"; got != want {
+		if got, want := step.HelmLock("111111111111"), "helm:111111111111:prod-eks:web/web"; got != want {
 			t.Errorf("%s lock = %q, want %q", use, got, want)
 		}
 	}
@@ -384,7 +399,7 @@ func TestHelmFieldsAreFilledInAndCheckedAgain(t *testing.T) {
 	if problems := filled.CheckExpanded(); len(problems) > 0 {
 		t.Errorf("problems for good values: %v", problems)
 	}
-	if got, want := filled.HelmLock("1"), "helm:1:ai-use1:prod-eks:staging/web-dev"; got != want {
+	if got, want := filled.HelmLock("1"), "helm:1:prod-eks:staging/web-dev"; got != want {
 		t.Errorf("lock = %q, want %q", got, want)
 	}
 	bad := []struct {
