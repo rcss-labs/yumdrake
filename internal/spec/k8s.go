@@ -110,7 +110,10 @@ type K8sStep struct {
 //   - k8s-shutdown, k8s-resume: "" (the whole namespace: the lock
 //     k8s:<account>:<cluster>:<namespace>/ ends with "/", so store.AcquireLocks
 //     treats it as a prefix that conflicts with every k8s lock of that
-//     namespace, and a shutdown and a resume never overlap either)
+//     namespace across runs, and a shutdown and a resume of one namespace
+//     conflict too. Within one run the locks never conflict, so
+//     engine.Build refuses a job whose steps meet in a namespace with such a
+//     lock unless one step needs the other)
 //   - k8s-apply: apply/<step name>. The ApplySet a prune may delete is derived
 //     from account, cluster, namespace, job and step, not from the manifests
 //     path, so the lock follows the step: two runs of one step never overlap.

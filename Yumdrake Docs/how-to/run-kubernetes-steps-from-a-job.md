@@ -331,7 +331,7 @@ A step that changes the cluster takes a lock `k8s:<account>:<cluster>:<namespace
 | --- | --- |
 | `k8s-job` | `cronjob/<from_cronjob>`, or `manifest/<manifest>` |
 | `k8s-restart`, `k8s-scale` | the workload as written, such as `deployment/api` |
-| `k8s-shutdown`, `k8s-resume` | the whole namespace: the lock `k8s:<account>:<cluster>:<namespace>/` is a prefix that conflicts with every k8s lock of that namespace, in both directions |
+| `k8s-shutdown`, `k8s-resume` | the whole namespace: the lock `k8s:<account>:<cluster>:<namespace>/` is a prefix that conflicts with every k8s lock of that namespace, in both directions, across runs. In one job, a step that changes something in that namespace must need the shutdown or resume (or be needed by it), or the plan is refused |
 | `k8s-apply` | `apply/<step name>`: two jobs with the same step name serialise |
 | `k8s-cronjob` | `cronjob/<cronjob>` |
 
