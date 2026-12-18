@@ -550,7 +550,7 @@
         },
         "use": {
           "description": "Step type.",
-          "enum": ["copy-config", "ecr-promote", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume", "s3-action", "git-checkout", "run-code", "s3-publish", "cf-invalidation", "cf-origin", "route53-record", "ec2-action", "asg-action", "rds-action", "lambda-deploy", "lambda-invoke", "events-rule", "ecs-scale", "ecs-run-task", "log-check", "github-workflow", "http-request", "ssm-command", "slack-message", "approval", "run-job", "terragrunt-plan", "terragrunt-apply", "terraducktel-apply", "terraducktel-plan", "terraducktel-drift"]
+          "enum": ["copy-config", "ecr-promote", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume", "s3-action", "git-checkout", "run-code", "s3-publish", "cf-invalidation", "cf-origin", "route53-record", "ec2-action", "asg-action", "rds-action", "lambda-deploy", "lambda-invoke", "events-rule", "ecs-scale", "ecs-run-task", "log-check", "github-workflow", "http-request", "ssm-command", "slack-message", "approval", "run-job", "terragrunt-plan", "terragrunt-apply", "terraducktel-apply", "terraducktel-plan", "terraducktel-drift", "helm-diff", "helm-upgrade", "helm-rollback", "helm-uninstall"]
         },
         "group": {
           "type": "string",
@@ -568,7 +568,7 @@
         },
         "timeout": {
           "type": "string",
-          "description": "Go duration such as 15m. Valid for every action except copy-config; the Go validator enforces that. A cf-origin step takes at most 1h (default 20m); a route53-record step at most 30m (default 5m). An http-request step takes at most 5m (default 30s). An ssm-command step takes 30s to 1h per instance (default 10m). A terragrunt-plan or terragrunt-apply step takes at most 6h. Not allowed on terraducktel-* steps: their waits come from the TerraDuckTel connection in Admin.",
+          "description": "Go duration such as 15m. Valid for every action except copy-config; the Go validator enforces that. A cf-origin step takes at most 1h (default 20m); a route53-record step at most 30m (default 5m). An http-request step takes at most 5m (default 30s). An ssm-command step takes 30s to 1h per instance (default 10m). A terragrunt-plan or terragrunt-apply step takes at most 6h; a helm-* step takes at most 6h (Helm's --timeout). Not allowed on terraducktel-* steps: their waits come from the TerraDuckTel connection in Admin.",
           "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h))+$"
         },
         "stable_for": {
@@ -611,7 +611,7 @@
           "oneOf": [
             {
               "type": "string",
-              "description": "s3-action get: an s3:// location (a trailing / is a prefix). s3-action put and s3-publish: a workspace path. lambda-deploy: an s3:// object holding the zip, or a workspace folder (zipped) or .zip file; leave it out to deploy the image of the group's version. Placeholders {name} are allowed in an s3:// location. ecr-promote: the source ECR repository name, such as apps/{service}; the image tagged with the group's version in it is copied, by digest, into the service's own repository. terragrunt-plan and terragrunt-apply (required): the folder a git-checkout step (or another step it needs) writes, exactly; Terragrunt runs inside it."
+              "description": "s3-action get: an s3:// location (a trailing / is a prefix). s3-action put and s3-publish: a workspace path. lambda-deploy: an s3:// object holding the zip, or a workspace folder (zipped) or .zip file; leave it out to deploy the image of the group's version. Placeholders {name} are allowed in an s3:// location. ecr-promote: the source ECR repository name, such as apps/{service}; the image tagged with the group's version in it is copied, by digest, into the service's own repository. terragrunt-plan and terragrunt-apply (required): the folder a git-checkout step (or another step it needs) writes, exactly; Terragrunt runs inside it. helm-diff and helm-upgrade: the folder a git-checkout step writes, exactly; required with a local chart or values, refused otherwise."
             },
             {
               "type": "object",
@@ -634,7 +634,7 @@
         },
         "repo": {
           "type": "string",
-          "description": "git-checkout and github-workflow: the GitHub repository as owner/name, written out (no placeholders). The GitHub connection of the owner (Admin, GitHub) reaches it; github-workflow needs it to have Actions read and write on the repository.",
+          "description": "helm-diff and helm-upgrade: the https:// URL of a chart repository (no user info, query or fragment), only with a chart name in chart. git-checkout and github-workflow: the GitHub repository as owner/name, written out (no placeholders). The GitHub connection of the owner (Admin, GitHub) reaches it; github-workflow needs it to have Actions read and write on the repository.",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9._-]+$"
         },
         "ref": {
@@ -973,7 +973,7 @@
         "run_in": {
           "type": "string",
           "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
-          "description": "run-code, and required on terragrunt-plan and terragrunt-apply: the name of a run location in accounts.yaml. The task starts in the environment's own account at that location instead of in the runner's account. Written out: no placeholders. Not together with cache: true. Every account the job can run in needs that location."
+          "description": "run-code, and required on terragrunt-plan, terragrunt-apply and the helm-* steps: the name of a run location in accounts.yaml. The task starts in the environment's own account at that location instead of in the runner's account. Written out: no placeholders. Not together with cache: true. Every account the job can run in needs that location."
         },
         "all": {
           "type": "boolean",
@@ -986,7 +986,7 @@
         "expect": {
           "type": "string",
           "enum": ["no-changes"],
-          "description": "terragrunt-plan and terraducktel-plan only: no-changes fails the step when the plan has any change (drift check)."
+          "description": "terragrunt-plan, terraducktel-plan and helm-diff only: no-changes fails the step when the plan has any change (drift check)."
         },
         "entrypoint": {
           "type": "array",
@@ -1185,7 +1185,7 @@
         "approve": {
           "type": "object",
           "additionalProperties": false,
-          "description": "terraducktel-apply and terragrunt-apply only, and required there: who approves the change between the plan and the apply. Name groups, users or both. It only narrows who may approve: an approver also needs the approve grant for the environment, and the person who started the run never counts.",
+          "description": "terraducktel-apply and terragrunt-apply only, and required there: who approves the change between the plan and the apply. helm-uninstall: required, who approves the uninstall. helm-upgrade and helm-rollback: optional, when given the step waits for an approval first. Name groups, users or both. It only narrows who may approve: an approver also needs the approve grant for the environment, and the person who started the run never counts.",
           "properties": {
             "groups": {
               "type": "array",
@@ -1199,9 +1199,54 @@
             }
           }
         },
+        "cluster": {
+          "type": "string",
+          "pattern": "^[0-9A-Za-z][A-Za-z0-9_-]{0,99}$",
+          "description": "helm-* steps, required: the name of the EKS cluster Helm acts on, in the region of the run location. Written out: no placeholders. Admin, Helm lists the clusters each run location may use."
+        },
+        "namespace": {
+          "type": "string",
+          "description": "helm-* steps, required: the Kubernetes namespace of the release. Once placeholders are filled in it is a DNS-1123 label (lower-case letters, digits and '-', at most 63 characters); default is refused."
+        },
+        "release": {
+          "type": "string",
+          "description": "helm-* steps, required: the name of the Helm release. Once placeholders are filled in it is lower-case letters, digits and '-', starting and ending with a letter or digit, at most 53 characters."
+        },
+        "chart": {
+          "type": "string",
+          "maxLength": 512,
+          "description": "helm-diff and helm-upgrade, required: oci://host/path/name (no tag or digest), a chart name with repo, or a folder inside from (a local chart). Written out: no placeholders."
+        },
+        "version": {
+          "type": "string",
+          "pattern": "^v?(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$",
+          "maxLength": 128,
+          "description": "helm-diff and helm-upgrade: the exact chart version, such as 1.4.2. Required for an oci:// chart and a chart from repo, refused for a local chart. Ranges, wildcards and latest are refused."
+        },
+        "values": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {"type": "string", "maxLength": 512},
+          "description": "helm-diff and helm-upgrade: values files inside from, given to Helm in order. Needs from. Written out: no placeholders."
+        },
+        "set": {
+          "type": "object",
+          "additionalProperties": false,
+          "maxProperties": 50,
+          "patternProperties": {
+            "^[A-Za-z0-9_][A-Za-z0-9_.\\-\\[\\]]{0,252}$": { "type": ["string", "number", "boolean"], "maxLength": 4096 }
+          },
+          "description": "helm-diff and helm-upgrade: values given to Helm with --set, by key, at most 50. Keys are written out; each value is text of at most 4096 characters without control characters, with placeholders {name} allowed."
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647,
+          "description": "helm-rollback only: the revision to go back to. Left out means the one before the current."
+        },
         "allow_failure": {
           "type": "boolean",
-          "description": "true: when a service's leg of this step fails (after its retry tries), the run goes on and does not fail because of it; the run can still end succeeded, shown as succeeded with warnings. An unknown outcome or a cancel is never allowed. Not on copy-config, ecs-deploy, lambda-deploy, s3-publish, ecr-promote, cf-origin or terraducktel-apply steps, and a later step cannot read what the step writes (workspace files or outputs). Written as true or false, never from a param."
+          "description": "true: when a service's leg of this step fails (after its retry tries), the run goes on and does not fail because of it; the run can still end succeeded, shown as succeeded with warnings. An unknown outcome or a cancel is never allowed. Not on copy-config, ecs-deploy, lambda-deploy, s3-publish, ecr-promote, cf-origin, terraducktel-apply, helm-upgrade, helm-rollback or helm-uninstall steps, and a later step cannot read what the step writes (workspace files or outputs). Written as true or false, never from a param."
         },
         "needs": { "$ref": "#/$defs/needs" }
       }

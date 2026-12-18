@@ -78,7 +78,7 @@ func TestApproveRefusals(t *testing.T) {
 
 func TestApproveIsRefusedOnOtherSteps(t *testing.T) {
 	_, problems := parseProblems(t, "  - {name: check, use: verify, group: site, url: \"https://example.org\", approve: {groups: [sre]}}\n")
-	if !strings.Contains(problems, "approve is only allowed on terraducktel-apply and terragrunt-apply steps") {
+	if !strings.Contains(problems, "approve is only allowed on terraducktel-apply and terragrunt-apply and helm-uninstall and helm-upgrade and helm-rollback steps") {
 		t.Fatalf("problems = %q", problems)
 	}
 }

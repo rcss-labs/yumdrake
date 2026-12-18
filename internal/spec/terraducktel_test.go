@@ -127,7 +127,7 @@ func TestTerraDuckTelParseRejections(t *testing.T) {
 		{"approve on plan", plan + ", approve: {groups: [a]}}", "approve is only allowed on terraducktel-apply"},
 		{"approve on drift", drift + ", approve: {groups: [a]}}", "approve is only allowed on terraducktel-apply"},
 		{"allow_destroy on plan", plan + ", allow_destroy: true}", "allow_destroy is only allowed on terragrunt-apply and terraducktel-apply steps"},
-		{"expect on apply", tdtApplyBase + "workspace: net, expect: no-changes, " + tdtApprove + "}", "expect is only allowed on terragrunt-plan and terraducktel-plan steps"},
+		{"expect on apply", tdtApplyBase + "workspace: net, expect: no-changes, " + tdtApprove + "}", "expect is only allowed on terragrunt-plan and terraducktel-plan and helm-diff steps"},
 		{"unknown expect", plan + ", expect: changes}", "expect"},
 		{"fail_on on plan", plan + ", fail_on: drifted}", "fail_on is only allowed on terraducktel-drift"},
 		{"unknown fail_on", drift + ", fail_on: always}", "fail_on"},
