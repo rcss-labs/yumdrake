@@ -219,8 +219,8 @@ A calendar link (`/api/v1/ical/{token}.ics`) lets a calendar app read a person's
 
 An `approval` step pauses a run until people approve it (see [approval](yaml-reference.md#approval)). What keeps that a real second opinion:
 
-- **Separation of duties.** The person who started a run never counts as an approver, for a mid-run approval or for a job approval whose job sets `approval.from`. This includes administrators. One rejection ends the request, and each person decides once.
-- **Narrowing only.** `from` on a step, or `approval.from` on a job, can only narrow who may approve. An approver also needs the `approve` grant for the environment, so a `from` list never gives anyone approval rights they did not have. Administrators are bound by `from` too.
+- **Separation of duties.** The person who started a run never counts as an approver, for a mid-run approval or for a job approval whose job sets `approval.from`. This includes administrators. One rejection ends the request, and each person decides once. A job approval whose label no `approval.from` entry names keeps the plain rules, where an administrator may approve their own run.
+- **Narrowing only.** `from` on a step, or `approval.from` on a job, can only narrow who may approve. An approver also needs the `approve` grant for the environment, so a `from` list never gives anyone approval rights they did not have. Administrators are bound by `from` too. Rejecting a job approval needs only `approve`; rejecting a mid-run approval also needs the person to be named in `from`.
 - **Audit.** Each approve, reject and expire is recorded as `step_approval.approve`, `step_approval.reject` and `step_approval.expire`.
 - **The runner cannot decide.** The runner that holds the run's leg can open a request and cancel its own, and it waits for the answer. It never records a decision: votes are written by the orchestrator only, when an approver acts.
 

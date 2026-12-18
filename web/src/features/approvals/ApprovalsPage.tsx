@@ -7,7 +7,7 @@ import { useAssistantPage } from '../assistant/context'
 import { Button, Card, ConfirmDialog, ErrorState, Loading, Note, PageHeader, Tag, Time } from '../../ui'
 import { approvalsKey, useApprovals } from '../runs/queries'
 import { useRejectRun } from './approvalsActions'
-import { useOpenStepApprovals } from './stepApprovals'
+import { safeLink, stepApprovalsRefreshMs, useOpenStepApprovals } from './stepApprovals'
 import { StepApprovalDecision, neededText } from '../runs/StepApprovalsPanel'
 import type { StepApproval } from '../../api/types'
 import './approvals.css'
@@ -64,6 +64,7 @@ function ApprovalCard({ item, onReject }: { item: ApprovalItem; onReject: (item:
 
 function StepApprovalRow({ approval }: { approval: StepApproval }) {
   const titleId = `step-approval-${approval.id}`
+  const link = approval.link ? safeLink(approval.link) : undefined
   return (
     <Card className="approvals-card" role="article" aria-labelledby={titleId}>
       <div className="approvals-text">
@@ -73,6 +74,7 @@ function StepApprovalRow({ approval }: { approval: StepApproval }) {
         <div className="approvals-sub">
           <span>{approval.job}</span> · <span>{approval.environment}</span> · Step <span className="mono">{approval.step}</span>
         </div>
+        {approval.summary && <div className="approvals-sub step-approval-summary">{approval.summary}</div>}
         {neededText(approval.required) && <div className="approvals-sub">{neededText(approval.required)}</div>}
         <div className="approvals-sub">
           Expires <Time iso={approval.expires_at} />
@@ -80,6 +82,11 @@ function StepApprovalRow({ approval }: { approval: StepApproval }) {
         <StepApprovalDecision approval={approval} />
       </div>
       <div className="approvals-actions">
+        {link && (
+          <a className="ui-btn ui-btn-default" href={link} target="_blank" rel="noopener noreferrer">
+            Details
+          </a>
+        )}
         <Link className="ui-btn ui-btn-default" to={`/runs/${approval.run_id}`}>
           Run #{approval.run_id}
         </Link>
@@ -91,7 +98,7 @@ function StepApprovalRow({ approval }: { approval: StepApproval }) {
 export function ApprovalsPage() {
   useAssistantPage({ page: 'approval' })
   const approvals = useApprovals()
-  const stepApprovals = useOpenStepApprovals()
+  const stepApprovals = useOpenStepApprovals({ refetchInterval: stepApprovalsRefreshMs })
   const waiting = stepApprovals.data?.step_approvals ?? []
   const reject = useRejectRun()
   const queryClient = useQueryClient()
