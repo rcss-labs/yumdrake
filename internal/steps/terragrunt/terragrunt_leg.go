@@ -3,16 +3,15 @@ package terragrunt
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
-	"sync/atomic"
 
 	"github.com/rcss-labs/yumdrake/internal/manifest"
 	"github.com/rcss-labs/yumdrake/internal/queue"
 	"github.com/rcss-labs/yumdrake/internal/runner"
 	"github.com/rcss-labs/yumdrake/internal/spec"
 	"github.com/rcss-labs/yumdrake/internal/steps/runcode"
+	"github.com/rcss-labs/yumdrake/internal/steps/taskleg"
 	"github.com/rcss-labs/yumdrake/internal/workspace"
 )
 
@@ -23,10 +22,6 @@ const maxPlanRetries = 2
 // approvalKey names the leg's one approval request.
 const approvalKey = "apply"
 
-func end(state, short, detail string) queue.Outcome {
-	return queue.Outcome{State: state, FailureShort: short, FailureDetail: detail}
-}
-
 // legRun is one attempt at one leg.
 type legRun struct {
 	x       *executor
@@ -35,7 +30,7 @@ type legRun struct {
 	claimed queue.Claimed
 	tg      manifest.PlannedTerragrunt
 	step    spec.Step
-	st      *sharedState
+	st      *taskleg.State[legState]
 	ws      *workspace.Workspace
 	key     PlanKey
 	// plansPath and outputsPath are the workspace entries of this step and try.
@@ -44,7 +39,7 @@ type legRun struct {
 
 // Execute runs the step for one service.
 func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claimed) queue.Outcome {
-	l := &legRun{x: x, ctx: ctx, env: env, claimed: task, st: &sharedState{}}
+	l := &legRun{x: x, ctx: ctx, env: env, claimed: task, st: &taskleg.State[legState]{}}
 	if out := l.setup(); out != nil {
 		return *out
 	}
@@ -59,12 +54,12 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 func (l *legRun) setup() *queue.Outcome {
 	fail := func(log, short, detail string) *queue.Outcome {
 		l.env.Log("error", log)
-		out := end("failed", short, detail)
+		out := taskleg.End("failed", short, detail)
 		return &out
 	}
 	task := l.claimed
 	if task.Step == nil {
-		out := end("failed", "the leg has no step", "")
+		out := taskleg.End("failed", "the leg has no step", "")
 		return &out
 	}
 	var m manifest.Manifest
@@ -96,7 +91,9 @@ func (l *legRun) setup() *queue.Outcome {
 	l.ws = workspace.New(l.x.d.Store, l.x.d.Workspace.Bucket, l.x.d.Workspace.Prefix, task.Run.ID, task.Leg.Service, l.x.d.Workspace.Limits)
 	base := fmt.Sprintf(".yumdrake/terragrunt/%s/t%d", task.Step.Name, max(task.Leg.Try, 1))
 	l.plansPath, l.outputsPath = base+"/plans", base+"/outputs.json.enc"
-	if _, err := l.env.Resume(&l.st.s); err != nil {
+	var resumeErr error
+	l.st.Update(func(s *legState) { _, resumeErr = l.env.Resume(s) })
+	if resumeErr != nil {
 		return fail("The leg's checkpoint could not be read.", "the leg's checkpoint could not be read", "")
 	}
 	return nil
@@ -115,27 +112,19 @@ func stepParameters(snapshot []byte, name string) spec.Step {
 	return spec.Step{}
 }
 
-// saveFailed is the outcome of a checkpoint that could not be written.
-func (l *legRun) saveFailed(err error) *queue.Outcome {
-	out := end("failed", "the leg could not save its progress", "")
-	if l.ctx.Err() != nil || errors.Is(err, queue.ErrLeaseLost) {
-		out = end("unknown", "the leg ended while saving its progress", "the next attempt takes over")
-	}
-	return &out
-}
-
 // save changes the state and checkpoints it.
 func (l *legRun) save(change func(*legState)) *queue.Outcome {
-	state := l.st.update(change)
+	state := l.st.Update(change)
 	if err := l.env.Checkpoint(l.ctx, state); err != nil {
-		return l.saveFailed(err)
+		out := taskleg.SaveFailed(l.ctx, err)
+		return &out
 	}
 	return nil
 }
 
 // setPhase changes the View in memory only (finish puts it in the result).
 func (l *legRun) setPhase(phase string) {
-	l.st.update(func(s *legState) {
+	l.st.Update(func(s *legState) {
 		if s.View == nil {
 			s.View = &View{Commit: l.tg.Commit}
 		}
@@ -158,7 +147,7 @@ func (l *legRun) publish(phase string, more func(*legState)) *queue.Outcome {
 
 func (l *legRun) fail(phase, short, detail string) queue.Outcome {
 	l.setPhase(phase)
-	return end("failed", short, detail)
+	return taskleg.End("failed", short, detail)
 }
 
 // run is the leg.
@@ -175,7 +164,7 @@ func (l *legRun) run() queue.Outcome {
 	if out := l.loadKey(); out != nil {
 		return *out
 	}
-	if started := l.st.get(); l.x.apply && started.ApplyStarted && started.Plan != nil {
+	if started := l.st.Get(); l.x.apply && started.ApplyStarted && started.Plan != nil {
 		// The apply may still be running: the plans were checked and approved
 		// by an earlier attempt, and the checkpoint holds the summary, so do
 		// not read them again.
@@ -205,7 +194,7 @@ func (l *legRun) run() queue.Outcome {
 
 // loadKey makes the leg's plan key on the first attempt, or unwraps it.
 func (l *legRun) loadKey() *queue.Outcome {
-	state := l.st.get()
+	state := l.st.Get()
 	if len(state.WrappedKey) > 0 {
 		key, err := UnwrapKey(l.ctx, l.x.d.Cipher, state.WrappedKey)
 		if err != nil {
@@ -248,7 +237,7 @@ func (l *legRun) task(phase, code string) runcode.Task {
 // planPhase runs the plan task unless an earlier attempt confirmed its plans,
 // then reads them.
 func (l *legRun) planPhase() ([]UnitPlan, *queue.Outcome) {
-	if l.st.get().Plan == nil {
+	if l.st.Get().Plan == nil {
 		if out := l.publish(PhasePlanning, nil); out != nil {
 			return nil, out
 		}
@@ -260,8 +249,8 @@ func (l *legRun) planPhase() ([]UnitPlan, *queue.Outcome) {
 		}
 		t := l.task(taskPlan, code)
 		t.Keep, t.Retries, t.Timeout = []string{l.plansPath}, maxPlanRetries, l.tg.PlanTimeout
-		res, out := l.x.d.Tasks.RunTask(l.ctx, phaseEnv{Env: l.env, st: l.st, phase: taskPlan}, l.claimed, t)
-		l.st.update(func(s *legState) { s.PlanTasks = res.Tasks })
+		res, out := l.x.d.Tasks.RunTask(l.ctx, l.phaseEnv(taskPlan), l.claimed, t)
+		l.st.Update(func(s *legState) { s.PlanTasks = res.Tasks })
 		if out != nil {
 			return nil, l.taskFailed(*out, res)
 		}
@@ -275,11 +264,11 @@ func (l *legRun) planPhase() ([]UnitPlan, *queue.Outcome) {
 			return nil, out
 		}
 	}
-	plan := l.st.get().Plan
+	plan := l.st.Get().Plan
 	plans, err := ReadPlans(l.ctx, l.ws, *plan, l.key)
 	if err != nil {
 		if l.ctx.Err() != nil {
-			out := end("unknown", "the leg ended while reading the plans", "the next attempt takes over")
+			out := taskleg.End("unknown", "the leg ended while reading the plans", "the next attempt takes over")
 			return nil, &out
 		}
 		l.env.Log("error", "The saved plans could not be read: "+err.Error())
@@ -355,7 +344,7 @@ func changedResources(s Summary) int {
 
 // finishPlan ends a terragrunt-plan leg.
 func (l *legRun) finishPlan(summary Summary) queue.Outcome {
-	l.st.update(func(s *legState) { s.View = &View{Summary: &summary, Commit: l.tg.Commit} })
+	l.st.Update(func(s *legState) { s.View = &View{Summary: &summary, Commit: l.tg.Commit} })
 	if l.tg.Expect == "no-changes" && !summary.NoChanges() {
 		n := changedResources(summary)
 		return l.fail(PhaseFailed, fmt.Sprintf("the plan changes %d resources; expect: no-changes", n), "")
@@ -374,8 +363,8 @@ func counts(add, change, destroy int) string {
 
 // applyLeg is what terragrunt-apply does after its plan.
 func (l *legRun) applyLeg(plans []UnitPlan, summary Summary) queue.Outcome {
-	state := l.st.get()
-	l.st.update(func(s *legState) {
+	state := l.st.Get()
+	l.st.Update(func(s *legState) {
 		s.View = &View{Phase: PhasePlanning, Summary: &summary, Commit: l.tg.Commit}
 		if state.View != nil {
 			s.View.ApprovedBy = state.View.ApprovedBy
@@ -413,7 +402,7 @@ func (l *legRun) noChangesOutputs() queue.Outcome {
 	if len(l.tg.Outputs) == 0 {
 		return result
 	}
-	if l.st.get().Outputs == nil {
+	if l.st.Get().Outputs == nil {
 		in := l.scriptInput(true)
 		code, err := OutputScript(in)
 		if err != nil {
@@ -422,8 +411,8 @@ func (l *legRun) noChangesOutputs() queue.Outcome {
 		l.env.Log("info", "The plan changes nothing; reading the outputs.")
 		t := l.task(taskOutput, code)
 		t.Keep, t.Retries, t.Timeout = []string{l.outputsPath}, maxPlanRetries, l.tg.PlanTimeout
-		res, out := l.x.d.Tasks.RunTask(l.ctx, phaseEnv{Env: l.env, st: l.st, phase: taskOutput}, l.claimed, t)
-		l.st.update(func(s *legState) { s.OutputTasks = res.Tasks })
+		res, out := l.x.d.Tasks.RunTask(l.ctx, l.phaseEnv(taskOutput), l.claimed, t)
+		l.st.Update(func(s *legState) { s.OutputTasks = res.Tasks })
 		if out != nil {
 			return *l.taskFailed(*out, res)
 		}
@@ -441,11 +430,6 @@ func (l *legRun) noChangesOutputs() queue.Outcome {
 // approve asks for the approval and waits for it; nil means approved.
 func (l *legRun) approve(summary Summary) *queue.Outcome {
 	d := l.x.d
-	if l.env.CancelRequested(l.ctx) {
-		l.setPhase(PhaseCancelled)
-		out := end("cancelled", "cancelled while waiting for the approval", "")
-		return &out
-	}
 	var from Approvers
 	if l.step.Approvers != nil {
 		from = *l.step.Approvers
@@ -458,93 +442,27 @@ func (l *legRun) approve(summary Summary) *queue.Outcome {
 	for _, u := range summary.Units {
 		lines = append(lines, u.Unit+": "+counts(u.Add, u.Change, u.Destroy))
 	}
-	pending, err := d.Approvals.Open(l.ctx, Leg{RunID: l.claimed.Run.ID, LegID: l.claimed.Leg.ID}, Request{
-		Key: approvalKey, From: from, Expires: l.tg.ApprovalTimeout, Title: title, Summary: strings.Join(lines, "\n"),
+	verdict := taskleg.Approve(l.ctx, l.env, taskleg.ApprovalDeps{Waiter: d.Approvals, Clock: d.Clock, PollEvery: d.PollEvery},
+		Leg{RunID: l.claimed.Run.ID, LegID: l.claimed.Leg.ID},
+		Request{Key: approvalKey, From: from, Expires: l.tg.ApprovalTimeout, Title: title, Summary: strings.Join(lines, "\n")},
+		func(pending Pending) *queue.Outcome {
+			return l.publish(PhaseAwaitingApproval, func(s *legState) { s.Pending = &pendingRef{ID: pending.ID, Key: pending.Key} })
+		}, "the apply")
+	if !verdict.Approved {
+		if verdict.Phase != "" {
+			l.setPhase(verdict.Phase)
+		}
+		return &verdict.Outcome
+	}
+	return l.save(func(s *legState) {
+		s.Decision = &decisionRef{ApprovedBy: verdict.ApprovedBy}
+		s.View.ApprovedBy = verdict.ApprovedBy
 	})
-	if err != nil {
-		if l.ctx.Err() != nil {
-			out := end("unknown", "the leg ended while asking for the approval", "the next attempt asks again")
-			return &out
-		}
-		l.env.Log("error", "The approval could not be opened.")
-		out := l.fail(PhaseFailed, "the approval could not be opened", err.Error())
-		return &out
-	}
-	if out := l.publish(PhaseAwaitingApproval, func(s *legState) { s.Pending = &pendingRef{ID: pending.ID, Key: pending.Key} }); out != nil {
-		return out
-	}
-	l.env.Log("info", "Waiting for the approval.")
-	decision, cancelled, err := l.await(pending)
-	if err != nil {
-		if cancelled {
-			if werr := d.Approvals.Withdraw(context.WithoutCancel(l.ctx), pending, "the leg was cancelled"); werr != nil {
-				l.env.Log("warn", "The approval request could not be withdrawn: "+werr.Error())
-			}
-			l.setPhase(PhaseCancelled)
-			out := end("cancelled", "cancelled while waiting for the approval", "the approval request was withdrawn")
-			return &out
-		}
-		if l.ctx.Err() == nil {
-			// Nothing was applied; the request stays open and a retry re-attaches to it.
-			l.env.Log("error", "The wait for the approval failed: "+err.Error())
-			out := l.fail(PhaseFailed, "the approval wait failed", err.Error())
-			return &out
-		}
-		out := end("unknown", "the leg ended while waiting for the approval", "the next attempt waits again")
-		return &out
-	}
-	switch decision.Outcome {
-	case Approved:
-		names := make([]string, 0, len(decision.By))
-		for _, p := range decision.By {
-			names = append(names, p.Display())
-		}
-		l.env.Log("ok", "Approved by "+decision.DecidedBy()+".")
-		return l.save(func(s *legState) {
-			s.Decision = &decisionRef{ApprovedBy: names}
-			s.View.ApprovedBy = names
-		})
-	case Rejected:
-		out := l.fail(PhaseRejected, "the apply was rejected by "+decision.DecidedBy(), decision.Comment)
-		return &out
-	case Expired:
-		out := l.fail(PhaseExpired, "the approval expired before anyone decided", "")
-		return &out
-	default:
-		l.setPhase(PhaseCancelled)
-		out := end("cancelled", "the approval was cancelled", decision.Comment)
-		return &out
-	}
-}
-
-// await waits for the decision while polling for a cancel. cancelled says the
-// wait ended because a person cancelled the leg.
-func (l *legRun) await(p Pending) (decision Decision, cancelled bool, err error) {
-	wctx, stop := context.WithCancel(l.ctx)
-	var asked atomic.Bool
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		for {
-			if l.env.CancelRequested(l.ctx) {
-				asked.Store(true)
-				stop()
-				return
-			}
-			if l.x.d.Clock.Sleep(wctx, l.x.d.PollEvery) != nil {
-				return
-			}
-		}
-	}()
-	decision, err = l.x.d.Approvals.Wait(wctx, p)
-	stop()
-	<-done
-	return decision, asked.Load(), err
 }
 
 // applyPhase runs the apply task and reads the outputs.
 func (l *legRun) applyPhase() queue.Outcome {
-	state := l.st.get()
+	state := l.st.Get()
 	if !state.Applied {
 		code, err := ApplyScript(l.scriptInput(len(l.tg.Outputs) > 0))
 		if err != nil {
@@ -560,8 +478,8 @@ func (l *legRun) applyPhase() queue.Outcome {
 		if len(l.tg.Outputs) > 0 {
 			t.Keep = []string{l.outputsPath}
 		}
-		res, out := l.x.d.Tasks.RunTask(l.ctx, phaseEnv{Env: l.env, st: l.st, phase: taskApply}, l.claimed, t)
-		l.st.update(func(s *legState) { s.ApplyTasks = res.Tasks })
+		res, out := l.x.d.Tasks.RunTask(l.ctx, l.phaseEnv(taskApply), l.claimed, t)
+		l.st.Update(func(s *legState) { s.ApplyTasks = res.Tasks })
 		if out != nil {
 			return *l.taskFailed(*out, res)
 		}
@@ -579,7 +497,7 @@ func (l *legRun) applyPhase() queue.Outcome {
 	if len(l.tg.Outputs) == 0 {
 		return result
 	}
-	if l.st.get().Outputs == nil {
+	if l.st.Get().Outputs == nil {
 		return l.fail(PhaseFailed, "the apply task left no outputs", "the plan was applied")
 	}
 	return l.readOutputs(result)
@@ -587,11 +505,11 @@ func (l *legRun) applyPhase() queue.Outcome {
 
 // readOutputs reads the kept outputs file into the outcome.
 func (l *legRun) readOutputs(result queue.Outcome) queue.Outcome {
-	kept := l.st.get().Outputs
+	kept := l.st.Get().Outputs
 	raw, err := ReadOutputs(l.ctx, l.ws, *kept, l.key)
 	if err != nil {
 		if l.ctx.Err() != nil {
-			return end("unknown", "the leg ended while reading the outputs", "the next attempt takes over")
+			return taskleg.End("unknown", "the leg ended while reading the outputs", "the next attempt takes over")
 		}
 		return l.fail(PhaseFailed, "the outputs could not be read; the plan was applied", err.Error())
 	}
@@ -622,7 +540,7 @@ func (l *legRun) cleanup() {
 
 // finish adds the View and the task count to the outcome as its result.
 func (l *legRun) finish(out queue.Outcome) queue.Outcome {
-	state := l.st.get()
+	state := l.st.Get()
 	view := state.View
 	if view == nil {
 		view = &View{Phase: PhaseFailed, Commit: l.tg.Commit}
