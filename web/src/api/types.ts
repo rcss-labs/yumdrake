@@ -329,6 +329,8 @@ export interface JobStep {
   outputs?: string[];
   /** helm-* steps: the fields of the step (cluster, namespace, release, chart, repo, version, values, set, revision). */
   helm?: JobHelmStep;
+  /** k8s-* steps: the fields of the step (cluster, namespace and what the use works on). */
+  k8s?: JobK8sStep;
   /** terragrunt-plan and terragrunt-apply (path, from, image, cpu, memory and outputs are shared with run-code). */
   run_in?: string;
   all?: boolean;
@@ -1051,6 +1053,8 @@ export interface RunLeg {
   terragrunt?: TerragruntView;
   /** Only for a leg of a helm-* step: its phase and, once inspected, what the change does. */
   helm?: HelmView;
+  /** Only for a leg of a k8s-* step: its phase and what the change touches. */
+  k8s?: K8sView;
 }
 
 /** What a run waited for. approval, lock, freeze and capacity are run-level (step_id null, batch 0); wave is the pause before wave `batch` of step `step_id`. */
@@ -1654,6 +1658,8 @@ export interface PlanStep {
   terragrunt?: PlannedTerragrunt;
   /** helm-diff, helm-upgrade, helm-rollback and helm-uninstall: what the plan pinned. */
   helm?: PlannedHelm;
+  /** The k8s-* steps: what the plan pinned. */
+  k8s?: PlannedK8s;
   /** lambda-deploy and lambda-invoke: the function and what the plan saw of it. */
   lambda?: PlanLambda;
   /** lambda-invoke: the JSON sent, placeholders filled in, and the alias or version called. */
@@ -2264,6 +2270,8 @@ export interface HelmSettings {
   /** The exact versions the task checks the image has, for example 3.16.2 and 3.9.11. */
   helm_version: string;
   diff_version: string;
+  /** The exact kubectl version the k8s-* steps check the image has, for example 1.31.2; optional. */
+  kubectl_version: string;
   clusters: HelmCluster[];
   diff_timeout_seconds: number;
   approval_timeout_seconds: number;
@@ -2368,6 +2376,100 @@ export interface JobHelmStep {
   values?: string[];
   set?: Record<string, string>;
   revision?: number;
+}
+
+/** The resolved form of a k8s-* step as the plan pinned it (manifest.PlannedK8s). Durations are nanoseconds. */
+export interface PlannedK8s {
+  use: string;
+  run_in: string;
+  region: string;
+  cluster: string;
+  namespace: string;
+  manifest?: string;
+  from_cronjob?: string;
+  /** "<kind>/<name>", kind in lower case. */
+  workload?: string;
+  replicas?: number;
+  min?: number;
+  max?: number;
+  workloads?: string[];
+  condition?: string;
+  selector?: string;
+  manifests?: string;
+  kustomize?: boolean;
+  allow_prune?: boolean;
+  apply_set?: string;
+  cronjob?: string;
+  /** k8s-cronjob: suspend, resume or trigger. */
+  do?: string;
+  wait?: boolean;
+  from?: string;
+  from_repo?: string;
+  commit?: string;
+  image: string;
+  kubectl_version: string;
+  cpu: number;
+  memory: number;
+  inspect_timeout: number;
+  timeout: number;
+  approval_timeout?: number;
+  /** "no-changes" or absent (k8s-apply only). */
+  expect?: string;
+}
+
+/** One object a k8s-* leg read or changed: kinds, names and numbers only. change is "add", "change", "remove", "prune" or absent. */
+export interface K8sObject {
+  kind: string;
+  name: string;
+  namespace?: string;
+  change?: string;
+  replicas?: number;
+  previous?: number;
+  ready?: number;
+  min?: number;
+  max?: number;
+  suspend?: boolean;
+  status?: string;
+}
+
+/** What a k8s-* leg shows: no value, manifest or credential. */
+export interface K8sView {
+  phase: string;
+  use: string;
+  cluster: string;
+  namespace: string;
+  target?: string;
+  job?: string;
+  add?: number;
+  change?: number;
+  remove?: number;
+  objects?: K8sObject[] | null;
+  truncated?: boolean;
+  status?: string;
+  exit_code?: number | null;
+  commit?: string;
+  approved_by?: string[];
+}
+
+/** The fields of a k8s-* step in the job definition (spec.K8sStep). Names hold placeholders, not filled-in values. */
+export interface JobK8sStep {
+  cluster: string;
+  namespace: string;
+  manifest?: string;
+  from_cronjob?: string;
+  workload?: string;
+  workloads?: string[];
+  replicas?: number;
+  min?: number;
+  max?: number;
+  condition?: string;
+  selector?: string;
+  manifests?: string;
+  kustomize?: boolean;
+  allow_prune?: boolean;
+  cronjob?: string;
+  do?: string;
+  wait?: boolean;
 }
 
 // ---- Secret references ---------------------------------------------------------------

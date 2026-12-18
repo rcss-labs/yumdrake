@@ -7,6 +7,7 @@ import type {
   PlanLogGroup,
   PlanService,
   PlanStep,
+  PlannedK8s,
   PlannedRecord,
   RunLeg,
   RunStep,
@@ -507,6 +508,72 @@ function helmWords(step: PlanStep): Pick<StepDescription, "headline" | "details"
   return { headline: `${helmVerbs[step.use] ?? "Use"} ${release}`, details };
 }
 
+const joinPath = (folder: string | undefined, inside: string | undefined): string =>
+  [folder, inside && inside !== "." ? inside : ""].filter(Boolean).join("/");
+
+/** The headline of a k8s-* step, from what the plan pinned. */
+function k8sHeadline(pinned: PlannedK8s): string {
+  const where = `in ${pinned.namespace} on ${pinned.cluster}`;
+  switch (pinned.use) {
+    case "k8s-job":
+      return pinned.from_cronjob
+        ? `Run a Job from cronjob/${pinned.from_cronjob} ${where}`
+        : `Run the Job in ${joinPath(pinned.from, pinned.manifest)} ${where}`;
+    case "k8s-restart":
+      return `Restart ${pinned.workload ?? ""} ${where}`;
+    case "k8s-scale": {
+      if (pinned.replicas !== undefined) return `Scale ${pinned.workload ?? ""} to ${pinned.replicas} replicas ${where}`;
+      const bounds = [pinned.min !== undefined ? `min ${pinned.min}` : "", pinned.max !== undefined ? `max ${pinned.max}` : ""].filter(Boolean);
+      return `Set ${pinned.workload ?? ""} to ${bounds.join(", ")} ${where}`;
+    }
+    case "k8s-wait":
+      return `Wait for ${(pinned.workloads ?? []).join(", ")}${pinned.condition ? ` to be ${pinned.condition}` : ""} ${where}`;
+    case "k8s-shutdown":
+    case "k8s-resume": {
+      const verb = pinned.use === "k8s-shutdown" ? "Shut down" : "Resume";
+      return pinned.selector
+        ? `${verb} what matches ${pinned.selector} ${where}`
+        : `${verb} the whole of ${pinned.namespace} on ${pinned.cluster}`;
+    }
+    case "k8s-apply":
+      return `Apply manifests from ${joinPath(pinned.from, pinned.manifests)} to ${pinned.namespace} on ${pinned.cluster} (prune ${pinned.allow_prune ? "on" : "off"})`;
+    case "k8s-cronjob": {
+      const verbs: Record<string, string> = { suspend: "Suspend", resume: "Resume", trigger: "Trigger" };
+      const verb = verbs[pinned.do ?? ""] ?? "Act on";
+      return `${verb} cronjob/${pinned.cronjob ?? ""} ${where}${pinned.do === "trigger" && pinned.wait ? " and wait for its Job" : ""}`;
+    }
+    default:
+      return `Change ${where}`;
+  }
+}
+
+/** The rows an approver reads for a k8s-* step. Never a manifest, a diff or a value. */
+function k8sWords(step: PlanStep): Pick<StepDescription, "headline" | "details"> {
+  const pinned = step.k8s;
+  if (!pinned) return { headline: "The plan pinned no settings for this step", details: [] };
+  const details: string[] = [];
+  if (pinned.from) {
+    details.push(
+      `Folder: ${pinned.from}${pinned.from_repo ? ` from ${pinned.from_repo}` : ""}${pinned.commit ? ` at ${pinned.commit.slice(0, 12)}` : ""}`,
+    );
+  }
+  if (pinned.kustomize) details.push("Rendered with kustomize");
+  if (pinned.use === "k8s-apply" && pinned.expect === "no-changes") details.push("The step fails if there are any changes.");
+  if (pinned.use === "k8s-apply" && pinned.allow_prune) {
+    details.push(`Prune deletes only objects this step applied${pinned.apply_set ? ` (apply set ${pinned.apply_set})` : ""}.`);
+  }
+  if (pinned.use === "k8s-shutdown" || pinned.use === "k8s-resume") {
+    details.push("A namespace with nothing to change succeeds with nothing asked.");
+  }
+  details.push(`Run location: ${pinned.run_in}${pinned.region ? `, region ${pinned.region}` : ""}`);
+  details.push(`Image: ${pinned.image}`);
+  details.push(`kubectl ${pinned.kubectl_version}`);
+  details.push(`Timeouts: inspect ${formatDuration(pinned.inspect_timeout)}, wait ${formatDuration(pinned.timeout)}`);
+  if (pinned.approval_timeout) details.push(`Approval timeout: ${formatDuration(pinned.approval_timeout)}`);
+  details.push("Manifests, diffs, and Secret and ConfigMap data are never shown.");
+  return { headline: k8sHeadline(pinned), details };
+}
+
 function eventsWords(step: PlanStep): Pick<StepDescription, "headline" | "details"> {
   const rules = step.rules ?? [];
   const verb = { disable: "Disable", enable: "Enable" }[step.do ?? ""] ?? "Act on";
@@ -810,6 +877,15 @@ function describeAction(step: PlanStep): StepDescription {
     case "helm-rollback":
     case "helm-uninstall":
       return { ...base, ...helmWords(step), unreadable };
+    case "k8s-job":
+    case "k8s-restart":
+    case "k8s-scale":
+    case "k8s-wait":
+    case "k8s-shutdown":
+    case "k8s-resume":
+    case "k8s-apply":
+    case "k8s-cronjob":
+      return { ...base, ...k8sWords(step), unreadable };
     case "s3-publish": {
       const lastFiles = step.last && step.last.length > 0 ? `; uploaded last: ${step.last.join(", ")}` : "";
       const details = (step.cache_control ?? []).map((rule) => `Cache-Control for ${rule.match}: ${rule.value}`);

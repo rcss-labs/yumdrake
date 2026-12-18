@@ -66,6 +66,7 @@ export const guides: GuideEntry[] = [
   { file: 'check-images-with-snyk.md', group: 'deploy', summary: 'Gate a promote, or a step of its own, on the Snyk findings of an image.', added: '2026-12-18' },
   { file: 'run-terragrunt-from-a-job.md', group: 'deploy', summary: 'Plan Terragrunt units in a run location, get an approval, apply the saved plan and read its outputs.', added: '2026-12-18' },
   { file: 'run-helm-from-a-job.md', group: 'deploy', summary: 'Diff a Helm release, upgrade it after an approval, roll it back or uninstall it, from a run location.', added: '2026-12-18' },
+  { file: 'run-kubernetes-steps-from-a-job.md', group: 'deploy', summary: 'Restart, scale, wait for, shut down, resume and apply Kubernetes workloads, and run Jobs and CronJobs, from a run location.', added: '2026-12-18' },
   { file: 'deploy-an-ecs-service-blue-green.md', group: 'deploy', summary: 'Let ECS shift traffic and roll back; Yumdrake waits on its verdict.', added: '2026-12-12' },
   { file: 'build-a-release-from-several-jobs.md', group: 'deploy', summary: 'One job starts others and waits for each.', added: '2026-12-04' },
   { file: 'stop-and-start-services.md', group: 'deploy', summary: 'Shut an environment down and bring it back.', added: '2026-11-30' },

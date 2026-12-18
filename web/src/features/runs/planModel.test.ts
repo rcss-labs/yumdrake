@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { plansFixture, runIds } from "../../test/fixtures";
 import type { PlanService, RunLeg, RunStep } from "../../api/types";
-import type { PlanStep, PlannedHelm } from "../../api/types";
+import type { PlanStep, PlannedHelm, PlannedK8s } from "../../api/types";
 import { batchPlanText, describeStep, failedChecks, fallbackItems, formatBytes, taskNotes } from "./planModel";
 
 describe("failedChecks", () => {
@@ -1511,6 +1511,93 @@ describe("describeStep for the helm steps", () => {
 
   it("words a step without pinned settings the way the other steps do", () => {
     const words = describeStep({ name: "release", use: "helm-upgrade" } as PlanStep);
+    expect(words.headline).toBe("The plan pinned no settings for this step");
+    expect(words.details).toEqual([]);
+  });
+});
+
+describe("describeStep for the k8s steps", () => {
+  const pinned: PlannedK8s = {
+    use: "k8s-restart",
+    run_in: "fargate",
+    region: "eu-west-1",
+    cluster: "prod",
+    namespace: "shop",
+    image: "registry.example.com/helm@sha256:0123456789abcdef",
+    kubectl_version: "1.31.2",
+    cpu: 512,
+    memory: 1024,
+    inspect_timeout: 900e9,
+    timeout: 600e9,
+    approval_timeout: 86400e9,
+  };
+  const k8sStep = (use: string, k8s: Partial<PlannedK8s> = {}) =>
+    ({ name: "change", use, k8s: { ...pinned, use, ...k8s } }) as PlanStep;
+
+  it.each([
+    ["k8s-restart", { workload: "deployment/api" }, "Restart deployment/api in shop on prod"],
+    ["k8s-scale", { workload: "deployment/api", replicas: 3 }, "Scale deployment/api to 3 replicas in shop on prod"],
+    ["k8s-scale", { workload: "deployment/api", replicas: 0 }, "Scale deployment/api to 0 replicas in shop on prod"],
+    ["k8s-scale", { workload: "hpa/api", min: 2, max: 5 }, "Set hpa/api to min 2, max 5 in shop on prod"],
+    ["k8s-scale", { workload: "hpa/api", max: 8 }, "Set hpa/api to max 8 in shop on prod"],
+    ["k8s-wait", { workloads: ["deployment/api", "statefulset/db"] }, "Wait for deployment/api, statefulset/db in shop on prod"],
+    ["k8s-wait", { workloads: ["job/migrate"], condition: "Complete" }, "Wait for job/migrate to be Complete in shop on prod"],
+    ["k8s-shutdown", {}, "Shut down the whole of shop on prod"],
+    ["k8s-shutdown", { selector: "tier=web" }, "Shut down what matches tier=web in shop on prod"],
+    ["k8s-resume", {}, "Resume the whole of shop on prod"],
+    ["k8s-resume", { selector: "tier=web" }, "Resume what matches tier=web in shop on prod"],
+    ["k8s-cronjob", { cronjob: "nightly", do: "suspend" }, "Suspend cronjob/nightly in shop on prod"],
+    ["k8s-cronjob", { cronjob: "nightly", do: "resume" }, "Resume cronjob/nightly in shop on prod"],
+    ["k8s-cronjob", { cronjob: "nightly", do: "trigger" }, "Trigger cronjob/nightly in shop on prod"],
+    ["k8s-cronjob", { cronjob: "nightly", do: "trigger", wait: true }, "Trigger cronjob/nightly in shop on prod and wait for its Job"],
+    ["k8s-job", { from: "app", manifest: "deploy/migrate.yaml" }, "Run the Job in app/deploy/migrate.yaml in shop on prod"],
+    ["k8s-job", { from_cronjob: "nightly" }, "Run a Job from cronjob/nightly in shop on prod"],
+    ["k8s-apply", { from: "app", manifests: "deploy", allow_prune: true }, "Apply manifests from app/deploy to shop on prod (prune on)"],
+    ["k8s-apply", { from: "app", manifests: ".", allow_prune: false }, "Apply manifests from app to shop on prod (prune off)"],
+  ] as [string, Partial<PlannedK8s>, string][])("words %s as its headline: %s", (use, fields, headline) => {
+    expect(describeStep(k8sStep(use, fields)).headline).toBe(headline);
+  });
+
+  it("gives the run location, image, kubectl version and timeouts as details", () => {
+    const words = describeStep(k8sStep("k8s-restart", { workload: "deployment/api" }));
+    expect(words.details).toEqual(
+      expect.arrayContaining([
+        "Run location: fargate, region eu-west-1",
+        "Image: registry.example.com/helm@sha256:0123456789abcdef",
+        "kubectl 1.31.2",
+        "Timeouts: inspect 15 minutes, wait 10 minutes",
+        "Approval timeout: 24 hours",
+      ]),
+    );
+  });
+
+  it("names the folder, its repository and commit, and kustomize", () => {
+    const words = describeStep(k8sStep("k8s-apply", { from: "app", from_repo: "shop/app", commit: "0123456789abcdef0123", manifests: "deploy", kustomize: true }));
+    expect(words.details).toEqual(expect.arrayContaining(["Folder: app from shop/app at 0123456789ab", "Rendered with kustomize"]));
+  });
+
+  it("says k8s-apply fails on any change when it expects none, and that a prune only deletes what it applied", () => {
+    const words = describeStep(k8sStep("k8s-apply", { from: "app", manifests: ".", expect: "no-changes", allow_prune: true, apply_set: "shop-app" }));
+    expect(words.details).toEqual(
+      expect.arrayContaining(["The step fails if there are any changes.", "Prune deletes only objects this step applied (apply set shop-app)."]),
+    );
+  });
+
+  it("says a step that changes nothing ends with nothing asked", () => {
+    expect(describeStep(k8sStep("k8s-shutdown")).details).toContain("A namespace with nothing to change succeeds with nothing asked.");
+    expect(describeStep(k8sStep("k8s-restart", { workload: "deployment/api" })).details).not.toContain(
+      "A namespace with nothing to change succeeds with nothing asked.",
+    );
+  });
+
+  it("says manifests, diffs and Secret data are never shown", () => {
+    expect(describeStep(k8sStep("k8s-restart", { workload: "deployment/api" })).details).toContain(
+      "Manifests, diffs, and Secret and ConfigMap data are never shown.",
+    );
+  });
+
+  it("words a step without pinned settings the way the other steps do", () => {
+    const words = describeStep({ name: "change", use: "k8s-restart" } as PlanStep);
     expect(words.headline).toBe("The plan pinned no settings for this step");
     expect(words.details).toEqual([]);
   });

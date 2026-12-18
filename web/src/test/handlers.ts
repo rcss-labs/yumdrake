@@ -2858,6 +2858,7 @@ export const handlers: HttpHandler[] = [
       image: text(input.image),
       helm_version: text(input.helm_version),
       diff_version: text(input.diff_version),
+      kubectl_version: text(input.kubectl_version),
       clusters,
       diff_timeout_seconds: whole(input.diff_timeout_seconds),
       approval_timeout_seconds: whole(input.approval_timeout_seconds),
