@@ -40,7 +40,7 @@ func TestPlanStepExpectNoChangesFailsOnAnyChange(t *testing.T) {
 
 	g := newFixture(t, false)
 	g.plan.Expect = "no-changes"
-	g.srv.NextRun(tdtfake.Script{Graph: graph(0, 0, 0)})
+	g.srv.NextRun(tdtfake.Script{Graph: graph(0, 0, 0), Steps: []tdt.RunStep{planStep(0, 0, 0)}})
 	g.want(g.run(), "succeeded")
 }
 
