@@ -50,7 +50,20 @@ type ScanGate struct {
 	Required       int           `json:"required,omitempty"`
 	Wait           time.Duration `json:"wait,omitempty"`
 	AllowUnscanned bool          `json:"allow_unscanned,omitempty"`
+	// Sources (ecr-promote scan.sources) are where findings are read, in the
+	// order written, without duplicates; nil means [ScanSourceECR]. A
+	// snyk-check step's gate is always [ScanSourceSnyk].
+	Sources []string `json:"sources,omitempty"`
 }
+
+// Scan sources a gate may name (the same values as manifest.ScanSource*).
+const (
+	ScanSourceECR  = "ecr"
+	ScanSourceSnyk = "snyk"
+)
+
+// ScanSources lists the sources scan.sources may name.
+var ScanSources = []string{ScanSourceECR, ScanSourceSnyk}
 
 // SeverityRank orders severities: 0 for one a gate cannot name (informational,
 // undefined, untriaged, ""), then 1 (low) to 4 (critical). Case is ignored.
