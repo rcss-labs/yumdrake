@@ -37,6 +37,7 @@ import type {
   TeamDigests,
   TerragruntSettings,
 } from '../api/types'
+import type { SnykConnection } from '../features/admin/snykQueries'
 import type { TerraDuckTelConnection } from '../features/admin/terraDuckTelQueries'
 import { logsFixture, plansFixture, runsFixtureList } from './runFixtures'
 
@@ -623,6 +624,17 @@ export const githubConnectionsFixture: GithubConnection[] = [
   { id: 2, owner: 'example-labs', method: 'token', app_id: 0, installation_id: 0, created_at: t('2026-10-12T14:00:00Z'), version: 1 },
 ]
 
+/** A Snyk connection as the API shows a configured one; the mock starts without one. */
+export const snykConnectionFixture: Extract<SnykConnection, { configured: true }> = {
+  configured: true,
+  region: 'EU',
+  org_id: '0f8a5c1e-2b7d-4c3a-9e11-5d6a7b8c9d00',
+  token_hint: 'k3Zq',
+  version: 1,
+  created_at: t('2026-12-10T09:00:00Z'),
+  updated_at: t('2026-12-10T09:00:00Z'),
+}
+
 export const terraDuckTelConnectionsFixture: TerraDuckTelConnection[] = [
   {
     id: 1,
@@ -1116,6 +1128,8 @@ export interface MockState {
   audit: AuditEntry[]
   githubConnections: GithubConnection[]
   terraDuckTelConnections: TerraDuckTelConnection[]
+  /** The one Snyk connection, or the not-configured answer. */
+  snykConnection: SnykConnection
   awsAccounts: AwsAccount[]
   sso: SsoSettings
   tokens: Record<number, ApiToken[]>
@@ -1165,6 +1179,7 @@ export function createMockState(): MockState {
     audit: auditFixture,
     githubConnections: githubConnectionsFixture,
     terraDuckTelConnections: terraDuckTelConnectionsFixture,
+    snykConnection: { configured: false } as SnykConnection,
     awsAccounts: awsAccountsFixture,
     sso: ssoFixture,
     tokens: tokensFixture,

@@ -240,6 +240,7 @@ export interface JobNeed {
 export type JobStepUse =
   | "s3-action"
   | "ecr-promote"
+  | "snyk-check"
   | "git-checkout"
   | "run-code"
   | "s3-publish"
@@ -1564,6 +1565,8 @@ export interface PlanStep {
       required?: number;
       wait?: number;
       allow_unscanned?: boolean;
+      /** Where findings are read from, in the job's order; absent means ["ecr"]. */
+      sources?: ("ecr" | "snyk")[];
     };
     /** "pending" while the scan has not finished or no scan has started yet; "unscanned" when the scan failed, the image is unsupported, scan eligibility expired, findings are unavailable, or ECR reports another status. */
     status?: "complete" | "pending" | "unscanned";
@@ -1571,10 +1574,15 @@ export interface PlanStep {
     reason?: string;
     /** Findings counted by severity, for example { critical: 2, high: 5 }. */
     counts?: Record<string, number>;
-    findings?: { cve: string; severity: string; package?: string; version?: string; fixed_version?: string; uri?: string }[];
+    /** source is "" or absent for ECR. */
+    findings?: { source?: string; cve: string; severity: string; package?: string; version?: string; fixed_version?: string; uri?: string }[];
     /** How many findings the plan did not list. */
     truncated?: number;
+    /** What each of the gate's sources said, in the gate's order; absent in plans written before sources existed. The fields above are the merge. */
+    sources?: { source: string; status?: "complete" | "pending" | "unscanned"; reason?: string; counts?: Record<string, number> }[];
   };
+  /** snyk-check: where the image is (the ECR repository and the tag or sha256 digest the step named); the pinned digest is `digest`. */
+  snyk_check?: { account: string; region: string; repository: string; reference: string };
   /** ecr-promote: the signing record the leg requires, and what the plan saw of it. wait is in nanoseconds. */
   signing?: {
     profile: string;

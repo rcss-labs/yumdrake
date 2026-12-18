@@ -619,6 +619,19 @@ function signingDetail(signing: NonNullable<PlanStep["signing"]>): string {
   }
 }
 
+const SOURCE_LABELS: Record<string, string> = { ecr: "ECR", snyk: "Snyk" };
+
+function sourceLabel(source: string): string {
+  return SOURCE_LABELS[source] ?? source;
+}
+
+/** What one source said: its status and reason, then its counts. */
+function sourceLine(seen: NonNullable<PlanScan["sources"]>[number]): string {
+  const counts = countWords(seen.counts ?? {});
+  const said = [seen.status ?? "not read", seen.reason].filter(Boolean).join(", ");
+  return `${sourceLabel(seen.source)}: ${said}${counts ? ` (${counts})` : ""}`;
+}
+
 function scanDetails(scan: PlanScan): string[] {
   const gate = scan.gate;
   const gateParts = [];
@@ -628,6 +641,8 @@ function scanDetails(scan: PlanScan): string[] {
   if (gate.wait && gate.wait > 0) gateParts.push(`waits up to ${formatDuration(gate.wait)} for a scan`);
   gateParts.push(`an unscanned image ${gate.allow_unscanned ? "is allowed" : "fails"}`);
   const details = [`Scan gate: ${gateParts.join("; ")}`];
+  // An ECR-only gate reads as it always did: no sources line and no per-source lines.
+  if (gate.sources?.some((source) => source !== "ecr")) details.push(`Sources: ${gate.sources.map(sourceLabel).join(", ")}`);
   if (scan.status === "pending") {
     details.push("Not scanned yet: the leg waits for the scan.");
   } else if (scan.status === undefined) {
@@ -636,8 +651,27 @@ function scanDetails(scan: PlanScan): string[] {
     const counts = countWords(scan.counts ?? {});
     details.push(`Scan: ${scan.reason ?? ""} (${counts || "no findings"})`);
   }
+  if (scan.sources && scan.sources.length > 1) details.push(...scan.sources.map(sourceLine));
   if ((scan.truncated ?? 0) > 0) details.push(`${scan.truncated} more findings are not listed.`);
   return details;
+}
+
+/** The findings of a scan as a table; each CVE carries its source when the gate reads more than one. */
+function scanFindingsTable(scan: PlanScan | undefined): Pick<StepDescription, "table"> {
+  const findings = scan?.findings ?? [];
+  if (findings.length === 0) return {};
+  const tagged = (scan?.gate.sources?.length ?? 0) > 1;
+  return {
+    table: {
+      columns: ["CVE", "Severity", "Package", "Fixed in"],
+      rows: findings.map((finding) => [
+        tagged ? `${finding.cve} [${finding.source || "ecr"}]` : finding.cve,
+        finding.severity,
+        `${finding.package ?? ""} ${finding.version ?? ""}`.trim(),
+        finding.fixed_version || "no fix known",
+      ]),
+    },
+  };
 }
 
 function describeAction(step: PlanStep): StepDescription {
@@ -663,25 +697,30 @@ function describeAction(step: PlanStep): StepDescription {
       if (step.signing) details.push(signingDetail(step.signing));
       if (step.scan) details.push(...scanDetails(step.scan));
       details.push("The images already in the repository are never removed, and the version tag is never overwritten.", NOT_RESTORED);
-      const findings = step.scan?.findings ?? [];
       return {
         ...base,
         headline: `Copy ${step.from ?? ""} (read with account ${step.from_account ?? ""}, region ${step.from_region ?? ""}) into ${step.to ?? ""}`,
         emphasis: `${image}: ${step.outcome === "already there" ? "already there" : "will be copied"}`,
         details,
-        ...(findings.length > 0
-          ? {
-              table: {
-                columns: ["CVE", "Severity", "Package", "Fixed in"],
-                rows: findings.map((finding) => [
-                  finding.cve,
-                  finding.severity,
-                  `${finding.package ?? ""} ${finding.version ?? ""}`.trim(),
-                  finding.fixed_version || "no fix known",
-                ]),
-              },
-            }
-          : {}),
+        ...scanFindingsTable(step.scan),
+        unreadable,
+      };
+    }
+    case "snyk-check": {
+      const check = step.snyk_check;
+      const reference = check?.reference.startsWith("sha256:")
+        ? `@sha256:${check.reference.slice("sha256:".length, "sha256:".length + 12)}`
+        : `:${check?.reference ?? ""}`;
+      const digest = (step.digest ?? "").replace(/^sha256:/, "");
+      const details = [];
+      if (digest) details.push(`Image sha256:${digest.slice(0, 12)} in ${check?.account ?? ""} (${check?.region ?? ""})`);
+      if (step.scan) details.push(...scanDetails(step.scan));
+      details.push("Changes nothing: the image is only read, and nothing is copied or locked.");
+      return {
+        ...base,
+        headline: `Check ${check?.repository ?? ""}${reference} in Snyk`,
+        details,
+        ...scanFindingsTable(step.scan),
         unreadable,
       };
     }
