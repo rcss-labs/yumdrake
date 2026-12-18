@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -95,6 +96,31 @@ func EnqueueStepMessage(ctx context.Context, tx store.DBTX, runID, stepID int64,
 	}
 	return store.EnqueueNotification(ctx, tx, store.Notification{
 		RunID: runID, Kind: kind, Channel: channel, Payload: payload, NextAttemptAt: now, CreatedAt: now,
+	})
+}
+
+// KindTerraDuckTelApprovedOutsidePrefix starts the kind of the alert that a
+// terraducktel-apply run was approved in TerraDuckTel instead of Yumdrake. The
+// rest is the leg's id, so each leg alerts once (a run has at most one
+// notification per kind).
+const KindTerraDuckTelApprovedOutsidePrefix = "terraducktel_approved_outside:"
+
+// EnqueueTerraDuckTelApprovedOutside adds the alert for a leg whose TerraDuckTel
+// run was approved there by approver. Queuing it again for the same leg does
+// nothing. An empty channel does nothing.
+func EnqueueTerraDuckTelApprovedOutside(ctx context.Context, tx store.DBTX, runID, legID int64, step, approver, channel, publicURL string, now time.Time) error {
+	if channel == "" {
+		return nil
+	}
+	text := fmt.Sprintf("Run #%d, step %s: the TerraDuckTel run was approved in TerraDuckTel by %s, not through Yumdrake.\n%s/runs/%d",
+		runID, slackEscape(step), slackEscape(approver), strings.TrimRight(publicURL, "/"), runID)
+	payload, err := json.Marshal(Message{Text: text})
+	if err != nil {
+		return fmt.Errorf("render notification: %w", err)
+	}
+	return store.EnqueueNotification(ctx, tx, store.Notification{
+		RunID: runID, Kind: KindTerraDuckTelApprovedOutsidePrefix + strconv.FormatInt(legID, 10), Channel: channel,
+		Payload: payload, NextAttemptAt: now, CreatedAt: now,
 	})
 }
 
