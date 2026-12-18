@@ -134,6 +134,10 @@ type legView struct {
 	// leg recorded (its phase, summary, approvers and commit); absent for every
 	// other leg and before the leg recorded one.
 	Terragrunt json.RawMessage `json:"terragrunt,omitempty"`
+	// Helm is the "helm" view a helm-diff, helm-upgrade, helm-rollback or
+	// helm-uninstall leg recorded (kinds, names and counts, never values or
+	// manifests); absent for every other leg and before the leg recorded one.
+	Helm json.RawMessage `json:"helm,omitempty"`
 }
 
 type failureView struct {
@@ -449,7 +453,7 @@ func (s *server) buildProgress(ctx context.Context, run store.Run, steps []store
 	}
 	for _, l := range legs {
 		name := ""
-		var ssmResult, ecsRollout, terragrunt json.RawMessage
+		var ssmResult, ecsRollout, terragrunt, helm json.RawMessage
 		if l.StepID != nil {
 			name = stepName[*l.StepID]
 			// Only a leg of an ssm-command step shows its result; no other leg's result is exposed.
@@ -464,13 +468,17 @@ func (s *server) buildProgress(ctx context.Context, run store.Run, steps []store
 			if use := stepUse[*l.StepID]; use == "terragrunt-plan" || use == "terragrunt-apply" {
 				terragrunt = terragruntOf(l.Result, l.Resume)
 			}
+			// Only a helm-* leg shows its view, from the same two documents.
+			if spec.IsHelm(stepUse[*l.StepID]) {
+				helm = helmOf(l.Result, l.Resume)
+			}
 		}
 		view.Legs = append(view.Legs, legView{
 			ID: l.ID, StepID: l.StepID, Step: name, Kind: l.Kind, Service: l.Service, Version: l.Version, State: l.State,
 			Allowed: l.Kind == "step" && l.State == "failed" && l.StepID != nil && allowed[*l.StepID],
 			Attempt: l.Attempt, Try: l.Try, RetryAt: l.RetryAt, Batch: l.Batch, CancelRequested: l.CancelRequested, FailureShort: l.FailureShort, FailureDetail: l.FailureDetail,
 			QueuedAt: l.QueuedAt, StartedAt: l.StartedAt, FinishedAt: l.FinishedAt, Outputs: l.Outputs,
-			SSMCommand: ssmResult, ECSRollout: ecsRollout, Terragrunt: terragrunt,
+			SSMCommand: ssmResult, ECSRollout: ecsRollout, Terragrunt: terragrunt, Helm: helm,
 		})
 	}
 	return view, nil
@@ -481,15 +489,22 @@ func (s *server) buildProgress(ctx context.Context, run store.Run, steps []store
 // the one in its live checkpoint (resume) while the leg runs. Only that key is
 // read. It is nil when neither document holds a usable block.
 func terragruntOf(result, resume []byte) json.RawMessage {
+	return recordedBlock("terragrunt", result, resume)
+}
+
+// recordedBlock returns the value of key in result when it has a usable one,
+// otherwise the one in resume. Only that key is read; nil when neither holds it.
+func recordedBlock(key string, result, resume []byte) json.RawMessage {
 	for _, doc := range [][]byte{result, resume} {
 		if len(doc) == 0 || string(doc) == "null" {
 			continue
 		}
-		var recorded struct {
-			Terragrunt json.RawMessage `json:"terragrunt"`
+		var recorded map[string]json.RawMessage
+		if json.Unmarshal(doc, &recorded) != nil {
+			continue
 		}
-		if json.Unmarshal(doc, &recorded) == nil && len(recorded.Terragrunt) > 0 && string(recorded.Terragrunt) != "null" {
-			return recorded.Terragrunt
+		if block := recorded[key]; len(block) > 0 && string(block) != "null" {
+			return block
 		}
 	}
 	return nil
