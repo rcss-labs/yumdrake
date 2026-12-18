@@ -444,3 +444,65 @@ func TestECRPromoteRefusesImageStepsThatDisagreeAboutIt(t *testing.T) {
 		})
 	}
 }
+
+const signingProfileARN = "arn:aws:signer:eu-central-1:123456789012:/signing-profiles/release"
+
+func TestEcrPromoteReadsSignedBy(t *testing.T) {
+	job, problems := ParseJob("jobs/promote.yaml", []byte(jobYAML(promoteGroup, strings.Join([]string{
+		"  - {name: plain, use: ecr-promote, group: backends, from: apps/api, signed_by: {profile: \"" + signingProfileARN + "\"}}",
+		"  - {name: waited, use: ecr-promote, group: backends, from: apps/api, signed_by: {profile: \"" + signingProfileARN + "\", wait: 5m}}",
+		"  - {name: versioned, use: ecr-promote, group: backends, from: apps/api, signed_by: {profile: \"" + signingProfileARN + "/AbCdEf1234\"}}",
+		"",
+	}, "\n"))))
+	if len(problems) > 0 {
+		t.Fatalf("parse: %v", problems)
+	}
+	plain, _ := job.Step("plain")
+	if plain.SignedBy == nil || plain.SignedBy.Profile != signingProfileARN || plain.SignedBy.Wait != DefaultSigningWait {
+		t.Errorf("plain signed_by = %+v, want the profile and the default wait", plain.SignedBy)
+	}
+	waited, _ := job.Step("waited")
+	if waited.SignedBy == nil || waited.SignedBy.Wait != 5*time.Minute {
+		t.Errorf("waited signed_by = %+v, want a 5m wait", waited.SignedBy)
+	}
+	versioned, _ := job.Step("versioned")
+	if versioned.SignedBy == nil || versioned.SignedBy.Profile != signingProfileARN+"/AbCdEf1234" {
+		t.Errorf("versioned signed_by = %+v, want the versioned profile ARN", versioned.SignedBy)
+	}
+}
+
+func TestEcrPromoteRefusesBadSignedBy(t *testing.T) {
+	cases := []struct{ name, signedBy, fragment string }{
+		{"missing profile", "{wait: 5m}", "signed_by needs profile: the ARN of an AWS Signer signing profile"},
+		{"profile not an ARN", "{profile: release}", `signed_by profile "release" is not an AWS Signer signing profile ARN such as arn:aws:signer:eu-central-1:123456789012:/signing-profiles/release`},
+		{"profile with a placeholder", `{profile: "arn:aws:signer:{region}:123456789012:/signing-profiles/release"}`, "signed_by profile cannot use placeholders: the profile an approver reads is fixed when the job is read"},
+		{"wait not a duration", "{profile: \"" + signingProfileARN + "\", wait: soon}", `signed_by wait "soon" is not a duration such as 30s or 10m`},
+		{"wait above 2h", "{profile: \"" + signingProfileARN + "\", wait: 3h}", `signed_by wait "3h" must be between 1s and 2h`},
+		{"unknown field", "{profile: \"" + signingProfileARN + "\", bogus: 1}", `unknown field "bogus" in signed_by`},
+		{"a string instead of a mapping", "\"" + signingProfileARN + "\"", "signed_by must be a mapping"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			step := "  - {name: p, use: ecr-promote, group: backends, from: apps/api, signed_by: " + tc.signedBy + "}\n"
+			_, problems := ParseJob("jobs/promote.yaml", []byte(jobYAML(promoteGroup, step)))
+			expectProblem(t, problems, tc.fragment)
+		})
+	}
+}
+
+func TestEcrPromoteWithoutSignedByHasNone(t *testing.T) {
+	job, problems := ParseJob("jobs/promote.yaml", []byte(jobYAML(promoteGroup, "  - {name: p, use: ecr-promote, group: backends, from: apps/api}\n")))
+	if len(problems) > 0 {
+		t.Fatalf("parse: %v", problems)
+	}
+	if step, _ := job.Step("p"); step.SignedBy != nil {
+		t.Errorf("signed_by = %+v, want none when the step does not write it", step.SignedBy)
+	}
+}
+
+func TestSignedByIsOnlyForEcrPromote(t *testing.T) {
+	step := "  - {name: d, use: ecs-deploy, group: backends, signed_by: {profile: \"" + signingProfileARN + "\"}}\n"
+	_, problems := ParseJob("jobs/promote.yaml", []byte(jobYAML(promoteGroup, step)))
+	expectProblem(t, problems, `step "d" uses "ecs-deploy"`)
+	expectProblem(t, problems, "signed_by is only allowed on ecr-promote steps")
+}
