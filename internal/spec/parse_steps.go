@@ -151,6 +151,15 @@ func (p *parser) step(n *yaml.Node) Step {
 	case "ssm-command":
 		p.ssmCommandStep(n, fields, &step)
 	}
+	if NeedsApprove(step.Use) {
+		// Refused without it: the step pauses between its plan and its change,
+		// and someone must be named to decide.
+		if node := fields["approve"]; node == nil {
+			p.add(n.Line, "step %q uses %s, which needs approve: name the groups or users who approve its change", step.Name, step.Use)
+		} else {
+			step.Approvers = p.approvers(node, "approve")
+		}
+	}
 	if node := fields["retry"]; node != nil {
 		step.Retry = p.retry(node, &step)
 	}
