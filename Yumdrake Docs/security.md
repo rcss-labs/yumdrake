@@ -167,7 +167,7 @@ A TerraDuckTel connection holds one API key of a TerraDuckTel server. The key is
 - **Addresses.** Only `https`, or `http` to a loopback address (`localhost`, `127.0.0.0/8`, `::1`). Private addresses are allowed, because an administrator sets them. Redirects are never followed, so the key's `Authorization` header never reaches a second address.
 - **The key's rights.** Use an apply key, with an allowlist of the workspaces the jobs need, and an expiry. A key without an allowlist reaches every workspace of its business unit. A higher tier than the steps need gives a job more than it needs.
 - **Secret variables.** A `secret_variables` value is pinned at plan time to the ARN of its Secrets Manager secret, as in [run-code](#secrets-in-run-code-steps). The runner reads it just before it creates the run, sends it to TerraDuckTel as a secret, and never logs it. Whoever writes a job can name any secret that job may read, so limit this as for `run-code`.
-- **Approval.** The people named in `approve:` approve the plan in Yumdrake, between the plan and the apply. The person who started the run never counts. An approval given in TerraDuckTel itself is not stopped by Yumdrake; the step records who gave it and sends an alert.
+- **Approval.** `approve:` names `groups` (Yumdrake group names) and/or `users` (email addresses), at least one entry, no placeholders. It only narrows who may approve: an approver also needs the approve grant for the run's environment. The people named approve the plan in Yumdrake, between the plan and the apply. The person who started the run never counts, administrators included. An approval given in TerraDuckTel itself is not stopped by Yumdrake; the step records who gave it and sends an alert.
 - **No restore.** Yumdrake does not undo a Terraform apply. A restore lists the step as not undone.
 
 ## Changing another AWS account
@@ -229,7 +229,7 @@ A calendar link (`/api/v1/ical/{token}.ics`) lets a calendar app read a person's
 
 ## The audit log
 
-Every change is written to an append-only log: sign-ins and failures, token creation and revocation, user, group, grant and mapping changes, connections, freezes, Slack and SSO changes, inventory and job changes, and every run action (create, start, cancel, approve, reject, restore, reconcile, check again, release locks). It never contains passwords, tokens, keys or secret values. Read it under **Admin, Audit log** with `view_audit`, or with `GET /api/v1/admin/audit`. The log is never pruned.
+Every change is written to an append-only log: sign-ins and failures, token creation and revocation, user, group, grant and mapping changes, connections (including `terraducktel_connection.update`), freezes, Slack and SSO changes, inventory and job changes, and every run action (create, start, cancel, approve, reject, restore, reconcile, check again, release locks). It never contains passwords, tokens, keys or secret values. Read it under **Admin, Audit log** with `view_audit`, or with `GET /api/v1/admin/audit`. The log is never pruned.
 
 Each event is also chained: it carries the hash of the event before it, so a changed or removed event breaks the chain. `yumdrake-orchestrator verify-audit` checks the chain in the database. The chain only proves something against a copy kept outside Yumdrake, so you can also send each event to an S3 bucket with Object Lock, a CloudWatch Logs group or a signed webhook. See [Stream the audit log](how-to/stream-the-audit-log.md).
 
