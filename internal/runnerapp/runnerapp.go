@@ -136,7 +136,8 @@ func RegisterExecutors(ctx context.Context, log *slog.Logger, cfg config.Runner,
 	// One client cache for every step that reads GitHub, so an edited connection
 	// is noticed by all of them at once.
 	githubClient := app.GitHubClients(pool, id.cipher, cfg.GitHubAPIURL, log)
-	deps := resolveDeps(cfg, pool, id, copies, githubClient)
+	tdtClients := app.NewTerraDuckTelClients(pool, id.cipher, log)
+	deps := resolveDeps(cfg, pool, id, copies, githubClient, tdtClients)
 	r.Register("resolve", resolve.New(deps))
 	r.Register("revalidate", revalidate.New(deps))
 	r.Register("copy-config", copyconfig.New(copyconfig.Deps{
@@ -210,7 +211,7 @@ func RegisterExecutors(ctx context.Context, log *slog.Logger, cfg config.Runner,
 		return fmt.Errorf("the artifact store cannot keep files, which s3-publish needs")
 	}
 	registerGenericSteps(cfg, id, pool, files, githubClient, r)
-	registerTerraDuckTel(r, terraducktelDeps(app.NewTerraDuckTelClients(pool, id.cipher, log), id.jobSecrets(cfg)))
+	registerTerraDuckTel(r, terraducktelDeps(tdtClients, id.jobSecrets(cfg)))
 	return nil
 }
 
@@ -407,7 +408,7 @@ func newIdentity(ctx context.Context, log *slog.Logger, cfg config.Runner, pool 
 // inventory snapshot (not the active one), uses the deployment credentials of
 // the run's account for ECS, ECR and S3, GitHub through the stored connections,
 // and writes config copies to the shared artifact store.
-func resolveDeps(cfg config.Runner, pool *pgxpool.Pool, id identity, copies artifacts.Store, githubClient func(ctx context.Context, owner string) (*github.Client, error)) resolve.Deps {
+func resolveDeps(cfg config.Runner, pool *pgxpool.Pool, id identity, copies artifacts.Store, githubClient func(ctx context.Context, owner string) (*github.Client, error), tdtClients *app.TerraDuckTelClients) resolve.Deps {
 	missing := cfg.RunCode.Missing()
 	if id.awsConfig.Region == "" {
 		missing = append(missing, "AWS_REGION")
@@ -429,6 +430,15 @@ func resolveDeps(cfg config.Runner, pool *pgxpool.Pool, id identity, copies arti
 				return nil, err // a fixed message that names the owner and never a credential
 			}
 			return client, nil
+		},
+		// The plan-time checks of the terraducktel-* steps; the client is cached
+		// per connection version and its errors never carry the key.
+		TerraDuckTel: func(ctx context.Context, connection string) (resolve.TerraDuckTelPlanner, store.TerraDuckTelConnection, error) {
+			client, stored, err := tdtClients.Connection(ctx, connection)
+			if err != nil {
+				return nil, store.TerraDuckTelConnection{}, err
+			}
+			return client, stored, nil
 		},
 		Artifacts: copies,
 		Inventory: inventoryOf(pool),

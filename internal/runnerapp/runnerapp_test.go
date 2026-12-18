@@ -246,3 +246,10 @@ func TestWithoutAnApprovalEngineAnApplyFailsAtTheApprovalPoint(t *testing.T) {
 		t.Fatalf("Open error = %v", err)
 	}
 }
+
+func TestThePlanTimeResolverCanCheckTerraDuckTel(t *testing.T) {
+	deps := resolveDeps(config.Runner{}, nil, identity{}, nil, nil, nil)
+	if deps.TerraDuckTel == nil {
+		t.Fatal("resolve.Deps.TerraDuckTel is not set: terraducktel steps would fail at plan time with \"this runner cannot check TerraDuckTel\"")
+	}
+}
