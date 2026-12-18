@@ -346,6 +346,13 @@ type Step struct {
 	// on the promoted image besides the version.
 	FromRegion string `json:"from_region,omitempty"`
 	Tag        string `json:"tag,omitempty"`
+	// ecr-promote: ToRegions are more regions of the destination account the
+	// image is copied to, besides the region of the service's ecr_repository,
+	// into a repository of the same name (literal regions, sorted, no
+	// duplicates, the primary region left out). Scan is the scan gate; nil
+	// means none.
+	ToRegions []string  `json:"to_regions,omitempty"`
+	Scan      *ScanGate `json:"scan,omitempty"`
 
 	// git-checkout: Repo is a literal owner/name, Ref a branch or tag name that
 	// may use placeholders, and To (shared with s3-action) the workspace folder

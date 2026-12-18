@@ -51,6 +51,8 @@ var stepFieldUses = map[string][]string{
 	"from_account":            {"s3-action", "ecr-promote"},
 	"from_region":             {"ecr-promote"},
 	"tag":                     {"ecr-promote"},
+	"to_regions":              {"ecr-promote"},
+	"scan":                    {"ecr-promote"},
 	"to_account":              {"s3-action", "s3-publish"},
 	"target":                  {"s3-action"},
 	"account":                 {"s3-action"},

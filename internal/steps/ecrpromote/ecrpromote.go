@@ -42,6 +42,7 @@ import (
 
 	"github.com/rcss-labs/yumdrake/internal/awsx"
 	"github.com/rcss-labs/yumdrake/internal/ecrimage"
+	"github.com/rcss-labs/yumdrake/internal/ecrscan"
 	"github.com/rcss-labs/yumdrake/internal/manifest"
 	"github.com/rcss-labs/yumdrake/internal/queue"
 	"github.com/rcss-labs/yumdrake/internal/runner"
@@ -76,6 +77,15 @@ type Deps struct {
 	MaxBytes int64
 	// DefaultTimeout bounds a leg whose step has no timeout; default 15m.
 	DefaultTimeout time.Duration
+	// Scan builds the client that reads scan findings; nil means the SDK
+	// client, like ECR.
+	Scan func(cfg aws.Config) ecrscan.API
+	// Approvals asks for the approval a scan gate needs; nil means none can be
+	// asked, so such a gate fails the leg.
+	Approvals Approver
+	// ScanPoll is the wait between reads of a scan that has not finished;
+	// default 30s.
+	ScanPoll time.Duration
 }
 
 // Result is the leg's result.
