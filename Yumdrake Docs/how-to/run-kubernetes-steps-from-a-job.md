@@ -35,7 +35,7 @@ For the third, `AmazonEKSEditPolicy` scoped to the namespace covers every step b
 
 | Step | Rules the task role needs in the namespace |
 | --- | --- |
-| Every step | `get` on the cluster-scoped resource `namespaces` (the task checks that the namespace exists). |
+| Every step | Optional: `get` on the cluster-scoped resource `namespaces`. With it, a misspelled namespace fails at once with status 13; without it (a role scoped to one namespace), the task goes on and a missing namespace shows up as a missing object. |
 | `k8s-job` | On `jobs`: `create`, `get`, `list`, `watch`, `delete`. On `pods` and `pods/log`: `get`, `list` (for the log tail). With `from_cronjob`: `get` on `cronjobs`. |
 | `k8s-restart` | On the workload's kind (`deployments`, `statefulsets` or `daemonsets`): `get`, `list`, `watch`, `patch`. On `replicasets` and `pods`: `get`, `list`. |
 | `k8s-scale` | On `deployments` or `statefulsets`: `get`, `list`, `watch`, `patch`, and `get`, `patch` on their `scale` subresource. On `horizontalpodautoscalers`: `get`, `patch`. |
