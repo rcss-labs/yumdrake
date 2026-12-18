@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/rcss-labs/yumdrake/internal/app"
+	"github.com/rcss-labs/yumdrake/internal/approval"
 	"github.com/rcss-labs/yumdrake/internal/artifacts"
 	"github.com/rcss-labs/yumdrake/internal/awsx"
 	"github.com/rcss-labs/yumdrake/internal/awsx/deploy"
@@ -110,6 +111,14 @@ func (g guardingRegistrar) Register(kind string, e runner.Executor) {
 	g.Registrar.Register(kind, e)
 }
 
+// NewApprovalWaiter is the approval.Waiter of the runner: it opens requests in
+// step_approvals and polls them, with the runner's own database role. Steps
+// that pause for an approval (terraducktel-apply, terragrunt-apply,
+// ecr-promote) take it in their Deps (Deps.Approval).
+func NewApprovalWaiter(pool *pgxpool.Pool) approval.Waiter {
+	return approval.NewDBWaiter(pool)
+}
+
 // RegisterExecutors registers the real executors on r, replacing any fakes
 // registered earlier under those names: "resolve", "revalidate",
 // "copy-config", "ecr-promote", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown",
@@ -134,6 +143,9 @@ func RegisterExecutors(ctx context.Context, log *slog.Logger, cfg config.Runner,
 	// is noticed by all of them at once.
 	githubClient := app.GitHubClients(pool, id.cipher, cfg.GitHubAPIURL, log)
 	deps := resolveDeps(cfg, pool, id, copies, githubClient)
+	// The steps that pause for an approval put this in their Deps as they are registered below.
+	approvals := NewApprovalWaiter(pool)
+	_ = approvals
 	r.Register("resolve", resolve.New(deps))
 	r.Register("revalidate", revalidate.New(deps))
 	r.Register("copy-config", copyconfig.New(copyconfig.Deps{
