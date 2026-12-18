@@ -13,6 +13,8 @@
 #   FAKE_HELM_DIFF_JSON    what `diff --output json` prints
 #   FAKE_HELM_DIFF_TEXT    what `diff --output diff` prints (default SECRET-RENDER-VALUE)
 #   FAKE_HELM_MANIFEST     file that `get manifest` prints
+#                          history-after: history fails once an upgrade, rollback or uninstall ran
+#   FAKE_HELM_ERROR        the error line a failing upgrade prints (default: UPGRADE FAILED: context deadline exceeded)
 #   FAKE_HELM_HISTORY      revisions `history` lists, e.g. "2 3 4" (default 1..revision)
 d=${FAKE_HELM_DIR:?}
 pw="unset"
@@ -61,7 +63,7 @@ pull | package)
 	;;
 history)
 	rev=$(revision)
-	if failing history; then die "Error: Kubernetes cluster unreachable"; fi
+	if failing history || { failing history-after && [ -f "$d/changed" ]; }; then die "Error: Kubernetes cluster unreachable"; fi
 	[ "$rev" -gt 0 ] || die "Error: release: not found"
 	revs=${FAKE_HELM_HISTORY:-}
 	if [ -z "$revs" ]; then
@@ -98,14 +100,16 @@ upgrade)
 	echo "NOTES: SECRET-STDOUT"
 	if failing upgrade; then
 		echo "password=hunter2-in-stderr" >&2
-		die "Error: UPGRADE FAILED: context deadline exceeded"
+		die "${FAKE_HELM_ERROR:-Error: UPGRADE FAILED: context deadline exceeded}"
 	fi
 	echo $(($(revision) + 1)) > "$d/revision"
+	: > "$d/changed"
 	;;
 rollback)
 	echo "NOTES: SECRET-STDOUT"
 	if failing rollback; then die "Error: rollback failed"; fi
 	echo $(($(revision) + 1)) > "$d/revision"
+	: > "$d/changed"
 	;;
 uninstall)
 	echo "release uninstalled SECRET-STDOUT"

@@ -559,6 +559,62 @@ func TestUpgradeFailurePrintsOnlyTheErrorLine(t *testing.T) {
 	// run() already fails the test when "hunter2" or SECRET-STDOUT appear.
 }
 
+func TestHelmErrorLinesDoNotEchoValues(t *testing.T) {
+	e := newScriptEnv(t)
+	m := e.inspect(ociInput())
+	const line = `Error: UPGRADE FAILED: Deployment.apps "web" is invalid: spec.template.env: Invalid value: "TOPSECRETVAL": must not be set`
+	code, out := e.upgrade(ociInput(), m, "FAKE_HELM_FAIL=upgrade", "FAKE_HELM_ERROR="+line)
+	if code != ExitHelmFailed {
+		t.Fatalf("exit %d:\n%s", code, out)
+	}
+	for _, leaked := range []string{"TOPSECRETVAL", `"web"`, "must not be set"} {
+		if strings.Contains(out, leaked) {
+			t.Errorf("the log echoes %q:\n%s", leaked, out)
+		}
+	}
+	if !strings.Contains(out, `Error: UPGRADE FAILED: Deployment.apps "***" is invalid: spec.template.env: Invalid value: ***`) {
+		t.Errorf("the redacted error line is missing:\n%s", out)
+	}
+	if code, out := e.upgrade(ociInput(), m, "FAKE_HELM_FAIL=upgrade", `FAKE_HELM_ERROR=Error: bad "unterminated TOPSECRETVAL`); code != ExitHelmFailed || strings.Contains(out, "TOPSECRETVAL") {
+		t.Errorf("an unpaired quote leaks: exit %d\n%s", code, out)
+	}
+}
+
+func TestRevisionUnreadAfterAChangeExits19(t *testing.T) {
+	if ExitRevisionUnread != 19 {
+		t.Fatalf("ExitRevisionUnread = %d", ExitRevisionUnread)
+	}
+	t.Run("upgrade", func(t *testing.T) {
+		e := newScriptEnv(t)
+		m := e.inspect(ociInput())
+		code, out := e.upgrade(ociInput(), m, "FAKE_HELM_FAIL=history-after")
+		if code != ExitRevisionUnread || !strings.Contains(out, "the change was made") || !strings.Contains(e.helmLog(), "upgrade --install") {
+			t.Fatalf("exit %d:\n%s", code, out)
+		}
+	})
+	t.Run("rollback", func(t *testing.T) {
+		e := newScriptEnv(t)
+		e.setRevision(4)
+		in := ociInput()
+		in.Out = "out/result"
+		script, err := RollbackScript(in, Meta{Revision: 4, Target: 3})
+		code, out := e.run(mustScript(t, script, err), "FAKE_HELM_FAIL=history-after")
+		if code != ExitRevisionUnread || !strings.Contains(e.helmLog(), "rollback web 3") {
+			t.Fatalf("exit %d:\n%s", code, out)
+		}
+	})
+	t.Run("a failure before the change keeps its own status", func(t *testing.T) {
+		e := newScriptEnv(t)
+		e.setRevision(4)
+		in := ociInput()
+		in.Out = "out/result"
+		script, err := RollbackScript(in, Meta{Revision: 4, Target: 3})
+		if code, _ := e.run(mustScript(t, script, err), "FAKE_HELM_FAIL=history"); code != ExitCluster {
+			t.Fatalf("exit %d, want %d", code, ExitCluster)
+		}
+	})
+}
+
 func TestUpgradeOfLocalChartSkipsTheDigest(t *testing.T) {
 	e := newScriptEnv(t)
 	e.write(filepath.Join(e.root, "repo/charts/web/Chart.yaml"), "name: web\n", 0o644)

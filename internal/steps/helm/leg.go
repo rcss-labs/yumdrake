@@ -50,8 +50,11 @@ type legRun struct {
 	// vars and masks carry a private repository's credentials to the tasks.
 	vars  []runcode.Var
 	masks []string
-	// repoURL is that repository's URL.
+	// repoURL is that repository's URL as the plan pinned it.
 	repoURL string
+	// noLogin is set on a takeover whose repository could not be read: the
+	// adopted task has its own login, and the script for this attempt is not run.
+	noLogin bool
 	// inspectPath, actPath and resultPath are the workspace entries of this step and try.
 	inspectPath, resultPath string
 }
@@ -196,6 +199,19 @@ func (l *legRun) acts() bool { return l.x.kind != spec.ActionHelmDiff }
 func (l *legRun) run() queue.Outcome {
 	d := l.x.d
 	asks := l.step.Approvers != nil && !l.step.Approvers.Empty()
+	if state := l.st.Get(); state.ActStarted && state.Summary != nil && state.Meta != nil {
+		// The act task may still be running: its inspection was checked and
+		// approved by an earlier attempt, and the checkpoint holds it. The
+		// adopted task has its own credentials, so a repository that cannot
+		// be read now is no reason to stop, and no approval is asked.
+		l.env.Log("info", "Taking over the change an earlier attempt started.")
+		if err := l.readCredentials(); err != nil {
+			l.env.Log("warn", "The repository's credentials could not be read; the adopted task keeps its own.")
+			l.vars, l.masks, l.repoURL, l.noLogin = nil, nil, "", true
+		}
+		l.edit(func(v *View) {})
+		return l.actPhase()
+	}
 	if l.x.kind == spec.ActionHelmUninstall && !asks {
 		l.env.Log("error", "The step has no approvers.")
 		return l.fail(PhaseFailed, "helm-uninstall needs approve:", "nothing was inspected; name who may approve the uninstall")
@@ -208,12 +224,6 @@ func (l *legRun) run() queue.Outcome {
 		return *out
 	}
 	l.edit(func(v *View) {})
-	if state := l.st.Get(); state.ActStarted && state.Summary != nil && state.Meta != nil {
-		// The act task may still be running: its inspection was checked and
-		// approved by an earlier attempt, and the checkpoint holds it.
-		l.env.Log("info", "Taking over the change an earlier attempt started.")
-		return l.actPhase()
-	}
 	if out := l.inspectPhase(); out != nil {
 		return *out
 	}
@@ -249,34 +259,77 @@ func (l *legRun) loadCredentials() *queue.Outcome {
 	if l.pl.Repository == "" {
 		return nil
 	}
-	short := "the credentials of repository " + l.pl.Repository + " could not be read"
-	fail := func() *queue.Outcome {
+	err := l.readCredentials()
+	if err == nil {
+		return nil
+	}
+	if l.ctx.Err() != nil {
 		l.env.Log("error", "The credentials of repository "+l.pl.Repository+" could not be read.")
-		if l.ctx.Err() != nil {
-			out := unknown("reading the repository's credentials")
-			return &out
-		}
-		out := l.fail(PhaseFailed, short, "")
+		out := unknown("reading the repository's credentials")
 		return &out
 	}
+	var moved *urlChangedError
+	if errors.As(err, &moved) {
+		l.env.Log("error", "The URL of repository "+l.pl.Repository+" changed since the plan.")
+		out := l.fail(PhaseFailed, "repository "+l.pl.Repository+"'s URL changed since the plan; run the job again", "")
+		return &out
+	}
+	l.env.Log("error", "The credentials of repository "+l.pl.Repository+" could not be read.")
+	out := l.fail(PhaseFailed, "the credentials of repository "+l.pl.Repository+" could not be read", "")
+	return &out
+}
+
+// urlChangedError says the repository's URL is no longer the one the plan pinned.
+type urlChangedError struct{}
+
+func (*urlChangedError) Error() string { return "the repository's URL changed since the plan" }
+
+// minMaskedUsername is the shortest username that is masked in the log: a
+// shorter one would blank out ordinary words.
+const minMaskedUsername = 4
+
+// readCredentials reads the repository's username and password. The
+// repository must still be at the URL the plan pinned (a trailing "/" aside),
+// or the credentials would go to a host nobody approved; the script is
+// given the pinned URL.
+func (l *legRun) readCredentials() error {
 	d := l.x.d
+	if l.pl.Repository == "" {
+		return nil
+	}
 	if d.Repository == nil || d.Cipher == nil {
-		return fail()
+		return errors.New("no repository store")
 	}
 	repo, sealed, err := d.Repository(l.ctx, l.pl.Repository)
 	if err != nil {
-		return fail()
+		return err
+	}
+	stored := strings.TrimRight(repo.URL, "/")
+	var pinned string
+	switch l.pl.ChartKind {
+	case spec.HelmChartRepo:
+		pinned = l.pl.Repo
+		if stored != strings.TrimRight(l.pl.Repo, "/") {
+			return &urlChangedError{}
+		}
+	case spec.HelmChartOCI:
+		pinned = stored
+		if l.pl.Chart != stored && !strings.HasPrefix(l.pl.Chart, stored+"/") {
+			return &urlChangedError{}
+		}
 	}
 	password, err := d.Cipher.Decrypt(l.ctx, store.HelmRepositoryPurpose, sealed)
 	if err != nil {
-		return fail()
+		return err
 	}
-	l.repoURL = repo.URL
+	l.repoURL = pinned
 	l.vars = []runcode.Var{{Name: UsernameVar, Value: repo.Username}, {Name: PasswordVar, Value: string(password)}}
-	for _, secret := range []string{repo.Username, string(password)} {
-		if secret != "" {
-			l.masks = append(l.masks, secret)
-		}
+	l.masks = nil
+	if len(repo.Username) >= minMaskedUsername {
+		l.masks = append(l.masks, repo.Username)
+	}
+	if len(password) > 0 {
+		l.masks = append(l.masks, string(password))
 	}
 	return nil
 }
@@ -287,7 +340,7 @@ func (l *legRun) scriptInput(out string) ScriptInput {
 		HelmVersion: l.pl.HelmVersion, DiffVersion: l.pl.DiffVersion,
 		ChartKind: l.pl.ChartKind, Chart: l.pl.Chart, Repo: l.pl.Repo, Version: l.pl.Version,
 		From: l.pl.From, Values: l.pl.Values, Set: l.pl.Set, Revision: l.pl.Revision, HelmTimeout: l.pl.HelmTimeout,
-		Login: l.pl.Repository != "", RepositoryURL: l.repoURL, Out: out,
+		Login: l.pl.Repository != "" && !l.noLogin, RepositoryURL: l.repoURL, Out: out,
 	}
 }
 
@@ -450,7 +503,15 @@ func (l *legRun) exitText(status int) string {
 	case ExitStale:
 		return "the release, chart or values changed since the diff; nothing was changed; run the job again"
 	case ExitHelmFailed:
-		return "helm failed; an upgrade is rolled back (--atomic); see the log"
+		switch l.x.kind {
+		case spec.ActionHelmRollback:
+			return "helm rollback failed; see the log"
+		case spec.ActionHelmUninstall:
+			return "helm uninstall failed; see the log"
+		}
+		return "helm upgrade failed; --atomic rolled it back; see the log"
+	case ExitRevisionUnread:
+		return "the change was made, but the release's new revision could not be read; check it with helm history"
 	case ExitNotFound:
 		return "the release or the revision does not exist"
 	}
