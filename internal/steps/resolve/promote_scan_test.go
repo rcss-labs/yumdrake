@@ -352,3 +352,42 @@ func TestPromotePlanFailsWhenTheSigningStatusCannotBeRead(t *testing.T) {
 		t.Fatalf("State = %q, check = %+v (%v)", out.State, c, ok)
 	}
 }
+
+// Copying an image that is already in the service's repository into more
+// regions is a valid promote.
+func TestPromotePlanPassesWhenTheSourceIsTheDestinationButRegionsAreAdded(t *testing.T) {
+	steps := regionSteps(extraRegionA)
+	steps[0].From, steps[0].FromAccount, steps[0].FromRegion = apiRepoName, account, region
+	h, task := newPromoteHarness(t, steps)
+	h.addRegion(extraRegionA)
+	h.world.PushImage(account, region, apiRepoName, []byte("config"), [][]byte{[]byte("layer one"), []byte("layer two")}, "1.4.3")
+	out, m := h.run(t, task)
+	if out.State != "succeeded" {
+		t.Fatalf("State = %q (%s: %s)", out.State, out.FailureShort, out.FailureDetail)
+	}
+	step := h.planStep(t, m)
+	if len(step.Regions) != 1 || step.Regions[0].Region != extraRegionA || step.Regions[0].Outcome != "copy" {
+		t.Errorf("Regions = %+v", step.Regions)
+	}
+}
+
+// The regions are checked in order, and the first that fails ends the checks.
+func TestPromotePlanStopsAtTheFirstFailingExtraRegion(t *testing.T) {
+	h, task := newPromoteHarness(t, regionSteps(extraRegionA, extraRegionB))
+	h.addRegion(extraRegionA) // extraRegionB sorts first and has no repository
+	out, m := h.run(t, task)
+	if out.State != "failed" {
+		t.Fatalf("State = %q", out.State)
+	}
+	if c, ok := check(m, "api", "destination ready promote "+extraRegionB); !ok || c.Status != "failed" {
+		t.Errorf("check of %s = %+v (%v)", extraRegionB, c, ok)
+	}
+	for _, call := range h.world.Calls() {
+		if strings.Contains(call, "/"+extraRegionA+"/") {
+			t.Errorf("%s was read after the first region failed: %s", extraRegionA, call)
+		}
+	}
+	if _, ok := check(m, "api", "destination ready promote "+extraRegionA); ok {
+		t.Errorf("the second region has a check although the first failed")
+	}
+}

@@ -10,6 +10,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"unicode"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/ecr"
@@ -85,16 +86,27 @@ func Read(ctx context.Context, api API, repository ecrimage.Repository, digest, 
 // cut to maxFailedReason characters.
 func failedReason(status *ecrtypes.ImageSigningStatus) string {
 	text := "FAILED"
-	if code := aws.ToString(status.FailureCode); code != "" {
+	if code := plainText(aws.ToString(status.FailureCode)); code != "" {
 		text += " (" + code + ")"
 	}
-	if reason := aws.ToString(status.FailureReason); reason != "" {
+	if reason := plainText(aws.ToString(status.FailureReason)); reason != "" {
 		text += ": " + reason
 	}
 	if runes := []rune(text); len(runes) > maxFailedReason {
 		text = string(runes[:maxFailedReason])
 	}
 	return text
+}
+
+// plainText replaces control characters and newlines with spaces: the text is
+// AWS's and ends up in logs and screens.
+func plainText(text string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, text)
 }
 
 func contains(list []string, value string) bool {

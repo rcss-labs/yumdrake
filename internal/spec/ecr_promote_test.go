@@ -115,6 +115,8 @@ func TestECRPromoteValidation(t *testing.T) {
 		{"repository that fills in to a bad name", "  - {name: p, use: ecr-promote, group: backends, from: \"{service}/X\"}\n", "from", ""},
 		{"source is the destination", "  - {name: p, use: ecr-promote, group: backends, from: apps/api}\n", "nothing to promote: the source is the destination", ""},
 		{"source is the destination, written with the account and region", "  - {name: p, use: ecr-promote, group: backends, from: apps/api, from_account: \"111111111111\", from_region: eu-central-1}\n", "nothing to promote: the source is the destination", ""},
+		{"source is the destination, but to_regions copies it into more regions", "  - {name: p, use: ecr-promote, group: backends, from: apps/api, to_regions: [us-east-1]}\n", "", ""},
+		{"source is the destination, and to_regions only names the destination's own region", "  - {name: p, use: ecr-promote, group: backends, from: apps/api, to_regions: [eu-central-1]}\n", "nothing to promote: the source is the destination", ""},
 		{"same repository with a tag is a tag operation", "  - {name: p, use: ecr-promote, group: backends, from: apps/api, tag: stable}\n", "", ""},
 		{"same name in another region is another repository", "  - {name: p, use: ecr-promote, group: backends, from: apps/api, from_region: eu-west-1}\n", "", ""},
 		{"same name in another account is another repository", "  - {name: p, use: ecr-promote, group: backends, from: apps/api, from_account: \"222222222222\"}\n", "", ""},

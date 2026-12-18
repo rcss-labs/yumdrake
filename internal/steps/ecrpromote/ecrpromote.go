@@ -512,7 +512,7 @@ func (l *leg) refuseOverwrite() queue.Outcome {
 func (l *leg) alreadyThere(ctx context.Context) queue.Outcome {
 	if ops, err := l.env.Ops(ctx); err == nil {
 		for _, op := range ops {
-			if op.Name == opPutImage {
+			if op.Name == opPutImage && strings.HasPrefix(op.Key, l.ledgerKey(opPutImage, l.version, l.plan.Digest)) {
 				l.env.Log("info", "An earlier attempt put the image; it is there, so nothing is put again.")
 				break
 			}
@@ -894,14 +894,20 @@ func (l *leg) putExtraTag() *queue.Outcome {
 	return nil
 }
 
+// ledgerKey names an operation of this destination: the primary's keys are
+// "<name>:<tag>:<digest>", an extra region's "<name>:<region>:<tag>:<digest>".
+func (l *leg) ledgerKey(name, tag, digest string) string {
+	if l.keyRegion != "" {
+		return name + ":" + l.keyRegion + ":" + tag + ":" + digest
+	}
+	return name + ":" + tag + ":" + digest
+}
+
 // putTagged puts the manifest under a tag through the ledger. An earlier
 // attempt's unanswered put was settled by reading the destination before this
 // point, so asking again under a new key is safe.
 func (l *leg) putTagged(image ecrimage.Image, tag, name string) *queue.Outcome {
-	key := name + ":" + tag + ":" + image.Digest
-	if l.keyRegion != "" {
-		key = name + ":" + l.keyRegion + ":" + tag + ":" + image.Digest
-	}
+	key := l.ledgerKey(name, tag, image.Digest)
 	var fnErr error
 	fnRan := false
 	run := func(key string) error {

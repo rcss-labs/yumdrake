@@ -1315,7 +1315,7 @@ func (s Step) PromoteProblem(environmentAccount, destinationURI string) string {
 	if !ok {
 		return ""
 	}
-	if s.PromoteSource(environmentAccount, destination) == destination && s.Tag == "" {
+	if s.PromoteSource(environmentAccount, destination) == destination && s.Tag == "" && len(s.PromoteExtraRegions(destinationURI)) == 0 {
 		return "nothing to promote: the source is the destination"
 	}
 	return ""

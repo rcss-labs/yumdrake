@@ -167,3 +167,25 @@ func TestReadCutsLongFailureReasons(t *testing.T) {
 		t.Fatalf("Reason = %q, want it to start with %q", got.Reason, start)
 	}
 }
+
+type stubAPI struct {
+	out *ecr.DescribeImageSigningStatusOutput
+}
+
+func (s stubAPI) DescribeImageSigningStatus(context.Context, *ecr.DescribeImageSigningStatusInput, ...func(*ecr.Options)) (*ecr.DescribeImageSigningStatusOutput, error) {
+	return s.out, nil
+}
+
+func TestReadReplacesControlCharactersInFailureReasons(t *testing.T) {
+	out := &ecr.DescribeImageSigningStatusOutput{SigningStatuses: []ecrtypes.ImageSigningStatus{{
+		SigningProfileArn: aws.String(profileP), Status: ecrtypes.SigningStatusFailed,
+		FailureCode: aws.String("CODE\n"), FailureReason: aws.String("line one\nline two\x1b[31m\ttab"),
+	}}}
+	got, err := ecrsigning.Read(context.Background(), stubAPI{out}, repo, digest, profileP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "FAILED (CODE ): line one line two [31m tab"; got.Reason != want {
+		t.Fatalf("Reason = %q, want %q", got.Reason, want)
+	}
+}

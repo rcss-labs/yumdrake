@@ -34,6 +34,10 @@ type checkpoint struct {
 	WaitStartedAt time.Time `json:"wait_started_at"`
 	ApprovedBy    []string  `json:"approved_by,omitempty"`
 
+	// ApprovalOpenedFor is the digest whose scan approval an attempt may have
+	// opened, so that a later attempt that no longer needs it can withdraw it.
+	ApprovalOpenedFor string `json:"approval_opened_for,omitempty"`
+
 	SigningDigest        string    `json:"signing_digest,omitempty"`
 	SigningPassed        bool      `json:"signing_passed,omitempty"`
 	SigningPassedAt      time.Time `json:"signing_passed_at"`
@@ -131,6 +135,9 @@ func (g *gates) run(ctx context.Context) (gateResult, *queue.Outcome) {
 	judged, out := g.judge(ctx, image)
 	if out != nil {
 		return result, out
+	}
+	if judged.Verdict != manifest.ScanApprove {
+		g.withdrawStaleApproval(ctx)
 	}
 	shown := judged
 	if len(shown.Findings) > maxResultFindings {
@@ -241,22 +248,12 @@ func (g *gates) approve(ctx context.Context, judged manifest.ScanPlan) ([]string
 	if waiter == nil {
 		return nil, g.fail("the scan gate needs an approval, and this runner cannot ask for one", "")
 	}
-	gate := g.plan.Scan.Gate
-	var from spec.Approvers
-	if gate.Approve != nil {
-		from = spec.Approvers{Groups: gate.Approve.Groups, Users: gate.Approve.Users}
-	}
-	summary := judged.Reason
-	if lines := findingLines(judged.Findings); lines != "" {
-		summary += "\n" + lines
-	}
-	request := approval.Request{
-		Key: "scan:" + g.plan.Digest, From: from, Required: gate.Required,
-		Title:   "Promote " + g.source.Name + "@" + shortDigest(g.plan.Digest) + " despite its scan findings",
-		Summary: summary,
-	}
+	request := g.approvalRequest(judged)
 	leg := approval.Leg{RunID: g.task.Leg.RunID, LegID: g.task.Leg.ID}
 	g.env.Log("info", "Asking for an approval before the copy.")
+	// Recorded before Open: an attempt that dies in between may have opened it.
+	g.cp.ApprovalOpenedFor = g.plan.Digest
+	g.save(ctx)
 	decision, err := openAndWait(ctx, waiter, leg, request)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -276,10 +273,53 @@ func (g *gates) approve(ctx context.Context, judged manifest.ScanPlan) ([]string
 		return nil, g.fail("scan gate: rejected by "+decision.DecidedBy(), decision.Comment)
 	case approval.Expired:
 		return nil, g.fail("scan gate: the approval expired", "")
+	case approval.Cancelled:
+		g.env.Log("warn", "The approval was cancelled.")
+		o := end("cancelled", "the approval of the scan gate was cancelled", decision.Comment)
+		return nil, &o
 	}
-	g.env.Log("warn", "The approval was cancelled.")
-	o := end("cancelled", "the approval of the scan gate was cancelled", decision.Comment)
-	return nil, &o
+	return nil, g.fail(fmt.Sprintf("unexpected approval outcome %q", decision.Outcome), "")
+}
+
+// approvalRequest is what the scan gate asks its approvers.
+func (g *gates) approvalRequest(judged manifest.ScanPlan) approval.Request {
+	gate := g.plan.Scan.Gate
+	var from spec.Approvers
+	if gate.Approve != nil {
+		from = spec.Approvers{Groups: gate.Approve.Groups, Users: gate.Approve.Users}
+	}
+	summary := judged.Reason
+	if lines := findingLines(judged.Findings); lines != "" {
+		summary += "\n" + lines
+	}
+	return approval.Request{
+		Key: "scan:" + g.plan.Digest, From: from, Required: gate.Required,
+		Title:   "Promote " + g.source.Name + "@" + shortDigest(g.plan.Digest) + " despite its scan findings",
+		Summary: summary,
+	}
+}
+
+// withdrawStaleApproval ends the request an earlier attempt may have opened
+// when the scan no longer needs an approval (it was scanned again, or the
+// findings are gone), so that nobody is asked about it any more.
+func (g *gates) withdrawStaleApproval(ctx context.Context) {
+	waiter := g.x.d.Approvals
+	if g.cp.ApprovalOpenedFor != g.plan.Digest || waiter == nil {
+		return
+	}
+	request := g.approvalRequest(manifest.ScanPlan{})
+	leg := approval.Leg{RunID: g.task.Leg.RunID, LegID: g.task.Leg.ID}
+	pending, err := waiter.Open(ctx, leg, request)
+	if err == nil {
+		err = waiter.Withdraw(ctx, pending, "the scan no longer needs an approval")
+	}
+	if err != nil {
+		g.env.Log("warn", "The approval an earlier attempt asked for could not be withdrawn.")
+		return
+	}
+	g.env.Log("info", "The scan no longer needs an approval; the request an earlier attempt opened was withdrawn.")
+	g.cp.ApprovalOpenedFor = ""
+	g.save(ctx)
 }
 
 // openAndWait is the only place the approval Waiter is used.
