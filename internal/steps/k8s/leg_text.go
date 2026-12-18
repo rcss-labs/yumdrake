@@ -12,22 +12,12 @@ import (
 // maxApprovalLines bounds the objects an approval request lists.
 const maxApprovalLines = 50
 
-// fixedOutputs are the outputs of each step, copied from a task's report
-// under the same names (the one table is spec.FixedOutputs; the leg keeps its
-// own copy so it never gives an output the report happened to carry).
-var fixedOutputs = map[string][]string{
-	spec.ActionK8sJob:      {"job", "status", "exit_code"},
-	spec.ActionK8sScale:    {"previous_replicas", "previous_min", "previous_max"},
-	spec.ActionK8sShutdown: {"workloads", "cronjobs"},
-	spec.ActionK8sResume:   {"workloads", "cronjobs"},
-	spec.ActionK8sApply:    {"add", "change", "remove", "changed"},
-	spec.ActionK8sCronJob:  {"job", "status"},
-}
-
 // pickOutputs keeps only the step's fixed outputs of a report.
-func pickOutputs(use string, report map[string]string) map[string]string {
+// The names come from spec.FixedOutputs, so a report key that is not one of
+// them never becomes an output.
+func pickOutputs(use, do string, report map[string]string) map[string]string {
 	var out map[string]string
-	for _, key := range fixedOutputs[use] {
+	for _, key := range spec.FixedOutputs(use, do) {
 		if v, ok := report[key]; ok {
 			if out == nil {
 				out = map[string]string{}

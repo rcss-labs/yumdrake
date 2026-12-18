@@ -285,7 +285,7 @@ func (l *legRun) noChangeOutputs(inspection *Inspection) map[string]string {
 	case spec.ActionK8sShutdown, spec.ActionK8sResume:
 		return map[string]string{"workloads": "0", "cronjobs": "0"}
 	case spec.ActionK8sScale:
-		return pickOutputs(l.pl.Use, inspection.Report)
+		return pickOutputs(l.pl.Use, l.pl.Do, inspection.Report)
 	}
 	return nil
 }
@@ -575,13 +575,13 @@ func (l *legRun) actPhase() queue.Outcome {
 			}
 		}
 	})
-	return queue.Outcome{State: "succeeded", Outputs: pickOutputs(l.pl.Use, act.Report)}
+	return queue.Outcome{State: "succeeded", Outputs: pickOutputs(l.pl.Use, l.pl.Do, act.Report)}
 }
 
 // actFailed deletes the Job a cancelled or timed-out act task created.
 func (l *legRun) actFailed(out queue.Outcome, res runcode.TaskResult) queue.Outcome {
 	timedOut := out.State == "failed" && res.ExitStatus != nil && *res.ExitStatus == ExitTimeout
-	if !HasCleanup(l.pl) || !(out.State == "cancelled" || (timedOut && CreatesJob(l.pl))) {
+	if !HasCleanup(l.pl) || (out.State != "cancelled" && (!timedOut || !CreatesJob(l.pl))) {
 		return out
 	}
 	final := l.st.Get().View.Phase
