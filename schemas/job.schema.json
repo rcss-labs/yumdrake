@@ -227,6 +227,57 @@
           "description": "Go duration such as 15m or 24h. Default 24h.",
           "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h))+$"
         },
+        "from": {
+          "description": "Who may approve, per label of approval.when. A mapping names the approvers for every label; a list gives one entry per label, each with its labels and approvers. An approver also needs the approve grant for the environment, and the person who started the run never counts.",
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "groups": {
+                  "type": "array",
+                  "items": {"type": "string", "minLength": 1},
+                  "description": "Yumdrake group names (case is ignored)."
+                },
+                "users": {
+                  "type": "array",
+                  "items": {"type": "string", "pattern": "^[^@\\s{}]+@[^@\\s{}]+$"},
+                  "description": "Email addresses of single people."
+                }
+              }
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 100,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["labels"],
+                "anyOf": [{ "required": ["groups"] }, { "required": ["users"] }],
+                "properties": {
+                  "labels": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 100,
+                    "description": "The labels of approval.when this entry covers. A label may be in one entry only.",
+                    "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}$" }
+                  },
+                  "groups": {
+                    "type": "array",
+                    "items": {"type": "string", "minLength": 1},
+                    "description": "Yumdrake group names (case is ignored)."
+                  },
+                  "users": {
+                    "type": "array",
+                    "items": {"type": "string", "pattern": "^[^@\\s{}]+@[^@\\s{}]+$"},
+                    "description": "Email addresses of single people."
+                  }
+                }
+              }
+            }
+          ]
+        },
         "slack": {
           "type": "string",
           "description": "Slack channel for approval messages, starting with #, or none to send none. Without it they go to notify.slack.",
@@ -499,7 +550,7 @@
         },
         "use": {
           "description": "Step type.",
-          "enum": ["copy-config", "ecr-promote", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume", "s3-action", "git-checkout", "run-code", "s3-publish", "cf-invalidation", "cf-origin", "route53-record", "ec2-action", "asg-action", "rds-action", "lambda-deploy", "lambda-invoke", "events-rule", "ecs-scale", "ecs-run-task", "log-check", "github-workflow", "http-request", "ssm-command", "slack-message", "run-job"]
+          "enum": ["copy-config", "ecr-promote", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume", "s3-action", "git-checkout", "run-code", "s3-publish", "cf-invalidation", "cf-origin", "route53-record", "ec2-action", "asg-action", "rds-action", "lambda-deploy", "lambda-invoke", "events-rule", "ecs-scale", "ecs-run-task", "log-check", "github-workflow", "http-request", "ssm-command", "slack-message", "approval", "run-job"]
         },
         "group": {
           "type": "string",
@@ -557,8 +608,29 @@
           ]
         },
         "from": {
-          "type": "string",
-          "description": "s3-action get: an s3:// location (a trailing / is a prefix). s3-action put and s3-publish: a workspace path. lambda-deploy: an s3:// object holding the zip, or a workspace folder (zipped) or .zip file; leave it out to deploy the image of the group's version. Placeholders {name} are allowed in an s3:// location. ecr-promote: the source ECR repository name, such as apps/{service}; the image tagged with the group's version in it is copied, by digest, into the service's own repository."
+          "oneOf": [
+            {
+              "type": "string",
+              "description": "s3-action get: an s3:// location (a trailing / is a prefix). s3-action put and s3-publish: a workspace path. lambda-deploy: an s3:// object holding the zip, or a workspace folder (zipped) or .zip file; leave it out to deploy the image of the group's version. Placeholders {name} are allowed in an s3:// location. ecr-promote: the source ECR repository name, such as apps/{service}; the image tagged with the group's version in it is copied, by digest, into the service's own repository."
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "description": "approval only: who may decide the approval. Name groups, users or both. It only narrows who may approve: an approver also needs the approve grant for the environment, and the person who started the run never counts.",
+              "properties": {
+                "groups": {
+                  "type": "array",
+                  "items": {"type": "string", "minLength": 1},
+                  "description": "Yumdrake group names (case is ignored)."
+                },
+                "users": {
+                  "type": "array",
+                  "items": {"type": "string", "pattern": "^[^@\\s{}]+@[^@\\s{}]+$"},
+                  "description": "Email addresses of single people."
+                }
+              }
+            }
+          ]
         },
         "repo": {
           "type": "string",
@@ -1026,6 +1098,17 @@
               "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h))+$"
             }
           }
+        },
+        "required": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10,
+          "description": "approval only: how many distinct people must approve, from 1 to 10. Left out means 1."
+        },
+        "expires": {
+          "type": "string",
+          "description": "approval only: Go duration from 1m to 168h (7 days) that the request waits for a decision. Left out means 24h.",
+          "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h))+$"
         },
         "approve": {
           "type": "object",

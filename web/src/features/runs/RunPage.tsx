@@ -17,6 +17,7 @@ import { RunActions } from './RunActions'
 import { RunFacts } from './RunFacts'
 import { RunRefText } from './RunRefText'
 import { RunStatusPill } from './RunStatusPill'
+import { StepApprovalsPanel } from './StepApprovalsPanel'
 import { defaultStep, RunProgress } from './RunProgress'
 import { RunTimeline } from './RunTimeline'
 import { WhatFailed } from './WhatFailed'
@@ -212,6 +213,7 @@ function RunView({ id }: { id: number }) {
       )}
       <RunActions run={run} reload={live.reload} />
       <EmergencyStart run={run} reload={live.reload} />
+      <StepApprovalsPanel runId={run.id} runFinal={isFinalRunState(run.state)} />
       <RunFacts run={run} />
       {planningStates.includes(run.state) && <FreezeBanner environment={run.environment} job={run.job_id} />}
       {run.state === 'needs_reconciliation' && <Reconcile run={run} onShowLog={setScope} />}

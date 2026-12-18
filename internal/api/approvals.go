@@ -96,7 +96,7 @@ type approvalListResponse struct {
 // approvalApproverReason says why the principal may not decide a run's approval
 // ("" when they may). Having no permission is the more basic reason, so it
 // comes first.
-func approvalApproverReason(p auth.Principal, run store.Run, job spec.Job, changes []spec.ForeignChange) string {
+func approvalApproverReason(ctx context.Context, db store.DBTX, p auth.Principal, run store.Run, job spec.Job, changes []spec.ForeignChange) string {
 	target := targetOfRun(run)
 	switch {
 	case !p.Can(auth.Approve, target):
@@ -107,7 +107,9 @@ func approvalApproverReason(p auth.Principal, run store.Run, job spec.Job, chang
 	if missing, ok := engine.MayApproveForeign(p, run.FolderID, job, changes); !ok {
 		return "You do not have approve permission in " + missing + ", which this run changes."
 	}
-	return ""
+	// A job that names its approvers (approval.from) narrows who may approve, and
+	// its starter never approves, administrators included.
+	return engine.ApproverFromReason(ctx, db, p, run)
 }
 
 // foreignReasons words, per foreign change account that needs approval, why.
@@ -155,7 +157,7 @@ func (s *server) listApprovals(w http.ResponseWriter, r *http.Request) {
 		// A run whose pinned data cannot be read shows no foreign accounts and no approval: the engine
 		// refuses to decide it, so it is not offered as approvable either.
 		changes, changesJob, changesErr := engine.RunForeignChanges(r.Context(), s.Pool, run)
-		reason := approvalApproverReason(principal, run, changesJob, changes)
+		reason := approvalApproverReason(r.Context(), s.Pool, principal, run, changesJob, changes)
 		if reason == "" {
 			reason = engine.ApproverTreeReason(r.Context(), s.Pool, principal, run)
 		}

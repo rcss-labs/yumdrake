@@ -31,6 +31,8 @@ export type ReferenceKind = 'step' | 'job block' | 'step block' | 'service block
 
 export interface ReferenceEntry {
   id: string
+  /** The YAML key the entry documents, when it is not the id (two entries cannot share an id). */
+  key?: string
   kind: ReferenceKind
   category: string
   /** One line taken from the first sentence of the entry's section. */
@@ -83,6 +85,7 @@ export const guides: GuideEntry[] = [
   { file: 'run-yumdrake-highly-available.md', group: 'recover', summary: 'Two orchestrators behind a load balancer and three runners: what happens when one dies, what to watch, which settings matter.', added: '2026-12-12' },
   { file: 'check-that-a-backup-restores.md', group: 'recover', summary: 'Restore the latest backup into a scratch database and check it, weekly.', added: '2026-12-12' },
   { file: 'require-approvals.md', group: 'control', summary: 'Which runs wait for a second person.', added: '2026-11-28' },
+  { file: 'ask-for-approval-in-the-middle-of-a-run.md', group: 'control', summary: 'A run pauses at a step until the people you name approve it.', added: '2026-12-18' },
   { file: 'freeze-an-environment.md', group: 'control', summary: 'Stop new runs for a while.', added: '2026-11-28' },
   { file: 'limit-changes-to-change-windows.md', group: 'control', summary: 'Start runs only in set hours, and ask for an emergency start.', added: '2026-12-12' },
   { file: 'plan-a-release-with-the-calendar.md', group: 'control', summary: 'Freezes, schedules and recent runs on one calendar.', added: '2026-12-12' },
@@ -155,6 +158,7 @@ export const reference: ReferenceEntry[] = [
   step('github-workflow', 'Code and other systems', 'Runs a test suite or a build that already lives in GitHub Actions as one step of a run.', '2026-12-04', inReference('github-workflow')),
   step('slack-message', 'Code and other systems', 'Tells a channel something at a chosen point of a run.', '2026-12-03', inReference('slack-message')),
   step('run-job', 'Code and other systems', 'Starts another job of the repository in the same environment and waits for it.', '2026-12-04', inReference('run-job')),
+  step('approval', 'Code and other systems', 'Pauses the run until the named people approve, keeping its locks.', '2026-12-18', inReference('approval')),
   step('http-request', 'Code and other systems', 'Sends one request to another system, such as a status page or a webhook, and checks its answer; it is never sent twice.', '2026-12-07', inReference('http-request')),
   block('needs', 'step block', 'Blocks on a step', 'Makes one step wait for another; the order of steps in the file means nothing.', '2026-11-28', {
     doc: YAML_GUIDE,
@@ -175,10 +179,15 @@ export const reference: ReferenceEntry[] = [
   block('always', 'job block', 'Blocks on a job', 'Steps that run whatever the outcome.', '2026-12-01', inReference('on_success and always')),
   block('notify', 'job block', 'Blocks on a job', "Where this job's runs are announced and marked: Slack, a webhook, Coralogix, Grafana and Datadog.", '2026-11-28', { doc: YAML_GUIDE, heading: 'Optional block: notify' }),
   block('triggers', 'job block', 'Blocks on a job', 'A trigger starts a run without a person pressing Run.', '2026-12-04', inReference('triggers')),
-  block('approval', 'job block', 'Blocks on a job', 'A run in an environment with one of these labels waits until a second person approves it.', '2026-11-28', {
-    doc: YAML_GUIDE,
-    heading: 'Optional block: approval',
-  }),
+  // The approval step owns the id "approval"; the job block keeps finding its YAML key.
+  {
+    ...block('job-approval', 'job block', 'Blocks on a job', 'A run in an environment with one of these labels waits until a second person approves it.', '2026-11-28', {
+      doc: YAML_GUIDE,
+      heading: 'Optional block: approval',
+    }),
+    key: 'approval',
+    usedIn: jobBlock('approval'),
+  },
   block('requires', 'job block', 'Blocks on a job', 'A run starts only when another run of a job has already succeeded, such as staging before prod.', '2026-12-07', inReference('requires')),
   block('health', 'service block', 'Blocks on a service', 'Writes once the address that verify asks, instead of in every job.', '2026-11-30', {
     doc: YAML_GUIDE,

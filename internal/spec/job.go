@@ -139,6 +139,13 @@ func validateLabels(job Job, add addProblem) {
 				add(job.Approval.Line, "approval.when.labels contains %q, which is not in environment.labels", label)
 			}
 		}
+		for _, entry := range job.Approval.From {
+			for _, label := range entry.Labels {
+				if !contains(job.Approval.Labels, label) {
+					add(job.Approval.Line, "approval.from labels contains %q, which is not in approval.when.labels", label)
+				}
+			}
+		}
 	}
 }
 
@@ -217,14 +224,18 @@ func validateSteps(job Job, add addProblem) {
 	}
 
 	for _, step := range job.AllSteps() {
-		if _, ok := job.Group(step.Group); !ok && step.Use != "run-job" {
+		if _, ok := job.Group(step.Group); !ok && !hasNoService(step.Use) {
 			add(step.Line, "step %q uses group %q, which is not defined", step.Name, step.Group)
 		}
 		for _, need := range step.Needs {
 			target, exists := first[need.Step]
 			switch {
-			case need.Scope == "service" && (step.Use == "run-job" || (exists && target.Use == "run-job")):
-				add(need.Line, "needs scope %q cannot be used with a run-job step: it belongs to no service, so it waits for whole steps", need.Scope)
+			case need.Scope == "service" && (hasNoService(step.Use) || (exists && hasNoService(target.Use))):
+				use := step.Use
+				if !hasNoService(use) {
+					use = target.Use
+				}
+				add(need.Line, "needs scope %q cannot be used with a %s step: it belongs to no service, so it waits for whole steps", need.Scope, use)
 			case need.Step == step.Name:
 				add(need.Line, "step %q needs itself", step.Name)
 			case step.Phase() != PhaseRun && (!exists || target.Phase() != step.Phase()):
