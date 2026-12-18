@@ -87,7 +87,9 @@ func (e *scriptEnv) handle(sh string) { e.write(filepath.Join(e.state, "handler"
 func (e *scriptEnv) file(name, content string) { e.write(filepath.Join(e.state, name), content, 0o644) }
 
 // workspace writes a file in the workspace, as a git-checkout would.
-func (e *scriptEnv) workspace(rel, content string) { e.write(filepath.Join(e.root, rel), content, 0o644) }
+func (e *scriptEnv) workspace(rel, content string) {
+	e.write(filepath.Join(e.root, rel), content, 0o644)
+}
 
 // calls returns the fake kubectl's calls, one per line.
 func (e *scriptEnv) calls() []string {
@@ -156,7 +158,7 @@ func (e *scriptEnv) kept(out, name string) string {
 func testPlan(use string) manifest.PlannedK8s {
 	return manifest.PlannedK8s{
 		Use: use, RunIn: "eu-tasks", Region: "eu-west-1", Cluster: "prod", Namespace: "shop",
-		Image: "123456789012.dkr.ecr.eu-west-1.amazonaws.com/tools@sha256:" + strings.Repeat("a", 64),
+		Image:          "123456789012.dkr.ecr.eu-west-1.amazonaws.com/tools@sha256:" + strings.Repeat("a", 64),
 		KubectlVersion: "1.31.2", CPU: 256, Memory: 512,
 		InspectTimeout: 15 * time.Minute, Timeout: 5 * time.Minute,
 	}
