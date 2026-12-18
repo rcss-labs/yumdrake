@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"strconv"
 
+	"github.com/rcss-labs/yumdrake/internal/approval"
 	"github.com/rcss-labs/yumdrake/internal/queue"
+	"github.com/rcss-labs/yumdrake/internal/spec"
 	tdt "github.com/rcss-labs/yumdrake/internal/terraducktel"
 )
 
@@ -61,7 +63,7 @@ func (l *leg) applyFlow(run tdt.Run) queue.Outcome {
 }
 
 type waited struct {
-	decision ApprovalDecision
+	decision approval.Decision
 	err      error
 }
 
@@ -80,10 +82,9 @@ func (l *leg) approvalFlow(run tdt.Run) queue.Outcome {
 	}
 	l.cp.Phase = phaseApproval
 	l.save()
-	pending, err := l.x.d.Approvals.Open(l.ctx, ApprovalLeg{RunID: l.task.Leg.RunID, LegID: l.task.Leg.ID}, ApprovalRequest{
+	pending, err := l.x.d.Approvals.Open(l.ctx, approval.Leg{RunID: l.task.Leg.RunID, LegID: l.task.Leg.ID}, approval.Request{
 		Key:     approvalKey,
-		Groups:  l.plan.ApproverGroups,
-		Users:   l.plan.ApproverUsers,
+		From:    spec.Approvers{Groups: l.plan.ApproverGroups, Users: l.plan.ApproverUsers},
 		Expires: approvalTimeout,
 		Title:   "Apply Terraform changes to " + l.plan.WorkspaceName,
 		Summary: l.summary,
@@ -178,13 +179,13 @@ func (l *leg) decided(w waited, cur tdt.Run, short string) (queue.Outcome, bool)
 	}
 	by := w.decision.DecidedBy()
 	switch w.decision.Outcome {
-	case ApprovalApproved:
+	case approval.Approved:
 		return l.approve(by, cur)
-	case ApprovalRejected:
+	case approval.Rejected:
 		_ = l.stop(cur.Status, fmt.Sprintf("%s: rejected in Yumdrake by %s", short, by))
 		l.log("error", "Rejected in Yumdrake by "+by+"; the TerraDuckTel run was rejected.")
 		return l.end("failed", "rejected in Yumdrake by "+by+": the TerraDuckTel run was rejected", l.res.RunURL), true
-	case ApprovalExpired:
+	case approval.Expired:
 		_ = l.stop(cur.Status, short+": the approval expired")
 		l.log("error", "The approval expired; the TerraDuckTel run was rejected.")
 		return l.end("failed", "the approval expired: the TerraDuckTel run was rejected", l.res.RunURL), true
