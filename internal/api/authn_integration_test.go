@@ -416,6 +416,8 @@ func TestEveryRouteEnforcesItsAction(t *testing.T) {
 		"DELETE /api/v1/admin/digests/{name}":            auth.ManageConnections,
 		"GET /api/v1/settings/general":                   auth.View,
 		"PUT /api/v1/settings/general":                   auth.ManageConnections,
+		"GET /api/v1/settings/terragrunt":                auth.ManageConnections,
+		"PUT /api/v1/settings/terragrunt":                auth.ManageConnections,
 		"GET /api/v1/analytics/overview":                 auth.View,
 		"GET /api/v1/analytics/step-health":              auth.View,
 		"GET /api/v1/analytics/step-health/failures":     auth.View,

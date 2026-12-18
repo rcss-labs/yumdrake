@@ -24,6 +24,23 @@ import (
 // YD_* values, one YD_VAR_<NAME> for each var of the service's environment, and
 // the step's own env. Nothing else reaches the code.
 func (l *leg) variables() ([]Var, *queue.Outcome) {
+	if l.asTask {
+		vars, out := l.builtinVars()
+		if out != nil {
+			return nil, out
+		}
+		return append(vars, l.taskVars...), nil
+	}
+	vars, out := l.builtinVars()
+	if out != nil {
+		return nil, out
+	}
+	return vars, nil
+}
+
+// builtinVars are the YD_* values every task gets: the run's, the leg's and the
+// service environment's vars.
+func (l *leg) builtinVars() ([]Var, *queue.Outcome) {
 	run := l.task.Run
 	vars := []Var{
 		{"YD_ENV", run.Environment}, {"YD_LABEL", run.Label}, {"YD_SERVICE", l.task.Leg.Service},
@@ -71,6 +88,9 @@ type input struct {
 // step recorded (pin.Verify) before any task starts: an entry that is not that
 // object is refused, and the link the task downloads it by is signed for it.
 func (l *leg) inputs() ([]input, *queue.Outcome) {
+	if l.asTask {
+		return l.taskInputs()
+	}
 	entries, err := l.ws.List(l.ctx)
 	if err != nil {
 		l.env.Log("error", "The workspace could not be listed ("+codeOf(err)+").")
@@ -89,14 +109,14 @@ func (l *leg) inputs() ([]input, *queue.Outcome) {
 	var inputs []input
 	seen := map[string]bool{}
 	for _, entry := range entries {
-		if l.plan.Path != "" && !spec.WorkspaceUnder(entry.Path, l.plan.Path) {
+		if l.dir != "" && !spec.WorkspaceUnder(entry.Path, l.dir) {
 			continue
 		}
-		if seen[entry.Path] || len(job.WorkspaceWriters(l.step.Name, entry.Path)) == 0 {
+		if seen[entry.Path] || len(job.WorkspaceWriters(l.stepName, entry.Path)) == 0 {
 			continue
 		}
 		seen[entry.Path] = true
-		pinned, at, err := pin.Verify(l.ctx, l.env, l.ws, l.task.Run, l.step.Name, l.task.Leg.Service, entry.Path)
+		pinned, at, err := pin.Verify(l.ctx, l.env, l.ws, l.task.Run, l.stepName, l.task.Leg.Service, entry.Path)
 		if err != nil {
 			var changed *workspace.ErrChanged
 			if errors.As(err, &changed) && l.ownsAlready(entry.Path) {
@@ -107,19 +127,78 @@ func (l *leg) inputs() ([]input, *queue.Outcome) {
 			}
 			return nil, l.inputRefused(entry.Path, err)
 		}
-		head, err := l.x.d.Store.HeadObject(l.ctx, &s3.HeadObjectInput{Bucket: aws.String(l.ws.Bucket()), Key: aws.String(keyOf(l.ws, pinned)), IfMatch: aws.String(at.ETag), VersionId: versionOf(at)})
-		if err != nil {
-			if isPreconditionFailed(err) {
-				return nil, l.inputRefused(entry.Path, &workspace.ErrChanged{Path: entry.Path})
-			}
-			l.env.Log("error", "The workspace entry "+entry.Path+" could not be read ("+codeOf(err)+").")
-			out := end("failed", "could not read the workspace entry "+entry.Path, resolve.ErrorDetail("the workspace", err))
+		in, out := l.headInput(pinned, at)
+		if out != nil {
+			return nil, out
+		}
+		inputs = append(inputs, in)
+	}
+	sort.Slice(inputs, func(i, j int) bool { return inputs[i].Entry.Path < inputs[j].Entry.Path })
+	return inputs, nil
+}
+
+// headInput checks that the entry is still the object at (If-Match) and returns
+// it as an input the task downloads by a link signed for exactly that object.
+func (l *leg) headInput(entry workspace.Entry, at workspace.At) (input, *queue.Outcome) {
+	head, err := l.x.d.Store.HeadObject(l.ctx, &s3.HeadObjectInput{Bucket: aws.String(l.ws.Bucket()), Key: aws.String(keyOf(l.ws, entry)), IfMatch: aws.String(at.ETag), VersionId: versionOf(at)})
+	if err != nil {
+		if isPreconditionFailed(err) {
+			return input{}, l.inputRefused(entry.Path, &workspace.ErrChanged{Path: entry.Path})
+		}
+		l.env.Log("error", "The workspace entry "+entry.Path+" could not be read ("+codeOf(err)+").")
+		out := end("failed", "could not read the workspace entry "+entry.Path, resolve.ErrorDetail("the workspace", err))
+		return input{}, &out
+	}
+	return input{
+		Entry: entry, At: at, ETag: strings.Trim(at.ETag, `"`),
+		KMS: head.ServerSideEncryption == s3types.ServerSideEncryptionAwsKms || head.ServerSideEncryption == s3types.ServerSideEncryptionAwsKmsDsse,
+	}, nil
+}
+
+// taskInputs are the entries a Task is given: its Reads, each of which a step
+// this step needs must have written and each held to what that step recorded,
+// and its Own entries, held to what an earlier phase of the leg confirmed. A
+// path that is both is given once, pinned as a read.
+func (l *leg) taskInputs() ([]input, *queue.Outcome) {
+	var job spec.Job
+	if err := json.Unmarshal(l.task.Run.JobSnapshot, &job); err != nil {
+		l.env.Log("error", "The run's job could not be read.")
+		out := end("failed", "the run's job could not be read", "")
+		return nil, &out
+	}
+	var inputs []input
+	seen := map[string]bool{}
+	for _, path := range l.reads {
+		if seen[path] {
+			continue
+		}
+		seen[path] = true
+		if len(job.WorkspaceWriters(l.stepName, path)) == 0 {
+			l.env.Log("error", "No step this step needs wrote "+path+".")
+			out := end("failed", "no step this step needs wrote "+path, "")
 			return nil, &out
 		}
-		inputs = append(inputs, input{
-			Entry: pinned, At: at, ETag: strings.Trim(at.ETag, `"`),
-			KMS: head.ServerSideEncryption == s3types.ServerSideEncryptionAwsKms || head.ServerSideEncryption == s3types.ServerSideEncryptionAwsKmsDsse,
-		})
+		pinned, at, err := pin.Verify(l.ctx, l.env, l.ws, l.task.Run, l.stepName, l.task.Leg.Service, path)
+		if err != nil {
+			return nil, l.inputRefused(path, err)
+		}
+		in, out := l.headInput(pinned, at)
+		if out != nil {
+			return nil, out
+		}
+		inputs = append(inputs, in)
+	}
+	for _, own := range l.own {
+		if seen[own.Path] {
+			continue
+		}
+		seen[own.Path] = true
+		entry := workspace.Entry{Path: own.Path, Kind: workspace.Kind(own.Kind), Size: own.Size, ETag: own.ETag, VersionID: own.VersionID}
+		in, out := l.headInput(entry, workspace.At{ETag: own.ETag, VersionID: own.VersionID})
+		if out != nil {
+			return nil, out
+		}
+		inputs = append(inputs, in)
 	}
 	sort.Slice(inputs, func(i, j int) bool { return inputs[i].Entry.Path < inputs[j].Entry.Path })
 	return inputs, nil
@@ -131,7 +210,7 @@ func (l *leg) ownsAlready(path string) bool {
 	if l.st.Marks == nil {
 		return false
 	}
-	for _, keep := range l.plan.Keep {
+	for _, keep := range l.keep {
 		if spec.WorkspaceCovers(keep, path) {
 			return true
 		}
@@ -220,8 +299,8 @@ func (l *leg) prepare(spot int, inputs []input, vars []Var) (prepared, *queue.Ou
 
 	var p prepared
 	remember := func(link string) string { p.links = append(p.links, link); return link }
-	in := BootstrapInput{Dir: l.plan.Path, Vars: vars, Code: l.step.Code}
-	for _, secret := range l.plan.Secrets {
+	in := BootstrapInput{Dir: l.dir, Vars: vars, Code: l.code}
+	for _, secret := range l.secrets {
 		in.SecretNames = append(in.SecretNames, secret.Env)
 	}
 	for _, input := range inputs {
@@ -231,7 +310,7 @@ func (l *leg) prepare(spot int, inputs []input, vars []Var) (prepared, *queue.Ou
 		}
 		in.Downloads = append(in.Downloads, Download{Path: input.Entry.Path, Folder: input.Entry.Kind == workspace.Folder, URL: remember(link.URL), Headers: link.Headers})
 	}
-	for _, keep := range l.plan.Keep {
+	for _, keep := range l.keep {
 		fileLink, err := l.x.d.Presign.Put(l.ctx, l.ws.Bucket(), l.ws.FileKey(keep), lifetime)
 		if err != nil {
 			return fail("failed", "could not sign a link for "+keep, err)

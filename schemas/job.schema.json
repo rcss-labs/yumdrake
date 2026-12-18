@@ -550,7 +550,7 @@
         },
         "use": {
           "description": "Step type.",
-          "enum": ["copy-config", "ecr-promote", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume", "s3-action", "git-checkout", "run-code", "s3-publish", "cf-invalidation", "cf-origin", "route53-record", "ec2-action", "asg-action", "rds-action", "lambda-deploy", "lambda-invoke", "events-rule", "ecs-scale", "ecs-run-task", "log-check", "github-workflow", "http-request", "ssm-command", "slack-message", "approval", "run-job"]
+          "enum": ["copy-config", "ecr-promote", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume", "s3-action", "git-checkout", "run-code", "s3-publish", "cf-invalidation", "cf-origin", "route53-record", "ec2-action", "asg-action", "rds-action", "lambda-deploy", "lambda-invoke", "events-rule", "ecs-scale", "ecs-run-task", "log-check", "github-workflow", "http-request", "ssm-command", "slack-message", "approval", "run-job", "terragrunt-plan", "terragrunt-apply"]
         },
         "group": {
           "type": "string",
@@ -568,7 +568,7 @@
         },
         "timeout": {
           "type": "string",
-          "description": "Go duration such as 15m. Valid for every action except copy-config; the Go validator enforces that. A cf-origin step takes at most 1h (default 20m); a route53-record step at most 30m (default 5m). An http-request step takes at most 5m (default 30s). An ssm-command step takes 30s to 1h per instance (default 10m).",
+          "description": "Go duration such as 15m. Valid for every action except copy-config; the Go validator enforces that. A cf-origin step takes at most 1h (default 20m); a route53-record step at most 30m (default 5m). An http-request step takes at most 5m (default 30s). An ssm-command step takes 30s to 1h per instance (default 10m). A terragrunt-plan or terragrunt-apply step takes at most 6h.",
           "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h))+$"
         },
         "stable_for": {
@@ -611,7 +611,7 @@
           "oneOf": [
             {
               "type": "string",
-              "description": "s3-action get: an s3:// location (a trailing / is a prefix). s3-action put and s3-publish: a workspace path. lambda-deploy: an s3:// object holding the zip, or a workspace folder (zipped) or .zip file; leave it out to deploy the image of the group's version. Placeholders {name} are allowed in an s3:// location. ecr-promote: the source ECR repository name, such as apps/{service}; the image tagged with the group's version in it is copied, by digest, into the service's own repository."
+              "description": "s3-action get: an s3:// location (a trailing / is a prefix). s3-action put and s3-publish: a workspace path. lambda-deploy: an s3:// object holding the zip, or a workspace folder (zipped) or .zip file; leave it out to deploy the image of the group's version. Placeholders {name} are allowed in an s3:// location. ecr-promote: the source ECR repository name, such as apps/{service}; the image tagged with the group's version in it is copied, by digest, into the service's own repository. terragrunt-plan and terragrunt-apply (required): the folder a git-checkout step (or another step it needs) writes, exactly; Terragrunt runs inside it."
             },
             {
               "type": "object",
@@ -761,7 +761,7 @@
         },
         "image": {
           "type": "string",
-          "description": "run-code only: the container image, with an explicit tag or digest (latest is refused). It needs sh, tar and curl."
+          "description": "run-code: the container image, with an explicit tag or digest (latest is refused). It needs sh, tar and curl. terragrunt-plan and terragrunt-apply: optional, the same rules; left out, the image set in Admin, Terragrunt is used, and an image written here must be one of the images Admin allows."
         },
         "code": {
           "type": "string",
@@ -771,7 +771,8 @@
         },
         "path": {
           "type": "string",
-          "description": "run-code only: the workspace folder to run in. Default: the workspace root."
+          "description": "run-code: the workspace folder to run in. Default: the workspace root. terragrunt-plan and terragrunt-apply: the folder inside from that holds the unit (with all: true, the folder of units), relative with no leading /, backslash, or empty, . or .. segment; the whole value . is from itself. Default . Placeholders are allowed and filled in when the run is planned.",
+          "maxLength": 512
         },
         "keep": {
           "type": "array",
@@ -799,13 +800,13 @@
         },
         "cpu": {
           "type": "integer",
-          "description": "run-code only: Fargate CPU units (256, 512, 1024, 2048, 4096, 8192 or 16384). Default 2048.",
+          "description": "run-code, terragrunt-plan and terragrunt-apply only: Fargate CPU units (256, 512, 1024, 2048, 4096, 8192 or 16384). Default 2048.",
           "minimum": 1,
           "maximum": 16384
         },
         "memory": {
           "type": "integer",
-          "description": "run-code only: Fargate memory in MiB, valid for the cpu. Default 4096.",
+          "description": "run-code, terragrunt-plan and terragrunt-apply only: Fargate memory in MiB, valid for the cpu. Default 4096.",
           "minimum": 1,
           "maximum": 122880
         },
@@ -824,7 +825,7 @@
           "minItems": 1,
           "maxItems": 20,
           "uniqueItems": true,
-          "description": "run-code only: names of values the code appends as name=value lines to the file in $YUMDRAKE_OUTPUTS. A later step that needs this one reads them as {steps.<step>.<name>}, only in env of run-code, text of slack-message, command of ecs-run-task and payload of lambda-invoke (inside a JSON string). A value is at most 1024 characters without control characters. Values are not secret. Cannot be used with cache: true.",
+          "description": "run-code and terragrunt-apply only: run-code: names of values the code appends as name=value lines to the file in $YUMDRAKE_OUTPUTS. A later step that needs this one reads them as {steps.<step>.<name>}, only in env of run-code, text of slack-message, command of ecs-run-task and payload of lambda-invoke (inside a JSON string). A value is at most 1024 characters without control characters. Values are not secret. Cannot be used with cache: true. terragrunt-apply: names of Terraform outputs to expose, read after the apply from `terragrunt output`; an output the plan marks sensitive fails the step before approval. Cannot be used with all: true.",
           "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$" }
         },
         "delete": {
@@ -972,7 +973,20 @@
         "run_in": {
           "type": "string",
           "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
-          "description": "run-code only: the name of a run location in accounts.yaml. The task starts in the environment's own account at that location instead of in the runner's account. Written out: no placeholders. Not together with cache: true. Every account the job can run in needs that location."
+          "description": "run-code, and required on terragrunt-plan and terragrunt-apply: the name of a run location in accounts.yaml. The task starts in the environment's own account at that location instead of in the runner's account. Written out: no placeholders. Not together with cache: true. Every account the job can run in needs that location."
+        },
+        "all": {
+          "type": "boolean",
+          "description": "terragrunt-plan and terragrunt-apply only: run every unit under path (terragrunt run --all). Default false. Not together with outputs."
+        },
+        "allow_destroy": {
+          "type": "boolean",
+          "description": "terragrunt-apply only: let the apply go ahead when the plan deletes something. Default false: such a plan fails the step."
+        },
+        "expect": {
+          "type": "string",
+          "enum": ["no-changes"],
+          "description": "terragrunt-plan only: no-changes fails the step when the plan has any change (drift check)."
         },
         "entrypoint": {
           "type": "array",

@@ -412,3 +412,22 @@ func TestRunInUnreadableLogWarnsOnceNamingTheLocation(t *testing.T) {
 		t.Errorf("warnings = %d, want 1 with %q\n%s", warnings, want, h.lines())
 	}
 }
+
+// The apply phase of a leg sees only its own phase's operations: the plan
+// phase's run-task operation is no sign that the apply started anything, so a
+// run location that cannot be found ends the leg failed, not unknown.
+func TestRunTaskOnlySeesItsOwnPhasesOperations(t *testing.T) {
+	h := newHarness(t, withRunLocation(aiUse1))
+	h.locations = map[string]spec.RunLocation{"other": aiUse1}
+	h.env.PresetOps = []store.Op{{
+		ID: 1, LegID: h.leg.ID, Seq: 1, Name: "run-task", Key: fmt.Sprintf("run-task:%d:0:plan", h.leg.ID),
+		State: "done", Result: []byte(`{"task_arn":"arn:plan"}`),
+	}}
+	task := goodTask()
+	task.Phase, task.RunIn = "apply", "ai-use1"
+	_, out := h.runTask(task)
+	wantTaskState(t, out, "failed")
+	if !strings.Contains(out.FailureShort, `run location "ai-use1"`) {
+		t.Errorf("failure = %q", out.FailureShort)
+	}
+}

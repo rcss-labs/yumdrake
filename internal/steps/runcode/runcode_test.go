@@ -460,6 +460,24 @@ func TestACancelStopsTheTask(t *testing.T) {
 	})
 }
 
+// A runner that takes over a leg whose cancel was already requested still finds
+// the task an earlier attempt started (a done run-task operation): it stops that
+// task and starts no second one.
+func TestATakeoverWithACancelStopsTheTaskTheEarlierAttemptStarted(t *testing.T) {
+	h := newHarness(t)
+	task := h.ecs.addTask("yd-rc-5-77-0", script{polls: 100000, exit: exitOf(0), stopCode: ecstypes.TaskStopCodeEssentialContainerExited})
+	h.pre = []store.Op{{Name: "run-task", Key: "run-task:77:0", State: "done", Result: []byte(`{"task_arn":"` + task.arn + `"}`)}}
+	h.env.Attempt = 2
+	h.env.Cancel = true
+	wantState(t, h.execute(), "cancelled")
+	if h.ecs.stopCalls != 1 {
+		t.Errorf("stop calls = %d, want 1", h.ecs.stopCalls)
+	}
+	if len(h.ecs.runCalls) != 0 {
+		t.Error("a second task was started")
+	}
+}
+
 func TestATaskThatCannotBeStoppedEndsUnknown(t *testing.T) {
 	h := newHarness(t, func(h *harness) { h.timeout = time.Minute })
 	h.ecs.scripts = []script{{polls: 100000, exit: exitOf(0), stopCode: ecstypes.TaskStopCodeEssentialContainerExited}}

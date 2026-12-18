@@ -130,6 +130,26 @@ The execution role and the runner's role need `secretsmanager:GetSecretValue` on
 
 With `YUMDRAKE_SECRETS_PREFIX=*` any secret name is allowed, in every account a secret may be in, so IAM is the only limit on what a job can read, and anyone with `manage_secrets` can make any readable secret usable by every job. Limit the two roles by a tag on the secret (for example `secretsmanager:ResourceTag/yumdrake_job` equal to `yes`) and deny the deployment's own secrets explicitly; see [Allow any secret name](how-to/manage-secrets.md#allow-any-secret-name).
 
+## Terragrunt steps
+
+A `terragrunt-plan` or `terragrunt-apply` step runs Terragrunt in a one-off task of a run location. Terraform in that task uses the location's AWS identity and nothing else:
+
+- **Credentials.** The task gets the run location's task role, which is Terraform's AWS identity. No credential comes from Admin, Terragrunt: its settings hold an image and names, never a key. Give the task role only what the units may change.
+- **The image.** The image is pinned by digest. A step may use only the image that Admin, Terragrunt sets or one of its other images (`image is allowed <step>` in the plan). Admin refuses any image that is not pinned by digest.
+- **Plan files hold secrets.** A plan file and its `show -json` can hold the values of resources and outputs, passwords included. Yumdrake treats both as secret:
+  - The task encrypts each plan file and each `show -json` with `openssl enc -aes-256-cbc`, under a random 32-byte key that is made for each leg. Files leave the task only encrypted.
+  - The key reaches the task only in its start-up script, which the runner deletes once the task runs. The key is passed as `YD_TG_PLAN_KEY`, and its value is masked as `***` in the copied log.
+  - The leg keeps the key only wrapped by the runner's cipher (purpose `terragrunt-plan-key`), in its checkpoint. The database never holds it in clear.
+  - Each file comes back to the runner through a presigned link pinned to the exact object (its ETag), so a file that changed in the workspace is refused. CBC alone does not authenticate the data; the pin is what stops a swapped file.
+- **Links.** Files reach the task and come back only through presigned links, each pinned to the object it was made for. The start-up link has the same visibility caveat as run-code (see [Tasks in an environment's account](#tasks-in-an-environments-account)): anyone in the account who may call `ecs:DescribeTasks` on the task can see it until the runner deletes the script.
+- **What the run page shows.** Only addresses and counts: how many resources each unit adds, changes and destroys, and their addresses. Never a value, and never a plan file or a key.
+- **Deletion.** Plan files are deleted at the end of the run (the default), or at the end of each leg, as Admin, Terragrunt sets it (`plan_retention`).
+- **Outputs.** The apply gives only the outputs that a job lists in `outputs`. An output the plan marks sensitive is never given: the leg fails before the approval.
+- **The apply applies the saved plan.** It applies exactly the plan files that the approved plan wrote, at the same commit. It never plans again. A stale plan fails the leg, and the change has to be planned and approved again.
+- **The plan task runs the repository's code.** It runs the repository's HCL, hooks and `run_cmd` with the run location's role before any approval is asked, so review changes to the repository as code.
+- **A timed-out apply.** An apply that passes its timeout is stopped; Terraform may leave its state lock, which you remove with `terragrunt force-unlock`.
+- **Who can change what.** Whoever can write a job file can run Terraform with the role of its run location. Protect job files as you protect the code that deploys, name only run locations whose roles you would give to a CI job, and put `approve` on every `terragrunt-apply` so that a person reads the plan before it is applied.
+
 ## Webhooks of jobs
 
 `notify.webhook` makes the **orchestrator** call an address chosen by whoever writes the job, and the orchestrator sits next to the database, the cache and the internal API. What stops it:
@@ -196,10 +216,11 @@ There are two modes (`YUMDRAKE_SECRETS_MODE`):
 | `slack` | The Slack bot token | Orchestrator |
 | `saml-sp-key` | The SAML signing key | Orchestrator |
 | `saml-relay-key` | The key that seals SAML sign-in state | Orchestrator |
+| `terragrunt-plan-key` | The key a Terragrunt leg encrypts its plan files with, kept in the leg's checkpoint | **Runner only** (encrypts and decrypts) |
 | `artifact` | Config copies stored in a directory | Runner |
 | `log-archive` | Archived logs stored in a directory | Orchestrator |
 
-The first six are what the Terraform example lists. The last two exist only when you store copies or archives in a directory; the example uses S3 buckets instead (config copies with the `config_copies` KMS key, logs with S3-managed keys).
+The first six and `terragrunt-plan-key` are what the Terraform example lists. The last two exist only when you store copies or archives in a directory; the example uses S3 buckets instead (config copies with the `config_copies` KMS key, logs with S3-managed keys).
 
 In `kms` mode, the orchestrator's `kms:Decrypt` grant must carry a condition on `kms:EncryptionContext:purpose` that **excludes** `aws-deploy`. The orchestrator may `kms:Encrypt` that purpose, but only the runner's grant may decrypt it. The example's `kms.tf` and `iam.tf` do this.
 

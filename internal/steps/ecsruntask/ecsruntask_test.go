@@ -1007,3 +1007,26 @@ func TestTakeoverThatLostItsCheckpointAdoptsTheTaggedRevisionAndDeregistersIt(t 
 		})
 	}
 }
+
+// A runner that takes over a leg whose cancel was already requested still finds
+// the task an earlier attempt started (a done run-task operation): it stops that
+// task and waits for it, and starts no second one.
+func TestRunTaskTakeoverWithACancelStopsTheTaskTheEarlierAttemptStarted(t *testing.T) {
+	f := newFixture(t)
+	f.env.Attempt = 2
+	f.env.SetCancel(true)
+	arn := f.startedTask(100000)
+	f.presetOp("run-task", "run-task:5001", "done", `{"task_arn":"`+arn+`"}`)
+	f.want(f.run(), "cancelled")
+	if f.aws.called("ecs:StopTask") != 1 {
+		t.Errorf("StopTask %d times: %v", f.aws.called("ecs:StopTask"), f.aws.calls)
+	}
+	if f.aws.called("ecs:RunTask") != 0 {
+		t.Errorf("a second task was started: %v", f.aws.calls)
+	}
+	f.aws.mu.Lock()
+	defer f.aws.mu.Unlock()
+	if aws.ToString(f.aws.tasks[arn].task.LastStatus) != "STOPPED" {
+		t.Errorf("the earlier task was not waited for to its end")
+	}
+}

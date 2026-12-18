@@ -31,7 +31,10 @@ locals {
     "aws-deploy",        # deployment credentials: the runner only
     "github-connection", # the runner reads env files from GitHub too
   ]
-  deployment_purpose = "aws-deploy"
+  # Purposes only the runner both encrypts and decrypts: the plan key of a
+  # Terragrunt leg is wrapped and unwrapped on the runner and never leaves it.
+  runner_own_purposes = ["terragrunt-plan-key"]
+  deployment_purpose  = "aws-deploy"
 
   config_copies_bucket_name = "${local.name}-config-copies-${local.account_id}"
   workspace_bucket_name     = "${local.name}-workspace-${local.account_id}"

@@ -41,6 +41,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -192,7 +193,9 @@ type executor struct {
 }
 
 // New returns the "run-code" executor.
-func New(d Deps) runner.Executor {
+func New(d Deps) runner.Executor { return newExecutor(d) }
+
+func newExecutor(d Deps) *executor {
 	if d.PollEvery <= 0 {
 		d.PollEvery = 5 * time.Second
 	}
@@ -229,6 +232,31 @@ type leg struct {
 	plan  manifest.StepPlan
 	plans []manifest.StepPlan // every step plan of the service, for the cache key
 	step  spec.Step
+
+	// What the leg's task is made of. Execute fills it from the plan and the
+	// step of the job snapshot, RunTask from its Task; nothing below the entry
+	// points reads plan or step for these (plan and step still serve the cache,
+	// the outputs file and the secrets, which only run-code's own steps have).
+	stepName string
+	image    string
+	cpu      int
+	memory   int
+	runIn    string
+	code     string
+	dir      string
+	keep     []string
+	secrets  []manifest.PlannedSecret
+	retries  int
+	// phase is empty for a run-code step; for a Task it tells the tasks of one
+	// leg apart in startedBy, operation keys and script keys.
+	phase string
+	// asTask says the leg runs a Task: its reads, own entries and variables
+	// come from the fields below, and it has no cache, secrets or outputs file.
+	asTask         bool
+	reads          []string
+	own            []KeptOutput
+	taskVars       []Var
+	finishOnCancel bool
 	// pl is where the task runs and the clients that reach it.
 	pl       place
 	ws       *workspace.Workspace
@@ -301,43 +329,77 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 		env.Log("error", "The step's code is not the code the plan showed.")
 		return end("failed", "the step's code is not the code the plan showed", "run the plan again")
 	}
-	if l.step.RunIn == "" { // a step with run_in uses its location, not the runner's own settings
+	l.stepName, l.image, l.cpu, l.memory = l.step.Name, l.plan.Image, l.plan.CPU, l.plan.Memory
+	l.runIn, l.code, l.dir, l.keep = l.step.RunIn, l.step.Code, l.plan.Path, l.plan.Keep
+	l.secrets, l.retries = l.plan.Secrets, l.step.EffectiveRetries()
+	if out := l.checkConfigured(); out != nil {
+		return *out
+	}
+	timeout := x.d.DefaultTimeout
+	if task.Step.Timeout > 0 {
+		timeout = task.Step.Timeout
+	}
+	if out := l.begin(timeout, true); out != nil {
+		return *out
+	}
+	out := l.run()
+	l.removeScripts()
+	return l.scrub(out)
+}
+
+// checkConfigured ends the leg when the runner lacks what a task needs.
+func (l *leg) checkConfigured() *queue.Outcome {
+	x, env := l.x, l.env
+	if l.runIn == "" { // a step with run_in uses its location, not the runner's own settings
 		missing := x.d.Config.Missing()
 		if x.d.Region == "" {
 			missing = append(missing, "AWS_REGION")
 		}
 		if len(missing) > 0 {
 			env.Log("error", "run-code is not configured on this runner.")
-			return end("failed", "run-code is not configured on the runner", "unset: "+strings.Join(missing, ", "))
+			out := end("failed", "run-code is not configured on the runner", "unset: "+strings.Join(missing, ", "))
+			return &out
 		}
 	}
 	if x.d.Workspace.Bucket == "" {
 		env.Log("error", "The run workspace is not configured on this runner.")
-		return end("failed", "the run workspace is not configured on the runner", "YUMDRAKE_WORKSPACE_BUCKET is not set")
+		out := end("failed", "the run workspace is not configured on the runner", "YUMDRAKE_WORKSPACE_BUCKET is not set")
+		return &out
 	}
+	return nil
+}
 
-	l.timeout = x.d.DefaultTimeout
-	if task.Step.Timeout > 0 {
-		l.timeout = task.Step.Timeout
-	}
+// begin opens the leg's workspace, reads its earlier operations and saved
+// progress and sets its deadline. cancelFirst ends a leg that was cancelled
+// before it did anything (a leg with phases may have operations of another
+// phase, so RunTask leaves that check to the start of its own task).
+func (l *leg) begin(timeout time.Duration, cancelFirst bool) *queue.Outcome {
+	x, env, ctx, task := l.x, l.env, l.ctx, l.task
+	l.timeout = timeout
 	l.ws = workspace.New(x.d.Store, x.d.Workspace.Bucket, x.d.Workspace.Prefix, task.Run.ID, task.Leg.Service, x.d.Workspace.Limits)
 	l.logs = logCopier{}
 
 	ops, err := env.Ops(ctx)
 	if err != nil {
 		env.Log("error", "The leg's earlier operations could not be read.")
-		return end("unknown", "could not read the leg's earlier operations", resolve.ErrorDetail("reading operations", err))
+		out := end("unknown", "could not read the leg's earlier operations", resolve.ErrorDetail("reading operations", err))
+		return &out
 	}
 	for _, op := range ops {
+		if l.phase != "" && !l.ownsOp(op.Name, op.Key) {
+			continue
+		}
 		l.ops = append(l.ops, opRecord{Name: op.Name, Key: op.Key, State: op.State, Result: op.Result})
 	}
-	if len(ops) == 0 && env.CancelRequested(ctx) {
+	if cancelFirst && len(ops) == 0 && env.CancelRequested(ctx) {
 		env.Log("warn", "Cancelled before anything was started.")
-		return end("cancelled", "cancelled before the code was started", "")
+		out := end("cancelled", "cancelled before the code was started", "")
+		return &out
 	}
 	if found, err := env.Resume(&l.st); err != nil {
 		env.Log("error", "The leg's saved progress could not be read.")
-		return end("unknown", "could not read the leg's saved progress", resolve.ErrorDetail("reading progress", err))
+		out := end("unknown", "could not read the leg's saved progress", resolve.ErrorDetail("reading progress", err))
+		return &out
 	} else if !found {
 		l.st = state{}
 	}
@@ -348,9 +410,7 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 	}
 	l.deadline = l.st.Started.Add(l.timeout)
 	l.scriptsPending = true // an earlier attempt may have left one
-	out := l.run()
-	l.removeScripts()
-	return l.scrub(out)
+	return nil
 }
 
 // stepParameters finds the step in the run's job snapshot.
@@ -396,7 +456,7 @@ func (l *leg) run() queue.Outcome {
 			return *out
 		} else if hit {
 			l.env.Log("ok", "reused the output of an earlier identical build")
-			l.res = Result{Reused: true, Kept: append([]string(nil), l.plan.Keep...), KeptOutputs: cache.kept}
+			l.res = Result{Reused: true, Kept: append([]string(nil), l.keep...), KeptOutputs: cache.kept}
 			return l.succeeded()
 		}
 	}
@@ -405,7 +465,7 @@ func (l *leg) run() queue.Outcome {
 	if out := l.loadMasks(); out != nil {
 		return *out
 	}
-	retries := l.step.EffectiveRetries()
+	retries := l.retries
 	for spot := l.st.Spot; ; spot++ {
 		l.st.Spot = spot
 		taskARN, out := l.startOrAdopt(spot, inputs, vars)
@@ -462,7 +522,7 @@ func (l *leg) run() queue.Outcome {
 			}
 		}
 		l.res.ExitStatus = verdict.exit
-		l.res.Kept = append([]string(nil), l.plan.Keep...)
+		l.res.Kept = append([]string(nil), l.keep...)
 		l.res.KeptOutputs = kept
 		l.env.Log("ok", "The code finished and its kept paths are in the workspace.")
 		return l.succeeded()
@@ -486,8 +546,8 @@ func (l *leg) succeeded() queue.Outcome {
 // each as it is now: its ETag, version and size are what readers of the output
 // are held to.
 func (l *leg) confirmKept() ([]KeptOutput, *queue.Outcome) {
-	kept := make([]KeptOutput, 0, len(l.plan.Keep))
-	for _, keep := range l.plan.Keep {
+	kept := make([]KeptOutput, 0, len(l.keep))
+	for _, keep := range l.keep {
 		entry, err := l.ws.Stat(l.ctx, keep)
 		if err != nil {
 			var missing *workspace.ErrNotWritten
@@ -545,8 +605,14 @@ func isRefusal(err error) bool {
 // A leg keeps its id when its step is tried again, so from the second try on the
 // try number is part of the tag: try 2 must never adopt the stopped task of try 1.
 // Try 1 keeps the plain name, so a leg in flight during an upgrade finds its task.
-func startedBy(runID, legID int64, try, spot int) string {
-	by := "yd-rc-" + strconv.FormatInt(runID, 10) + "-" + strconv.FormatInt(legID, 10) + "-" + strconv.Itoa(spot)
+// A task of another executor (see Task) has its phase between the leg and the
+// Spot attempt; run-code's own tags stay as they were.
+func startedBy(runID, legID int64, phase string, try, spot int) string {
+	by := "yd-rc-" + strconv.FormatInt(runID, 10) + "-" + strconv.FormatInt(legID, 10)
+	if phase != "" {
+		by += "-" + phase
+	}
+	by += "-" + strconv.Itoa(spot)
 	if try > 1 {
 		by += "-t" + strconv.Itoa(try)
 	}
@@ -556,10 +622,25 @@ func startedBy(runID, legID int64, try, spot int) string {
 // tryTag is appended to the operation keys and storage names of a leg: empty for
 // the first try, ":t<n>" for a retried one.
 func (l *leg) tryTag() string {
-	if l.task.Leg.Try > 1 {
-		return ":t" + strconv.Itoa(l.task.Leg.Try)
+	tag := ""
+	if l.phase != "" {
+		tag = ":" + l.phase
 	}
-	return ""
+	if l.task.Leg.Try > 1 {
+		tag += ":t" + strconv.Itoa(l.task.Leg.Try)
+	}
+	return tag
+}
+
+// ownsOp says an operation of the leg is one this leg's phase made: one of
+// the three task operations, with the phase as a segment of its key.
+func (l *leg) ownsOp(name, key string) bool {
+	switch name {
+	case opRunTask, opStopTask, opRegisterTask:
+	default:
+		return false
+	}
+	return slices.Contains(strings.Split(key, ":")[1:], l.phase)
 }
 
 func sortedKeys(m map[string]string) []string {

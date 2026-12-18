@@ -36,7 +36,7 @@ var stepFieldUses = map[string][]string{
 	"strategy":                {"ecs-deploy"},
 	"pattern":                 {"log-check"},
 	"watch":                   {"log-check"},
-	"from":                    {"s3-action", "s3-publish", "ecr-promote", "lambda-deploy", "approval"},
+	"from":                    {"s3-action", "s3-publish", "ecr-promote", "lambda-deploy", "approval", ActionTerragruntPlan, ActionTerragruntApply},
 	"required":                {"approval"},
 	"expires":                 {"approval"},
 	"alias":                   {"lambda-deploy"},
@@ -60,19 +60,22 @@ var stepFieldUses = map[string][]string{
 	"target":                  {"s3-action"},
 	"account":                 {"s3-action"},
 	"max_objects":             {"s3-action"},
-	"run_in":                  {"run-code"},
-	"image":                   {"run-code"},
+	"run_in":                  {"run-code", ActionTerragruntPlan, ActionTerragruntApply},
+	"image":                   {"run-code", ActionTerragruntPlan, ActionTerragruntApply},
 	"code":                    {"run-code"},
-	"path":                    {"run-code"},
+	"path":                    {"run-code", ActionTerragruntPlan, ActionTerragruntApply},
 	"keep":                    {"run-code"},
 	"env":                     {"run-code", "ssm-command"},
 	"secrets":                 {"run-code", "http-request"},
 	"max_concurrency":         {"ssm-command"},
-	"cpu":                     {"run-code"},
-	"memory":                  {"run-code"},
+	"cpu":                     {"run-code", ActionTerragruntPlan, ActionTerragruntApply},
+	"memory":                  {"run-code", ActionTerragruntPlan, ActionTerragruntApply},
 	"retries_on_interruption": {"run-code"},
 	"cache":                   {"run-code"},
-	"outputs":                 {"run-code"},
+	"outputs":                 {"run-code", ActionTerragruntApply},
+	"all":                     {ActionTerragruntPlan, ActionTerragruntApply},
+	"allow_destroy":           {ActionTerragruntApply},
+	"expect":                  {ActionTerragruntPlan},
 	"delete":                  {"s3-publish"},
 	"last":                    {"s3-publish"},
 	"cache_control":           {"s3-publish"},
@@ -551,6 +554,8 @@ func (s *Step) templateFields() []templateField {
 		for _, name := range sortedStringKeys(s.Env) {
 			addCopy("env "+name, s.Env[name])
 		}
+	case ActionTerragruntPlan, ActionTerragruntApply:
+		add("path", &s.Path)
 	case "s3-publish":
 		add("to", &s.To)
 		add("to_account", &s.ToAccount)
@@ -883,6 +888,10 @@ func (s Step) CheckExpanded() []string {
 				problems = append(problems, fmt.Sprintf("input %s is %d characters once the placeholders are filled in, at most %d are allowed", name, length, MaxWorkflowInputChars))
 			}
 		}
+	case ActionTerragruntPlan, ActionTerragruntApply:
+		if problem := TerragruntPathProblem(s.TerragruntPath()); problem != "" {
+			problems = append(problems, fmt.Sprintf("path %q is invalid once the placeholders are filled in: it %s", s.Path, problem))
+		}
 	case "run-code", "ssm-command":
 		for name, value := range s.Env {
 			if len(value) > maxEnvValueBytes {
@@ -1065,7 +1074,7 @@ func (s Step) WrittenS3Locations() []string {
 // UsesWorkspace says whether the step reads or writes the run's workspace.
 func (s Step) UsesWorkspace() bool {
 	switch s.Use {
-	case "run-code", "s3-publish", "git-checkout":
+	case "run-code", "s3-publish", "git-checkout", ActionTerragruntPlan, ActionTerragruntApply:
 		return true
 	case "s3-action":
 		return s.Do == "get" || s.Do == "put"
@@ -1078,7 +1087,7 @@ func (s Step) UsesWorkspace() bool {
 // ActionUsesWorkspace says whether some step of the action uses the workspace;
 // an s3-action only does with do: get or put.
 func ActionUsesWorkspace(use string) bool {
-	return use == "run-code" || use == "s3-publish" || use == "s3-action" || use == "git-checkout" || use == "lambda-deploy"
+	return use == "run-code" || IsTerragrunt(use) || use == "s3-publish" || use == "s3-action" || use == "git-checkout" || use == "lambda-deploy"
 }
 
 // WorkspaceReads lists the workspace paths the step reads.
@@ -1088,7 +1097,7 @@ func (s Step) WorkspaceReads() []string {
 		if s.Do == "put" {
 			return []string{s.From}
 		}
-	case "s3-publish":
+	case "s3-publish", ActionTerragruntPlan, ActionTerragruntApply:
 		return []string{s.From}
 	case "lambda-deploy":
 		if s.UsesWorkspace() {
@@ -1159,7 +1168,8 @@ func (s Step) EffectiveInvalidationPaths() []string {
 	return s.Paths
 }
 
-// EffectiveCPU and EffectiveMemory are the Fargate size of a run-code step.
+// EffectiveCPU and EffectiveMemory are the Fargate size of a run-code or
+// Terragrunt step.
 func (s Step) EffectiveCPU() int {
 	if s.CPU == 0 {
 		return DefaultRunCodeCPU

@@ -1,5 +1,8 @@
 import { useApiGet, useApiMutation } from '../../api/hooks'
-import type { GeneralSettings, WeekStart } from '../../api/types'
+import type { GeneralSettings, TerragruntSettings, WeekStart } from '../../api/types'
+
+/** What PUT /api/v1/settings/terragrunt takes: the stored settings without who and when saved. */
+export type TerragruntSettingsInput = Omit<TerragruntSettings, 'updated_at' | 'updated_by'>
 
 export const generalKey = ['settings', 'general'] as const
 
@@ -16,4 +19,18 @@ export function useSaveGeneralSettings() {
 /** The first day of the week; Sunday until the setting has loaded. */
 export function useWeekStart(): WeekStart {
   return useGeneralSettings().data?.week_start ?? 'sunday'
+}
+
+export const terragruntKey = ['settings', 'terragrunt'] as const
+
+/** GET /api/v1/settings/terragrunt: the image, run locations, timeouts and plan retention Terragrunt steps use (manage_connections). */
+export function useTerragruntSettings() {
+  return useApiGet<TerragruntSettings>(terragruntKey, '/api/v1/settings/terragrunt')
+}
+
+/** PUT /api/v1/settings/terragrunt (manage_connections); the answer is the stored settings. */
+export function useSaveTerragruntSettings() {
+  return useApiMutation<TerragruntSettings, TerragruntSettingsInput>('PUT', '/api/v1/settings/terragrunt', {
+    invalidate: [terragruntKey],
+  })
 }

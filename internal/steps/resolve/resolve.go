@@ -122,6 +122,9 @@ type Deps struct {
 	// RunCodeMissing names the runner settings a run-code step needs that are
 	// not set (config.RunCode.Missing); a job with such a step fails its plan.
 	RunCodeMissing []string
+	// TerragruntSettings reads Admin, Terragrunt (store.LoadTerragruntSettings);
+	// nil means Terragrunt is not configured and every terragrunt step fails its plan.
+	TerragruntSettings func(ctx context.Context) (store.TerragruntSettings, error)
 	// SecretByName reads one secret reference (store.SecretByName); nil means
 	// no secret is known. SecretsAccount (YUMDRAKE_SECRETS_ACCOUNT) and
 	// SecretsPrefix (YUMDRAKE_SECRETS_PREFIX) are what a pinned ARN must match.
@@ -485,7 +488,7 @@ func genericSteps(job spec.Job, group string, runs func(spec.Step) bool) []spec.
 			continue
 		}
 		switch step.Use {
-		case "s3-action", "git-checkout", "ecr-promote", "run-code", "s3-publish", "cf-invalidation", "cf-origin", "route53-record", "ec2-action", "ssm-command", "asg-action", "rds-action", "lambda-deploy", "lambda-invoke", "events-rule", "ecs-scale", "ecs-run-task", "log-check", "github-workflow", "slack-message", "http-request":
+		case "s3-action", "git-checkout", "ecr-promote", "run-code", "s3-publish", "cf-invalidation", "cf-origin", "route53-record", "ec2-action", "ssm-command", "asg-action", "rds-action", "lambda-deploy", "lambda-invoke", "events-rule", "ecs-scale", "ecs-run-task", "log-check", "github-workflow", "slack-message", "http-request", spec.ActionTerragruntPlan, spec.ActionTerragruntApply:
 			steps = append(steps, step)
 		case "verify":
 			if step.URL != "" || step.Health {
@@ -544,6 +547,9 @@ type resolution struct {
 	artifactPrefix string
 	// childRunToken is {run} for a job that another job starts (see engine.ChildRunToken).
 	childRunToken string
+
+	// terragrunt is Admin, Terragrunt, read once per run.
+	terragrunt terragruntSettings
 
 	mu      sync.Mutex
 	clients map[string]*clientsEntry // by account and region

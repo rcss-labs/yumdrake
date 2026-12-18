@@ -161,6 +161,37 @@ export interface StepDescription {
 const withAccount = (account: string | undefined, verb: string) =>
   account ? ` (${verb} with account ${account})` : "";
 
+/** The rows an approver reads for a terragrunt-plan or terragrunt-apply step; the apply adds its timeout, destroy rule and outputs. */
+function terragruntWords(step: PlanStep, applies: boolean): Pick<StepDescription, "headline" | "details"> {
+  const pinned = step.terragrunt;
+  if (!pinned) return { headline: "The plan pinned no settings for this step", details: [] };
+  const scope = pinned?.all ? `every unit under "${pinned.path}"` : `unit "${pinned?.path ?? ""}"`;
+  const details: string[] = [];
+  if (pinned?.repo) {
+    details.push(`Repository: ${pinned.repo}${pinned.commit ? ` at ${pinned.commit.slice(0, 12)}` : ""}`);
+  }
+  details.push(`Folder: ${pinned?.from ?? ""}`);
+  details.push(`Units: ${pinned?.path ?? ""}${pinned?.all ? " (every unit under it)" : ""}`);
+  details.push(`Run location: ${pinned?.run_in ?? ""}${pinned?.region ? `, region ${pinned.region}` : ""}`);
+  details.push(`Image: ${pinned?.image ?? ""}`);
+  if (pinned && (pinned.cpu || pinned.memory)) {
+    details.push(`Size: ${[pinned.cpu ? `cpu ${pinned.cpu}` : "", pinned.memory ? `memory ${pinned.memory}` : ""].filter(Boolean).join(", ")}`);
+  }
+  if (pinned?.all) details.push(`Parallelism: ${pinned.parallelism} at a time`);
+  const timeouts = [`plan ${formatDuration(pinned?.plan_timeout ?? 0)}`];
+  if (applies) timeouts.push(`apply ${formatDuration(pinned?.apply_timeout ?? 0)}`);
+  details.push(`Timeouts: ${timeouts.join(", ")}`);
+  if (applies) details.push(`Approval timeout: ${formatDuration(pinned?.approval_timeout ?? 0)}`);
+  if (applies) details.push(`Destroy: ${pinned?.allow_destroy ? "allowed" : "refused"}`);
+  if (pinned?.expect === "no-changes") details.push("Expect: no changes");
+  if (pinned?.outputs && pinned.outputs.length > 0) details.push(`Outputs: ${pinned.outputs.join(", ")}`);
+  details.push(`Plan files: ${pinned?.retention === "run" ? "deleted at the end of the run" : "deleted at the end of the step"}`);
+  return {
+    headline: applies ? `Apply ${scope} in "${pinned?.from ?? ""}"` : `Plan ${scope} in "${pinned?.from ?? ""}"`,
+    details,
+  };
+}
+
 function s3ActionWords(step: PlanStep): Pick<StepDescription, "headline" | "emphasis" | "details"> {
   const details: string[] = [];
   const source = step.source;
@@ -652,6 +683,10 @@ function describeAction(step: PlanStep): StepDescription {
       details.push("The code is shown in the job definition.");
       return { ...base, headline: `Run ${step.image ?? ""} in ${where}${keep}`, details, unreadable };
     }
+    case "terragrunt-plan":
+      return { ...base, ...terragruntWords(step, false), unreadable };
+    case "terragrunt-apply":
+      return { ...base, ...terragruntWords(step, true), unreadable };
     case "s3-publish": {
       const lastFiles = step.last && step.last.length > 0 ? `; uploaded last: ${step.last.join(", ")}` : "";
       const details = (step.cache_control ?? []).map((rule) => `Cache-Control for ${rule.match}: ${rule.value}`);

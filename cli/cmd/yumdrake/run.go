@@ -463,6 +463,10 @@ func describeAction(step apispec.StepPlan) string {
 			text += "; code sha256 " + step.CodeSHA256[:12] + " (the code is in the job definition)"
 		}
 		return text
+	case "terragrunt-plan":
+		return describeTerragrunt(step, false)
+	case "terragrunt-apply":
+		return describeTerragrunt(step, true)
 	case "s3-publish":
 		text := fmt.Sprintf("publish workspace %q to %s (written with account %s)", step.From, step.To, orDash(step.ToAccount))
 		if step.Delete != nil && !*step.Delete {
@@ -1270,6 +1274,63 @@ func runsCancel(args []string, stdout, stderr io.Writer, e env) int {
 	}
 	s.printf("Run %d: cancel requested (%s). Follow it: yumdrake runs watch %d\n", id, run.State, id)
 	return exitOK
+}
+
+// describeTerragrunt says what a terragrunt-plan or terragrunt-apply step runs
+// and the settings the plan pinned, separated by semicolons like run-code.
+func describeTerragrunt(step apispec.StepPlan, applies bool) string {
+	pinned := step.Terragrunt
+	if pinned == nil {
+		return "the plan pinned no settings for this step"
+	}
+	verb, scope := "plan", fmt.Sprintf("unit %q", pinned.Path)
+	if applies {
+		verb = "apply"
+	}
+	if pinned.All {
+		scope = fmt.Sprintf("every unit under %q", pinned.Path)
+	}
+	parts := []string{fmt.Sprintf("%s %s in folder %q", verb, scope, pinned.From)}
+	if pinned.Repo != "" {
+		repository := "repository " + pinned.Repo
+		if len(pinned.Commit) >= 12 {
+			repository += " at " + pinned.Commit[:12]
+		}
+		parts = append(parts, repository)
+	}
+	run := "run in " + pinned.RunIn
+	if pinned.Region != "" {
+		run += ", region " + pinned.Region
+	}
+	parts = append(parts, run, "image "+pinned.Image)
+	if pinned.CPU > 0 || pinned.Memory > 0 {
+		parts = append(parts, fmt.Sprintf("%d cpu units, %d MiB", pinned.CPU, pinned.Memory))
+	}
+	if pinned.All {
+		parts = append(parts, fmt.Sprintf("parallelism %d at a time", pinned.Parallelism))
+	}
+	timeouts := "plan timeout " + pinned.PlanTimeout.String()
+	if applies {
+		timeouts += ", apply timeout " + pinned.ApplyTimeout.String()
+		if pinned.AllowDestroy {
+			parts = append(parts, "destroy allowed")
+		} else {
+			parts = append(parts, "destroy refused")
+		}
+	}
+	parts = append(parts, timeouts)
+	if pinned.Expect == "no-changes" {
+		parts = append(parts, "expect no changes")
+	}
+	if len(pinned.Outputs) > 0 {
+		parts = append(parts, "outputs "+strings.Join(pinned.Outputs, ", "))
+	}
+	if pinned.Retention == "run" {
+		parts = append(parts, "plan files deleted at the end of the run")
+	} else {
+		parts = append(parts, "plan files deleted at the end of the step")
+	}
+	return strings.Join(parts, "; ")
 }
 
 // describeRecord is the plan line of a route53-record step: the zone, then the

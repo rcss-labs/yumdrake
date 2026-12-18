@@ -66,11 +66,11 @@ func (x *executor) ownPlace() place {
 // the step names in the environment's account, as the run's inventory snapshot
 // has it, reached with the deployment role of that account.
 func (l *leg) resolvePlace() *queue.Outcome {
-	if l.step.RunIn == "" {
+	if l.runIn == "" {
 		l.pl = l.x.ownPlace()
 		return nil
 	}
-	name, account := l.step.RunIn, l.task.Run.AWSAccount
+	name, account := l.runIn, l.task.Run.AWSAccount
 	// A task may already run in the location when another runner takes over a
 	// leg that recorded its start (len(l.ops) > 0): then no failure ends the leg
 	// as failed, since the task is neither followed nor stopped. A cancel can

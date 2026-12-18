@@ -579,6 +579,93 @@ describe("describeStep", () => {
     expect(describeStep(step({ use: "run-code", image: "node:22" })).headline).toBe("Run node:22 in the workspace root");
   });
 
+  it("words a minimal terragrunt-plan with the rows that are always there and no repository, commit or optional rows", () => {
+    const words = describeStep(
+      step({
+        name: "plan",
+        use: "terragrunt-plan",
+        terragrunt: {
+          from: "app",
+          path: "prod/net",
+          run_in: "fargate",
+          image: "registry.example.com/tg@sha256:0123456789abcdef",
+          cpu: 1024,
+          memory: 2048,
+          parallelism: 1,
+          plan_timeout: 600e9,
+          retention: "run",
+        },
+      }),
+    );
+    expect(words.headline).toBe('Plan unit "prod/net" in "app"');
+    expect(words.details).toEqual([
+      "Folder: app",
+      "Units: prod/net",
+      "Run location: fargate",
+      "Image: registry.example.com/tg@sha256:0123456789abcdef",
+      "Size: cpu 1024, memory 2048",
+      "Timeouts: plan 10 minutes",
+      "Plan files: deleted at the end of the run",
+    ]);
+  });
+
+  it("words a terragrunt-apply of every unit with its repository and commit, parallelism, destroy, outputs and when plan files go", () => {
+    const words = describeStep(
+      step({
+        name: "apply",
+        use: "terragrunt-apply",
+        terragrunt: {
+          from: "infra",
+          repo: "rcss-labs/infra",
+          commit: "0123456789abcdef0123",
+          path: "prod",
+          all: true,
+          run_in: "fargate",
+          region: "eu-west-1",
+          image: "registry.example.com/tg@sha256:0123456789abcdef",
+          cpu: 2048,
+          memory: 4096,
+          parallelism: 4,
+          plan_timeout: 600e9,
+          apply_timeout: 1800e9,
+          approval_timeout: 86400e9,
+          allow_destroy: true,
+          outputs: ["vpc_id", "subnet_ids"],
+          retention: "leg",
+        },
+      }),
+    );
+    expect(words.headline).toBe('Apply every unit under "prod" in "infra"');
+    expect(words.details).toEqual([
+      "Repository: rcss-labs/infra at 0123456789ab",
+      "Folder: infra",
+      "Units: prod (every unit under it)",
+      "Run location: fargate, region eu-west-1",
+      "Image: registry.example.com/tg@sha256:0123456789abcdef",
+      "Size: cpu 2048, memory 4096",
+      "Parallelism: 4 at a time",
+      "Timeouts: plan 10 minutes, apply 30 minutes",
+      "Approval timeout: 24 hours",
+      "Destroy: allowed",
+      "Outputs: vpc_id, subnet_ids",
+      "Plan files: deleted at the end of the step",
+    ]);
+  });
+
+  it("words a terragrunt step without pinned settings the way the CLI does, not with empty names", () => {
+    const words = describeStep(step({ use: "terragrunt-apply", terragrunt: undefined }));
+    expect(words.headline).toBe("The plan pinned no settings for this step");
+    expect(words.details).toEqual([]);
+  });
+
+  it("says refused for a destroy that is not allowed and no changes for a plan that expects none", () => {
+    const pinned = { from: "app", path: ".", run_in: "fargate", image: "x@sha256:0", cpu: 0, memory: 0, parallelism: 1, plan_timeout: 0, retention: "leg" };
+    expect(describeStep(step({ use: "terragrunt-apply", terragrunt: { ...pinned, allow_destroy: false } })).details).toContain("Destroy: refused");
+    const plan = describeStep(step({ use: "terragrunt-plan", terragrunt: { ...pinned, expect: "no-changes" } }));
+    expect(plan.details).toContain("Expect: no changes");
+    expect(plan.details).toContain("Plan files: deleted at the end of the step");
+  });
+
   it("words s3-publish with delete yes or no, the last files and that the file list is known later", () => {
     const words = describeStep(
       step({ use: "s3-publish", from: "dist", to: "s3://site-bucket/live/", to_account: "666677778888", delete: true, last: ["*.html"] }),

@@ -39,7 +39,7 @@ func TestApproveIsRequiredOnApproveSteps(t *testing.T) {
 
 func TestApproveParsesGroupsAndUsers(t *testing.T) {
 	withApproveSteps(t)
-	steps := "  - name: apply\n    use: terragrunt-apply\n    group: site\n    approve: {groups: [SRE, platform], users: [Alice@Example.org]}\n"
+	steps := "  - name: apply\n    use: terragrunt-apply\n    group: site\n    from: infra\n    run_in: ai-use1\n    approve: {groups: [SRE, platform], users: [Alice@Example.org]}\n"
 	job, problems := parseProblems(t, steps)
 	if problems != "" {
 		t.Fatalf("parse: %s", problems)

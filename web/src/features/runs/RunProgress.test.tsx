@@ -191,6 +191,20 @@ describe('the details of a leg', () => {
     expect(screen.queryByText(text)).not.toBeInTheDocument()
   })
 
+  it('opens by itself for a terragrunt-apply leg that waits for its approval, and stays closed once applied', () => {
+    const summary = { units: [{ unit: 'live/dev/vpc', add: 1, change: 0, destroy: 0, changes: [{ address: 'aws_vpc.main', actions: ['create'] }] }], add: 1, change: 0, destroy: 0 }
+    showStep(
+      runWith('apply', 'terragrunt-apply', {
+        billing: { state: 'running', terragrunt: { phase: 'awaiting_approval', summary } },
+        web: { state: 'succeeded', terragrunt: { phase: 'applied', summary } },
+      }),
+      'apply',
+    )
+    expect(toggle('billing')).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByText('Waiting for approval')).toBeInTheDocument()
+    expect(toggle('web')).toHaveAttribute('aria-expanded', 'false')
+  })
+
   it('stays closed for a restore that had ECS roll back, which is what was asked for', () => {
     showStep(runWith('deploy', 'ecs-deploy', { billing: { state: 'succeeded', ecs_rollout: rollout({ via: 'ecs-rollback', status: 'ROLLBACK_SUCCESSFUL' }) } }), 'deploy')
     expect(toggle('billing')).toHaveAttribute('aria-expanded', 'false')

@@ -86,7 +86,7 @@ func TestRDSActionTimeoutIsLimitedToSixHours(t *testing.T) {
 		t.Errorf("6h should be accepted: %v", problems)
 	}
 	_, problems := ParseJob("jobs/g.yaml", []byte(jobYAML("  g:\n    services: [orders]\n", steps("7h"))))
-	expectProblem(t, problems, "timeout 7h0m0s is more than 6h on an rds-action step")
+	expectProblem(t, problems, "timeout 7h is more than 6h on an rds-action step")
 }
 
 func TestRDSActionRetryIsRefusedAndAllowFailureIsAccepted(t *testing.T) {
