@@ -1574,6 +1574,11 @@ describe("describeStep for the eks steps", () => {
     const words = describeStep(addonStep({ resolve_conflicts: "none", in_place: true }));
     expect(words.details).toContain("Already in place: nothing will change.");
   });
+
+  it("gives the approval timeout of an eks step that asks for approval", () => {
+    const words = describeStep(nodegroupStep({ do: "update-version", kubernetes_version: "1.30", approval_timeout: 86400e9 }));
+    expect(words.details).toContain("Approval timeout: 24 hours");
+  });
 });
 
 describe("describeStep, scan sources and snyk-check", () => {

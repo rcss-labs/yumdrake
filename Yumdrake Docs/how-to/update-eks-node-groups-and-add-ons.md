@@ -39,7 +39,8 @@ steps:
 - `do: update-version` needs at least one of `kubernetes_version` and `release_version` (for example `1.30.4-20241109`).
 - Write `kubernetes_version` in quotes. YAML reads an unquoted `1.30` as the number 1.3, and the file is refused with a hint to quote it.
 - The version may not be above the cluster's version nor below the node group's current one.
-- `approve` is optional. `timeout` defaults to 1 hour.
+- `update-version` with only `kubernetes_version` equal to the node group's version is already in place and changes nothing; to move to a newer AMI on the same Kubernetes version, give `release_version`.
+- `approve` is optional. `timeout` defaults to 1 hour and bounds the wait for the update, counted from when the update is started; the approval wait does not count (Admin, Helm's approval timeout bounds it).
 
 ## Scale a node group
 
@@ -86,7 +87,7 @@ steps:
     allow_overwrite: true
 ```
 
-`allow_overwrite` is refused with any other value of `resolve_conflicts`. `timeout` defaults to 20 minutes. Both steps allow at most `6h`.
+`allow_overwrite` is refused with any other value of `resolve_conflicts`. `timeout` defaults to 20 minutes and bounds the wait for the update, counted from when the update is started; the approval wait does not count (Admin, Helm's approval timeout bounds it). Both steps allow at most `6h`.
 
 ## What the plan checks
 
@@ -99,20 +100,21 @@ Each check name is followed by the step's name on the run page. A failed check m
 | `eks cluster is active` | EKS describes the cluster, in the location's region, with the deployment role; its status is `ACTIVE`. The plan pins its Kubernetes version. |
 | `node group is ready` | `eks-nodegroup`: the node group exists and is `ACTIVE` or `DEGRADED`. Any other status is refused, for example `is UPDATING, not ACTIVE`. The plan pins its current state. |
 | `node group version is valid` | `update-version`: the target is not above the cluster's version and not below the node group's. It passes with `already at ...` when the targets are in place. |
-| `node group sizes are valid` | `scale`: with the sizes applied over the current ones, `min` <= `desired` <= `max` and `max` >= 1. It passes when all given sizes already equal the current ones. |
+| `node group sizes are valid` | `scale`: with the sizes applied over the current ones, `min` <= `desired` <= `max` and `max` >= 1. It passes whenever the sizes are valid; when all given sizes equal the current ones the detail says `already at …`. |
 | `add-on is installed` | `eks-addon`: the add-on exists and is `ACTIVE`, `DEGRADED` or `UPDATE_FAILED`. The plan pins its current version. |
-| `add-on version is offered` | EKS lists `version` for the cluster's Kubernetes version. It passes when the add-on is already at `version`. |
+| `add-on version is offered` | EKS lists `version` for the cluster's Kubernetes version. It passes with `already at …` when the add-on is at `version` and that version is offered for the cluster's Kubernetes version. |
 
 When EKS refuses a call with a permission error, the check names the IAM action that was denied. A step with `approve` takes the approval timeout of Admin, Helm as the lifetime of its request.
 
 ## What the leg does
 
-1. It reads the node group or add-on again, with the deployment role of the run's account. If the targets are **already in place**, the leg ends succeeded with `changed: false`, and nothing is asked.
-2. If the node group or add-on is not in a status the step accepts any more, and no change from an earlier attempt of this leg is pending, the leg fails with `nothing was changed`.
-3. If the run was cancelled before any change, the leg ends cancelled.
-4. With `approve`, the leg asks for an approval. The request has a title such as `Update node group workers of cluster prod-1 to Kubernetes 1.30`, `Scale node group workers of cluster prod-1 to min 2, max 10, desired 4` or `Update add-on vpc-cni of cluster prod-1 to v1.18.3-eksbuild.1`, and lines that show the live value and the new one.
-5. It makes the change with one call to EKS. A refusal fails the leg with the error code. A call that got no answer ends the leg **unknown**, and the call is not repeated.
-6. It waits for the EKS update to be `Successful` (for an add-on, then for the add-on to be `ACTIVE` at the version). An update that ends `Failed` or `Cancelled` fails the leg, and the detail lists the update's error codes. If the update is still `InProgress` at `timeout`, the leg fails with `the update <id> was still InProgress after 1h0m0s`. If reading the update fails for 2 minutes, the leg ends unknown.
+1. It reads the node group or add-on again, with the deployment role of the run's account.
+2. If the node group is not `ACTIVE` or `DEGRADED`, or the add-on is not `ACTIVE`, `DEGRADED` or `UPDATE_FAILED`, and no change from an earlier attempt of this leg is pending, the leg fails with `nothing was changed`.
+3. If the targets are **already in place**, the leg ends succeeded with `changed: false`, and nothing is asked.
+4. If the run was cancelled before any change, the leg ends cancelled.
+5. With `approve`, the leg asks for an approval. The request has a title such as `Update node group workers of cluster prod-1 to Kubernetes 1.30`, `Scale node group workers of cluster prod-1 to min 2, max 10, desired 4` or `Update add-on vpc-cni of cluster prod-1 to v1.18.3-eksbuild.1`, and lines that show the live value and the new one. After the approval the leg reads the node group or add-on again: if it is already at the targets it succeeds with `changed: false`; if it is no longer `ACTIVE` (or `DEGRADED`; add-ons also `UPDATE_FAILED`) it fails with nothing changed.
+6. It makes the change with one call to EKS. A refusal fails the leg with the error code. A call that got no answer ends the leg **unknown**, and the call is not repeated.
+7. It waits for the EKS update to be `Successful` (for an add-on, then for the add-on to be `ACTIVE` at the version). An update that ends `Failed` or `Cancelled` fails the leg, and the detail lists the update's error codes. `timeout` bounds this wait and counts from when the update is started; the approval wait does not count, as Admin, Helm's approval timeout bounds it. If the update is still `InProgress` when `timeout` has run out, the leg fails with `the update <id> was still InProgress after 1h0m0s`. If reading the update fails for 2 minutes, the leg ends unknown.
 
 **Cancel cannot stop an EKS update.** A cancel after the call is only noted, and the leg keeps waiting so that the outcome is known.
 

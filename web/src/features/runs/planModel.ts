@@ -520,6 +520,7 @@ function eksWords(step: PlanStep): Pick<StepDescription, "headline" | "details">
   const location = `Run location ${pinned.run_in} (${pinned.region})${pinned.cluster_version ? `; cluster on Kubernetes ${pinned.cluster_version}` : ""}.`;
   const tail = [
     ...(pinned.in_place ? ["Already in place: nothing will change."] : []),
+    ...(pinned.approval_timeout ? [`Approval timeout: ${formatDuration(pinned.approval_timeout)}`] : []),
     NOT_RESTORED,
   ];
   if (step.use === "eks-addon") {
