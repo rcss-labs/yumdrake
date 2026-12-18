@@ -74,7 +74,7 @@ const (
 	ObjectsFile = "objects"
 )
 
-// Report keys every script may write. A step's fixed outputs (spec.fixedOutputs)
+// Report keys every script may write. A step's fixed outputs (spec.FixedOutputs)
 // are copied from the act task's report under the same names.
 const (
 	// KeyChanges is how many objects the change touches; 0 ends the leg with nothing to do.
