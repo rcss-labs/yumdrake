@@ -1400,6 +1400,9 @@ export const handlers: HttpHandler[] = [
     if (orgId === '') {
       return invalid('org_id is required')
     }
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(orgId)) {
+      return invalid('organization ID must be a UUID like 0a1b2c3d-0a1b-0a1b-0a1b-0a1b2c3d4e5f')
+    }
     if (!current.configured) {
       if (version !== 0) {
         return conflict(staleEditMessage)

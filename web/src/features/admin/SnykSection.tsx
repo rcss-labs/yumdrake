@@ -9,23 +9,29 @@ import './connections.css'
 
 type Configured = Extract<SnykConnection, { configured: true }>
 
-function SnykForm({ connection }: { connection: Configured | null }) {
+interface SnykFormProps {
+  connection: Configured | null
+  /** The last save error. It lives in the section: a stale save refetches the connection, which remounts this form. */
+  error: ApiError | null
+  onError: (error: ApiError | null) => void
+}
+
+function SnykForm({ connection, error, onError }: SnykFormProps) {
   const save = useSaveSnykConnection()
   const [region, setRegion] = useState(connection?.region ?? 'us')
   const [orgId, setOrgId] = useState(connection?.org_id ?? '')
   const [token, setToken] = useState('')
-  const [error, setError] = useState<ApiError | null>(null)
 
   async function submit(event: FormEvent) {
     event.preventDefault()
     const sentToken = token
     // The token never stays in the form, whatever the result.
     setToken('')
-    setError(null)
+    onError(null)
     try {
       await save.mutateAsync({ version: connection?.version ?? 0, region, org_id: orgId.trim(), token: sentToken })
     } catch (failure) {
-      setError(failure as ApiError)
+      onError(failure as ApiError)
     } finally {
       // The request body holds the token: do not leave it in the mutation cache.
       save.reset()
@@ -66,7 +72,12 @@ function SnykForm({ connection }: { connection: Configured | null }) {
       </Field>
       {connection && (
         <p className="conn-hint">
-          Stored token: <span className="mono">{`…${connection.token_hint}`}</span>. Last changed <Time iso={connection.updated_at} />.
+          {connection.token_hint && (
+            <>
+              Stored token: <span className="mono">{`…${connection.token_hint}`}</span>.{' '}
+            </>
+          )}
+          Last changed <Time iso={connection.updated_at} />.
         </p>
       )}
       {error && (
@@ -115,6 +126,7 @@ export function SnykSection() {
   const connection = useSnykConnection()
   const remove = useDeleteSnykConnection()
   const [removing, setRemoving] = useState(false)
+  const [saveError, setSaveError] = useState<ApiError | null>(null)
   const configured = connection.data?.configured ? connection.data : null
 
   function confirmRemove() {
@@ -137,10 +149,11 @@ export function SnykSection() {
         <Card>
           {!configured && <p className="conn-hint">No Snyk connection yet. Add one so Yumdrake can read scan results from Snyk.</p>}
           {/* Keyed by the version so a save, or a change made by someone else, starts the form from the stored values. */}
-          <SnykForm key={configured?.version ?? 'new'} connection={configured} />
+          <SnykForm key={configured?.version ?? 'new'} connection={configured} error={saveError} onError={setSaveError} />
           {configured && (
             <div className="conn-actions">
-              <TestPanel />
+              {/* Keyed by the version so a save starts the next test from a clean answer. */}
+              <TestPanel key={configured.version} />
               <Button variant="danger" onClick={() => setRemoving(true)}>
                 Remove
               </Button>
