@@ -95,6 +95,7 @@ var stepFieldUses = map[string][]string{
 	"body":                    {"http-request"},
 	"channel":                 {"slack-message"},
 	"text":                    {"slack-message"},
+	"approve":                 ApproveSteps,
 }
 
 // s3ActionFieldDo maps an s3-action field to the do values that take it.

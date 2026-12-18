@@ -71,6 +71,7 @@ var (
 	datadogFields        = []string{"site", "secret"}
 	stepFields           = []string{
 		"name", "use", "group", "max_parallel", "timeout", "stable_for", "count", "needs", "when",
+		"approve",
 		"do", "from", "from_account", "to", "to_account", "target", "account", "max_objects",
 		"repo", "ref", "fallback_ref", "from_region", "tag", "to_regions", "scan", "workflow", "inputs",
 		"image", "code", "path", "keep", "env", "secrets", "cpu", "memory", "retries_on_interruption", "cache", "outputs",
