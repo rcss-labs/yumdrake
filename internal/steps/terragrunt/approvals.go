@@ -2,52 +2,100 @@ package terragrunt
 
 import (
 	"context"
+	"strings"
 	"time"
-
-	"github.com/rcss-labs/yumdrake/internal/queue"
-	"github.com/rcss-labs/yumdrake/internal/runner"
 )
 
-// Decision states.
+// This file mirrors the approval engine's seam (package internal/approval,
+// PR #179: Waiter, Leg, Request, Pending, Decision, Person, Outcome) until
+// that contract is on main. Then these declarations become type aliases of
+// the approval package's and the executor's code does not change.
+
+// Outcome is how a request ended.
+type Outcome string
+
+// The outcomes, as the approval package names them.
 const (
-	DecisionApproved  = "approved"
-	DecisionRejected  = "rejected"
-	DecisionExpired   = "expired"
-	DecisionCancelled = "cancelled"
+	Approved  Outcome = "approved"
+	Rejected  Outcome = "rejected"
+	Expired   Outcome = "expired"
+	Cancelled Outcome = "cancelled"
 )
 
-// ApprovalRequest asks the approval engine for a go-ahead between the plan
-// and the apply of one leg.
-type ApprovalRequest struct {
-	// Step is the step's name.
-	Step string
-	// Groups, Users and Required are the step's approve: field. The approver
-	// also needs the approve grant of the environment, and the person who
-	// started the run never counts.
+// Approvers mirrors spec.Approvers: the step's approve: field.
+type Approvers struct {
 	Groups, Users []string
-	Required      int
-	// Expires is how long the request stays open; then the decision is expired.
-	Expires time.Duration
-	// Summary is what the approvers are shown.
-	Summary Summary
+	Line          int
 }
 
-// Decision is how an approval request ended.
+// Leg is the leg a request belongs to.
+type Leg struct {
+	RunID, LegID int64
+}
+
+// Request is what the step asks: Key is the same on every attempt of the leg
+// ("apply"); From who may approve; Required how many distinct people (0 means
+// 1); Expires how long it waits (0 means the engine's default); Title one line
+// and Summary plain text shown to the approvers, never a secret; Link an
+// optional https URL.
+type Request struct {
+	Key      string
+	From     Approvers
+	Required int
+	Expires  time.Duration
+	Title    string
+	Summary  string
+	Link     string
+}
+
+// Pending is an open (or already decided) request, as Open returns it.
+type Pending struct {
+	ID        int64
+	Key       string
+	ExpiresAt time.Time
+}
+
+// Person is someone who decided.
+type Person struct {
+	UserID int64
+	Email  string
+	Name   string
+}
+
+// Display is the person's name, or their email when they have none.
+func (p Person) Display() string {
+	if p.Name != "" {
+		return p.Name
+	}
+	return p.Email
+}
+
+// Decision is how a request ended and who decided it.
 type Decision struct {
-	// State is DecisionApproved, DecisionRejected, DecisionExpired or DecisionCancelled.
-	State string
-	// By are the people who decided (display names), in the order they did.
-	By []string
-	// Note is the rejecter's reason, if any.
-	Note string
+	Outcome Outcome
+	By      []Person
+	Comment string
+	At      time.Time
 }
 
-// Approvals is the seam to the approval engine. Until the engine's contract
-// is on main it is a local interface; the runner wires an adapter to it.
-type Approvals interface {
-	// Await opens the request for the leg (or finds the one an earlier
-	// attempt of the leg opened: it never asks twice) and returns when it is
-	// decided, has expired, or a person cancelled the leg. An error means the
-	// state of the request could not be read; the caller ends the leg unknown.
-	Await(ctx context.Context, env runner.Env, claimed queue.Claimed, req ApprovalRequest) (Decision, error)
+// DecidedBy names the deciders: "Alice, Bob".
+func (d Decision) DecidedBy() string {
+	names := make([]string, 0, len(d.By))
+	for _, p := range d.By {
+		names = append(names, p.Display())
+	}
+	return strings.Join(names, ", ")
+}
+
+// Waiter opens approval requests and waits for their decision.
+//
+// Map the outcome to the leg: Approved carries on, Rejected and Expired fail
+// the leg, Cancelled ends it cancelled. A context error from Wait means the
+// attempt is ending: return without deciding; the next attempt re-attaches
+// with Open (idempotent per leg and Key).
+type Waiter interface {
+	Open(ctx context.Context, leg Leg, req Request) (Pending, error)
+	Wait(ctx context.Context, p Pending) (Decision, error)
+	// Withdraw ends an open request as Cancelled (reason shown on the run page).
+	Withdraw(ctx context.Context, p Pending, reason string) error
 }
