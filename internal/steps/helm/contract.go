@@ -68,7 +68,7 @@ const (
 // values are masked in the copied log.
 const (
 	UsernameVar = "YD_HELM_REPO_USERNAME"
-	PasswordVar = "YD_HELM_REPO_PASSWORD"
+	PasswordVar = "YD_HELM_REPO_PASSWORD" //nolint:gosec // an environment variable name, not a credential
 )
 
 // Names of the files the inspect task keeps in its folder, and the file the

@@ -413,15 +413,6 @@ func viewOf(t *testing.T, out queue.Outcome) (View, int) {
 	return r.Helm, r.Tasks
 }
 
-func mustState(t *testing.T, h *harness) legState {
-	t.Helper()
-	var s legState
-	if err := json.Unmarshal(h.env.Resumed, &s); err != nil {
-		t.Fatalf("checkpoint %q: %v", h.env.Resumed, err)
-	}
-	return s
-}
-
 func wantState(t *testing.T, out queue.Outcome, want string) {
 	t.Helper()
 	if out.State != want {
