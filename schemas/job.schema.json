@@ -644,6 +644,20 @@
             "allow_unscanned": {"type": "boolean", "description": "An unscanned image fails unless this is true. Default false."}
           }
         },
+        "signed_by": {
+          "type": "object",
+          "description": "ecr-promote only: the source image must have a complete ECR managed-signing record for this AWS Signer profile.",
+          "additionalProperties": false,
+          "required": ["profile"],
+          "properties": {
+            "profile": {
+              "type": "string",
+              "description": "The ARN of an AWS Signer signing profile. This reads ECR's managed-signing record, not a cryptographic verification.",
+              "pattern": "^arn:aws[a-z-]*:signer:[a-z0-9-]+:\\d{12}:/signing-profiles/[A-Za-z0-9_]{2,64}(/[A-Za-z0-9]{10})?$"
+            },
+            "wait": {"type": "string", "description": "How long the leg waits for a signing record still in progress, 1s to 2h. Default 10m."}
+          }
+        },
         "tag": {
           "type": "string",
           "description": "ecr-promote only: an extra tag to put on the promoted image in the service's repository, such as stable. It may move from another image; the version tag never does. Placeholders {name} are allowed.",

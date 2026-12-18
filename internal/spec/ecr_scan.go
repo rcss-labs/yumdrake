@@ -1,6 +1,7 @@
 package spec
 
 import (
+	"regexp"
 	"strings"
 	"time"
 
@@ -157,4 +158,46 @@ var signedByFields = []string{"profile", "wait"}
 type SignedBy struct {
 	Profile string        `json:"profile"`
 	Wait    time.Duration `json:"wait,omitempty"`
+}
+
+// signingProfilePattern matches an AWS Signer signing profile ARN, with the
+// optional version suffix that ECR records.
+var signingProfilePattern = regexp.MustCompile(`^arn:aws[a-z-]*:signer:[a-z0-9-]+:\d{12}:/signing-profiles/[A-Za-z0-9_]{2,64}(/[A-Za-z0-9]{10})?$`)
+
+// signedBy reads an ecr-promote step's signed_by mapping: profile (required, a
+// literal AWS Signer signing profile ARN) and wait (1s to 2h, DefaultSigningWait
+// when left out).
+func (p *parser) signedBy(n *yaml.Node) *SignedBy {
+	fields := p.fields(n, "signed_by", signedByFields...)
+	if fields == nil {
+		return nil
+	}
+	signed := &SignedBy{Wait: DefaultSigningWait}
+	if node := fields["profile"]; node == nil {
+		p.add(n.Line, "signed_by needs profile: the ARN of an AWS Signer signing profile")
+	} else {
+		profile := p.text(node, "signed_by profile")
+		switch {
+		case strings.Contains(profile, "{"):
+			p.add(node.Line, "signed_by profile cannot use placeholders: the profile an approver reads is fixed when the job is read")
+		case !signingProfilePattern.MatchString(profile):
+			p.add(node.Line, "signed_by profile %q is not an AWS Signer signing profile ARN such as arn:aws:signer:eu-central-1:123456789012:/signing-profiles/release", profile)
+		default:
+			signed.Profile = profile
+		}
+	}
+	if node := fields["wait"]; node != nil {
+		text := p.text(node, "signed_by wait")
+		wait, err := time.ParseDuration(text)
+		switch {
+		case text == "":
+		case err != nil:
+			p.add(node.Line, "signed_by wait %q is not a duration such as 30s or 10m", text)
+		case wait < time.Second || wait > MaxSigningWait:
+			p.add(node.Line, "signed_by wait %q must be between 1s and 2h", text)
+		default:
+			signed.Wait = wait
+		}
+	}
+	return signed
 }

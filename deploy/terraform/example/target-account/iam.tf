@@ -354,8 +354,11 @@ data "aws_iam_policy_document" "deployment" {
   dynamic "statement" {
     for_each = var.enable_ecr_promote && length(var.ecr_promote_source_repository_arns) > 0 ? [1] : []
     content {
-      sid       = "ReadImagesOfNamedSourceRepositories"
-      actions   = ["ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer", "ecr:DescribeImages", "ecr:BatchCheckLayerAvailability", "ecr:DescribeImageScanFindings"]
+      sid = "ReadImagesOfNamedSourceRepositories"
+      actions = concat(
+        ["ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer", "ecr:DescribeImages", "ecr:BatchCheckLayerAvailability", "ecr:DescribeImageScanFindings"],
+        var.ecr_promote_read_signing_status ? ["ecr:DescribeImageSigningStatus"] : []
+      )
       resources = var.ecr_promote_source_repository_arns
     }
   }

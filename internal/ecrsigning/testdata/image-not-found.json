@@ -1,0 +1,1 @@
+{"__type":"ImageNotFoundException","message":"The image with imageDigest 'sha256:0000000000000000000000000000000000000000000000000000000000000001' does not exist within the repository with name 'apps/api' in the registry with id '111111111111'"}

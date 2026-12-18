@@ -855,6 +855,9 @@ func (p *parser) ecrPromoteStep(n *yaml.Node, fields map[string]*yaml.Node, step
 	if node := fields["scan"]; node != nil {
 		step.Scan = p.scanGate(node)
 	}
+	if node := fields["signed_by"]; node != nil {
+		step.SignedBy = p.signedBy(node)
+	}
 }
 
 func (p *parser) runCodeStep(n *yaml.Node, fields map[string]*yaml.Node, step *Step) {

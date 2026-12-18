@@ -177,3 +177,44 @@ func TestFakeServesScanPages(t *testing.T) {
 		t.Fatalf("Count = %d, want 8", got)
 	}
 }
+
+func TestFakeServesSigningStatus(t *testing.T) {
+	ctx := context.Background()
+	w := ecrfake.NewWorld()
+	defer w.Close()
+	w.AddRepository(acct, region, "apps/api", false)
+	client := w.Client(acct, region)
+	digest := ecrfake.Digest([]byte("image"))
+	describe := func() (*ecr.DescribeImageSigningStatusOutput, error) {
+		return client.DescribeImageSigningStatus(ctx, &ecr.DescribeImageSigningStatusInput{
+			RegistryId: aws.String(acct), RepositoryName: aws.String("apps/api"),
+			ImageId: &ecrtypes.ImageIdentifier{ImageDigest: aws.String(digest)},
+		})
+	}
+
+	out, err := describe()
+	if err != nil || out.SigningStatuses == nil || len(out.SigningStatuses) != 0 {
+		t.Fatalf("nothing set: statuses = %+v, err = %v; want an empty list", out, err)
+	}
+
+	w.SetSigning(acct, region, "apps/api", digest, &ecr.DescribeImageSigningStatusOutput{
+		SigningStatuses: []ecrtypes.ImageSigningStatus{{SigningProfileArn: aws.String("arn:profile"), Status: ecrtypes.SigningStatusComplete}},
+	})
+	out, err = describe()
+	if err != nil || len(out.SigningStatuses) != 1 || out.SigningStatuses[0].Status != ecrtypes.SigningStatusComplete {
+		t.Fatalf("set = %+v, %v", out, err)
+	}
+
+	w.SetSigningError(acct, region, "apps/api", digest, &ecrtypes.ImageNotFoundException{Message: aws.String("gone")})
+	if _, err := describe(); !ecrfake.IsCode(err, "ImageNotFoundException") {
+		t.Fatalf("set error: err = %v, want ImageNotFoundException", err)
+	}
+
+	w.Inject(ecrfake.Fault{Op: "DescribeImageSigningStatus", Times: 1, Err: errors.New("boom")})
+	if _, err := describe(); err == nil || err.Error() != "boom" {
+		t.Fatalf("injected fault: err = %v", err)
+	}
+	if got := w.Count("DescribeImageSigningStatus"); got != 4 {
+		t.Fatalf("Count = %d, want 4", got)
+	}
+}
