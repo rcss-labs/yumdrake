@@ -150,6 +150,17 @@ A `terragrunt-plan` or `terragrunt-apply` step runs Terragrunt in a one-off task
 - **A timed-out apply.** An apply that passes its timeout is stopped; Terraform may leave its state lock, which you remove with `terragrunt force-unlock`.
 - **Who can change what.** Whoever can write a job file can run Terraform with the role of its run location. Protect job files as you protect the code that deploys, name only run locations whose roles you would give to a CI job, and put `approve` on every `terragrunt-apply` so that a person reads the plan before it is applied.
 
+## Helm steps
+
+A `helm-diff`, `helm-upgrade`, `helm-rollback` or `helm-uninstall` step runs Helm in a one-off task of a run location. The task reaches the cluster only with the location's task role, through its EKS access entry. Admin, Helm holds an image, exact versions, the clusters per run location and the private repositories, and no cluster credential.
+
+- **Values and manifests stay in the task.** The chart's rendered manifests, the values files and the `set` values never leave it. The inspect task keeps a summary of the change (the kind, namespace, name and change of each resource, and counts) and the release's revision, and a SHA-256 of the full diff, which it computes and never prints.
+- **Private repositories.** A repository's password is encrypted under `helm-repository` and decrypted only by the orchestrator and the runner. The runner gives the user name and the password to the task as masked variables, so neither reaches the copied log, the leg's outcome or the audit record. A password that cannot be read fails the leg.
+- **Stale is refused.** The act task pulls the chart again and refuses to upgrade or roll back unless the chart digest, the release's revision and the diff's hash are the ones the inspect task found. Nothing changes in that case.
+- **What the run page shows.** Kinds, names, change types and counts. Never a value, a manifest or a credential.
+- **Who can change what.** Whoever can write a job file can run Helm with the role of its run location. Protect job files as you protect the code that deploys, name only run locations whose roles you would give to a CI job, and put `approve` on `helm-uninstall` and on each `helm-upgrade` or `helm-rollback` that must be reviewed before it changes a release.
+- **No restore.** Yumdrake does not undo a Helm change. A restore lists the leg as not undone.
+
 ## Webhooks of jobs
 
 `notify.webhook` makes the **orchestrator** call an address chosen by whoever writes the job, and the orchestrator sits next to the database, the cache and the internal API. What stops it:
@@ -210,7 +221,7 @@ A token of a `service` account acts as that account. Whoever holds the token (a 
 
 ## Encryption and KMS purposes
 
-Stored secrets are encrypted before they reach the database: GitHub tokens and App keys, TerraDuckTel API keys, AWS access keys, the Slack token and the SAML keys. Config copies and archived logs are encrypted when they are written to a directory.
+Stored secrets are encrypted before they reach the database: GitHub tokens and App keys, TerraDuckTel API keys, Helm repository passwords, AWS access keys, the Slack token and the SAML keys. Config copies and archived logs are encrypted when they are written to a directory.
 
 Connection secrets stay write-only when an administrator edits a connection. Edits never return a secret. An empty secret field keeps the stored ciphertext as it is; a new secret is encrypted under the same purpose as the one it replaces. The audit record of an edit (`connection.update` for GitHub, `aws_account.update` for AWS) lists the connection and the names of the fields that changed, never their values.
 
@@ -225,6 +236,7 @@ There are two modes (`YUMDRAKE_SECRETS_MODE`):
 | `aws-deploy` | Deployment access keys | **Runner only** |
 | `github-connection` | GitHub tokens and App private keys | Orchestrator and runner |
 | `terraducktel-connection` | TerraDuckTel API keys | Orchestrator and runner |
+| `helm-repository` | Passwords of private Helm chart repositories | Orchestrator and runner |
 | `slack` | The Slack bot token | Orchestrator |
 | `saml-sp-key` | The SAML signing key | Orchestrator |
 | `saml-relay-key` | The key that seals SAML sign-in state | Orchestrator |
