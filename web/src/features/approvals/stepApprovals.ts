@@ -17,6 +17,14 @@ export const stepApprovalsRefreshMs = 15_000
 export const runStepApprovalsKey = (runId: number | string): QueryKey => ['step-approvals', 'run', String(runId)]
 export const openStepApprovalsKey: QueryKey = ['step-approvals', 'open']
 
+/** Only web links open from a card: http, https or a path on this site. Anything else (javascript:, data:, a path starting `/\`) is not shown. */
+export function safeLink(link: string): string | undefined {
+  const trimmed = link.trim()
+  if (/^https?:\/\//i.test(trimmed)) return trimmed
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//') && !trimmed.startsWith('/\\')) return trimmed
+  return undefined
+}
+
 // A nil list from the server is an empty one.
 const withList = (data: StepApprovalsResponse): StepApprovalsResponse => ({ step_approvals: data.step_approvals ?? [] })
 
@@ -49,7 +57,7 @@ export interface DecideStepApprovalVariables {
 }
 
 /**
- * POST /api/v1/step-approvals/{id}/approve or /reject with { comment }. A success refreshes the run's step
+ * POST /api/v1/step-approvals/{id}/approve or /reject with { comment }. Either outcome refreshes the run's step
  * approvals, the open list, the run and the approvals page. `useApiMutation` is not used because its body
  * would carry the id and decision too; the server only takes the comment.
  */
@@ -59,7 +67,8 @@ export function useDecideStepApproval() {
     mutationFn: async ({ id, decision, comment }) => {
       await api<undefined>('POST', `/api/v1/step-approvals/${id}/${decision}`, { comment })
     },
-    onSuccess: async (_result, { runId }) => {
+    // Settled, not success: a refused decision (409) also means the card on screen is stale.
+    onSettled: async (_result, _error, { runId }) => {
       await Promise.all(
         [runStepApprovalsKey(runId), openStepApprovalsKey, runsKey, approvalsKey].map((queryKey) => queryClient.invalidateQueries({ queryKey })),
       )

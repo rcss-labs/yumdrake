@@ -135,7 +135,7 @@ A job can say `approval.when.labels: [prod]`. A run in such an environment goes 
 Rules:
 
 - The approver needs the `approve` permission for the run's label, environment and folder.
-- The approver must not be the person who started the run. A global admin may approve their own run, unless the job sets `approval.from`: then nobody, administrators included, approves a run they started, and only the people it names may approve.
+- The approver must not be the person who started the run. A global admin may approve their own run, unless the job sets `approval.from`: then nobody, administrators included, approves a run they started, and only the people it names may approve. A label of `approval.when` that no `approval.from` entry names keeps the plain rules, so an admin may approve their own run there. Rejecting a job approval needs only the `approve` permission, as before. Mid-run approvals differ: there, rejecting also needs to be named in `from`.
 - Approving names the plan the approver saw. If the plan changed, the approval is refused.
 - An approval that arrives after the window expires the run instead.
 

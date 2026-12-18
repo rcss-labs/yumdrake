@@ -3,7 +3,7 @@ import { useId, useState } from 'react'
 import { errorMessage } from '../../api/client'
 import type { StepApproval } from '../../api/types'
 import { Button, Card, ConfirmDialog, Field, Note, Time } from '../../ui'
-import { stepApprovalsRefreshMs, useDecideStepApproval, useRunStepApprovals } from '../approvals/stepApprovals'
+import { safeLink, stepApprovalsRefreshMs, useDecideStepApproval, useRunStepApprovals } from '../approvals/stepApprovals'
 import './step-approvals.css'
 
 const stateLabels: Record<Exclude<StepApproval['state'], 'open'>, string> = {
@@ -11,13 +11,6 @@ const stateLabels: Record<Exclude<StepApproval['state'], 'open'>, string> = {
   rejected: 'Rejected',
   expired: 'Expired',
   cancelled: 'Cancelled',
-}
-
-/** Only web links open from a card: http, https or a path on this site. Anything else (javascript:, data:) is not shown. */
-function safeLink(link: string): string | undefined {
-  const trimmed = link.trim()
-  if (/^https?:\/\//i.test(trimmed) || (trimmed.startsWith('/') && !trimmed.startsWith('//'))) return trimmed
-  return undefined
 }
 
 /** "Needs 2 approvals" when more than one is needed, otherwise nothing. */
@@ -42,12 +35,13 @@ export function StepApprovalsPanel({ runId, runFinal = false }: StepApprovalsPan
   const headingId = useId()
   const query = useRunStepApprovals(runId, { refetchInterval: runFinal ? undefined : stepApprovalsRefreshMs })
   const approvals = query.data?.step_approvals ?? []
-  if (approvals.length === 0) return null
+  if (approvals.length === 0 && !query.error) return null
   return (
     <section className="step-approvals" aria-labelledby={headingId}>
       <h2 id={headingId} className="step-approvals-heading">
         Step approvals
       </h2>
+      {query.error && <Note tone="error">{errorMessage(query.error)}</Note>}
       {inDisplayOrder(approvals).map((approval) => (
         <StepApprovalCard key={approval.id} approval={approval} />
       ))}
@@ -86,6 +80,7 @@ function StepApprovalCard({ approval }: { approval: StepApproval }) {
           )}
         </p>
       )}
+      {approval.state !== 'open' && approval.comment && <p className="step-approval-state-comment">{approval.comment}</p>}
       {approval.summary && <p className="step-approval-summary">{approval.summary}</p>}
       {link && (
         <a className="step-approval-link" href={link} target="_blank" rel="noopener noreferrer">

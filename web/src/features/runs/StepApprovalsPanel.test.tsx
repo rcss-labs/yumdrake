@@ -1,7 +1,7 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { StepApproval } from '../../api/types'
 import { renderApp } from '../../test/render'
 import { adminMe, failNext, requests, server } from '../../test/server'
@@ -37,8 +37,17 @@ function approval(overrides: Partial<StepApproval> = {}): StepApproval {
   }
 }
 
+// How many times the run's approvals were read since the last serveApprovals call.
+let listReads = 0
+
 function serveApprovals(list: StepApproval[]) {
-  server.use(http.get(`/api/v1/runs/${runId}/step-approvals`, () => HttpResponse.json({ step_approvals: list })))
+  listReads = 0
+  server.use(
+    http.get(`/api/v1/runs/${runId}/step-approvals`, () => {
+      listReads += 1
+      return HttpResponse.json({ step_approvals: list })
+    }),
+  )
 }
 
 describe('StepApprovalsPanel', () => {
@@ -131,5 +140,100 @@ describe('StepApprovalsPanel', () => {
     expect(details).toHaveAttribute('href', 'https://example.test/change/9')
     expect(details).toHaveAttribute('target', '_blank')
     expect(details).toHaveAttribute('rel', 'noopener noreferrer')
+  })
+
+  it.each(['javascript:alert(1)', '/\\evil.example', '//evil.example'])('shows no Details link for the unsafe link %s', async (link) => {
+    serveApprovals([approval({ link })])
+    renderApp(<StepApprovalsPanel runId={runId} />, { me: adminMe })
+    const card = await screen.findByRole('article', { name: 'Confirm the schema migration' })
+    expect(within(card).queryByRole('link', { name: 'Details' })).not.toBeInTheDocument()
+  })
+
+  it('lists an open request before a closed one, even when the closed one was requested earlier', async () => {
+    serveApprovals([
+      approval({ id: 1, title: 'Closed first', state: 'approved', requested_at: '2026-11-27T09:00:00Z', decided_at: '2026-11-27T09:30:00Z' }),
+      approval({ id: 2, title: 'Open later', requested_at: '2026-11-27T10:00:00Z' }),
+    ])
+    renderApp(<StepApprovalsPanel runId={runId} />, { me: adminMe })
+    await screen.findByRole('article', { name: 'Open later' })
+    const titles = screen.getAllByRole('article').map((article) => article.querySelector('h3')?.textContent)
+    expect(titles).toEqual(['Open later', 'Closed first'])
+  })
+
+  it('counts only the approvals in "so far", not the rejections', async () => {
+    serveApprovals([
+      approval({
+        required: 3,
+        votes: [
+          { person: { user_id: 2, email: 'ada@example.test', name: 'Ada' }, decision: 'approved', comment: '', at: '2026-11-27T11:05:00Z' },
+          { person: { user_id: 3, email: 'bo@example.test', name: 'Bo' }, decision: 'rejected', comment: 'Not yet', at: '2026-11-27T11:06:00Z' },
+        ],
+      }),
+    ])
+    renderApp(<StepApprovalsPanel runId={runId} />, { me: adminMe })
+    const card = await screen.findByRole('article', { name: 'Confirm the schema migration' })
+    expect(within(card).getByText('1 of 3 so far')).toBeInTheDocument()
+    expect(within(card).getByText('Not yet', { exact: false })).toBeInTheDocument()
+  })
+
+  it('shows an error note when the approvals cannot be loaded', async () => {
+    failNext('GET', `/api/v1/runs/${runId}/step-approvals`, 500, 'internal', 'Could not load the step approvals.')
+    renderApp(<StepApprovalsPanel runId={runId} />, { me: adminMe })
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the step approvals.')
+  })
+
+  it('shows the comment of a closed request under its state', async () => {
+    serveApprovals([
+      approval({
+        state: 'cancelled',
+        comment: 'Superseded by the next release.',
+        decided_at: '2026-11-27T12:00:00Z',
+      }),
+    ])
+    renderApp(<StepApprovalsPanel runId={runId} />, { me: adminMe })
+    const card = await screen.findByRole('article', { name: 'Confirm the schema migration' })
+    expect(within(card).getByText('Superseded by the next release.')).toBeInTheDocument()
+  })
+
+  it('reloads the approvals after a refused decision, so a stale card is corrected', async () => {
+    failNext('POST', '/api/v1/step-approvals/7/approve', 409, 'conflict', 'This approval was already decided.')
+    serveApprovals([approval()])
+    renderApp(<StepApprovalsPanel runId={runId} />, { me: adminMe })
+    const card = await screen.findByRole('article', { name: 'Confirm the schema migration' })
+    const readsBefore = listReads
+    await userEvent.click(within(card).getByRole('button', { name: 'Approve' }))
+    await within(card).findByText('This approval was already decided.')
+    await waitFor(() => expect(listReads).toBeGreaterThan(readsBefore))
+  })
+
+  describe('while the run is not final', () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout', 'Date'], shouldAdvanceTime: true })
+    })
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it('refreshes the approvals every 15 seconds', async () => {
+      serveApprovals([approval()])
+      renderApp(<StepApprovalsPanel runId={runId} runFinal={false} />, { me: adminMe })
+      await screen.findByRole('article', { name: 'Confirm the schema migration' })
+      const before = listReads
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(15_000)
+      })
+      await waitFor(() => expect(listReads).toBeGreaterThan(before))
+    })
+
+    it('stops refreshing once the run is final', async () => {
+      serveApprovals([approval()])
+      renderApp(<StepApprovalsPanel runId={runId} runFinal />, { me: adminMe })
+      await screen.findByRole('article', { name: 'Confirm the schema migration' })
+      const before = listReads
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(45_000)
+      })
+      expect(listReads).toBe(before)
+    })
   })
 })

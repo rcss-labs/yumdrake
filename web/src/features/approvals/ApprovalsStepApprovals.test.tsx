@@ -53,6 +53,21 @@ describe('the approvals page: waiting in a run', () => {
     expect(within(section).getByRole('link', { name: 'Run #103' })).toHaveAttribute('href', '/runs/103')
   })
 
+  it('shows the summary and a safe details link on each row', async () => {
+    serveOpenStepApprovals([waitingStepApproval({ summary: 'Drops the old index', link: 'https://example.test/change/9' })])
+    renderApp(<App />, { route, me: adminMe })
+    const section = await screen.findByRole('region', { name: 'Waiting in a run' })
+    expect(within(section).getByText('Drops the old index')).toBeInTheDocument()
+    expect(within(section).getByRole('link', { name: 'Details' })).toHaveAttribute('href', 'https://example.test/change/9')
+  })
+
+  it('shows no details link for an unsafe link', async () => {
+    serveOpenStepApprovals([waitingStepApproval({ link: 'javascript:alert(1)' })])
+    renderApp(<App />, { route, me: adminMe })
+    const section = await screen.findByRole('region', { name: 'Waiting in a run' })
+    expect(within(section).queryByRole('link', { name: 'Details' })).not.toBeInTheDocument()
+  })
+
   it('hides the section when no step approval is open', async () => {
     const run = mockState().runs.find((candidate) => candidate.id === 103)
     if (run) run.state = 'queued'
