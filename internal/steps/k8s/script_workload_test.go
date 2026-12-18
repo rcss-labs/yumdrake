@@ -512,3 +512,90 @@ func TestWorkloadPlanErrors(t *testing.T) {
 		}
 	})
 }
+
+// A lower-case "error:" line (kustomize, YAML, kubectl's own) quotes the
+// value it refuses in any quote style; none of it may reach the log.
+func TestErrorLinesRedactEveryQuoteStyle(t *testing.T) {
+	script, err := restartScript(workloadInput(spec.ActionK8sRestart, func(p *manifest.PlannedK8s) { p.Workload = "deployment/x" }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := newScriptEnv(t)
+	e.handle(handler(
+		`*"get deployment x -o name"*) echo deployment.apps/x ;;`,
+		"*\"rollout restart\"*) printf '%s\\n' \"error: bad \\\"SECRET-VALUE\\\" then 'hunter2' then \\`CONFIGMAP-VALUE\\` end\" >&2; exit 1 ;;",
+	))
+	code, out := e.run(script, testOut)
+	if code != ExitKubectl {
+		t.Fatalf("exit %d, want %d: %s", code, ExitKubectl, out)
+	}
+	if want := "error: bad \"***\" then '***' then `***` end"; !strings.Contains(out, want) {
+		t.Errorf("output = %q, want it to contain %q", out, want)
+	}
+}
+
+// kubectl rollout status always errors for a StatefulSet with updateStrategy
+// OnDelete: scale waits on readyReplicas instead, restart is refused.
+func TestOnDeleteStatefulSet(t *testing.T) {
+	t.Run("scale waits on readyReplicas", func(t *testing.T) {
+		script, err := scaleScript(scaleInput(func(p *manifest.PlannedK8s) {
+			p.Workload = "statefulset/x"
+			p.Replicas = intPtr(4)
+		}, map[string]string{"previous_replicas": "2"}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		e := newScriptEnv(t)
+		e.handle(handler(
+			failCase("rollout status", "error: rollout status is only available for RollingUpdate strategy type", 1),
+			printCase("updateStrategy", "OnDelete"),
+			printCase("readyReplicas", "4|4"),
+			printCase("jsonpath", "2"),
+			`*"scale statefulset/x"*) echo scaled ;;`,
+		))
+		if code, out := e.run(script, testOut); code != 0 {
+			t.Fatalf("exit %d: %s", code, out)
+		}
+		assertKept(t, e, ObjectsFile, "StatefulSet\tx\tchange\t4\t2\t-\t-\t-\t-\t-\n")
+	})
+	t.Run("scale times out when the pods never get ready", func(t *testing.T) {
+		script, err := scaleScript(scaleInput(func(p *manifest.PlannedK8s) {
+			p.Workload = "statefulset/x"
+			p.Replicas = intPtr(4)
+			p.Timeout = time.Second
+		}, map[string]string{"previous_replicas": "2"}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		e := newScriptEnv(t)
+		e.handle(handler(
+			printCase("updateStrategy", "OnDelete"),
+			printCase("readyReplicas", "4|"),
+			printCase("jsonpath", "2"),
+			`*"scale statefulset/x"*) echo scaled ;;`,
+		))
+		if code, out := e.run(script, testOut); code != ExitTimeout {
+			t.Fatalf("exit %d, want %d: %s", code, ExitTimeout, out)
+		}
+	})
+	t.Run("restart is refused", func(t *testing.T) {
+		script, err := restartScript(workloadInput(spec.ActionK8sRestart, func(p *manifest.PlannedK8s) { p.Workload = "statefulset/x" }))
+		if err != nil {
+			t.Fatal(err)
+		}
+		e := newScriptEnv(t)
+		e.handle(handler(
+			`*"get statefulset x -o name"*) echo statefulset.apps/x ;;`,
+			printCase("updateStrategy", "OnDelete"),
+		))
+		code, out := e.run(script, testOut)
+		if code != ExitRefused || !strings.Contains(out, "updateStrategy OnDelete") {
+			t.Fatalf("exit %d, want %d: %s", code, ExitRefused, out)
+		}
+		for _, c := range workloadCalls(e) {
+			if strings.Contains(c, "rollout restart") {
+				t.Errorf("the restart was made: %s", c)
+			}
+		}
+	})
+}

@@ -444,7 +444,7 @@ func (l *legRun) exitText(status int) string {
 	case ExitNotFound:
 		return "the namespace, workload, CronJob or HPA does not exist"
 	case ExitRefused:
-		return "the manifest was refused; see the log"
+		return "refused: see the log for why; nothing was changed"
 	case ExitStale:
 		return "the cluster changed since the inspection; nothing was changed; run the job again"
 	case ExitKubectl:

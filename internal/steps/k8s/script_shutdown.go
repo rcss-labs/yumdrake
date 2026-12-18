@@ -298,6 +298,14 @@ func runIDText(in ScriptInput) (string, error) {
 	return strconv.FormatInt(in.RunID, 10), nil
 }
 
+// refuseTooMany exits ExitRefused when yd_classify found more objects than
+// the objects file and the approval can hold: the act task could never match
+// a truncated inspection (it would always end ExitStale).
+func (b *builder) refuseTooMany() {
+	b.Line(`[ "$(awk 'END { print NR }' "$yd_tmp/now")" -le %d ] || yd_fail %d %s`, MaxObjects, ExitRefused,
+		kubescript.Quote(fmt.Sprintf("more than %d objects; narrow it with selector; nothing was changed", MaxObjects)))
+}
+
 func shutdownInspectScript(in ScriptInput) (string, error) {
 	b, err := newBuilder(in)
 	if err != nil {
@@ -306,6 +314,7 @@ func shutdownInspectScript(in ScriptInput) (string, error) {
 	b.classifyFuncs(awkShutdownClassify)
 	b.Line(`yd_list`)
 	b.Line(`yd_classify`)
+	b.refuseTooMany()
 	b.hpaView()
 	b.writeObjects(`"$yd_tmp/now"`, true)
 	b.reportCounts()
@@ -320,6 +329,7 @@ func resumeInspectScript(in ScriptInput) (string, error) {
 	b.classifyFuncs(awkResumeClassify)
 	b.Line(`yd_list`)
 	b.Line(`yd_classify`)
+	b.refuseTooMany()
 	b.hpaView()
 	b.writeObjects(`"$yd_tmp/now"`, true)
 	b.reportCounts()
@@ -412,8 +422,9 @@ func resumeScript(in ScriptInput) (string, error) {
   echo "restored $yd_res/$yd_name"
 `)
 	// 2. Wait for every restored workload.
+	b.rollFunc()
 	b.forEachAct(`  case $yd_res in cronjob) continue ;; esac
-  if ! yd_k rollout status "$yd_res/$yd_name" --timeout=` + strconv.Itoa(b.timeoutSeconds) + `s </dev/null >/dev/null; then
+  if ! yd_roll "$yd_res/$yd_name"; then
     yd_errs
     if grep -q 'timed out' "$yd_tmp/err"; then yd_fail ` + fmt.Sprint(ExitTimeout) + ` "$yd_res/$yd_name was not ready within ` + strconv.Itoa(b.timeoutSeconds) + ` seconds; the records are kept, run again"; fi
     yd_fail ` + fmt.Sprint(ExitKubectl) + ` "the rollout of $yd_res/$yd_name failed; the records are kept, run again"

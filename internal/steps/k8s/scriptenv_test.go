@@ -18,7 +18,7 @@ import (
 // when one shows up in the output or in a kept file.
 var leakMarkers = []string{"SECRET-VALUE", "hunter2", "CONFIGMAP-VALUE", "MANIFEST-BODY"}
 
-var coreTools = []string{"openssl", "sed", "awk", "mktemp", "grep", "cat", "rm", "mkdir", "tr", "sort", "head", "tail", "touch", "printf", "wc", "date", "sleep", "cut"}
+var coreTools = []string{"openssl", "sed", "awk", "mktemp", "grep", "cat", "rm", "mkdir", "tr", "sort", "head", "tail", "touch", "printf", "wc", "date", "sleep", "cut", "diff"}
 
 // scriptEnv is a temp workspace the scripts run in, with a tool folder as the
 // only PATH, so a missing tool really is missing. kubectl is

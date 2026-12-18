@@ -82,6 +82,7 @@ func (b *builder) jobFromManifest(file string) {
 	b.Line(`case $yd_head in 'batch/v1|Job|'|'batch/v1|Job|'%s) ;; 'batch/v1|Job|'*) yd_fail %d %s ;; *) yd_fail %d 'the manifest object must be a batch/v1 Job' ;; esac`,
 		kubescript.Quote(ns), ExitRefused, kubescript.Quote("the manifest's namespace is not "+ns), ExitRefused)
 	b.Line(`kubectl patch --local --type=merge -p %s -f "$yd_src" -o yaml >"$yd_tmp/job.yaml" 2>/dev/null || yd_fail %d 'the manifest could not be read'`, kubescript.Quote(jobPatch(b.in)), ExitRender)
+	b.capDeadline()
 }
 
 // jobFromCronJob builds $yd_tmp/job.yaml from the CronJob's template.
@@ -89,6 +90,21 @@ func (b *builder) jobFromCronJob(name string) {
 	b.Line(`yd_k create job %s --from=%s --dry-run=client -o yaml >"$yd_tmp/raw.yaml" || { yd_errs; if grep -q NotFound "$yd_tmp/err"; then yd_fail %d %s; fi; yd_fail %d 'could not make a Job from the CronJob'; }`,
 		kubescript.Quote(b.in.JobName), kubescript.Quote("cronjob/"+name), ExitNotFound, kubescript.Quote("cronjob "+name+" does not exist"), ExitKubectl)
 	b.Line(`kubectl patch --local --type=merge -p %s -f "$yd_tmp/raw.yaml" -o yaml >"$yd_tmp/job.yaml" 2>/dev/null || yd_fail %d 'the Job could not be read'`, kubescript.Quote(jobPatch(b.in)), ExitRender)
+	b.capDeadline()
+}
+
+// capDeadline makes sure the Job stops by itself when the step's timeout is
+// over, so a task killed by run-code's bound does not leave it running: a
+// missing, unreadable or longer spec.activeDeadlineSeconds is set to the
+// timeout, a shorter one the manifest asks for stays. Deciding in the script
+// (not in the merge patch) is what lets the smaller of the two win.
+func (b *builder) capDeadline() {
+	b.Line(`yd_ad=$(kubectl patch --local --type=merge -p '{}' -f "$yd_tmp/job.yaml" -o jsonpath='{.spec.activeDeadlineSeconds}' 2>/dev/null) || yd_fail %d 'the Job could not be read'`, ExitRender)
+	b.Line(`case $yd_ad in ''|*[!0-9]*|??????????*) yd_cap=1 ;; *) yd_cap=0; [ "$yd_ad" -le %d ] || yd_cap=1 ;; esac`, b.timeoutSeconds)
+	b.Line(`if [ "$yd_cap" = 1 ]; then`)
+	b.Line(`  kubectl patch --local --type=merge -p %s -f "$yd_tmp/job.yaml" -o yaml >"$yd_tmp/job.capped" 2>/dev/null && cat "$yd_tmp/job.capped" >"$yd_tmp/job.yaml" || yd_fail %d 'the Job could not be read'`,
+		kubescript.Quote(fmt.Sprintf(`{"spec":{"activeDeadlineSeconds":%d}}`, b.timeoutSeconds)), ExitRender)
+	b.Line(`fi`)
 }
 
 // requireResources refuses a Job whose container or initContainer lacks
@@ -165,10 +181,6 @@ Failed=True
 	b.Line(`if [ "$yd_status" = Failed ]; then yd_logtail; yd_fail %d 'the Job failed'; fi`, ExitJobFailed)
 }
 
-func (b *builder) timeTools() {
-	b.Line(`for yd_tool in date sleep cut; do command -v "$yd_tool" >/dev/null 2>&1 || yd_fail %d "the image has no $yd_tool"; done`, ExitMissingTool)
-}
-
 // jobScript is the act task of k8s-job.
 func jobScript(in ScriptInput) (string, error) {
 	if err := jobSteps(in); err != nil {
@@ -191,7 +203,6 @@ func jobScript(in ScriptInput) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	b.timeTools()
 	if file != "" {
 		b.jobFromManifest(file)
 	} else {
@@ -220,7 +231,6 @@ func cronJobScript(in ScriptInput) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		b.timeTools()
 		b.jobFromCronJob(p.CronJob)
 		b.requireResources()
 		b.createJob()
@@ -260,7 +270,8 @@ func cronJobSuspendScript(in ScriptInput, suspend bool) (string, error) {
 	return b.keep(), nil
 }
 
-// jobCleanupScript deletes the Job in.JobName if it exists.
+// jobCleanupScript deletes the Job in.JobName if it exists and carries this
+// run's label; a Job of that name that another run made is left alone.
 func jobCleanupScript(in ScriptInput) (string, error) {
 	if err := jobSteps(in); err != nil {
 		return "", err
@@ -269,7 +280,8 @@ func jobCleanupScript(in ScriptInput) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	b.Line(`yd_k delete job %s --ignore-not-found --wait=false --cascade=background >/dev/null || { yd_errs; yd_fail %d 'could not delete the Job'; }`, kubescript.Quote(in.JobName), ExitKubectl)
+	b.Line(`yd_k delete job -l %s --field-selector %s --ignore-not-found --wait=false --cascade=background >/dev/null || { yd_errs; yd_fail %d 'could not delete the Job'; }`,
+		kubescript.Quote(RunLabel+"="+fmt.Sprint(in.RunID)), kubescript.Quote("metadata.name="+in.JobName), ExitKubectl)
 	b.report("deleted", "true")
 	return b.keep(), nil
 }

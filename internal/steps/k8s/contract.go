@@ -55,7 +55,7 @@ const (
 	ExitVersion     = 11 // kubectl is not the version Admin, Helm pins
 	ExitCluster     = 12 // the kubeconfig could not be made or the cluster refused the task role
 	ExitNotFound    = 13 // the namespace, workload, CronJob or HPA does not exist
-	ExitRefused     = 14 // the manifest is refused (see the log): not one Job, no requests and limits, another namespace, a cluster-wide kind
+	ExitRefused     = 14 // the step is refused before it changes anything (see the log): not one Job, no requests and limits, another namespace, a cluster-wide kind
 	ExitStale       = 15 // the cluster moved since the inspect task; nothing was changed
 	ExitKubectl     = 16 // a kubectl command failed
 	ExitTimeout     = 17 // the Job, rollout or readiness did not finish within the timeout
