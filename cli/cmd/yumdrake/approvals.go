@@ -100,9 +100,13 @@ func approvalsList(args []string, stdout, stderr io.Writer, e env) int {
 			s.printf("\n")
 		}
 		table := cli.NewTable(stdout)
-		table.Row("STEP APPROVAL", "RUN", "JOB", "ENV", "STEP", "TITLE", "NEEDS", "EXPIRES")
+		table.Row("STEP APPROVAL", "RUN", "JOB", "ENV", "STEP", "TITLE", "NEEDS", "EXPIRES", "YOU CAN APPROVE")
 		for _, a := range steps.StepApprovals {
-			table.Row(itoa(a.ID), itoa(a.RunID), a.Job, a.Environment, a.Step, orDash(a.Title), "needs "+strconv.Itoa(a.Required), formatTimePtr(a.ExpiresAt))
+			can := "yes"
+			if !a.MayDecide {
+				can = "no: " + orDash(a.Reason)
+			}
+			table.Row(itoa(a.ID), itoa(a.RunID), a.Job, a.Environment, a.Step, orDash(a.Title), "needs "+strconv.Itoa(a.Required), formatTimePtr(a.ExpiresAt), can)
 		}
 		_ = table.Flush()
 	}

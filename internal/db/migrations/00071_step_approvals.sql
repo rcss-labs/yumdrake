@@ -6,7 +6,7 @@
 --
 -- A leg opens a request once per key: (leg_id, key) is how a later attempt of
 -- the same leg finds it again. The runner opens requests and may end its own
--- as expired or cancelled; people's decisions, the Slack messages and the
+-- as cancelled; the orchestrator expires them; people's decisions, the Slack messages and the
 -- audit are the orchestrator's.
 CREATE TABLE step_approvals (
     id              bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -50,10 +50,40 @@ CREATE TABLE step_approval_votes (
 );
 
 GRANT SELECT, INSERT, UPDATE, DELETE ON step_approvals, step_approval_votes TO yumdrake_orchestrator;
--- The runner opens its leg's requests and ends them as expired or cancelled;
--- it never sees the votes.
-GRANT SELECT, INSERT, UPDATE ON step_approvals TO yumdrake_runner;
+-- The runner opens its leg's requests and may end them as cancelled; it never
+-- sees the votes. UPDATE is granted by column, and the trigger below limits the
+-- values: a runner that is compromised cannot insert a request that is already
+-- approved, nor approve one.
+GRANT SELECT, INSERT ON step_approvals TO yumdrake_runner;
+GRANT UPDATE (state, comment, decided_at) ON step_approvals TO yumdrake_runner;
+
+-- +goose StatementBegin
+CREATE FUNCTION step_approvals_runner_guard() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF current_user <> 'yumdrake_runner' THEN
+        RETURN NEW;
+    END IF;
+    IF TG_OP = 'INSERT' THEN
+        IF NEW.state <> 'open' OR NEW.decided_by <> '[]'::jsonb OR NEW.decided_at IS NOT NULL OR NEW.announced_at IS NOT NULL THEN
+            RAISE EXCEPTION 'the runner may only open a step approval: it cannot insert one that is decided or announced'
+                USING ERRCODE = 'insufficient_privilege';
+        END IF;
+    ELSIF OLD.state <> 'open' OR NEW.state <> 'cancelled' THEN
+        RAISE EXCEPTION 'the runner may only cancel an open step approval'
+            USING ERRCODE = 'insufficient_privilege';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+-- +goose StatementEnd
+
+CREATE TRIGGER step_approvals_runner_guard
+    BEFORE INSERT OR UPDATE ON step_approvals
+    FOR EACH ROW EXECUTE FUNCTION step_approvals_runner_guard();
 
 -- +goose Down
 DROP TABLE step_approval_votes;
+DROP TRIGGER step_approvals_runner_guard ON step_approvals;
+DROP FUNCTION step_approvals_runner_guard();
 DROP TABLE step_approvals;

@@ -215,7 +215,11 @@ func (e *Engine) DecideStepApproval(ctx context.Context, p auth.Principal, id in
 			event = notify.StepApprovalRejected
 		}
 		ap.State, ap.DecidedBy = closeAs, by
-		if err := e.enqueueStepApprovalEvent(ctx, tx, ap, event, displayName(p), now); err != nil {
+		names := make([]string, len(by))
+		for i, person := range by {
+			names[i] = personName(person)
+		}
+		if err := e.enqueueStepApprovalEvent(ctx, tx, ap, event, strings.Join(names, ", "), now); err != nil {
 			return err
 		}
 		return e.advanceAfterAction(ctx, tx, run.ID, o)
@@ -439,6 +443,8 @@ func (e *Engine) stepApprovalViews(ctx context.Context, p auth.Principal, runs m
 			switch {
 			case err != nil:
 				return nil, err
+			case p.Token != nil && p.Token.ReadOnly:
+				view.Reason = "This token is read-only."
 			case denial != nil:
 				view.Reason = capitalized(denial.reason) + "."
 			case !e.now().Before(ap.ExpiresAt):
