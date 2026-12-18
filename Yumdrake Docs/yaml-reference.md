@@ -590,7 +590,8 @@ These actions give outputs without declaring any: they are always there, `output
 | `ecr-promote` | `image_digest` |
 | `git-checkout` | `commit` |
 | `github-workflow` | `run_url`, `conclusion` |
-| `terraducktel-apply`, `terraducktel-plan` | `run_id`, `run_url`, `workspace_id`, `add`, `change`, `destroy` |
+| `terraducktel-apply` | `run_id`, `run_url`, `workspace_id`, `add`, `change`, `destroy` |
+| `terraducktel-plan` | `run_id`, `run_url`, `workspace_id`, `add`, `change`, `destroy` |
 | `terraducktel-drift` | `workspace_id`, `drifted`, `detected_at` |
 | `run-job` | `run`, `result` |
 | `route53-record` | `record`, `previous`, `current` |
