@@ -268,7 +268,7 @@ func applyScript(in ScriptInput) (string, error) {
 	b.Line(`[ "$(head -n %d "$yd_tmp/list")" = "$(cat "$yd_tmp/expected")" ] || yd_fail %d %s`, MaxObjects, ExitStale, stale)
 	b.Line(`yd_k apply --server-side --field-manager=yumdrake -f "$yd_res" >/dev/null || { yd_errs; yd_fail %d 'kubectl apply failed'; }`, ExitKubectl)
 	b.Line(`while read -r yd_c yd_kind yd_name; do`)
-	b.Line(`  yd_k delete "$yd_kind/$yd_name" --ignore-not-found >/dev/null || { yd_errs; yd_fail %d 'applied, but a prune delete failed'; }`, ExitPartial)
+	b.Line(`  yd_k delete "$yd_kind" -l "$yd_label" --field-selector "metadata.name=$yd_name" --ignore-not-found >/dev/null || { yd_errs; yd_fail %d 'applied, but a prune delete failed'; }`, ExitPartial)
 	b.Line(`done < "$yd_tmp/prune"`)
 	b.report("add", `"$yd_add"`)
 	b.report("change", `"$yd_chg"`)

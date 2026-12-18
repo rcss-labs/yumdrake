@@ -321,7 +321,7 @@ func TestApplyAct(t *testing.T) {
 			strings.Contains(applies[0], "force") {
 			t.Errorf("applies = %v", applies)
 		}
-		wantDel := []string{"--request-timeout=60s -n shop delete ConfigMap/old --ignore-not-found", "--request-timeout=60s -n shop delete ConfigMap/zeta --ignore-not-found"}
+		wantDel := []string{"--request-timeout=60s -n shop delete ConfigMap -l yumdrake.io/apply-set=shop-set --field-selector metadata.name=old --ignore-not-found", "--request-timeout=60s -n shop delete ConfigMap -l yumdrake.io/apply-set=shop-set --field-selector metadata.name=zeta --ignore-not-found"}
 		if strings.Join(deletes, "|") != strings.Join(wantDel, "|") {
 			t.Errorf("deletes = %v", deletes)
 		}
