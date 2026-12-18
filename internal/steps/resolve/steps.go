@@ -172,6 +172,8 @@ func (s *serviceRun) planSteps(ctx context.Context) {
 			s.planTerragrunt(ctx, expanded, &plan)
 		case spec.IsHelm(step.Use):
 			s.planHelm(ctx, expanded, &plan)
+		case spec.IsEKS(step.Use):
+			s.planEKS(ctx, expanded, &plan)
 		case step.Use == "log-check":
 			s.planLogCheck(&plan)
 		case step.Use == spec.ActionHTTPRequest:
