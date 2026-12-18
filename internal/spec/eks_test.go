@@ -310,6 +310,7 @@ func TestEKSScaleSizesAreCheckedAfterExpansion(t *testing.T) {
 		fragment     string
 	}{
 		{"max 0", "0", "0", "0", "a node group's max must be at least 1"},
+		{"max 00", "0", "00", "0", `max "00" is not a whole number`},
 		{"min above max", "6", "5", "6", "min 6 is above max 5"},
 		{"not a number", "x", "5", "3", `min "x" is not a whole number`},
 		{"too large", "1", "10001", "3", `max "10001" is not a whole number`},
@@ -354,6 +355,21 @@ func TestEKSAddonFieldsAreFilledInAndCheckedAgain(t *testing.T) {
 				t.Errorf("problems = %q, want %q", problems, tc.fragment)
 			}
 		})
+	}
+}
+
+func TestEKSAddonVersionFilledInIsLimitedTo128Characters(t *testing.T) {
+	step := eksStepOf(t, ActionEKSAddon, `addon: "{name}"`, `version: "{ver}"`)
+	long := func(n int) string { return "v1.2.3-" + strings.Repeat("a", n-len("v1.2.3-")) }
+	for version, wantProblem := range map[string]bool{long(128): false, long(129): true} {
+		got, err := step.Expand(map[string]string{"name": "coredns", "ver": version})
+		if err != nil {
+			t.Fatalf("expand: %v", err)
+		}
+		problems := strings.Join(got.CheckExpanded(), "\n")
+		if has := strings.Contains(problems, "is invalid once the placeholders are filled in"); has != wantProblem {
+			t.Errorf("a %d-character version: problems = %q, want a problem: %v", len(version), problems, wantProblem)
+		}
 	}
 }
 

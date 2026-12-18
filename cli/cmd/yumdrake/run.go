@@ -505,9 +505,9 @@ func describeAction(step apispec.StepPlan) string {
 	case "asg-action":
 		return describeGroups(step)
 	case "eks-nodegroup":
-		return describeEKSNodegroup(step)
+		return describeEKSNodegroup(step) + "\n      " + notRestored
 	case "eks-addon":
-		return describeEKSAddon(step)
+		return describeEKSAddon(step) + "\n      " + notRestored
 	case "lambda-deploy":
 		return describeLambdaDeploy(step)
 	case "lambda-invoke":
@@ -659,7 +659,7 @@ func describeWorkflow(step apispec.StepPlan) string {
 	return fmt.Sprintf("Start workflow %s of %s at %s %s, and wait for its run; only a run that ends in success passes. A start that got no answer is never started twice. %s", step.Workflow, step.Repo, step.Ref, inputs, notRestored)
 }
 
-// notRestored ends the line of every EC2, RDS reboot and snapshot, Auto Scaling, ecs-scale and ecs-run-task step: a run of these is never offered a Restore.
+// notRestored ends the line of every EC2, RDS reboot and snapshot, Auto Scaling, EKS node group and add-on, ecs-scale and ecs-run-task step: a run of these is never offered a Restore.
 // An RDS stop or start ends with its own line that says the same.
 const notRestored = "Not covered by Restore."
 

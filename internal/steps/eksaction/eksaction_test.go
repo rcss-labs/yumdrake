@@ -590,3 +590,173 @@ func TestACancelAfterTheCallIsOnlyNoted(t *testing.T) {
 		t.Errorf("the update was not waited on: %v", f.eks.calls)
 	}
 }
+
+// approvedAfter makes the approval take d of (fake) time and run before, then approve.
+func approvedAfter(f *fixture, d time.Duration, before func()) {
+	f.approvers = &spec.Approvers{Groups: []string{"platform"}}
+	f.waiter.Decide = func(approval.Request) approval.Decision {
+		if before != nil {
+			before()
+		}
+		_ = f.clock.Sleep(context.Background(), d)
+		return approval.Decision{Outcome: approval.Approved, By: []approval.Person{approvaltest.Approver}}
+	}
+}
+
+func TestTheTimeoutCountsFromTheChangeNotFromTheApprovalWait(t *testing.T) {
+	f := newFixture(t).nodegroup(spec.EKSUpdateVersion)
+	f.plan.KubernetesVersion, f.timeout = "1.30", time.Minute
+	approvedAfter(f, 10*time.Minute, nil)
+	f.want(f.run(), "succeeded")
+}
+
+func TestAThrottleAfterALongApprovalIsStillRetried(t *testing.T) {
+	f := newFixture(t).nodegroup(spec.EKSUpdateVersion)
+	f.plan.KubernetesVersion, f.timeout = "1.30", time.Minute
+	approvedAfter(f, 10*time.Minute, nil)
+	f.eks.failNext["eks:UpdateNodegroupVersion"] = []error{refusal(400, "ThrottlingException")}
+	f.want(f.run(), "succeeded")
+	if f.changeCalls() != 2 {
+		t.Errorf("change calls = %d, want 2 (throttled, then made): %v", f.changeCalls(), f.eks.calls)
+	}
+}
+
+func TestATargetThatIsInPlaceAfterTheApprovalIsNotChanged(t *testing.T) {
+	f := newFixture(t).nodegroup(spec.EKSUpdateVersion)
+	f.plan.KubernetesVersion = "1.30"
+	approvedAfter(f, 0, func() { f.eks.ngVersion = "1.30" }) // somebody else made the change meanwhile
+	out := f.run()
+	f.want(out, "succeeded")
+	wantOutputs(t, out, map[string]string{"update_id": "", "status": "Successful", "changed": "false"})
+	if f.changeCalls() != 0 {
+		t.Errorf("a change was made: %v", f.eks.calls)
+	}
+}
+
+func TestAResourceThatIsNotUsableAfterTheApprovalIsNotChanged(t *testing.T) {
+	f := newFixture(t).addon("")
+	approvedAfter(f, 0, func() { f.eks.addonStatus, f.eks.addonCounter = ekstypes.AddonStatusUpdating, 1<<20 })
+	out := f.run()
+	f.want(out, "failed")
+	if !strings.Contains(out.FailureShort, "UPDATING") || out.FailureDetail != "nothing was changed" || f.changeCalls() != 0 {
+		t.Errorf("outcome = %q %q, calls %v", out.FailureShort, out.FailureDetail, f.eks.calls)
+	}
+}
+
+func TestEachChangeCarriesAStableClientRequestToken(t *testing.T) {
+	tokenOf := func(f *fixture) string {
+		f.want(f.run(), "succeeded")
+		if len(f.eks.tokens) != 1 || f.eks.tokens[0] == "" || len(f.eks.tokens[0]) > 64 {
+			t.Fatalf("tokens = %q", f.eks.tokens)
+		}
+		return f.eks.tokens[0]
+	}
+	version := func() *fixture {
+		f := newFixture(t).nodegroup(spec.EKSUpdateVersion)
+		f.plan.KubernetesVersion = "1.30"
+		return f
+	}
+	scale := func() *fixture {
+		f := newFixture(t).nodegroup(spec.EKSScale)
+		f.plan.Max = size(8)
+		return f
+	}
+	addon := func() *fixture { return newFixture(t).addon("") }
+	seen := map[string]bool{}
+	for name, build := range map[string]func() *fixture{"version": version, "scale": scale, "addon": addon} {
+		first, second := tokenOf(build()), tokenOf(build())
+		if first != second {
+			t.Errorf("%s: the token changed between two runs of the same leg: %q %q", name, first, second)
+		}
+		seen[first] = true
+	}
+	if len(seen) != 3 {
+		t.Errorf("the three changes share tokens: %v", seen)
+	}
+}
+
+func TestARetryKeyAsksUnderANewClientRequestToken(t *testing.T) {
+	f := newFixture(t).nodegroup(spec.EKSUpdateVersion)
+	f.plan.KubernetesVersion = "1.30"
+	f.eks.failNext["eks:UpdateNodegroupVersion"] = []error{refusal(400, "ThrottlingException")}
+	f.want(f.run(), "succeeded")
+	if len(f.eks.tokens) != 2 || f.eks.tokens[0] == f.eks.tokens[1] {
+		t.Errorf("tokens = %q: a request under a new key must be a new request", f.eks.tokens)
+	}
+}
+
+func TestAnOldUpdateIsNotAdoptedAndTheChangeIsMadeUnderARetryKey(t *testing.T) {
+	f := newFixture(t).nodegroup(spec.EKSUpdateVersion)
+	f.plan.KubernetesVersion = "1.30"
+	f.env.Attempt = 2
+	f.presetOp("update-nodegroup-version", versionKey, "intended", "")
+	f.eks.updates = []*fakeUpdate{{id: "old", typ: ekstypes.UpdateTypeVersionUpdate, statuses: []ekstypes.UpdateStatus{ekstypes.UpdateStatusSuccessful}, created: t0.Add(-90 * time.Second)}}
+	out := f.run()
+	f.want(out, "succeeded")
+	if f.changeCalls() != 1 || out.Outputs["update_id"] != "update-2" {
+		t.Errorf("calls %v outputs %v", f.eks.calls, out.Outputs)
+	}
+	if keys := f.env.DoKeys(); keys[len(keys)-1] != versionKey+":retry-2" {
+		t.Errorf("Do keys = %v", keys)
+	}
+}
+
+func TestAnEarlierThrottledOperationIsAskedAgainUnderTheNextKey(t *testing.T) {
+	f := newFixture(t).nodegroup(spec.EKSUpdateVersion)
+	f.plan.KubernetesVersion = "1.30"
+	f.env.Attempt = 2
+	f.presetOp("update-nodegroup-version", versionKey, "failed", `{"error":"`+throttleMarker+`ThrottlingException"}`)
+	f.want(f.run(), "succeeded")
+	if keys := f.env.DoKeys(); len(keys) != 2 || keys[1] != versionKey+":throttle-2" || f.changeCalls() != 1 {
+		t.Errorf("Do keys = %v, calls %v", keys, f.eks.calls)
+	}
+}
+
+func TestAnUpdateOnTheSecondPageOfUpdatesIsAdopted(t *testing.T) {
+	f := newFixture(t).nodegroup(spec.EKSUpdateVersion)
+	f.plan.KubernetesVersion = "1.30"
+	f.env.Attempt = 2
+	f.presetOp("update-nodegroup-version", versionKey, "intended", "")
+	f.eks.pageSize = 1
+	f.eks.updates = []*fakeUpdate{
+		{id: "other", typ: ekstypes.UpdateTypeConfigUpdate, statuses: []ekstypes.UpdateStatus{ekstypes.UpdateStatusSuccessful}, created: t0},
+		{id: "mine", typ: ekstypes.UpdateTypeVersionUpdate, statuses: []ekstypes.UpdateStatus{ekstypes.UpdateStatusSuccessful}, created: t0},
+	}
+	out := f.run()
+	f.want(out, "succeeded")
+	if f.changeCalls() != 0 || out.Outputs["update_id"] != "mine" {
+		t.Errorf("calls %v outputs %v", f.eks.calls, out.Outputs)
+	}
+}
+
+func TestAnEarlierChangeOnAResourceThatIsNotUsableIsMadeAgain(t *testing.T) {
+	// No update of the earlier attempt exists and the node group is busy with
+	// something else, so the change cannot be in place yet: it is asked for again.
+	f := newFixture(t).nodegroup(spec.EKSUpdateVersion)
+	f.plan.KubernetesVersion = "1.30"
+	f.env.Attempt = 2
+	f.presetOp("update-nodegroup-version", versionKey, "intended", "")
+	f.eks.ngVersion, f.eks.ngStatus = "1.30", ekstypes.NodegroupStatusUpdating
+	f.want(f.run(), "succeeded")
+	if f.changeCalls() != 1 {
+		t.Errorf("change calls = %d, want 1: %v", f.changeCalls(), f.eks.calls)
+	}
+}
+
+func TestAThrottledReadWhileTakingOverAnEarlierAttemptIsAskedAgain(t *testing.T) {
+	f := newFixture(t).nodegroup(spec.EKSUpdateVersion)
+	f.plan.KubernetesVersion = "1.30"
+	f.env.Attempt = 2
+	f.presetOp("update-nodegroup-version", versionKey, "intended", "")
+	f.eks.failNext["eks:ListUpdates"] = []error{refusal(400, "ThrottlingException")}
+	f.want(f.run(), "succeeded")
+}
+
+func TestAThrottledStateReadWhileTakingOverAnEarlierAttemptIsAskedAgain(t *testing.T) {
+	f := newFixture(t).nodegroup(spec.EKSUpdateVersion)
+	f.plan.KubernetesVersion = "1.30"
+	f.env.Attempt = 2
+	f.presetOp("update-nodegroup-version", versionKey, "intended", "")
+	f.eks.failNext["eks:DescribeNodegroup"] = []error{refusal(400, "ThrottlingException")}
+	f.want(f.run(), "succeeded")
+}

@@ -56,10 +56,10 @@ func (l *leg) addonTarget(plan manifest.PlannedEKS) bool {
 				"Resolve conflicts: " + string(conflicts),
 			}}, nil
 		},
-		start: func(ctx context.Context) (string, error) {
+		start: func(ctx context.Context, token string) (string, error) {
 			out, err := l.cl.EKS.UpdateAddon(ctx, &eks.UpdateAddonInput{
 				ClusterName: aws.String(plan.Cluster), AddonName: aws.String(plan.Addon),
-				AddonVersion: aws.String(plan.Version), ResolveConflicts: conflicts,
+				AddonVersion: aws.String(plan.Version), ResolveConflicts: conflicts, ClientRequestToken: aws.String(token),
 			})
 			if err != nil {
 				return "", err
