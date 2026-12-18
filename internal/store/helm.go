@@ -33,6 +33,10 @@ type HelmSettings struct {
 	// does anything.
 	HelmVersion string `json:"helm_version"`
 	DiffVersion string `json:"diff_version"`
+	// KubectlVersion is the exact kubectl version (for example 1.31.2) the
+	// k8s-* steps check the same image has; "" means the k8s-* steps are not
+	// configured and fail their plan. Helm does not use it.
+	KubectlVersion string `json:"kubectl_version"`
 	// Clusters are the clusters each run location may use; a run location
 	// with none is not allowed at all.
 	Clusters []HelmCluster `json:"clusters"`

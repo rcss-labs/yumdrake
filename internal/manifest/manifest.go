@@ -304,6 +304,10 @@ type StepPlan struct {
 	// Helm is what a helm-* step will run, as the plan pinned it from the
 	// job and Admin, Helm.
 	Helm *PlannedHelm `json:"helm,omitempty"`
+
+	// K8s is what a k8s-* step will run, as the plan pinned it from the job
+	// and Admin, Helm.
+	K8s *PlannedK8s `json:"k8s,omitempty"`
 	// lambda-invoke: the JSON sent, placeholders filled in, and the alias or
 	// version called ("" is the unpublished code).
 	Payload   string `json:"payload,omitempty"`
