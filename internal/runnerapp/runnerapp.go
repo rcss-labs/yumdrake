@@ -222,9 +222,10 @@ func terraducktelDeps(clients *app.TerraDuckTelClients, secrets terraducktel.Sec
 	return terraducktel.Deps{
 		Client:  clients.Client,
 		Secrets: secrets,
-		// TODO(approvals): use approval.DBWaiter here once it exists; until then
-		// an apply leg fails cleanly at its approval point.
-		Approvals: unavailableApprovals{},
+		// TODO(approvals): replace with the `approvals` variable from
+		// NewApprovalWaiter(pool) once the approvals PR lands; until then an
+		// apply leg fails cleanly at its approval point.
+		Approval: unavailableApprovals{},
 	}
 }
 

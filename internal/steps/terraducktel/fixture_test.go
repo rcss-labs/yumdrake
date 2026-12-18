@@ -199,7 +199,7 @@ func (f *fixture) run() queue.Outcome {
 	deps := Deps{Client: func(context.Context, string) (tdt.API, error) { return cl, nil }, Secrets: f.secrets,
 		PollEvery: 10 * time.Second, Clock: f.clock}
 	if f.approvals != nil {
-		deps.Approvals = f.approvals
+		deps.Approval = f.approvals
 	}
 	exec := NewPlan(deps)
 	if f.apply {

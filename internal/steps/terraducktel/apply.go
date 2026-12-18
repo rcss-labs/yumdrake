@@ -71,7 +71,7 @@ type waited struct {
 // TerraDuckTel meanwhile so an approval made there is seen at once.
 func (l *leg) approvalFlow(run tdt.Run) queue.Outcome {
 	short := fmt.Sprintf("Yumdrake run #%d", l.task.Leg.RunID)
-	if l.x.d.Approvals == nil {
+	if l.x.d.Approval == nil {
 		_ = l.stop(run.Status, short+": no approval is possible")
 		l.log("error", "No approval engine is available; the TerraDuckTel run was rejected.")
 		return l.end("failed", "no approval engine is available: the TerraDuckTel run was rejected", l.res.RunURL)
@@ -82,7 +82,7 @@ func (l *leg) approvalFlow(run tdt.Run) queue.Outcome {
 	}
 	l.cp.Phase = phaseApproval
 	l.save()
-	pending, err := l.x.d.Approvals.Open(l.ctx, approval.Leg{RunID: l.task.Leg.RunID, LegID: l.task.Leg.ID}, approval.Request{
+	pending, err := l.x.d.Approval.Open(l.ctx, approval.Leg{RunID: l.task.Leg.RunID, LegID: l.task.Leg.ID}, approval.Request{
 		Key:     approvalKey,
 		From:    spec.Approvers{Groups: l.plan.ApproverGroups, Users: l.plan.ApproverUsers},
 		Expires: approvalTimeout,
@@ -105,7 +105,7 @@ func (l *leg) approvalFlow(run tdt.Run) queue.Outcome {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		d, err := l.x.d.Approvals.Wait(waitCtx, pending)
+		d, err := l.x.d.Approval.Wait(waitCtx, pending)
 		results <- waited{d, err}
 	}()
 	defer func() {
@@ -113,7 +113,7 @@ func (l *leg) approvalFlow(run tdt.Run) queue.Outcome {
 		<-done
 	}()
 	withdraw := func(reason string) {
-		if err := l.x.d.Approvals.Withdraw(l.ctx, pending, reason); err != nil {
+		if err := l.x.d.Approval.Withdraw(l.ctx, pending, reason); err != nil {
 			l.log("warn", "The approval request could not be withdrawn: "+errText(err))
 		}
 	}

@@ -382,3 +382,20 @@ func TestAFailedApplyThatEchoesASecretValueIsMasked(t *testing.T) {
 		t.Errorf("detail = %q", out.FailureDetail)
 	}
 }
+
+// Nothing outside the executor bounds a leg (the runner heartbeats its lease
+// and the engine only times out run-job children), so the phases carry the
+// timeouts: waiting for approval is bounded by ApprovalTimeout alone, however
+// short PlanTimeout is.
+func TestApplyWaitingForApprovalLongerThanThePlanTimeoutIsNotTimedOut(t *testing.T) {
+	f := newFixture(t, true)
+	f.approvals = blocks()
+	f.plan.PlanTimeout = time.Minute
+	f.plan.ApprovalTimeout = time.Hour
+	f.srv.NextRun(tdtfake.Script{Graph: graph(1, 0, 0), ApproveOutsideAfter: 200, OutsideReviewer: "carol", ApplyPolls: 1}) // about 33 minutes of 10s polls
+	out := f.run()
+	f.want(out, "succeeded")
+	if waited := f.clock.t.Sub(t0); waited < 30*time.Minute {
+		t.Fatalf("the leg waited only %s; the test no longer exercises a wait beyond the plan timeout", waited)
+	}
+}

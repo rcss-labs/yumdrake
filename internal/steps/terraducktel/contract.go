@@ -21,8 +21,8 @@ type Clock interface {
 type Deps struct {
 	// Client returns the API client of the named connection, built from the
 	// stored row and its decrypted key. Its errors carry no credential.
-	Client    func(ctx context.Context, connection string) (tdt.API, error)
-	Approvals approval.Waiter
+	Client   func(ctx context.Context, connection string) (tdt.API, error)
+	Approval approval.Waiter
 	// Secrets reads secret variables by their pinned ARN (the runner's own
 	// identity); *secretsmanager.Client satisfies it.
 	Secrets   SecretsAPI
