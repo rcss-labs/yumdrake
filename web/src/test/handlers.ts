@@ -59,6 +59,7 @@ import type {
 } from '../api/types'
 import { buildJobDefinition, calendarFeedCreatedAt, calendarFeedFixture, calendarFeedUrl, createMockState, knownPassword, mePresets, paletteFillFixture } from './fixtures'
 import type { MockState, StoredJob } from './fixtures'
+import type { TerraDuckTelConnection } from '../features/admin/terraDuckTelQueries'
 import { buildPlan, buildRun, fakeHash, runRow, standardLegs, summarizeLegs } from './runFixtures'
 import type { RunJob } from './runFixtures'
 import { stepBreakdownFixture, stepRunsFixture, stepTypesFixture } from './stepHealthFixtures'
@@ -169,6 +170,7 @@ function fields(body: unknown): Fields {
 }
 const text = (value: unknown): string => (typeof value === 'string' ? value : '')
 const whole = (value: unknown): number => (typeof value === 'number' && Number.isFinite(value) ? value : 0)
+const labelList = (value: unknown): string[] => (Array.isArray(value) ? value.map(text) : [])
 
 /** The permissions of a token request. Like the server, all three fields must be given and a full token holds no grants. */
 function tokenPermissions(request: Fields): TokenPermissions | Response {
@@ -1291,6 +1293,91 @@ export const handlers: HttpHandler[] = [
     connection.version += 1
     recordAudit('connection.update', 'github_connection', connection.id, { owner: connection.owner })
     return json(connection)
+  }),
+
+  // TerraDuckTel connections. The key is never stored here in full: only its last four characters are kept.
+  route('GET', '/api/v1/admin/terraducktel-connections', manageConnections, () =>
+    json({ connections: state.terraDuckTelConnections }),
+  ),
+
+  route('POST', '/api/v1/admin/terraducktel-connections', manageConnections, ({ body }) => {
+    const request = fields(body)
+    const name = text(request.name).trim()
+    const key = text(request.key)
+    if (name === '') {
+      return invalid('name is required')
+    }
+    if (!key.startsWith('tdt_')) {
+      return invalid('key must start with tdt_')
+    }
+    if (state.terraDuckTelConnections.some((connection) => connection.name === name)) {
+      return conflict(`name "${name}" is already used`)
+    }
+    const created: TerraDuckTelConnection = {
+      id: takeId('terraducktel'),
+      name,
+      url: text(request.url),
+      key_hint: key.slice(-4),
+      allowed_labels: labelList(request.allowed_labels),
+      plan_timeout_seconds: whole(request.plan_timeout_seconds) || 1800,
+      approval_timeout_seconds: whole(request.approval_timeout_seconds) || 86400,
+      apply_timeout_seconds: whole(request.apply_timeout_seconds) || 3600,
+      version: 1,
+      created_at: now(),
+      updated_at: now(),
+    }
+    state.terraDuckTelConnections.push(created)
+    recordAudit('terraducktel_connection.create', 'terraducktel_connection', created.id, { name })
+    return json(created, 201)
+  }),
+
+  route('PUT', '/api/v1/admin/terraducktel-connections/:id', manageConnections, ({ params, body }) => {
+    const connection = state.terraDuckTelConnections.find((candidate) => String(candidate.id) === params.id)
+    if (!connection) {
+      return notFound('TerraDuckTel connection')
+    }
+    const request = fields(body)
+    if (whole(request.version) !== connection.version) {
+      return conflict(staleEditMessage)
+    }
+    const key = text(request.key)
+    if (key !== '' && !key.startsWith('tdt_')) {
+      return invalid('key must start with tdt_')
+    }
+    connection.url = text(request.url)
+    connection.allowed_labels = labelList(request.allowed_labels)
+    connection.plan_timeout_seconds = whole(request.plan_timeout_seconds) || 1800
+    connection.approval_timeout_seconds = whole(request.approval_timeout_seconds) || 86400
+    connection.apply_timeout_seconds = whole(request.apply_timeout_seconds) || 3600
+    if (key !== '') {
+      connection.key_hint = key.slice(-4)
+    }
+    connection.version += 1
+    connection.updated_at = now()
+    recordAudit('terraducktel_connection.update', 'terraducktel_connection', connection.id, { name: connection.name })
+    return json(connection)
+  }),
+
+  route('DELETE', '/api/v1/admin/terraducktel-connections/:id', manageConnections, ({ params }) => {
+    const removed = state.terraDuckTelConnections.find((candidate) => String(candidate.id) === params.id)
+    if (!removed) {
+      return notFound('TerraDuckTel connection')
+    }
+    state.terraDuckTelConnections = state.terraDuckTelConnections.filter((candidate) => candidate !== removed)
+    recordAudit('terraducktel_connection.delete', 'terraducktel_connection', removed.id, { name: removed.name })
+    return noContent()
+  }),
+
+  // A connection on localhost is not running in the mock world, so its test fails the way an unreachable server does.
+  route('POST', '/api/v1/admin/terraducktel-connections/:id/test', manageConnections, ({ params }) => {
+    const connection = state.terraDuckTelConnections.find((candidate) => String(candidate.id) === params.id)
+    if (!connection) {
+      return notFound('TerraDuckTel connection')
+    }
+    if (connection.url.includes('localhost')) {
+      return json({ ok: false, error_code: 'unreachable', message: `Nothing answered at ${connection.url}`, version: '', workspaces: 0 })
+    }
+    return json({ ok: true, error_code: '', message: '', version: '2.4.1', workspaces: 3 })
   }),
 
   // AWS accounts
