@@ -116,6 +116,9 @@ type Deps struct {
 	// stored row and its decrypted key. Its errors carry no credential.
 	Client    func(ctx context.Context, connection string) (tdt.API, error)
 	Approvals Approvals
+	// Secrets reads secret variables by their pinned ARN (the runner's own
+	// identity); *secretsmanager.Client satisfies it.
+	Secrets   SecretsAPI
 	PollEvery time.Duration // default 15s
 	Clock     Clock         // nil means real time
 }
