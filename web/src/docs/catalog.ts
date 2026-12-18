@@ -83,6 +83,7 @@ export const guides: GuideEntry[] = [
   { file: 'run-yumdrake-highly-available.md', group: 'recover', summary: 'Two orchestrators behind a load balancer and three runners: what happens when one dies, what to watch, which settings matter.', added: '2026-12-12' },
   { file: 'check-that-a-backup-restores.md', group: 'recover', summary: 'Restore the latest backup into a scratch database and check it, weekly.', added: '2026-12-12' },
   { file: 'require-approvals.md', group: 'control', summary: 'Which runs wait for a second person.', added: '2026-11-28' },
+  { file: 'ask-for-approval-in-the-middle-of-a-run.md', group: 'control', summary: 'A run pauses at a step until the people you name approve it.', added: '2026-12-18' },
   { file: 'freeze-an-environment.md', group: 'control', summary: 'Stop new runs for a while.', added: '2026-11-28' },
   { file: 'limit-changes-to-change-windows.md', group: 'control', summary: 'Start runs only in set hours, and ask for an emergency start.', added: '2026-12-12' },
   { file: 'plan-a-release-with-the-calendar.md', group: 'control', summary: 'Freezes, schedules and recent runs on one calendar.', added: '2026-12-12' },
