@@ -40,6 +40,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/steps/eventsrule"
 	"github.com/rcss-labs/yumdrake/internal/steps/gitcheckout"
 	"github.com/rcss-labs/yumdrake/internal/steps/githubworkflow"
+	"github.com/rcss-labs/yumdrake/internal/steps/helm"
 	"github.com/rcss-labs/yumdrake/internal/steps/httprequest"
 	"github.com/rcss-labs/yumdrake/internal/steps/lambdadeploy"
 	"github.com/rcss-labs/yumdrake/internal/steps/lambdainvoke"
@@ -124,7 +125,7 @@ func NewApprovalWaiter(pool *pgxpool.Pool) approval.Waiter {
 // RegisterExecutors registers the real executors on r, replacing any fakes
 // registered earlier under those names: "resolve", "revalidate",
 // "copy-config", "ecr-promote", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown",
-// "ecs-resume", "ecs-scale", "ecs-run-task", "log-check", "ec2-action", "ssm-command", "asg-action", "rds-action", "events-rule", "s3-action", "git-checkout", "run-code", "terragrunt-plan", "terragrunt-apply",
+// "ecs-resume", "ecs-scale", "ecs-run-task", "log-check", "ec2-action", "ssm-command", "asg-action", "rds-action", "events-rule", "s3-action", "git-checkout", "run-code", "terragrunt-plan", "terragrunt-apply", "helm-diff", "helm-upgrade", "helm-rollback", "helm-uninstall",
 // "s3-publish", "cf-invalidation", "cf-origin" (with its generated restore), "github-workflow", "http-request", "terraducktel-apply", "terraducktel-plan" and "terraducktel-drift". The artifact store is built once and shared
 // by the steps that read or write config copies.
 func RegisterExecutors(ctx context.Context, log *slog.Logger, cfg config.Runner, pool *pgxpool.Pool, r Registrar) error {
@@ -315,6 +316,19 @@ func registerGenericSteps(cfg config.Runner, id identity, pool *pgxpool.Pool, co
 	}
 	r.Register(spec.ActionTerragruntPlan, terragrunt.NewPlan(terragruntDeps))
 	r.Register(spec.ActionTerragruntApply, terragrunt.NewApply(terragruntDeps))
+	// The helm steps share run-code's task machinery too; a private chart
+	// repository's password is read and decrypted only when a leg needs it.
+	helmDeps := helm.Deps{
+		Tasks: runcode.NewTasks(runCodeDeps), Approvals: approvals, Cipher: id.cipher,
+		Repository: func(ctx context.Context, name string) (store.HelmRepository, []byte, error) {
+			return store.HelmRepositoryByName(ctx, pool, name)
+		},
+		Store: runCodeDeps.Store, Workspace: runCodeDeps.Workspace, PollEvery: cfg.RolloutPoll,
+	}
+	r.Register(spec.ActionHelmDiff, helm.NewDiff(helmDeps))
+	r.Register(spec.ActionHelmUpgrade, helm.NewUpgrade(helmDeps))
+	r.Register(spec.ActionHelmRollback, helm.NewRollback(helmDeps))
+	r.Register(spec.ActionHelmUninstall, helm.NewUninstall(helmDeps))
 	workspaceDeps := s3publish.WorkspaceDeps{
 		Client: clientOf(id.awsConfig), Bucket: cfg.Workspace.Bucket, Prefix: cfg.Workspace.Prefix,
 		Limits: workspace.Limits{MaxUnpackedBytes: cfg.Workspace.MaxUnpackedBytes, MaxEntries: cfg.Workspace.MaxEntries},
@@ -419,6 +433,12 @@ func resolveDeps(cfg config.Runner, pool *pgxpool.Pool, id identity, copies arti
 		RunCodeMissing:  missing,
 		TerragruntSettings: func(ctx context.Context) (store.TerragruntSettings, error) {
 			return store.LoadTerragruntSettings(ctx, pool)
+		},
+		HelmSettings: func(ctx context.Context) (store.HelmSettings, error) {
+			return store.LoadHelmSettings(ctx, pool)
+		},
+		HelmRepositories: func(ctx context.Context) ([]store.HelmRepository, error) {
+			return store.ListHelmRepositories(ctx, pool)
 		},
 		SecretByName: func(ctx context.Context, name string) (store.Secret, error) {
 			return store.SecretByName(ctx, pool, name)
