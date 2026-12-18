@@ -71,6 +71,7 @@ var (
 	datadogFields        = []string{"site", "secret"}
 	stepFields           = []string{
 		"name", "use", "group", "max_parallel", "timeout", "stable_for", "count", "needs", "when",
+		"approve",
 		"do", "from", "from_account", "to", "to_account", "target", "account", "max_objects",
 		"repo", "ref", "fallback_ref", "from_region", "tag", "workflow", "inputs",
 		"image", "code", "path", "keep", "env", "secrets", "cpu", "memory", "retries_on_interruption", "cache", "outputs",
@@ -83,7 +84,7 @@ var (
 		"command", "container", "entrypoint", "strategy", "run_in", "max_concurrency",
 		"pattern", "watch",
 		"channel", "text", "retry", "batch", "allow_failure", "job", "versions",
-		"method", "headers", "body",
+		"method", "headers", "body", "all", "allow_destroy", "expect",
 	}
 	inputFields        = []string{"type", "title", "help", "default", "required", "min", "max", "max_length", "pattern", "options"}
 	retryFields        = []string{"attempts", "wait"}

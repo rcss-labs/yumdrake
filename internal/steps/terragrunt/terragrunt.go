@@ -75,9 +75,9 @@ type Clock interface {
 type Deps struct {
 	// Tasks starts and follows the plan and apply tasks.
 	Tasks runcode.Tasks
-	// Approvals is the approval engine; nil fails every terragrunt-apply leg
-	// before its plan task starts.
-	Approvals Approvals
+	// Approvals is the approval engine's Waiter; nil fails every
+	// terragrunt-apply leg before its plan task starts.
+	Approvals Waiter
 	// Cipher wraps the leg's plan key (KeyPurpose).
 	Cipher secrets.Cipher
 	// Store and Workspace reach the run's workspace, as run-code's.

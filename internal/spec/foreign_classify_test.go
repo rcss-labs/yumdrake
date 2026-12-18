@@ -28,6 +28,7 @@ func TestTheClassOfEachAction(t *testing.T) {
 		"copy-config": ChangesOwnAccountOnly, "ecs-deploy": ChangesOwnAccountOnly, "ecs-restart": ChangesOwnAccountOnly,
 		"ecs-shutdown": ChangesOwnAccountOnly, "ecs-resume": ChangesOwnAccountOnly,
 		"verify": ChangesNoAccount, "run-code": ChangesNoAccount,
+		"terragrunt-plan": ChangesNoAccount, "terragrunt-apply": ChangesNoAccount,
 		"s3-publish": MayChangeNamedAccount, "cf-invalidation": MayChangeNamedAccount,
 		"cf-origin": MayChangeNamedAccount, "restore-cf-origin": MayChangeNamedAccount,
 		"route53-record": MayChangeNamedAccount, "restore-route53-record": MayChangeNamedAccount,
