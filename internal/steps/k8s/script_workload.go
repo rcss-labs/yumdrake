@@ -77,6 +77,15 @@ func (b *builder) read(variable, kind, name, field, words string) {
 	b.Line(`[ -n "$%s" ] || yd_fail %d %s`, variable, ExitNotFound, kubescript.Quote(words))
 }
 
+// readHPAMin sets yd_min to the HPA's minReplicas; Kubernetes defaults an
+// unset one to 1, so an empty field reads as 1. Only a failed read (the HPA
+// does not exist) exits ExitNotFound.
+func (b *builder) readHPAMin(name string) {
+	b.Line(`yd_min=$(yd_k get hpa %s -o jsonpath=%s) || { yd_errs; yd_fail %d %s; }`,
+		kubescript.Quote(name), kubescript.Quote("{.spec.minReplicas}"), ExitNotFound, kubescript.Quote("hpa/"+name+" does not exist"))
+	b.Line(`[ -n "$yd_min" ] || yd_min=1`)
+}
+
 // object writes one objects line; each column is a shell word, in the order
 // kind, name, change, replicas, previous, ready, min, max, suspend, status.
 func (b *builder) object(columns ...string) {
@@ -154,7 +163,7 @@ func scaleInspectScript(in ScriptInput) (string, error) {
 	}
 	name := kubescript.Quote(w.name)
 	if w.kind == "hpa" {
-		b.read("yd_min", "hpa", w.name, ".spec.minReplicas", w.String()+" does not exist or has no minReplicas")
+		b.readHPAMin(w.name)
 		b.read("yd_max", "hpa", w.name, ".spec.maxReplicas", w.String()+" does not exist or has no maxReplicas")
 		b.Line(`yd_chn=0`)
 		if in.Plan.Min != nil {
@@ -205,7 +214,7 @@ func scaleScript(in ScriptInput) (string, error) {
 		if !okMin || !okMax {
 			return "", errors.New("k8s: the inspection has no previous bounds")
 		}
-		b.read("yd_min", "hpa", w.name, ".spec.minReplicas", w.String()+" does not exist or has no minReplicas")
+		b.readHPAMin(w.name)
 		b.read("yd_max", "hpa", w.name, ".spec.maxReplicas", w.String()+" does not exist or has no maxReplicas")
 		b.Line(`[ "$yd_min" = %s ] && [ "$yd_max" = %s ] || yd_fail %d %s`,
 			kubescript.Quote(prevMin), kubescript.Quote(prevMax), ExitStale, stale)

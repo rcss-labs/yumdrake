@@ -191,6 +191,23 @@ func TestScaleInspectScript(t *testing.T) {
 		}
 	})
 
+	t.Run("hpa without minReplicas means one", func(t *testing.T) {
+		script, err := scaleInspectScript(workloadInput(spec.ActionK8sScale, func(p *manifest.PlannedK8s) {
+			p.Workload = "hpa/x"
+			p.Max = intPtr(8)
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		e := newScriptEnv(t)
+		e.handle(handler(printCase("minReplicas", ""), printCase("maxReplicas", "6")))
+		if code, out := e.run(script, testOut); code != 0 {
+			t.Fatalf("exit %d: %s", code, out)
+		}
+		assertKept(t, e, ReportFile, "changes=1\nprevious_min=1\nprevious_max=6\n")
+		assertKept(t, e, ObjectsFile, "HorizontalPodAutoscaler\tx\tchange\t-\t-\t-\t1\t8\t-\t-\n")
+	})
+
 	t.Run("hpa with min only reads both bounds", func(t *testing.T) {
 		script, err := scaleInspectScript(workloadInput(spec.ActionK8sScale, func(p *manifest.PlannedK8s) {
 			p.Workload = "hpa/x"
@@ -276,6 +293,22 @@ func TestScaleScript(t *testing.T) {
 			t.Fatalf("exit %d, want %d: %s", code, ExitStale, out)
 		}
 		assertCalls(t, workloadCalls(e), []string{"get deployment x -o jsonpath={.spec.replicas}"})
+	})
+
+	t.Run("hpa without minReplicas acts on one", func(t *testing.T) {
+		script, err := scaleScript(scaleInput(func(p *manifest.PlannedK8s) {
+			p.Workload = "hpa/x"
+			p.Max = intPtr(8)
+		}, map[string]string{"previous_min": "1", "previous_max": "6"}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		e := newScriptEnv(t)
+		e.handle(handler(printCase("minReplicas", ""), printCase("maxReplicas", "6"), `*"patch hpa"*) echo patched ;;`))
+		if code, out := e.run(script, testOut); code != 0 {
+			t.Fatalf("exit %d: %s", code, out)
+		}
+		assertKept(t, e, ReportFile, "changes=1\nprevious_min=1\nprevious_max=6\n")
 	})
 
 	t.Run("hpa patches only the min", func(t *testing.T) {
