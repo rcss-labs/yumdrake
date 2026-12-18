@@ -29,6 +29,8 @@ func TestErrorFilterRedactsEveryQuoteStyle(t *testing.T) {
 		"invalid value":              {`error: spec.x: Invalid value: SECRET-VALUE`, `error: spec.x: Invalid value: ***`},
 		"unterminated double quote":  {`error: bad "SECRET-VALUE`, `error: bad "***"`},
 		"unterminated backtick":      {"error: bad `SECRET-VALUE", "error: bad `***`"},
+		"contraction then quote":     {`error: couldn't find key 'SECRET1' in x`, `error: couldn't find key '***' in x`},
+		"contraction unterminated":   {`error: can't parse 'SECRET2`, `error: can't parse '***'`},
 		"quote inside another style": {`error: a "it's SECRET-VALUE" b`, `error: a "***" b`},
 	} {
 		t.Run(name, func(t *testing.T) {
