@@ -146,6 +146,8 @@ A `terragrunt-plan` or `terragrunt-apply` step runs Terragrunt in a one-off task
 - **Deletion.** Plan files are deleted at the end of the run (the default), or at the end of each leg, as Admin, Terragrunt sets it (`plan_retention`).
 - **Outputs.** The apply gives only the outputs that a job lists in `outputs`. An output the plan marks sensitive is never given: the leg fails before the approval.
 - **The apply applies the saved plan.** It applies exactly the plan files that the approved plan wrote, at the same commit. It never plans again. A stale plan fails the leg, and the change has to be planned and approved again.
+- **The plan task runs the repository's code.** It runs the repository's HCL, hooks and `run_cmd` with the run location's role before any approval is asked, so review changes to the repository as code.
+- **A timed-out apply.** An apply that passes its timeout is stopped; Terraform may leave its state lock, which you remove with `terragrunt force-unlock`.
 - **Who can change what.** Whoever can write a job file can run Terraform with the role of its run location. Protect job files as you protect the code that deploys, name only run locations whose roles you would give to a CI job, and put `approve` on every `terragrunt-apply` so that a person reads the plan before it is applied.
 
 ## Webhooks of jobs
