@@ -159,6 +159,17 @@ An `http-request` step makes the runner send a request to an address chosen by w
 
 It needs no AWS permission that is not already there: the runner reads job secrets in its own account to mask them, and nothing more is added to the role. The runner needs a network path to the address, so the security groups of the runner decide how far a job can reach.
 
+## TerraDuckTel connections
+
+A TerraDuckTel connection holds one API key of a TerraDuckTel server. The key is stored encrypted under its own purpose, `terraducktel-connection`, and only the orchestrator and the runner decrypt it.
+
+- **Masked.** An administrator enters the key once. It is shown afterwards only as `tdt_…` and its last four characters. The API never returns it, and no log line or audit record holds it. An empty key field on edit keeps the stored key.
+- **Addresses.** Only `https`, or `http` to a loopback address (`localhost`, `127.0.0.0/8`, `::1`). Private addresses are allowed, because an administrator sets them. Redirects are never followed, so the key's `Authorization` header never reaches a second address.
+- **The key's rights.** Use an apply key, with an allowlist of the workspaces the jobs need, and an expiry. A key without an allowlist reaches every workspace of its business unit. A higher tier than the steps need gives a job more than it needs.
+- **Secret variables.** A `secret_variables` value is pinned at plan time to the ARN of its Secrets Manager secret, as in [run-code](#secrets-in-run-code-steps). The runner reads it just before it creates the run, sends it to TerraDuckTel as a secret, and never logs it. Whoever writes a job can name any secret that job may read, so limit this as for `run-code`.
+- **Approval.** The people named in `approve:` approve the plan in Yumdrake, between the plan and the apply. The person who started the run never counts. An approval given in TerraDuckTel itself is not stopped by Yumdrake; the step records who gave it and sends an alert.
+- **No restore.** Yumdrake does not undo a Terraform apply. A restore lists the step as not undone.
+
 ## Changing another AWS account
 
 A job may read from any connected account. A step that changes another account (`put`, `delete`, `s3-publish`, `cf-invalidation`) needs the job to be allowed in an environment of that account, the person who starts the run needs `run` in every such environment, and the run follows those environments' approvals and freezes. See [Concepts](concepts.md#changing-another-aws-account). The rule guards the boundary between accounts. It does not separate environments of one account, it does not look inside the account (the role decides which bucket of that account a step may write), and it does not cover a `run-code` step. Every S3 request made with a connected account's credential carries that account as the expected bucket owner, so a step cannot use one account's role to change a bucket that another account owns, even when that bucket's policy allows it: the bucket must be owned by the account the step names. (Yumdrake's own buckets, the workspace, the artifact store and the log archive, are reached with its own identity and are not bound this way. The local emulator ignores the check.)
@@ -179,7 +190,7 @@ A token of a `service` account acts as that account. Whoever holds the token (a 
 
 ## Encryption and KMS purposes
 
-Stored secrets are encrypted before they reach the database: GitHub tokens and App keys, AWS access keys, the Slack token and the SAML keys. Config copies and archived logs are encrypted when they are written to a directory.
+Stored secrets are encrypted before they reach the database: GitHub tokens and App keys, TerraDuckTel API keys, AWS access keys, the Slack token and the SAML keys. Config copies and archived logs are encrypted when they are written to a directory.
 
 Connection secrets stay write-only when an administrator edits a connection. Edits never return a secret. An empty secret field keeps the stored ciphertext as it is; a new secret is encrypted under the same purpose as the one it replaces. The audit record of an edit (`connection.update` for GitHub, `aws_account.update` for AWS) lists the connection and the names of the fields that changed, never their values.
 
