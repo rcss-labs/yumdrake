@@ -101,8 +101,10 @@ func PlanScript(in ScriptInput) (string, error) {
 
 // ApplyScript returns the apply task's code. It decrypts the saved plan files
 // from Plans and applies exactly them (`terragrunt run -- apply <plan file>`
-// for one unit, `terragrunt run --all --non-interactive --parallelism N apply
-// --out-dir ...` with All). It never plans: a stale plan exits ExitStalePlan.
+// for one unit, `terragrunt run --all --non-interactive --parallelism N
+// --no-auto-approve apply --out-dir ...` with All; without the flag `run --all` adds
+// -auto-approve and a unit with no saved plan would be applied unreviewed,
+// where with TF_INPUT=0 it now fails). It never plans: a stale plan exits ExitStalePlan.
 // With Outputs (not with All) it then runs `output -json` and keeps it
 // encrypted.
 func ApplyScript(in ScriptInput) (string, error) {
@@ -126,7 +128,7 @@ func ApplyScript(in ScriptInput) (string, error) {
 		b.line(`done < %s/index`, c.plans)
 		b.line(`[ "$yd_n" -gt 0 ] || yd_fail %d 'the saved plans hold no unit'`, ExitNoUnit)
 		b.line(`TF_CLI_ARGS_apply=-no-color; export TF_CLI_ARGS_apply`)
-		b.line(`yd_apply() { ( cd %s && terragrunt run --all --non-interactive --parallelism %d apply --out-dir "$yd_tmp/plans" ); }`, c.unitDir, in.Parallelism)
+		b.line(`yd_apply() { ( cd %s && terragrunt run --all --non-interactive --parallelism %d --no-auto-approve apply --out-dir "$yd_tmp/plans" ); }`, c.unitDir, in.Parallelism)
 	} else {
 		b.line(`yd_open %s/tfplan.enc "$yd_tmp/tfplan.tfplan" || yd_fail %d 'could not decrypt the plan file'`, c.dest, ExitSeal)
 		b.line(`yd_apply() { ( cd %s && terragrunt run -- apply -input=false -no-color "$yd_tmp/tfplan.tfplan" ); }`, c.unitDir)

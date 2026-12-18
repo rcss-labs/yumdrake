@@ -361,7 +361,7 @@ func TestApplyScriptAll(t *testing.T) {
 			t.Errorf("applied lacks %q:\n%s", want, applied)
 		}
 	}
-	if log := e.readAbs(e.log); !strings.Contains(log, "run --all --non-interactive --parallelism 2 apply --out-dir "+e.tmp) {
+	if log := e.readAbs(e.log); !strings.Contains(log, "run --all --non-interactive --parallelism 2 --no-auto-approve apply --out-dir "+e.tmp) {
 		t.Errorf("terragrunt calls:\n%s", log)
 	}
 	e.noPlainLeft()
