@@ -349,8 +349,8 @@ describe("describeStep", () => {
         outcome: "copy",
         scan: {
           gate: {
-            fail_on: "high",
-            approve_on: "critical",
+            fail_on: "critical",
+            approve_on: "high",
             approve: { groups: ["security", "platform"], users: ["ana@example.com"] },
             required: 2,
             wait: 90 * 60e9,
@@ -368,7 +368,7 @@ describe("describeStep", () => {
       }),
     );
     expect(words.details).toEqual([
-      "Scan gate: fails on high or worse; asks groups security, platform and users ana@example.com (2 approvals) for approval on critical or worse; waits up to 1 hour 30 minutes for a scan; an unscanned image fails",
+      "Scan gate: fails on critical or worse; asks groups security, platform and users ana@example.com (2 approvals) for approval on high or worse; waits up to 1 hour 30 minutes for a scan; an unscanned image fails",
       "Scan: 2 critical findings reach the gate (2 critical, 5 high)",
       "The images already in the repository are never removed, and the version tag is never overwritten.",
       "Not covered by Restore.",
@@ -434,12 +434,12 @@ describe("describeStep", () => {
         digest: "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
         bytes: 1024,
         outcome: "copy",
-        scan: { gate: { fail_on: "high", allow_unscanned: true }, status: "unscanned", verdict: "pass", reason: "the image has no scan" },
+        scan: { gate: { fail_on: "high", allow_unscanned: true }, status: "unscanned", verdict: "pass", reason: "not scanned (UNSUPPORTED_IMAGE: …); allowed by allow_unscanned" },
       }),
     );
     expect(words.details).toEqual([
       "Scan gate: fails on high or worse; an unscanned image is allowed",
-      "Scan: the image has no scan (no findings)",
+      "Scan: not scanned (UNSUPPORTED_IMAGE: …); allowed by allow_unscanned (no findings)",
       "The images already in the repository are never removed, and the version tag is never overwritten.",
       "Not covered by Restore.",
     ]);
@@ -479,6 +479,83 @@ describe("describeStep", () => {
     );
     expect(words.details).toContain(line);
     expect(words.details.indexOf(line)).toBeLessThan(words.details.indexOf("Scan gate: fails on high or worse; an unscanned image fails"));
+  });
+
+  it("says ecr-promote scan findings were not read when the plan has no status", () => {
+    const words = describeStep(
+      step({
+        use: "ecr-promote",
+        digest: "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        bytes: 1024,
+        outcome: "copy",
+        scan: { gate: { fail_on: "high", allow_unscanned: false } },
+      }),
+    );
+    expect(words.details).toContain("Scan findings were not read (see the plan's checks).");
+    expect(words.details.some((detail) => detail.startsWith("Scan:  "))).toBe(false);
+  });
+
+  it("says the signing record was not read when the plan has no status", () => {
+    const profile = "arn:aws:signer:eu-central-1:111122223333:/signing-profiles/images";
+    const words = describeStep(
+      step({
+        use: "ecr-promote",
+        digest: "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        bytes: 1024,
+        outcome: "copy",
+        signing: { profile },
+      }),
+    );
+    expect(words.details).toContain(`Signing record of ${profile} was not read (see the plan's checks).`);
+  });
+
+  it("leaves out the approval count when one approver is required", () => {
+    const words = describeStep(
+      step({
+        use: "ecr-promote",
+        digest: "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        bytes: 1024,
+        outcome: "copy",
+        scan: {
+          gate: { fail_on: "critical", approve_on: "high", approve: { users: ["ana@example.com"] }, required: 1, allow_unscanned: false },
+          status: "complete",
+          verdict: "pass",
+          reason: "no finding reaches the gate",
+        },
+      }),
+    );
+    expect(words.details[0]).toContain("asks users ana@example.com for approval on high or worse");
+    expect(words.details[0]).not.toContain("(1 approvals)");
+  });
+
+  it("says a pending signing record is waited for when the plan has no wait", () => {
+    const words = describeStep(
+      step({
+        use: "ecr-promote",
+        digest: "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        bytes: 1024,
+        outcome: "copy",
+        signing: { profile: "arn:aws:signer:eu-central-1:111122223333:/signing-profiles/images", status: "pending" },
+      }),
+    );
+    expect(words.details).toContain(
+      "ECR is still signing the image for arn:aws:signer:eu-central-1:111122223333:/signing-profiles/images; the leg waits for it.",
+    );
+  });
+
+  it("drops the final period of a signing reason before closing the sentence", () => {
+    const words = describeStep(
+      step({
+        use: "ecr-promote",
+        digest: "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        bytes: 1024,
+        outcome: "copy",
+        signing: { profile: "arn:aws:signer:eu-central-1:111122223333:/signing-profiles/images", status: "missing", reason: "no signing record for this profile." },
+      }),
+    );
+    expect(words.details).toContain(
+      "Not signed by arn:aws:signer:eu-central-1:111122223333:/signing-profiles/images: no signing record for this profile.",
+    );
   });
 
   it("says nothing about signing when ecr-promote has no signed_by", () => {
