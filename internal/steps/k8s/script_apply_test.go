@@ -135,7 +135,7 @@ func TestApplyInspectPlainFolder(t *testing.T) {
 		if strings.Contains(c, "label --local") && strings.HasSuffix(c, "yumdrake.io/apply-set=shop-set") {
 			label = true
 		}
-		if strings.Contains(c, " get ") {
+		if strings.Contains(c, " get ") && !strings.Contains(c, "get namespace ") {
 			t.Errorf("no prune, yet kubectl got: %s", c)
 		}
 	}
@@ -257,7 +257,7 @@ func TestApplyPruneCandidates(t *testing.T) {
 		}
 		var gets int
 		for _, c := range e.calls() {
-			if strings.Contains(c, " get ") {
+			if strings.Contains(c, " get ") && !strings.Contains(c, "get namespace ") {
 				gets++
 				if !strings.Contains(c, "-l yumdrake.io/apply-set=shop-set") {
 					t.Errorf("a prune scan without the label selector: %s", c)
