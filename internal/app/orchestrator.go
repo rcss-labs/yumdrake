@@ -214,6 +214,7 @@ func OrchestratorExtension(cfg config.Orchestrator) func(context.Context, *slog.
 			Log:                    log,
 			OnConnectionChanged:    sources.Forget,
 			TerraDuckTelProbe:      TerraDuckTelProbe,
+			SnykProbe:              SnykProbe,
 			Sessions:               session.NewManager(client, time.Now, recordKey, session.WithKeyPrefix(cfg.ValkeyKeyPrefix)),
 			Valkey:                 client,
 			KeyPrefix:              cfg.ValkeyKeyPrefix,
