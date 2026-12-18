@@ -203,6 +203,7 @@ var expectedPrivileges = map[string]struct{ orchestrator, runner string }{
 	"system_events":        {"SELECT INSERT UPDATE DELETE", "INSERT"},
 	"team_digest_sends":    {"SELECT INSERT UPDATE DELETE", ""},
 	"team_digests":         {"SELECT INSERT UPDATE DELETE", ""},
+	"terragrunt_settings":  {"SELECT INSERT UPDATE DELETE", "SELECT"}, // the plan reads Admin, Terragrunt
 	"trigger_firings":      {"SELECT INSERT UPDATE DELETE", ""},
 	"trigger_webhook_seen": {"SELECT INSERT UPDATE DELETE", ""},
 	"triggers":             {"SELECT INSERT UPDATE DELETE", ""},

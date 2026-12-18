@@ -274,6 +274,10 @@ type StepPlan struct {
 
 	// lambda-deploy and lambda-invoke: the function and what the plan saw of it.
 	Lambda *PlannedLambda `json:"lambda,omitempty"`
+
+	// Terragrunt is what a terragrunt-plan or terragrunt-apply step will run,
+	// as the plan pinned it from the job and Admin, Terragrunt.
+	Terragrunt *PlannedTerragrunt `json:"terragrunt,omitempty"`
 	// lambda-invoke: the JSON sent, placeholders filled in, and the alias or
 	// version called ("" is the unpublished code).
 	Payload   string `json:"payload,omitempty"`
@@ -951,4 +955,42 @@ func RedactedSteps(steps []StepPlan) []StepPlan {
 		}
 	}
 	return out
+}
+
+// PlannedTerragrunt is a terragrunt-plan or terragrunt-apply step as the plan
+// pinned it. The image, the run location, the timeouts, the parallelism and the
+// retention come from Admin, Terragrunt as they were when the run was planned;
+// the leg uses exactly these.
+type PlannedTerragrunt struct {
+	// From is the workspace folder entry (a git-checkout step's to); Repo and
+	// Commit are that checkout's, for people to read ("" when no git-checkout
+	// step of the job writes From).
+	From   string `json:"from"`
+	Repo   string `json:"repo,omitempty"`
+	Commit string `json:"commit,omitempty"`
+	// Path is the unit, or with All the folder of units, inside From, with
+	// placeholders filled in; "." is From itself.
+	Path string `json:"path"`
+	All  bool   `json:"all,omitempty"`
+	// RunIn is the run location; Region its region as the plan saw it.
+	RunIn  string `json:"run_in"`
+	Region string `json:"region,omitempty"`
+	// Image is pinned by digest (repository@sha256:...).
+	Image       string `json:"image"`
+	CPU         int    `json:"cpu"`
+	Memory      int    `json:"memory"`
+	Parallelism int    `json:"parallelism"`
+	// PlanTimeout and ApplyTimeout bound each task; ApprovalTimeout how long
+	// terragrunt-apply waits for its approval.
+	PlanTimeout     time.Duration `json:"plan_timeout"`
+	ApplyTimeout    time.Duration `json:"apply_timeout,omitempty"`
+	ApprovalTimeout time.Duration `json:"approval_timeout,omitempty"`
+	AllowDestroy    bool          `json:"allow_destroy,omitempty"`
+	// Expect is "no-changes" or "" (terragrunt-plan only).
+	Expect string `json:"expect,omitempty"`
+	// Outputs are the Terraform outputs the apply gives as step outputs.
+	Outputs []string `json:"outputs,omitempty"`
+	// Retention is when the plan files are deleted: "run" (with the run's
+	// workspace, at the end of the run) or "leg" (at the end of the leg).
+	Retention string `json:"retention"`
 }
