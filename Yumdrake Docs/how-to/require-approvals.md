@@ -53,7 +53,7 @@ Write the channel in quotes. An unquoted `#prod-approvals` is a YAML comment, an
 
 ## Rules to know
 
-- **Two people.** The approver cannot be the person who started the run, and only the person who planned a run can start it, so the approver is always someone other than the requester. A global admin can approve their own run.
+- **Two people.** The approver cannot be the person who started the run, and only the person who planned a run can start it, so the approver is always someone other than the requester. A global admin can approve their own run, unless the job sets `approval.from`: then nobody, administrators included, approves a run they started, and only the people it names may approve.
 - **Scope.** The approver needs `approve` for the run's label, environment and folder. The Approvals page shows why you cannot approve a run ("You started this run." or "You do not have approve permission in prod.").
 - **The plan you saw.** Approving names the plan the approver was shown. If the run was planned again since, the server refuses with "The plan changed. Reload and review it again."
 - **Late decisions.** A decision after the window expires the run instead.

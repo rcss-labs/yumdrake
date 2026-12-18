@@ -3007,7 +3007,7 @@ export interface StepApprovalVote {
  * such as terraducktel-apply pausing before its change), as the caller sees it.
  * GET /api/v1/runs/{id}/step-approvals and GET /api/v1/step-approvals return
  * { step_approvals: StepApproval[] }; POST /api/v1/step-approvals/{id}/approve
- * and /reject take { comment } and return { step_approval: StepApproval }.
+ * and /reject take { comment } and answer 204; read the list again for the new state.
  */
 export interface StepApproval {
   id: number

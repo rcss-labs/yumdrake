@@ -55,10 +55,9 @@ export interface DecideStepApprovalVariables {
  */
 export function useDecideStepApproval() {
   const queryClient = useQueryClient()
-  return useMutation<StepApproval, ApiError, DecideStepApprovalVariables>({
+  return useMutation<void, ApiError, DecideStepApprovalVariables>({
     mutationFn: async ({ id, decision, comment }) => {
-      const response = await api<{ step_approval: StepApproval }>('POST', `/api/v1/step-approvals/${id}/${decision}`, { comment })
-      return response.step_approval
+      await api<undefined>('POST', `/api/v1/step-approvals/${id}/${decision}`, { comment })
     },
     onSuccess: async (_result, { runId }) => {
       await Promise.all(

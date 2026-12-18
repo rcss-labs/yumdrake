@@ -164,7 +164,7 @@ export function StepApprovalDecision({ approval }: { approval: StepApproval }) {
       <ConfirmDialog
         open={confirmingReject}
         title="Reject this step?"
-        body="The step will be rejected. This cannot be undone."
+        body="Rejecting fails the step that asked, and the run fails with it (its on_failure steps still run). This cannot be undone."
         confirmLabel="Reject step"
         danger
         onConfirm={() => {
