@@ -34,6 +34,8 @@ func TestActionNeedsVersion(t *testing.T) {
 		"slack-message":      false,
 		"approval":           false,
 		"run-job":            false,
+		"terragrunt-plan":    false,
+		"terragrunt-apply":   false,
 		"terraducktel-apply": false, "terraducktel-plan": false, "terraducktel-drift": false,
 	}
 	for use, needs := range want {

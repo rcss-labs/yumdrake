@@ -38,14 +38,15 @@ const (
 // purposeClasses is the fixed table of every purpose. A purpose that is not
 // here is refused in both directions; a new purpose is added here on purpose.
 var purposeClasses = map[string]purposeClass{
-	"aws-discovery":     classOrchestrator,
-	"slack":             classOrchestrator,
-	"saml-sp-key":       classOrchestrator,
-	"saml-relay-key":    classOrchestrator,
-	"log-archive":       classOrchestrator,
-	"artifact":          classRunner,
-	awsx.PurposeDeploy:  classDeploy,
-	"github-connection": classShared,
+	"aws-discovery":       classOrchestrator,
+	"slack":               classOrchestrator,
+	"saml-sp-key":         classOrchestrator,
+	"saml-relay-key":      classOrchestrator,
+	"log-archive":         classOrchestrator,
+	"artifact":            classRunner,
+	"terragrunt-plan-key": classRunner,
+	awsx.PurposeDeploy:    classDeploy,
+	"github-connection":   classShared,
 	// The TerraDuckTel API key: Admin stores it, the runner calls TerraDuckTel with it.
 	"terraducktel-connection": classShared,
 }

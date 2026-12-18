@@ -56,6 +56,11 @@ function actionFacts(step: JobStep): string[] {
   if (step.max_objects) facts.push(`At most ${step.max_objects} objects`);
   if (step.image) facts.push(`Image: ${step.image}`);
   if (step.path) facts.push(`Path: ${step.path}`);
+  if (step.all) facts.push("Every unit under the path");
+  if (step.run_in) facts.push(`Run location: ${step.run_in}`);
+  if (step.expect) facts.push(`Expect: ${step.expect}`);
+  if (step.allow_destroy !== undefined)
+    facts.push(`Allows destroy: ${step.allow_destroy ? "yes" : "no"}`);
   if (step.keep && step.keep.length > 0)
     facts.push(`Keeps: ${list(step.keep)}`);
   if (step.code) facts.push(`code: ${step.code.split("\n").length} lines`);

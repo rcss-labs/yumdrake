@@ -210,6 +210,7 @@ var expectedPrivileges = map[string]struct{ orchestrator, runner string }{
 	"system_events":       {"SELECT INSERT UPDATE DELETE", "INSERT"},
 	"team_digest_sends":   {"SELECT INSERT UPDATE DELETE", ""},
 	"team_digests":        {"SELECT INSERT UPDATE DELETE", ""},
+	"terragrunt_settings": {"SELECT INSERT UPDATE DELETE", "SELECT"}, // the plan reads Admin, Terragrunt
 	// The runner reads the connection and its encrypted key to call TerraDuckTel.
 	"terraducktel_connections": {"SELECT INSERT UPDATE DELETE", "SELECT"},
 	"trigger_firings":          {"SELECT INSERT UPDATE DELETE", ""},

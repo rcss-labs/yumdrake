@@ -41,7 +41,7 @@ func (l *leg) wait(arn string, spot int) verdict {
 	clock := l.x.d.Clock
 	var failingSince time.Time
 	var stopAt time.Time
-	stopSent, timedOut, cancelled := false, false, false
+	stopSent, timedOut, cancelled, cancelNoted := false, false, false, false
 	var runningSince time.Time
 	for {
 		if l.ctx.Err() != nil {
@@ -89,7 +89,10 @@ func (l *leg) wait(arn string, spot int) verdict {
 			case stopSent && now.Sub(stopAt) > stopGrace:
 				l.env.Log("error", "The task did not stop when asked to.")
 				return ended("unknown", "could not confirm the task stopped", "it was asked to stop and still runs")
-			case !stopSent && l.env.CancelRequested(l.ctx):
+			case !stopSent && l.finishOnCancel && !cancelNoted && l.env.CancelRequested(l.ctx):
+				cancelNoted = true
+				l.env.Log("warn", "A cancel was requested; the task is not stopped, since the step finishes what it started.")
+			case !stopSent && !l.finishOnCancel && l.env.CancelRequested(l.ctx):
 				cancelled, stopSent, stopAt = true, true, now
 				l.env.Log("warn", "A cancel was requested; stopping the task.")
 				l.stopTask(arn, spot, "yumdrake: the step was cancelled")

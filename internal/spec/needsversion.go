@@ -7,7 +7,7 @@ var Actions = []string{
 	"lambda-deploy", "lambda-invoke",
 	"ecs-scale", "ecs-run-task", "log-check", "github-workflow", "http-request", "ssm-command",
 	"terraducktel-apply", "terraducktel-plan", "terraducktel-drift",
-	"slack-message", "approval", "run-job",
+	"slack-message", "approval", "run-job", ActionTerragruntPlan, ActionTerragruntApply,
 }
 
 // OrchestratorActions are the actions the orchestrator carries out itself while

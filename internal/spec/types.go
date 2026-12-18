@@ -418,6 +418,17 @@ type Step struct {
 	// later steps read them as {steps.<step>.<name>}.
 	Outputs []string `json:"outputs,omitempty"`
 
+	// terragrunt-plan and terragrunt-apply. From (shared) is the workspace
+	// folder a git-checkout step wrote; Path (shared) is the unit, or with All
+	// the folder of units, inside it; RunIn, Image, CPU, Memory and Outputs
+	// (terragrunt-apply only) are shared with run-code. All runs every unit
+	// under Path (`terragrunt run --all`); AllowDestroy lets an apply go ahead
+	// when the plan deletes something; Expect ("no-changes", terragrunt-plan
+	// only) fails the leg on any change.
+	All          *bool  `json:"all,omitempty"`
+	AllowDestroy *bool  `json:"allow_destroy,omitempty"`
+	Expect       string `json:"expect,omitempty"`
+
 	// s3-publish (From, To and ToAccount are shared with s3-action)
 	Delete       *bool              `json:"delete,omitempty"`
 	Last         []string           `json:"last,omitempty"`

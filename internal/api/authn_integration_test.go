@@ -408,11 +408,6 @@ func TestEveryRouteEnforcesItsAction(t *testing.T) {
 		"POST /api/v1/jobs/{id}/triggers/{name}/disable":        auth.View,
 		"POST /api/v1/jobs/{id}/triggers/{name}/pause":          auth.View,
 		"POST /api/v1/jobs/{id}/triggers/{name}/resume":         auth.View,
-		"GET /api/v1/admin/terraducktel-connections":            auth.ManageConnections,
-		"POST /api/v1/admin/terraducktel-connections":           auth.ManageConnections,
-		"PUT /api/v1/admin/terraducktel-connections/{id}":       auth.ManageConnections,
-		"DELETE /api/v1/admin/terraducktel-connections/{id}":    auth.ManageConnections,
-		"POST /api/v1/admin/terraducktel-connections/{id}/test": auth.ManageConnections,
 		"GET /api/v1/admin/slack":                               auth.ManageConnections,
 		"PUT /api/v1/admin/slack":                               auth.ManageConnections,
 		"POST /api/v1/admin/slack/test":                         auth.ManageConnections,
@@ -421,6 +416,8 @@ func TestEveryRouteEnforcesItsAction(t *testing.T) {
 		"DELETE /api/v1/admin/digests/{name}":                   auth.ManageConnections,
 		"GET /api/v1/settings/general":                          auth.View,
 		"PUT /api/v1/settings/general":                          auth.ManageConnections,
+		"GET /api/v1/settings/terragrunt":                       auth.ManageConnections,
+		"PUT /api/v1/settings/terragrunt":                       auth.ManageConnections,
 		"GET /api/v1/analytics/overview":                        auth.View,
 		"GET /api/v1/analytics/step-health":                     auth.View,
 		"GET /api/v1/analytics/step-health/failures":            auth.View,
@@ -448,6 +445,11 @@ func TestEveryRouteEnforcesItsAction(t *testing.T) {
 		"GET /api/v1/admin/assistant/usage/groups/{id}":         auth.ManageConnections,
 		"GET /api/v1/admin/assistant/activity":                  auth.ManageConnections,
 		"GET /api/v1/admin/assistant/activity.csv":              auth.ManageConnections,
+		"GET /api/v1/admin/terraducktel-connections":            auth.ManageConnections,
+		"POST /api/v1/admin/terraducktel-connections":           auth.ManageConnections,
+		"PUT /api/v1/admin/terraducktel-connections/{id}":       auth.ManageConnections,
+		"DELETE /api/v1/admin/terraducktel-connections/{id}":    auth.ManageConnections,
+		"POST /api/v1/admin/terraducktel-connections/{id}/test": auth.ManageConnections,
 	}
 	if len(routes) != len(expected) {
 		t.Fatalf("routes() has %d routes, the expected table %d", len(routes), len(expected))

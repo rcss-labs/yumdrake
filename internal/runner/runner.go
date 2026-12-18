@@ -374,6 +374,9 @@ func (r *Runner) runLeg(parent context.Context, claimed queue.Claimed) {
 
 // hasNoIntendedOperation reports whether none of the leg's operations is in the
 // intended state, whatever the attempt: then no change of it can be in doubt.
+// A "run-task" operation that is done counts too: its task may still be
+// running, and its executor must stop it (run-code) or wait for it
+// (terragrunt's apply) before the leg settles and the run's locks go.
 // When the operations cannot be read it answers false: running the executor is
 // the safe side.
 func (r *Runner) hasNoIntendedOperation(ctx context.Context, leg store.Leg, log *slog.Logger) bool {
@@ -383,7 +386,7 @@ func (r *Runner) hasNoIntendedOperation(ctx context.Context, leg store.Leg, log 
 		return false
 	}
 	for _, op := range ops {
-		if op.State == "intended" {
+		if op.State == "intended" || (op.State == "done" && op.Name == "run-task") {
 			return false
 		}
 	}

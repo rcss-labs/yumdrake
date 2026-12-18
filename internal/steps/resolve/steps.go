@@ -166,6 +166,8 @@ func (s *serviceRun) planSteps(ctx context.Context) {
 			s.planScale(expanded, &plan)
 		case step.Use == "ecs-run-task":
 			s.planRunTask(expanded, &plan)
+		case spec.IsTerragrunt(step.Use):
+			s.planTerragrunt(ctx, expanded, &plan)
 		case step.Use == "log-check":
 			s.planLogCheck(&plan)
 		case step.Use == spec.ActionHTTPRequest:

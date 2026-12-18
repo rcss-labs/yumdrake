@@ -41,7 +41,7 @@ type secretRef struct {
 
 func (l *leg) shape() taskShape {
 	return taskShape{
-		Image: l.plan.Image, CPU: l.plan.CPU, Memory: l.plan.Memory,
+		Image: l.image, CPU: l.cpu, Memory: l.memory,
 		ExecutionARN: l.pl.executionRole, TaskARN: l.pl.taskRole, LogGroup: l.pl.logGroup,
 		Region: l.pl.region, Arch: l.pl.arch,
 		Secrets: l.secretRefs(),
@@ -50,7 +50,7 @@ func (l *leg) shape() taskShape {
 
 func (l *leg) secretRefs() []secretRef {
 	var refs []secretRef
-	for _, secret := range l.plan.Secrets {
+	for _, secret := range l.secrets {
 		refs = append(refs, secretRef{Name: secret.Env, ValueFrom: secret.ARN})
 	}
 	sort.Slice(refs, func(i, j int) bool { return refs[i].Name < refs[j].Name })

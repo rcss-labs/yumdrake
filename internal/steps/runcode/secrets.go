@@ -131,12 +131,12 @@ func SecretAccountMatchesTask(arn, secretName, stepName, taskAccount, ownAccount
 // environment account for a step with run_in), or when the runner does not
 // know its own account.
 func (l *leg) checkSecretAccounts() *queue.Outcome {
-	if len(l.plan.Secrets) == 0 {
+	if len(l.secrets) == 0 {
 		return nil
 	}
 	own := l.x.d.SecretsAccount
 	taskAccount := own
-	if l.step.RunIn != "" { // the task runs in the environment's account
+	if l.runIn != "" { // the task runs in the environment's account
 		taskAccount = l.task.Run.AWSAccount
 	}
 	if own == "" {
@@ -145,8 +145,8 @@ func (l *leg) checkSecretAccounts() *queue.Outcome {
 		out := end("failed", message, "without it the runner cannot check that the step's secrets are in the account its task runs in")
 		return &out
 	}
-	for _, secret := range l.plan.Secrets {
-		if err := SecretAccountMatchesTask(secret.ARN, secret.Name, l.step.Name, taskAccount, own); err != nil {
+	for _, secret := range l.secrets {
+		if err := SecretAccountMatchesTask(secret.ARN, secret.Name, l.stepName, taskAccount, own); err != nil {
 			l.env.Log("error", err.Error()+"; the code was not started.")
 			out := end("failed", err.Error(), "the plan pinned a secret that is not in the account the task runs in")
 			return &out
@@ -160,11 +160,11 @@ func (l *leg) checkSecretAccounts() *queue.Outcome {
 // the leg before any task starts: the code never runs unmasked. Errors name
 // the secret and the AWS error code, never the value.
 func (l *leg) loadMasks() *queue.Outcome {
-	if len(l.plan.Secrets) == 0 {
+	if len(l.secrets) == 0 {
 		return nil
 	}
-	values := make([]string, 0, len(l.plan.Secrets))
-	for _, secret := range l.plan.Secrets {
+	values := make([]string, 0, len(l.secrets))
+	for _, secret := range l.secrets {
 		value, out := l.fetchSecret(secret)
 		if out != nil {
 			return out
@@ -172,7 +172,7 @@ func (l *leg) loadMasks() *queue.Outcome {
 		values = append(values, value)
 	}
 	l.masks = newMasker(values)
-	for _, secret := range l.plan.Secrets {
+	for _, secret := range l.secrets {
 		l.env.Log("info", fmt.Sprintf("%s ← secret %s (masked in this log)", secret.Env, secret.Name))
 	}
 	return nil

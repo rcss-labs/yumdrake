@@ -226,10 +226,11 @@ func (s Step) OutputFields() []string {
 	return fields
 }
 
-// OutputNames lists the outputs of the step: the ones a run-code step declares,
+// OutputNames lists the outputs of the step: the ones a run-code or
+// terragrunt-apply step declares,
 // the fixed ones of any other action.
 func (s Step) OutputNames() []string {
-	if s.Use == "run-code" {
+	if s.Use == "run-code" || s.Use == ActionTerragruntApply {
 		return s.Outputs
 	}
 	return FixedOutputs(s.Use, s.Do)
@@ -357,7 +358,7 @@ func validateOutputUses(job Job, inv Inventory, add addProblem) {
 			}
 			if !producer.HasOutput(ref.Name) {
 				switch names := producer.OutputNames(); {
-				case producer.Use == "run-code":
+				case producer.Use == "run-code" || producer.Use == ActionTerragruntApply:
 					report(reader.Line, "step %q declares no output %q", ref.Step, ref.Name)
 				case len(names) == 0 && fixedOutputsDo[producer.Use] != "":
 					report(reader.Line, "step %q (%s, do: %s) has no outputs; do: %s has: %s", ref.Step, producer.Use, producer.Do, fixedOutputsDo[producer.Use], strings.Join(fixedOutputs[producer.Use], ", "))

@@ -326,6 +326,11 @@ export interface JobStep {
   cache?: string;
   /** run-code: the names of the values the code writes to $YUMDRAKE_OUTPUTS for later steps. */
   outputs?: string[];
+  /** terragrunt-plan and terragrunt-apply (path, from, image, cpu, memory and outputs are shared with run-code). */
+  run_in?: string;
+  all?: boolean;
+  allow_destroy?: boolean;
+  expect?: string;
   /** s3-publish (from, to and to_account are shared with s3-action). */
   delete?: boolean;
   last?: string[];
@@ -1039,6 +1044,8 @@ export interface RunLeg {
   ssm_command?: SSMCommandResult;
   /** Only for a leg of an ecs-deploy step (or a restore's deploy) once it has read the service after updating it: what ECS said about the deployment. */
   ecs_rollout?: ECSRollout;
+  /** Only for a leg of a terragrunt-plan or terragrunt-apply step: its phase and, once planned, the plan's summary. */
+  terragrunt?: TerragruntView;
 }
 
 /** What a run waited for. approval, lock, freeze and capacity are run-level (step_id null, batch 0); wave is the pause before wave `batch` of step `step_id`. */
@@ -1493,6 +1500,29 @@ export interface PlanTerraDuckTel {
   lock_run_id?: string;
 }
 
+/** A terragrunt-plan or terragrunt-apply step as the plan pinned it. Timeouts and approval_timeout are nanoseconds. */
+export interface PlannedTerragrunt {
+  from: string;
+  repo?: string;
+  commit?: string;
+  path: string;
+  all?: boolean;
+  run_in: string;
+  region?: string;
+  image: string;
+  cpu: number;
+  memory: number;
+  parallelism: number;
+  plan_timeout: number;
+  apply_timeout?: number;
+  approval_timeout?: number;
+  allow_destroy?: boolean;
+  expect?: string;
+  outputs?: string[];
+  /** "run": the plan files are deleted at the end of the run; "leg": at the end of the step. */
+  retention: string;
+}
+
 /** The resolved form of one generic step for one service (manifest.StepPlan). */
 export interface PlanStep {
   name: string;
@@ -1608,6 +1638,8 @@ export interface PlanStep {
   set?: PlanGroupSizes;
   /** asg-action start: the instances an empty group with nothing recorded gets. */
   count?: number;
+  /** terragrunt-plan and terragrunt-apply: what the plan pinned. */
+  terragrunt?: PlannedTerragrunt;
   /** lambda-deploy and lambda-invoke: the function and what the plan saw of it. */
   lambda?: PlanLambda;
   /** lambda-invoke: the JSON sent, placeholders filled in, and the alias or version called. */
@@ -1807,6 +1839,41 @@ export interface ECSRollout {
   hooks?: { id: string; target?: string; target_type?: string; status: string; expires_at?: string }[];
   /** How the leg changed the service: "update", or "ecs-rollback" for a restore that had ECS roll back a deployment in progress. */
   via?: 'update' | 'ecs-rollback';
+}
+
+/** What a terragrunt-plan or terragrunt-apply leg shows: its phase, and once planned, the plan's summary. */
+export interface TerragruntView {
+  phase: string;
+  summary?: TerragruntSummary;
+  /** The approvers, once the apply was approved. */
+  approved_by?: string[];
+  /** The commit of the from folder, when the plan knew it. */
+  commit?: string;
+}
+
+/** The plan of every unit of a leg, sorted by unit; a replace counts as one add and one destroy. */
+export interface TerragruntSummary {
+  units: TerragruntUnit[];
+  add: number;
+  change: number;
+  destroy: number;
+}
+
+export interface TerragruntUnit {
+  /** The unit's folder relative to the step's from ("." for from itself). */
+  unit: string;
+  add: number;
+  change: number;
+  destroy: number;
+  changes?: TerragruntChange[];
+  /** The changes were cut at a fixed number; the counts stay exact. */
+  truncated?: boolean;
+}
+
+export interface TerragruntChange {
+  address: string;
+  /** Terraform's actions: ["create"], ["update"], ["delete"], ["delete", "create"] or ["create", "delete"] (a replace). */
+  actions: string[];
 }
 
 /** The result of an ssm-command leg: the command sent and how it went on each pinned instance. */
@@ -2146,6 +2213,28 @@ export interface GeneralSettings {
   default_job_repo: string;
   /** The branch the Add job form starts with; "" for the form's own default, main. */
   default_job_branch: string;
+}
+
+/** "run" deletes plan files at the end of the run; "leg" as soon as the step's leg ends. */
+export type TerragruntPlanRetention = "run" | "leg";
+
+/** Admin, Terragrunt: what terragrunt-plan and terragrunt-apply steps may use. Holds no credentials. GET and PUT /api/v1/settings/terragrunt. */
+export interface TerragruntSettings {
+  /** The default image (Terragrunt with Terraform or OpenTofu), pinned by digest; "" means not configured. */
+  image: string;
+  /** Further images a step may name, each pinned by digest. */
+  other_images: string[];
+  /** Run location names a step may use; their task role is the AWS identity Terraform runs as. */
+  run_locations: string[];
+  plan_timeout_seconds: number;
+  approval_timeout_seconds: number;
+  apply_timeout_seconds: number;
+  /** Passed as --parallelism to `terragrunt run --all`. */
+  max_parallelism: number;
+  plan_retention: TerragruntPlanRetention;
+  /** Set by a save; absent when the settings were never saved. */
+  updated_at?: string;
+  updated_by?: string;
 }
 
 // ---- Secret references ---------------------------------------------------------------

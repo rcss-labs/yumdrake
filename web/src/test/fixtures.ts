@@ -35,6 +35,7 @@ import type {
   SlackSettings,
   SsoSettings,
   TeamDigests,
+  TerragruntSettings,
 } from '../api/types'
 import type { TerraDuckTelConnection } from '../features/admin/terraDuckTelQueries'
 import { logsFixture, plansFixture, runsFixtureList } from './runFixtures'
@@ -868,6 +869,18 @@ export const slackFixture: SlackSettings = { token_set: true, set_at: t('2026-11
 
 export const generalFixture: GeneralSettings = { week_start: 'sunday', default_timezone: 'UTC', default_job_repo: '', default_job_branch: '' }
 
+/** Terragrunt settings never saved: no image yet, the defaults of the server. */
+export const terragruntFixture: TerragruntSettings = {
+  image: '',
+  other_images: [],
+  run_locations: [],
+  plan_timeout_seconds: 1800,
+  approval_timeout_seconds: 86400,
+  apply_timeout_seconds: 3600,
+  max_parallelism: 4,
+  plan_retention: 'run',
+}
+
 /** What the mock says about the assistant by default: not configured, so no screen draws it. */
 export const assistantStatusFixture: AssistantStatus = {
   available: false,
@@ -1125,6 +1138,7 @@ export interface MockState {
   scheduleFirings: Record<number, ScheduleFiring[]>
   slack: SlackSettings
   general: GeneralSettings
+  terragrunt: TerragruntSettings
   /** The answer of GET /api/v1/assistant/status; a test sets it to turn the assistant on. */
   assistantStatus: AssistantStatus
   secrets: SecretRef[]
@@ -1165,6 +1179,7 @@ export function createMockState(): MockState {
     scheduleFirings: scheduleFiringsFixture,
     slack: slackFixture,
     general: generalFixture,
+    terragrunt: structuredClone(terragruntFixture),
     assistantStatus: assistantStatusFixture,
     secrets: secretsFixture,
     secretsSettings: { account: secretsAccountFixture, prefix: 'yumdrake-jobs/' },

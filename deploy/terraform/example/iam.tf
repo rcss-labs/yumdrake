@@ -164,6 +164,17 @@ data "aws_iam_policy_document" "runner_task" {
     }
   }
 
+  statement {
+    sid       = "UseOwnRunnerPurposes"
+    actions   = ["kms:Encrypt", "kms:Decrypt"]
+    resources = [aws_kms_key.secrets.arn]
+    condition {
+      test     = "StringEquals"
+      variable = "kms:EncryptionContext:purpose"
+      values   = local.runner_own_purposes
+    }
+  }
+
   # S3 server-side encryption calls KMS as the caller; ViaService limits the key
   # to requests that come through S3.
   statement {

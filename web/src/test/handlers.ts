@@ -171,6 +171,7 @@ function fields(body: unknown): Fields {
 const text = (value: unknown): string => (typeof value === 'string' ? value : '')
 const whole = (value: unknown): number => (typeof value === 'number' && Number.isFinite(value) ? value : 0)
 const labelList = (value: unknown): string[] => (Array.isArray(value) ? value.map(text) : [])
+const stringList = (value: unknown): string[] => (Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [])
 
 /** The permissions of a token request. Like the server, all three fields must be given and a full token holds no grants. */
 function tokenPermissions(request: Fields): TokenPermissions | Response {
@@ -2733,6 +2734,32 @@ export const handlers: HttpHandler[] = [
   route('GET', '/api/v1/assistant/status', view, () => json(state.assistantStatus)),
 
   route('POST', '/api/v1/assistant/palette', 'session', () => json(paletteFillFixture)),
+
+  // ---- Terragrunt settings ----
+
+  route('GET', '/api/v1/settings/terragrunt', manageConnections, () => json(state.terragrunt)),
+
+  route('PUT', '/api/v1/settings/terragrunt', manageConnections, ({ body }) => {
+    const input = fields(body)
+    const plan = input.plan_retention
+    if (plan !== 'run' && plan !== 'leg') {
+      return invalid('plan_retention must be run or leg')
+    }
+    state.terragrunt = {
+      image: text(input.image),
+      other_images: stringList(input.other_images),
+      run_locations: stringList(input.run_locations),
+      plan_timeout_seconds: whole(input.plan_timeout_seconds),
+      approval_timeout_seconds: whole(input.approval_timeout_seconds),
+      apply_timeout_seconds: whole(input.apply_timeout_seconds),
+      max_parallelism: whole(input.max_parallelism),
+      plan_retention: plan,
+      updated_at: now(),
+      updated_by: state.session?.name ?? '',
+    }
+    recordAudit('settings.terragrunt.update', 'settings', 'terragrunt', { ...state.terragrunt })
+    return json(state.terragrunt)
+  }),
 
   // ---- General settings ----
 

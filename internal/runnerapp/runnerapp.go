@@ -54,6 +54,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/steps/s3publish"
 	"github.com/rcss-labs/yumdrake/internal/steps/ssmcommand"
 	"github.com/rcss-labs/yumdrake/internal/steps/terraducktel"
+	"github.com/rcss-labs/yumdrake/internal/steps/terragrunt"
 	"github.com/rcss-labs/yumdrake/internal/store"
 	"github.com/rcss-labs/yumdrake/internal/workspace"
 )
@@ -123,7 +124,7 @@ func NewApprovalWaiter(pool *pgxpool.Pool) approval.Waiter {
 // RegisterExecutors registers the real executors on r, replacing any fakes
 // registered earlier under those names: "resolve", "revalidate",
 // "copy-config", "ecr-promote", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown",
-// "ecs-resume", "ecs-scale", "ecs-run-task", "log-check", "ec2-action", "ssm-command", "asg-action", "rds-action", "events-rule", "s3-action", "git-checkout", "run-code",
+// "ecs-resume", "ecs-scale", "ecs-run-task", "log-check", "ec2-action", "ssm-command", "asg-action", "rds-action", "events-rule", "s3-action", "git-checkout", "run-code", "terragrunt-plan", "terragrunt-apply",
 // "s3-publish", "cf-invalidation", "cf-origin" (with its generated restore), "github-workflow", "http-request", "terraducktel-apply", "terraducktel-plan" and "terraducktel-drift". The artifact store is built once and shared
 // by the steps that read or write config copies.
 func RegisterExecutors(ctx context.Context, log *slog.Logger, cfg config.Runner, pool *pgxpool.Pool, r Registrar) error {
@@ -220,7 +221,7 @@ func RegisterExecutors(ctx context.Context, log *slog.Logger, cfg config.Runner,
 	if !ok {
 		return fmt.Errorf("the artifact store cannot keep files, which s3-publish needs")
 	}
-	registerGenericSteps(cfg, id, pool, files, githubClient, r)
+	registerGenericSteps(cfg, id, pool, files, githubClient, approvals, r)
 	registerTerraDuckTel(r, terraducktelDeps(tdtClients, id.jobSecrets(cfg), approvals))
 	return nil
 }
@@ -246,7 +247,7 @@ func registerTerraDuckTel(r Registrar, deps terraducktel.Deps) {
 // registerGenericSteps registers the actions of frontend jobs: s3-action,
 // git-checkout,
 // run-code, s3-publish, cf-invalidation and cf-origin.
-func registerGenericSteps(cfg config.Runner, id identity, pool *pgxpool.Pool, copies artifacts.FileStore, githubClient func(ctx context.Context, owner string) (*github.Client, error), r Registrar) {
+func registerGenericSteps(cfg config.Runner, id identity, pool *pgxpool.Pool, copies artifacts.FileStore, githubClient func(ctx context.Context, owner string) (*github.Client, error), approvals approval.Waiter, r Registrar) {
 	clientOf := func(c aws.Config) workspace.S3 {
 		return s3.NewFromConfig(c, func(o *s3.Options) { o.UsePathStyle = cfg.AWS.UsePathStyleS3() })
 	}
@@ -288,7 +289,9 @@ func registerGenericSteps(cfg config.Runner, id identity, pool *pgxpool.Pool, co
 		},
 		PollEvery: cfg.RolloutPoll,
 	}))
-	r.Register("run-code", runcode.New(runcode.Deps{
+	// run-code and the Terragrunt steps start their tasks with the same
+	// dependencies, so they never drift apart.
+	runCodeDeps := runcode.Deps{
 		Config:  cfg.RunCode,
 		ECS:     runcode.NewECS(id.awsConfig),
 		Logs:    runcode.NewLogs(id.awsConfig),
@@ -304,7 +307,14 @@ func registerGenericSteps(cfg config.Runner, id identity, pool *pgxpool.Pool, co
 		Region:         id.awsConfig.Region,
 		AWS:            id.credentials.For,
 		PollEvery:      cfg.RolloutPoll,
-	}))
+	}
+	r.Register("run-code", runcode.New(runCodeDeps))
+	terragruntDeps := terragrunt.Deps{
+		Tasks: runcode.NewTasks(runCodeDeps), Approvals: approvals, Cipher: id.cipher,
+		Store: runCodeDeps.Store, Workspace: runCodeDeps.Workspace, PollEvery: cfg.RolloutPoll,
+	}
+	r.Register(spec.ActionTerragruntPlan, terragrunt.NewPlan(terragruntDeps))
+	r.Register(spec.ActionTerragruntApply, terragrunt.NewApply(terragruntDeps))
 	workspaceDeps := s3publish.WorkspaceDeps{
 		Client: clientOf(id.awsConfig), Bucket: cfg.Workspace.Bucket, Prefix: cfg.Workspace.Prefix,
 		Limits: workspace.Limits{MaxUnpackedBytes: cfg.Workspace.MaxUnpackedBytes, MaxEntries: cfg.Workspace.MaxEntries},
@@ -407,6 +417,9 @@ func resolveDeps(cfg config.Runner, pool *pgxpool.Pool, id identity, copies arti
 		AWS:             id.credentials.For,
 		WorkspaceBucket: cfg.Workspace.Bucket,
 		RunCodeMissing:  missing,
+		TerragruntSettings: func(ctx context.Context) (store.TerragruntSettings, error) {
+			return store.LoadTerragruntSettings(ctx, pool)
+		},
 		SecretByName: func(ctx context.Context, name string) (store.Secret, error) {
 			return store.SecretByName(ctx, pool, name)
 		},
