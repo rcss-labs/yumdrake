@@ -145,7 +145,6 @@ func RegisterExecutors(ctx context.Context, log *slog.Logger, cfg config.Runner,
 	deps := resolveDeps(cfg, pool, id, copies, githubClient)
 	// The steps that pause for an approval put this in their Deps as they are registered below.
 	approvals := NewApprovalWaiter(pool)
-	_ = approvals
 	r.Register("resolve", resolve.New(deps))
 	r.Register("revalidate", revalidate.New(deps))
 	r.Register("copy-config", copyconfig.New(copyconfig.Deps{
@@ -209,6 +208,7 @@ func RegisterExecutors(ctx context.Context, log *slog.Logger, cfg config.Runner,
 		Options:        cfg.AWS,
 		MaxBytes:       cfg.PromoteMaxBytes,
 		DefaultTimeout: cfg.RolloutTimeout,
+		Approvals:      approvals,
 	}))
 	r.Register("events-rule", eventsrule.New(eventsrule.Deps{
 		AWS:     id.credentials.For,

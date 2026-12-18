@@ -354,9 +354,24 @@ data "aws_iam_policy_document" "deployment" {
   dynamic "statement" {
     for_each = var.enable_ecr_promote && length(var.ecr_promote_source_repository_arns) > 0 ? [1] : []
     content {
-      sid       = "ReadImagesOfNamedSourceRepositories"
-      actions   = ["ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer", "ecr:DescribeImages", "ecr:BatchCheckLayerAvailability"]
+      sid = "ReadImagesOfNamedSourceRepositories"
+      actions = concat(
+        ["ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer", "ecr:DescribeImages", "ecr:BatchCheckLayerAvailability", "ecr:DescribeImageScanFindings"],
+        var.ecr_promote_read_signing_status ? ["ecr:DescribeImageSigningStatus"] : []
+      )
       resources = var.ecr_promote_source_repository_arns
+    }
+  }
+
+  # ecr-promote scan with enhanced scanning: ECR reads the findings from Amazon
+  # Inspector with the caller's permissions. Both calls are read-only and take
+  # no resource ARN.
+  dynamic "statement" {
+    for_each = var.enable_ecr_promote && var.ecr_promote_read_enhanced_findings ? [1] : []
+    content {
+      sid       = "ReadInspectorFindingsForEcrPromote"
+      actions   = ["inspector2:ListFindings", "inspector2:ListCoverage"]
+      resources = ["*"]
     }
   }
 

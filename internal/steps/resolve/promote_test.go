@@ -394,6 +394,22 @@ func TestPromoteIdentityFollowsTheImageNotTheObservedState(t *testing.T) {
 	if moved.ID == a.ID {
 		t.Error("another digest must change the identity")
 	}
+
+	// A scan gate and the regions are pinned; what the scan found is not.
+	gated, gatedTask := newPromoteHarness(t, gateSteps(spec.ScanGate{FailOn: "critical"}))
+	gated.world.SetScan(buildAccount, promoteSourceRegion, apiSourceRepo, gated.digest, completeScan("LOW"))
+	_, base := gated.run(t, gatedTask)
+	gated.world.SetScan(buildAccount, promoteSourceRegion, apiSourceRepo, gated.digest, completeScan("LOW", "MEDIUM", "HIGH"))
+	_, found := gated.run(t, gatedTask)
+	if found.ID != base.ID {
+		t.Error("findings that change between plans must not void an approval")
+	}
+	otherGate, otherTask := newPromoteHarness(t, gateSteps(spec.ScanGate{FailOn: "high"}))
+	otherGate.world.SetScan(buildAccount, promoteSourceRegion, apiSourceRepo, otherGate.digest, completeScan("LOW"))
+	_, stricter := otherGate.run(t, otherTask)
+	if stricter.ID == base.ID {
+		t.Error("a different gate must change the identity")
+	}
 }
 
 // A mutable repository can have its version tag moved between the last read and

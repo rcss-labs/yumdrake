@@ -210,6 +210,49 @@
           "description": "ecr-promote only: the region of the source repository, or a placeholder. Default: the region of the service's own repository.",
           "pattern": "^([a-z]{2}(-[a-z]+)+-\\d|.*\\{[a-z][a-z0-9_]*\\}.*)$"
         },
+        "to_regions": {
+          "type": "array",
+          "description": "ecr-promote only: more regions of the environment's account the image is copied to, into a repository of the same name. Literal regions, no duplicates.",
+          "minItems": 1,
+          "maxItems": 10,
+          "uniqueItems": true,
+          "items": {"type": "string", "pattern": "^[a-z]{2}(-[a-z]+)+-\\d$"}
+        },
+        "scan": {
+          "type": "object",
+          "description": "ecr-promote only: the scan gate on the ECR scan findings of the source image.",
+          "additionalProperties": false,
+          "properties": {
+            "fail_on": {"type": "string", "enum": ["low", "medium", "high", "critical"], "description": "A finding of this severity or worse fails the leg."},
+            "approve_on": {"type": "string", "enum": ["low", "medium", "high", "critical"], "description": "A finding of this severity or worse, below fail_on, asks for an approval before the copy. Needs approve."},
+            "approve": {
+              "type": "object",
+              "description": "Who may approve an image approve_on asks about.",
+              "additionalProperties": false,
+              "properties": {
+                "groups": {"type": "array", "items": {"type": "string", "minLength": 1}, "description": "Yumdrake group names (case is ignored)."},
+                "users": {"type": "array", "items": {"type": "string", "format": "email"}, "description": "Email addresses."}
+              }
+            },
+            "required": {"type": "integer", "minimum": 1, "maximum": 10, "description": "How many distinct people must approve. Default 1."},
+            "wait": {"type": "string", "description": "How long the leg waits for a scan that has not finished, 1s to 2h. Default 10m."},
+            "allow_unscanned": {"type": "boolean", "description": "An unscanned image fails unless this is true. Default false."}
+          }
+        },
+        "signed_by": {
+          "type": "object",
+          "description": "ecr-promote only: the source image must have a complete ECR managed-signing record for this AWS Signer profile.",
+          "additionalProperties": false,
+          "required": ["profile"],
+          "properties": {
+            "profile": {
+              "type": "string",
+              "description": "The ARN of an AWS Signer signing profile. This reads ECR's managed-signing record, not a cryptographic verification.",
+              "pattern": "^arn:aws[a-z-]*:signer:[a-z0-9-]+:\\d{12}:/signing-profiles/[A-Za-z0-9_]{2,64}(/[A-Za-z0-9]{10})?$"
+            },
+            "wait": {"type": "string", "description": "How long the leg waits for a signing record still in progress, 1s to 2h. Default 10m."}
+          }
+        },
         "tag": {
           "type": "string",
           "description": "ecr-promote only: an extra tag to put on the promoted image in the service's repository, such as stable. It may move from another image; the version tag never does. Placeholders {name} are allowed.",

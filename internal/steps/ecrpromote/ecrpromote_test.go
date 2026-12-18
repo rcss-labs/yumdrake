@@ -18,6 +18,8 @@ import (
 
 	"github.com/rcss-labs/yumdrake/internal/ecrimage"
 	"github.com/rcss-labs/yumdrake/internal/ecrimage/ecrfake"
+	"github.com/rcss-labs/yumdrake/internal/ecrscan"
+	"github.com/rcss-labs/yumdrake/internal/ecrsigning"
 	"github.com/rcss-labs/yumdrake/internal/manifest"
 	"github.com/rcss-labs/yumdrake/internal/queue"
 	"github.com/rcss-labs/yumdrake/internal/runner/runnertest"
@@ -79,6 +81,9 @@ func newFixture(t *testing.T) *fixture {
 			return aws.Config{Region: region, AppID: account}, nil
 		},
 		ECR:       func(cfg aws.Config) ecrimage.API { return world.Client(cfg.AppID, cfg.Region) },
+		Scan:      func(cfg aws.Config) ecrscan.API { return world.Client(cfg.AppID, cfg.Region) },
+		Signing:   func(cfg aws.Config) ecrsigning.API { return world.Client(cfg.AppID, cfg.Region) },
+		ScanPoll:  time.Minute,
 		RetryBase: time.Millisecond,
 		HTTP:      world.HTTPClient(),
 	}
@@ -101,6 +106,11 @@ func (f *fixture) pinSize() {
 
 func (f *fixture) run() queue.Outcome {
 	f.t.Helper()
+	return f.runCtx(context.Background())
+}
+
+func (f *fixture) runCtx(ctx context.Context) queue.Outcome {
+	f.t.Helper()
 	m := manifest.Manifest{RunID: 9, Environment: "prod-1", AWSAccount: runAccount, Services: []manifest.Service{{
 		Name: "api", Version: version, ImageDigest: f.digest, ECRRepository: destURI, Steps: []manifest.StepPlan{f.plan},
 	}}}
@@ -114,7 +124,7 @@ func (f *fixture) run() queue.Outcome {
 		Run:  store.Run{ID: 9, Environment: "prod-1", AWSAccount: runAccount, Manifest: raw},
 		Step: &store.RunStep{Name: "promote", Use: "ecr-promote"},
 	}
-	return ecrpromote.New(f.deps).Execute(context.Background(), f.env, task)
+	return ecrpromote.New(f.deps).Execute(ctx, f.env, task)
 }
 
 func (f *fixture) versionOfLeg() string {

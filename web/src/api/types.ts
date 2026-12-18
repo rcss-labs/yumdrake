@@ -1504,6 +1504,36 @@ export interface PlanStep {
   digest?: string;
   bytes?: number;
   outcome?: string;
+  /** ecr-promote: the extra regions the image is copied into besides the service's own; outcome is "copy" or "already there", tag_was the digest the tag held there before it moved. */
+  regions?: { region: string; to: string; outcome?: string; tag_was?: string }[];
+  /** ecr-promote: the scan gate the leg runs, and what the plan saw of the scan. wait is in nanoseconds. */
+  scan?: {
+    gate: {
+      fail_on?: string;
+      approve_on?: string;
+      approve?: { groups?: string[]; users?: string[] };
+      /** Distinct approvers needed; absent means 1. */
+      required?: number;
+      wait?: number;
+      allow_unscanned?: boolean;
+    };
+    /** "pending" while the scan has not finished or no scan has started yet; "unscanned" when the scan failed, the image is unsupported, scan eligibility expired, findings are unavailable, or ECR reports another status. */
+    status?: "complete" | "pending" | "unscanned";
+    verdict?: "pass" | "approve" | "fail" | "wait";
+    reason?: string;
+    /** Findings counted by severity, for example { critical: 2, high: 5 }. */
+    counts?: Record<string, number>;
+    findings?: { cve: string; severity: string; package?: string; version?: string; fixed_version?: string; uri?: string }[];
+    /** How many findings the plan did not list. */
+    truncated?: number;
+  };
+  /** ecr-promote: the signing record the leg requires, and what the plan saw of it. wait is in nanoseconds. */
+  signing?: {
+    profile: string;
+    wait?: number;
+    status?: "complete" | "pending" | "failed" | "missing";
+    reason?: string;
+  };
   image?: string;
   code_sha256?: string;
   path?: string;

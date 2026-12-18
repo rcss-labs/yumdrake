@@ -519,6 +519,65 @@ export function describeStep(step: PlanStep): StepDescription {
   return details.length === words.details.length ? words : { ...words, details };
 }
 
+type PlanScan = NonNullable<PlanStep["scan"]>;
+
+const SEVERITY_ORDER = ["critical", "high", "medium", "low", "informational", "undefined", "untriaged"];
+
+/** "2 critical, 5 high": the non-zero counts, the known severities first in order, any others after them. */
+function countWords(counts: Record<string, number>): string {
+  const known = SEVERITY_ORDER.filter((key) => (counts[key] ?? 0) > 0);
+  const others = Object.keys(counts)
+    .filter((key) => !SEVERITY_ORDER.includes(key) && (counts[key] ?? 0) > 0)
+    .sort();
+  return [...known, ...others].map((key) => `${counts[key]} ${key}`).join(", ");
+}
+
+/** "groups a, b and users x, y (2 approvals)": who the gate asks; "" when it names nobody. */
+function approverWords(approve: NonNullable<PlanScan["gate"]["approve"]>, required?: number): string {
+  const parts = [];
+  if (approve.groups && approve.groups.length > 0) parts.push(`groups ${approve.groups.join(", ")}`);
+  if (approve.users && approve.users.length > 0) parts.push(`users ${approve.users.join(", ")}`);
+  const who = parts.join(" and ");
+  return who && required && required > 1 ? `${who} (${required} approvals)` : who;
+}
+
+/** The line that says what ECR's signing record of the image shows, read before the scan gate. */
+function signingDetail(signing: NonNullable<PlanStep["signing"]>): string {
+  const { profile, wait, status, reason } = signing;
+  switch (status) {
+    case "complete":
+      return `Signed by ${profile}: ECR's signing record is COMPLETE.`;
+    case "pending":
+      return `ECR is still signing the image for ${profile}; the leg ${wait && wait > 0 ? `waits up to ${formatDuration(wait)}` : "waits for it"}.`;
+    case "failed":
+    case "missing":
+      return `Not signed by ${profile}${reason ? `: ${reason.replace(/\.$/, "")}` : ""}.`;
+    default:
+      return `Signing record of ${profile} was not read (see the plan's checks).`;
+  }
+}
+
+function scanDetails(scan: PlanScan): string[] {
+  const gate = scan.gate;
+  const gateParts = [];
+  if (gate.fail_on) gateParts.push(`fails on ${gate.fail_on} or worse`);
+  const who = gate.approve ? approverWords(gate.approve, gate.required) : "";
+  if (gate.approve_on && who) gateParts.push(`asks ${who} for approval on ${gate.approve_on} or worse`);
+  if (gate.wait && gate.wait > 0) gateParts.push(`waits up to ${formatDuration(gate.wait)} for a scan`);
+  gateParts.push(`an unscanned image ${gate.allow_unscanned ? "is allowed" : "fails"}`);
+  const details = [`Scan gate: ${gateParts.join("; ")}`];
+  if (scan.status === "pending") {
+    details.push("Not scanned yet: the leg waits for the scan.");
+  } else if (scan.status === undefined) {
+    details.push("Scan findings were not read (see the plan's checks).");
+  } else {
+    const counts = countWords(scan.counts ?? {});
+    details.push(`Scan: ${scan.reason ?? ""} (${counts || "no findings"})`);
+  }
+  if ((scan.truncated ?? 0) > 0) details.push(`${scan.truncated} more findings are not listed.`);
+  return details;
+}
+
 function describeAction(step: PlanStep): StepDescription {
   const base = { name: step.name, use: step.use };
   const unreadable = step.unreadable
@@ -531,12 +590,36 @@ function describeAction(step: PlanStep): StepDescription {
       const digest = (step.digest ?? "").replace(/^sha256:/, "");
       const image = `Image sha256:${digest.slice(0, 12)}, ${formatBytes(step.bytes ?? 0)}`;
       const details = step.tag ? [`The tag ${step.tag} is put on it too.`] : [];
+      for (const region of step.regions ?? []) {
+        const line = `Also copied into ${region.to} (${region.region}): ${region.outcome === "already there" ? "already there" : "will be copied"}`;
+        details.push(
+          region.tag_was
+            ? `${line}; ${step.tag ? `tag ${step.tag} moves` : "the tag moves"} from sha256:${region.tag_was.replace(/^sha256:/, "").slice(0, 12)}`
+            : line,
+        );
+      }
+      if (step.signing) details.push(signingDetail(step.signing));
+      if (step.scan) details.push(...scanDetails(step.scan));
       details.push("The images already in the repository are never removed, and the version tag is never overwritten.", NOT_RESTORED);
+      const findings = step.scan?.findings ?? [];
       return {
         ...base,
         headline: `Copy ${step.from ?? ""} (read with account ${step.from_account ?? ""}, region ${step.from_region ?? ""}) into ${step.to ?? ""}`,
         emphasis: `${image}: ${step.outcome === "already there" ? "already there" : "will be copied"}`,
         details,
+        ...(findings.length > 0
+          ? {
+              table: {
+                columns: ["CVE", "Severity", "Package", "Fixed in"],
+                rows: findings.map((finding) => [
+                  finding.cve,
+                  finding.severity,
+                  `${finding.package ?? ""} ${finding.version ?? ""}`.trim(),
+                  finding.fixed_version || "no fix known",
+                ]),
+              },
+            }
+          : {}),
         unreadable,
       };
     }

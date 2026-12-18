@@ -2,10 +2,12 @@ package ecrfake_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/ecr"
+	ecrtypes "github.com/aws/aws-sdk-go-v2/service/ecr/types"
 
 	"github.com/rcss-labs/yumdrake/internal/ecrimage/ecrfake"
 )
@@ -112,4 +114,107 @@ func TestFakeRefusesWhatECRRefuses(t *testing.T) {
 			t.Fatalf("err = %v", err)
 		}
 	})
+}
+
+func TestFakeServesScanPages(t *testing.T) {
+	ctx := context.Background()
+	w := ecrfake.NewWorld()
+	defer w.Close()
+	w.AddRepository(acct, region, "apps/api", false)
+	client := w.Client(acct, region)
+	digest := ecrfake.Digest([]byte("image"))
+	describe := func(token *string) (*ecr.DescribeImageScanFindingsOutput, error) {
+		return client.DescribeImageScanFindings(ctx, &ecr.DescribeImageScanFindingsInput{
+			RegistryId: aws.String(acct), RepositoryName: aws.String("apps/api"),
+			ImageId: &ecrtypes.ImageIdentifier{ImageDigest: aws.String(digest)}, NextToken: token,
+		})
+	}
+	page := func(status ecrtypes.ScanStatus) *ecr.DescribeImageScanFindingsOutput {
+		return &ecr.DescribeImageScanFindingsOutput{ImageScanStatus: &ecrtypes.ImageScanStatus{Status: status}}
+	}
+
+	if _, err := describe(nil); !ecrfake.IsCode(err, "ScanNotFoundException") {
+		t.Fatalf("nothing set: err = %v, want ScanNotFoundException", err)
+	}
+
+	w.SetScan(acct, region, "apps/api", digest, page(ecrtypes.ScanStatusInProgress))
+	out, err := describe(nil)
+	if err != nil || out.ImageScanStatus.Status != ecrtypes.ScanStatusInProgress || out.NextToken != nil {
+		t.Fatalf("pending = %+v, %v", out, err)
+	}
+
+	w.SetScan(acct, region, "apps/api", digest, page(ecrtypes.ScanStatusComplete), page(ecrtypes.ScanStatusComplete), page(ecrtypes.ScanStatusComplete))
+	var tokens []string
+	var token *string
+	for {
+		out, err = describe(token)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tokens = append(tokens, aws.ToString(out.NextToken))
+		if out.NextToken == nil {
+			break
+		}
+		token = out.NextToken
+	}
+	if got := len(tokens); got != 3 || tokens[0] != "page-1" || tokens[1] != "page-2" || tokens[2] != "" {
+		t.Fatalf("tokens = %q, want page-1, page-2, empty", tokens)
+	}
+	if _, err := describe(aws.String("bogus")); !ecrfake.IsCode(err, "InvalidParameterException") {
+		t.Fatalf("bad token: err = %v", err)
+	}
+
+	w.SetScanError(acct, region, "apps/api", digest, &ecrtypes.LimitExceededException{})
+	if _, err := describe(nil); !ecrfake.IsCode(err, "LimitExceededException") {
+		t.Fatalf("set error: err = %v", err)
+	}
+
+	w.Inject(ecrfake.Fault{Op: "DescribeImageScanFindings", Times: 1, Err: errors.New("boom")})
+	if _, err := describe(nil); err == nil || err.Error() != "boom" {
+		t.Fatalf("injected fault: err = %v", err)
+	}
+	if got := w.Count("DescribeImageScanFindings"); got != 8 {
+		t.Fatalf("Count = %d, want 8", got)
+	}
+}
+
+func TestFakeServesSigningStatus(t *testing.T) {
+	ctx := context.Background()
+	w := ecrfake.NewWorld()
+	defer w.Close()
+	w.AddRepository(acct, region, "apps/api", false)
+	client := w.Client(acct, region)
+	digest := ecrfake.Digest([]byte("image"))
+	describe := func() (*ecr.DescribeImageSigningStatusOutput, error) {
+		return client.DescribeImageSigningStatus(ctx, &ecr.DescribeImageSigningStatusInput{
+			RegistryId: aws.String(acct), RepositoryName: aws.String("apps/api"),
+			ImageId: &ecrtypes.ImageIdentifier{ImageDigest: aws.String(digest)},
+		})
+	}
+
+	out, err := describe()
+	if err != nil || out.SigningStatuses == nil || len(out.SigningStatuses) != 0 {
+		t.Fatalf("nothing set: statuses = %+v, err = %v; want an empty list", out, err)
+	}
+
+	w.SetSigning(acct, region, "apps/api", digest, &ecr.DescribeImageSigningStatusOutput{
+		SigningStatuses: []ecrtypes.ImageSigningStatus{{SigningProfileArn: aws.String("arn:profile"), Status: ecrtypes.SigningStatusComplete}},
+	})
+	out, err = describe()
+	if err != nil || len(out.SigningStatuses) != 1 || out.SigningStatuses[0].Status != ecrtypes.SigningStatusComplete {
+		t.Fatalf("set = %+v, %v", out, err)
+	}
+
+	w.SetSigningError(acct, region, "apps/api", digest, &ecrtypes.ImageNotFoundException{Message: aws.String("gone")})
+	if _, err := describe(); !ecrfake.IsCode(err, "ImageNotFoundException") {
+		t.Fatalf("set error: err = %v, want ImageNotFoundException", err)
+	}
+
+	w.Inject(ecrfake.Fault{Op: "DescribeImageSigningStatus", Times: 1, Err: errors.New("boom")})
+	if _, err := describe(); err == nil || err.Error() != "boom" {
+		t.Fatalf("injected fault: err = %v", err)
+	}
+	if got := w.Count("DescribeImageSigningStatus"); got != 4 {
+		t.Fatalf("Count = %d, want 4", got)
+	}
 }
