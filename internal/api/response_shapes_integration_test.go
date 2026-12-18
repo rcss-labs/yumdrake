@@ -142,8 +142,10 @@ var notAListResponse = map[string]bool{
 	"GET /api/v1/runs/{id}/log": true,
 	// The plan needs a stored manifest; TestPlanEndpointServesRedactedManifest
 	// checks its lists with nullSlices.
-	"GET /api/v1/runs/{id}/plan":   true,
-	"GET /api/v1/runs/{id}/events": true,
+	"GET /api/v1/runs/{id}/plan": true,
+	// A run's approvals need a run; TestStepApprovalsRoutesListShape checks the [].
+	"GET /api/v1/runs/{id}/step-approvals": true,
+	"GET /api/v1/runs/{id}/events":         true,
 	// A schedule's page needs a schedule; TestScheduleListsAreNeverNullAndEveryoneCanSee
 	// checks its lists with nullSlices.
 	"GET /api/v1/schedules/{id}": true,
@@ -198,6 +200,7 @@ func TestNoRouteReturnsNullForAList(t *testing.T) {
 		list("GET /api/v1/change-windows", "/api/v1/change-windows", reflect.TypeFor[changeWindowListResponse]()),
 		list("GET /api/v1/schedules", "/api/v1/schedules", reflect.TypeFor[scheduleListResponse]()),
 		list("GET /api/v1/approvals", "/api/v1/approvals", reflect.TypeFor[approvalListResponse]()),
+		list("GET /api/v1/step-approvals", "/api/v1/step-approvals", reflect.TypeFor[stepApprovalListResponse]()),
 		list("GET /api/v1/analytics/step-health/types", "/api/v1/analytics/step-health/types", reflect.TypeFor[stepTypesResponse]()),
 		list("GET /api/v1/analytics/step-health/breakdown", "/api/v1/analytics/step-health/breakdown?use=verify&by=service", reflect.TypeFor[stepBreakdownResponse]()),
 		list("GET /api/v1/analytics/step-health/runs", "/api/v1/analytics/step-health/runs?use=verify&service=api", reflect.TypeFor[stepRunsResponse]()),
