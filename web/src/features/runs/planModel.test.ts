@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { plansFixture, runIds } from "../../test/fixtures";
 import type { PlanService, RunLeg, RunStep } from "../../api/types";
-import type { PlanStep, PlannedHelm } from "../../api/types";
+import type { PlanStep, PlannedEKS, PlannedHelm } from "../../api/types";
 import { batchPlanText, describeStep, failedChecks, fallbackItems, formatBytes, taskNotes } from "./planModel";
 
 describe("failedChecks", () => {
@@ -1513,6 +1513,66 @@ describe("describeStep for the helm steps", () => {
     const words = describeStep({ name: "release", use: "helm-upgrade" } as PlanStep);
     expect(words.headline).toBe("The plan pinned no settings for this step");
     expect(words.details).toEqual([]);
+  });
+});
+
+describe("describeStep for the eks steps", () => {
+  const current = { status: "ACTIVE", version: "1.29", release_version: "1.29.8-20240917", min: 1, max: 5, desired: 3 };
+  const location = { run_in: "prod-eu", region: "eu-west-1", cluster: "prod-1", cluster_version: "1.30" };
+  const nodegroupStep = (eks: Partial<PlannedEKS>) =>
+    ({ name: "upgrade", use: "eks-nodegroup", eks: { ...location, nodegroup: "workers", current, ...eks } }) as PlanStep;
+  const addonStep = (eks: Partial<PlannedEKS>) =>
+    ({ name: "cni", use: "eks-addon", eks: { ...location, addon: "vpc-cni", version: "v1.18.3-eksbuild.1", current_version: "v1.17.1-eksbuild.1", ...eks } }) as PlanStep;
+  const runLocation = "Run location prod-eu (eu-west-1); cluster on Kubernetes 1.30.";
+
+  it("words an update-version to a Kubernetes version and a release, with the current versions and the run location", () => {
+    const words = describeStep(nodegroupStep({ do: "update-version", kubernetes_version: "1.30", release_version: "1.30.4-20241109" }));
+    expect(words.headline).toBe("Update node group workers of cluster prod-1 to Kubernetes 1.30, release 1.30.4-20241109");
+    expect(words.details).toEqual(["Now Kubernetes 1.29, release 1.29.8-20240917.", runLocation, "Not covered by Restore."]);
+  });
+
+  it("words an update-version to a release only", () => {
+    const words = describeStep(nodegroupStep({ do: "update-version", release_version: "1.30.4-20241109" }));
+    expect(words.headline).toBe("Update node group workers of cluster prod-1 to release 1.30.4-20241109");
+  });
+
+  it("says an update-version whose targets are in place changes nothing", () => {
+    const words = describeStep(nodegroupStep({ do: "update-version", kubernetes_version: "1.30", in_place: true }));
+    expect(words.details).toContain("Already in place: nothing will change.");
+  });
+
+  it("words a scale with only the sizes it gives, the current sizes and the run location", () => {
+    const words = describeStep(nodegroupStep({ do: "scale", min: 2 }));
+    expect(words.headline).toBe("Scale node group workers of cluster prod-1 to min 2");
+    expect(words.details).toEqual(["Now min 1, max 5, desired 3.", runLocation, "Not covered by Restore."]);
+  });
+
+  it("words a scale with all three sizes", () => {
+    const words = describeStep(nodegroupStep({ do: "scale", min: 2, max: 10, desired: 4 }));
+    expect(words.headline).toBe("Scale node group workers of cluster prod-1 to min 2, max 10, desired 4");
+  });
+
+  it("words an eks-addon update with its version, the current one, the conflicts rule and the run location", () => {
+    const words = describeStep(addonStep({ resolve_conflicts: "none" }));
+    expect(words.headline).toBe("Update add-on vpc-cni of cluster prod-1 to v1.18.3-eksbuild.1");
+    expect(words.details).toEqual([
+      "Now v1.17.1-eksbuild.1.",
+      "Conflicts: none (the update fails on a conflict).",
+      runLocation,
+      "Not covered by Restore.",
+    ]);
+  });
+
+  it.each([
+    ["preserve", "Conflicts: preserve (keeps changed values)."],
+    ["overwrite", "Conflicts: overwrite (replaces changed values)."],
+  ])("words resolve_conflicts %s", (resolveConflicts, line) => {
+    expect(describeStep(addonStep({ resolve_conflicts: resolveConflicts })).details).toContain(line);
+  });
+
+  it("says an eks-addon whose version is in place changes nothing", () => {
+    const words = describeStep(addonStep({ resolve_conflicts: "none", in_place: true }));
+    expect(words.details).toContain("Already in place: nothing will change.");
   });
 });
 

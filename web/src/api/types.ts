@@ -288,9 +288,9 @@ export interface JobStep {
   /** log-check: a CloudWatch Logs filter pattern (placeholders allowed) and how long the log is watched (nanoseconds). max (below) is how many matching lines are allowed. */
   pattern?: string;
   watch?: number;
-  /** s3-action. */
-  do?: "get" | "put" | "delete" | "start" | "stop" | "reboot" | "snapshot" | "refresh" | "set" | "disable" | "enable";
-  /** asg-action set: whole numbers written out, or text with placeholders. */
+  /** s3-action. eks-nodegroup: update-version or scale. */
+  do?: "get" | "put" | "delete" | "start" | "stop" | "reboot" | "snapshot" | "refresh" | "set" | "disable" | "enable" | "update-version" | "scale";
+  /** asg-action set and eks-nodegroup scale: whole numbers written out, or text with placeholders. */
   min?: string;
   max?: string;
   desired?: string;
@@ -329,6 +329,8 @@ export interface JobStep {
   outputs?: string[];
   /** helm-* steps: the fields of the step (cluster, namespace, release, chart, repo, version, values, set, revision). */
   helm?: JobHelmStep;
+  /** eks-nodegroup and eks-addon steps: the fields of the step (spec.EKSStep). Placeholders are not filled in here. */
+  eks?: JobEKSStep;
   /** terragrunt-plan and terragrunt-apply (path, from, image, cpu, memory and outputs are shared with run-code). */
   run_in?: string;
   all?: boolean;
@@ -1654,6 +1656,8 @@ export interface PlanStep {
   terragrunt?: PlannedTerragrunt;
   /** helm-diff, helm-upgrade, helm-rollback and helm-uninstall: what the plan pinned. */
   helm?: PlannedHelm;
+  /** eks-nodegroup and eks-addon: what the plan pinned. */
+  eks?: PlannedEKS;
   /** lambda-deploy and lambda-invoke: the function and what the plan saw of it. */
   lambda?: PlanLambda;
   /** lambda-invoke: the JSON sent, placeholders filled in, and the alias or version called. */
@@ -2368,6 +2372,62 @@ export interface JobHelmStep {
   values?: string[];
   set?: Record<string, string>;
   revision?: number;
+}
+
+/** The node group an eks-nodegroup step sees when its plan was made (manifest.EKSNodegroupState). */
+export interface EKSNodegroupState {
+  status: string;
+  version: string;
+  release_version: string;
+  min: number;
+  max: number;
+  desired: number;
+}
+
+/** The resolved form of an eks-* step as the plan pinned it (manifest.PlannedEKS). Durations are nanoseconds. */
+export interface PlannedEKS {
+  /** The run location; region is its region, which is the cluster's region too. */
+  run_in: string;
+  region: string;
+  cluster: string;
+  /** The cluster's Kubernetes version, for example "1.30". */
+  cluster_version?: string;
+  /** eks-nodegroup: "update-version" or "scale". */
+  nodegroup?: string;
+  do?: string;
+  /** update-version targets; absent means not given. */
+  kubernetes_version?: string;
+  release_version?: string;
+  /** scale targets; absent means left as it is. */
+  min?: number;
+  max?: number;
+  desired?: number;
+  /** The node group as the plan saw it; absent for eks-addon. */
+  current?: EKSNodegroupState;
+  /** eks-addon: the add-on, the exact version it is updated to, and "none", "preserve" or "overwrite". */
+  addon?: string;
+  version?: string;
+  resolve_conflicts?: string;
+  /** The add-on's version as the plan saw it. */
+  current_version?: string;
+  /** True when the plan found the targets already in place: the step changes nothing. */
+  in_place?: boolean;
+  /** How long the step waits for its approval; absent when the step has no approve. */
+  approval_timeout?: number;
+}
+
+/** The fields of an eks-* step in the job definition (spec.EKSStep). Nodegroup, kubernetes_version, release_version, addon and version hold placeholders, not filled-in values. */
+export interface JobEKSStep {
+  cluster: string;
+  nodegroup?: string;
+  kubernetes_version?: string;
+  release_version?: string;
+  addon?: string;
+  version?: string;
+  /** "none", "preserve" or "overwrite"; absent means "none". */
+  resolve_conflicts?: string;
+  /** Literal true is required with resolve_conflicts: overwrite. */
+  allow_overwrite?: boolean;
 }
 
 // ---- Secret references ---------------------------------------------------------------
