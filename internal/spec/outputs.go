@@ -52,19 +52,22 @@ var outputReadableFields = map[string]string{
 // it has none, and a name that is not in its row cannot be read: the reader
 // check, the executors and the reference all follow this table.
 var fixedOutputs = map[string][]string{
-	"lambda-deploy":   {"version", "code_sha256"},
-	"lambda-invoke":   {"status", "result"},
-	"ecs-run-task":    {"task_id", "exit_code"},
-	"ecs-deploy":      {"task_definition", "image_digest"},
-	"s3-publish":      {"location"},
-	"ecr-promote":     {"image_digest"},
-	"route53-record":  {"record", "previous", "current"},
-	"git-checkout":    {"commit"},
-	"github-workflow": {"run_url", "conclusion"},
-	"run-job":         {"run", "result"},
-	"http-request":    {"status", "result"},
-	"rds-action":      {"snapshot"},
-	"ssm-command":     {"command_id", "instances"},
+	"lambda-deploy":      {"version", "code_sha256"},
+	"lambda-invoke":      {"status", "result"},
+	"ecs-run-task":       {"task_id", "exit_code"},
+	"ecs-deploy":         {"task_definition", "image_digest"},
+	"s3-publish":         {"location"},
+	"ecr-promote":        {"image_digest"},
+	"route53-record":     {"record", "previous", "current"},
+	"git-checkout":       {"commit"},
+	"github-workflow":    {"run_url", "conclusion"},
+	"run-job":            {"run", "result"},
+	"http-request":       {"status", "result"},
+	"rds-action":         {"snapshot"},
+	"ssm-command":        {"command_id", "instances"},
+	UseTerraDuckTelApply: terraDuckTelRunOutputs,
+	UseTerraDuckTelPlan:  terraDuckTelRunOutputs,
+	UseTerraDuckTelDrift: {"workspace_id", "drifted", "detected_at"},
 }
 
 // fixedOutputsDo names, for an action whose outputs only some of its do values

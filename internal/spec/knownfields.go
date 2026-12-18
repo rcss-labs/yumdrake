@@ -77,6 +77,7 @@ func KnownFields(kind string) []string {
 		under("steps[].needs[].", needFields)
 		under("steps[].alias_target.", aliasTargetFields)
 		paths = append(paths, "steps[].weights.*")
+		paths = append(paths, terraDuckTelFieldPaths("steps[].")...)
 		under("on_failure.", onFailureFields)
 		under("on_success.", stepBlockFields)
 		under("always.", stepBlockFields)
@@ -89,6 +90,7 @@ func KnownFields(kind string) []string {
 			under(block+".steps[].needs[].", needFields)
 			under(block+".steps[].alias_target.", aliasTargetFields)
 			paths = append(paths, block+".steps[].weights.*")
+			paths = append(paths, terraDuckTelFieldPaths(block+".steps[].")...)
 		}
 	case "Steps":
 		under("", stepsFileKeys)
@@ -100,6 +102,7 @@ func KnownFields(kind string) []string {
 		under("steps[].needs[].", needFields)
 		under("steps[].alias_target.", aliasTargetFields)
 		paths = append(paths, "steps[].weights.*")
+		paths = append(paths, terraDuckTelFieldPaths("steps[].")...)
 	default:
 		return nil
 	}

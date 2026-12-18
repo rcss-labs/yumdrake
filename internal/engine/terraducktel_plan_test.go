@@ -1,0 +1,80 @@
+package engine
+
+import (
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/rcss-labs/yumdrake/internal/spec"
+)
+
+func terraDuckTelPlanFixture(workspace spec.TerraDuckTelWorkspace, use string) (spec.Job, spec.Inventory, Selection) {
+	inv := spec.Inventory{
+		Environments: []spec.Environment{{Name: "dev", Label: "nonprod", AWSAccount: testAccount}},
+		Services: map[string]spec.Service{
+			"site": {Name: "site", Environments: map[string]spec.ServiceEnv{"dev": {}}},
+			"docs": {Name: "docs", Environments: map[string]spec.ServiceEnv{"dev": {}}},
+		},
+	}
+	job := spec.Job{
+		ID: "infra", Labels: []string{"nonprod"},
+		Groups: []spec.Group{{ID: "fe", Services: []string{"site", "docs"}}},
+		Steps: []spec.Step{{Name: "apply-net", Use: use, Group: "fe", TerraDuckTel: &spec.TerraDuckTelStep{
+			Connection: "main", Workspace: workspace,
+			Approve: &spec.TerraDuckTelApprove{Groups: []string{"platform"}},
+		}}},
+	}
+	return job, inv, Selection{"fe": {Services: map[string]string{"site": "", "docs": ""}}}
+}
+
+// A terraducktel-apply takes the lock of its workspace.
+func TestBuildLocksTheWorkspaceOfATerraDuckTelApply(t *testing.T) {
+	job, inv, sel := terraDuckTelPlanFixture(spec.TerraDuckTelWorkspace{Name: "net-{service}"}, spec.UseTerraDuckTelApply)
+	built, problems := Build(job, inv, "dev", sel)
+	if len(problems) > 0 {
+		t.Fatalf("problems = %v", problems)
+	}
+	for _, want := range []string{"terraducktel:main:name=net-site", "terraducktel:main:name=net-docs"} {
+		if !slices.Contains(built.Resources, want) {
+			t.Errorf("resources = %v, want %q", built.Resources, want)
+		}
+		if !slices.Contains(built.StepResources["apply-net"], want) {
+			t.Errorf("step resources = %v, want %q", built.StepResources, want)
+		}
+	}
+}
+
+// A plan or a drift check changes nothing, so it takes no lock.
+func TestBuildLocksNothingForATerraDuckTelPlanOrDrift(t *testing.T) {
+	for _, use := range []string{spec.UseTerraDuckTelPlan, spec.UseTerraDuckTelDrift} {
+		job, inv, sel := terraDuckTelPlanFixture(spec.TerraDuckTelWorkspace{Name: "net"}, use)
+		built, problems := Build(job, inv, "dev", sel)
+		if len(problems) > 0 {
+			t.Fatalf("%s: problems = %v", use, problems)
+		}
+		for _, resource := range built.Resources {
+			if strings.HasPrefix(resource, "terraducktel:") {
+				t.Errorf("%s took lock %q", use, resource)
+			}
+		}
+	}
+}
+
+// Two services of one apply step that name the same workspace would apply it
+// twice at once; refused whatever max_parallel says.
+func TestBuildRefusesTwoServicesApplyingOneWorkspace(t *testing.T) {
+	for _, workspace := range []spec.TerraDuckTelWorkspace{
+		{Name: "net"},
+		{Tags: map[string]string{"team": "payments"}},
+	} {
+		for _, maxParallel := range []int{0, 1, 2} {
+			job, inv, sel := terraDuckTelPlanFixture(workspace, spec.UseTerraDuckTelApply)
+			job.Steps[0].MaxParallel = maxParallel
+			_, problems := Build(job, inv, "dev", sel)
+			want := `services "docs" and "site" apply the same workspace in step "apply-net"`
+			if !strings.Contains(problems.Error(), want) {
+				t.Errorf("workspace %+v, max_parallel %d: problems = %v, want %q", workspace, maxParallel, problems, want)
+			}
+		}
+	}
+}
