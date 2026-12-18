@@ -69,6 +69,8 @@ func (s *serviceRun) planTerraDuckTel(ctx context.Context, step spec.Step, plan 
 		switch terraducktel.StatusOf(err) {
 		case http.StatusUnauthorized:
 			fail(fmt.Sprintf("the TerraDuckTel key of connection %s was refused (expired or revoked?)", connection.Name))
+		case http.StatusForbidden:
+			fail(fmt.Sprintf("the key of connection %s is not allowed this: check the key's tier and workspace allowlist", connection.Name))
 		default:
 			fail(fmt.Sprintf("could not %s: %s", what, err))
 		}
@@ -91,6 +93,11 @@ func (s *serviceRun) planTerraDuckTel(ctx context.Context, step spec.Step, plan 
 		return
 	case err != nil:
 		failure(err, "read workspace "+workspace.Name)
+		return
+	}
+
+	if detailed.Kind != "terraform" {
+		fail(fmt.Sprintf("workspace %s is a %s workspace: terraducktel steps run Terraform workspaces only", detailed.Name, detailed.Kind))
 		return
 	}
 

@@ -21,7 +21,6 @@ import (
 )
 
 const (
-	terraDuckTelKeyPrefix        = "tdt_"
 	maxTerraDuckTelKeyLength     = 512
 	maxTerraDuckTelURLLength     = 2048
 	maxTerraDuckTelLabels        = 50
@@ -57,19 +56,17 @@ func terraDuckTelURLProblem(raw string) string {
 	return ""
 }
 
-// terraDuckTelKeyProblem checks the shape of a key. The message never repeats it.
+// terraDuckTelKeyProblem checks the shape of a key by the client's own rule,
+// so a key the API stores is one the client accepts. The message never repeats it.
 func terraDuckTelKeyProblem(key string) string {
-	if !strings.HasPrefix(key, terraDuckTelKeyPrefix) || len(key) == len(terraDuckTelKeyPrefix) {
-		return `key must start with "tdt_"`
-	}
-	if len(key) > maxTerraDuckTelKeyLength || strings.ContainsFunc(key, func(r rune) bool { return r <= ' ' || r == 0x7f }) {
+	if len(key) > maxTerraDuckTelKeyLength {
 		return "key is not a valid TerraDuckTel API key"
+	}
+	if problem := terraducktel.KeyProblem(key); problem != "" {
+		return strings.Replace(problem, "API key", "key", 1)
 	}
 	return ""
 }
-
-// terraDuckTelKeyHint is the last four characters of the key.
-func terraDuckTelKeyHint(key string) string { return key[len(key)-4:] }
 
 // cleanTerraDuckTelLabels checks every label against the environment label
 // rule and returns them sorted and deduplicated (never nil).
@@ -193,7 +190,7 @@ func (s *server) createTerraDuckTelConnection(w http.ResponseWriter, r *http.Req
 		invalid(w, problem)
 		return
 	}
-	c.Name, c.KeyHint = name, terraDuckTelKeyHint(req.Key)
+	c.Name, c.KeyHint = name, terraducktel.KeyHint(req.Key)
 	ciphertext, err := s.Cipher.Encrypt(r.Context(), terraducktel.KeyPurpose, []byte(req.Key))
 	if err != nil {
 		s.internalError(w, r, fmt.Errorf("encrypt terraducktel key: %w", err))
@@ -254,6 +251,11 @@ func (s *server) updateTerraDuckTelConnection(w http.ResponseWriter, r *http.Req
 	if problem == "" && req.Key != "" {
 		problem = terraDuckTelKeyProblem(req.Key)
 	}
+	// The stored key goes to whatever host the url names: a new url needs the
+	// key again, or an editor could point it at their own server and press Test.
+	if problem == "" && req.Key == "" && c.URL != stored.URL {
+		problem = "a new url needs the key sent again"
+	}
 	if problem != "" {
 		invalid(w, problem)
 		return
@@ -267,7 +269,7 @@ func (s *server) updateTerraDuckTelConnection(w http.ResponseWriter, r *http.Req
 			return
 		}
 		change = store.SecretChange{Set: true, Ciphertext: ciphertext}
-		c.KeyHint = terraDuckTelKeyHint(req.Key)
+		c.KeyHint = terraducktel.KeyHint(req.Key)
 	}
 	changed := changedTerraDuckTelFields(c, stored, req.Key != "")
 	var updated store.TerraDuckTelConnection

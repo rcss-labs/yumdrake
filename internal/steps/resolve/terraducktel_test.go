@@ -68,7 +68,7 @@ func byName(name string) spec.TerraDuckTelStep {
 	return spec.TerraDuckTelStep{Connection: "main", Workspace: spec.TerraDuckTelWorkspace{Name: name}}
 }
 
-var networkWorkspace = terraducktel.Workspace{ID: "ws-1", Name: "network", DriftStatus: "drifted", Tags: map[string]string{"team": "net"}}
+var networkWorkspace = terraducktel.Workspace{ID: "ws-1", Name: "network", Kind: "terraform", DriftStatus: "drifted", Tags: map[string]string{"team": "net"}}
 
 // tdtPlan plans one terraducktel step against the fake and returns the manifest.
 func tdtPlan(t *testing.T, step spec.Step, planner *fakeTDT, connectionErr error) (manifest.Manifest, manifest.StepPlan) {
@@ -172,6 +172,9 @@ func TestATerraDuckTelPlanFailsWithAClearMessage(t *testing.T) {
 		{"two by tags", &fakeTDT{workspaces: two}, nil, spec.TerraDuckTelStep{Connection: "main", Workspace: spec.TerraDuckTelWorkspace{Tags: map[string]string{"a": "1"}}}, "2 workspaces tagged a=1"},
 		{"key refused on list", &fakeTDT{listErr: &terraducktel.APIError{Status: 401}}, nil, byName("network"), "the TerraDuckTel key of connection main was refused (expired or revoked?)"},
 		{"network error on list", &fakeTDT{listErr: errors.New("connection refused")}, nil, byName("network"), "could not list the workspaces of connection main: connection refused"},
+		{"workspace of another kind", &fakeTDT{workspaces: []terraducktel.Workspace{{ID: "ws-4", Name: "network", Kind: "pulumi"}}}, nil, byName("network"), "workspace network is a pulumi workspace: terraducktel steps run Terraform workspaces only"},
+		{"key forbidden on list", &fakeTDT{listErr: &terraducktel.APIError{Status: 403}}, nil, byName("network"), "the key of connection main is not allowed this: check the key's tier and workspace allowlist"},
+		{"key forbidden on lock", &fakeTDT{workspaces: []terraducktel.Workspace{networkWorkspace}, lockErr: &terraducktel.APIError{Status: 403}}, nil, byName("network"), "the key of connection main is not allowed this: check the key's tier and workspace allowlist"},
 		{"key cannot see workspace", &fakeTDT{workspaces: []terraducktel.Workspace{networkWorkspace}, workspaceErr: &terraducktel.APIError{Status: 403}}, nil, byName("network"), "the key cannot see workspace network: add it to the key's allowlist"},
 		{"key refused on read", &fakeTDT{workspaces: []terraducktel.Workspace{networkWorkspace}, workspaceErr: &terraducktel.APIError{Status: 401}}, nil, byName("network"), "was refused (expired or revoked?)"},
 		{"server error on read", &fakeTDT{workspaces: []terraducktel.Workspace{networkWorkspace}, workspaceErr: &terraducktel.APIError{Status: 500}}, nil, byName("network"), "could not read workspace network"},

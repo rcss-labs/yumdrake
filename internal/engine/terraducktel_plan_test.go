@@ -77,3 +77,43 @@ func TestBuildRefusesTwoServicesApplyingOneWorkspace(t *testing.T) {
 		}
 	}
 }
+
+func twoApplySteps(needs func(first, second *spec.Step, middle *spec.Step)) (spec.Job, spec.Inventory, Selection) {
+	job, inv, sel := terraDuckTelPlanFixture(spec.TerraDuckTelWorkspace{Name: "net-{service}"}, spec.UseTerraDuckTelApply)
+	first := job.Steps[0]
+	second := first
+	second.Name = "apply-net-again"
+	middle := spec.Step{Name: "check", Use: spec.UseTerraDuckTelPlan, Group: "fe", TerraDuckTel: &spec.TerraDuckTelStep{
+		Connection: "main", Workspace: spec.TerraDuckTelWorkspace{Name: "other"}}}
+	needs(&first, &second, &middle)
+	job.Steps = []spec.Step{first, second, middle}
+	return job, inv, sel
+}
+
+// Two apply steps of one workspace without an order between them would apply
+// it twice at once, even though each step takes one service per workspace.
+func TestBuildRefusesTwoApplyStepsOfOneWorkspaceWithoutNeeds(t *testing.T) {
+	job, inv, sel := twoApplySteps(func(_, _, _ *spec.Step) {})
+	_, problems := Build(job, inv, "dev", sel)
+	want := `steps "apply-net" and "apply-net-again" apply the same workspace`
+	if !strings.Contains(problems.Error(), want) {
+		t.Fatalf("problems = %v, want %q", problems, want)
+	}
+}
+
+func TestBuildAllowsTwoApplyStepsOfOneWorkspaceWhenOneNeedsTheOther(t *testing.T) {
+	for name, wire := range map[string]func(first, second, middle *spec.Step){
+		"directly": func(_, second, _ *spec.Step) {
+			second.Needs = []spec.Need{{Step: "apply-net", Scope: "step"}}
+		},
+		"through another step": func(_, second, middle *spec.Step) {
+			middle.Needs = []spec.Need{{Step: "apply-net", Scope: "step"}}
+			second.Needs = []spec.Need{{Step: "check", Scope: "step"}}
+		},
+	} {
+		job, inv, sel := twoApplySteps(wire)
+		if _, problems := Build(job, inv, "dev", sel); len(problems) > 0 {
+			t.Errorf("%s: problems = %v", name, problems)
+		}
+	}
+}

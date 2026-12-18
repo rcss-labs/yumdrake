@@ -5,6 +5,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -61,10 +62,10 @@ func TestTerraDuckTelConnectionsLifecycle(t *testing.T) {
 	}
 
 	// An edit without a key keeps it; the name may be sent back.
-	edit := map[string]any{"version": 1, "name": "prod-tdt", "url": "http://localhost:9000", "allowed_labels": []string{"prod"},
+	edit := map[string]any{"version": 1, "name": "prod-tdt", "url": "https://tdt.example.com", "allowed_labels": []string{"prod"},
 		"plan_timeout_seconds": 60}
 	updated := h.mustDo("PUT", path, edit, http.StatusOK)
-	if updated["version"] != float64(2) || updated["key_hint"] != "6789" || updated["url"] != "http://localhost:9000" || updated["plan_timeout_seconds"] != float64(60) {
+	if updated["version"] != float64(2) || updated["key_hint"] != "6789" || updated["url"] != "https://tdt.example.com" || updated["plan_timeout_seconds"] != float64(60) {
 		t.Fatalf("updated = %v", updated)
 	}
 	h.mustDo("POST", path+"/test", nil, http.StatusOK)
@@ -204,5 +205,39 @@ func TestTerraDuckTelKeyNeverAppears(t *testing.T) {
 	}
 	if strings.Join(got, ",") != want {
 		t.Fatalf("audit actions = %v; want %s", got, want)
+	}
+}
+
+// A new url needs the key sent again: otherwise a user who may manage
+// connections could point the stored key at their own host and press Test.
+func TestTerraDuckTelNewURLNeedsTheKeyAgain(t *testing.T) {
+	h := newHarness(t)
+	const base = "/api/v1/admin/terraducktel-connections"
+	var probedURL, probedKey string
+	withTDTProbe(h, func(_ context.Context, url, key string) (string, int, error) {
+		probedURL, probedKey = url, key
+		return "1.2.3", 1, nil
+	})
+	created := h.mustDo("POST", base, tdtBody("prod-tdt", tdtKey), http.StatusCreated)
+	path := tdtPath(created)
+
+	redirect := map[string]any{"version": 1, "name": "prod-tdt", "url": "https://attacker.example.com", "allowed_labels": []string{"prod"}}
+	if code, body := h.do("PUT", path, redirect); code != http.StatusBadRequest || !strings.Contains(fmt.Sprint(body), "a new url needs the key sent again") {
+		t.Fatalf("url change without key = %d %s; want 400 naming the rule", code, body)
+	}
+	h.mustDo("POST", path+"/test", nil, http.StatusOK)
+	if probedURL != "https://tdt.example.com" || probedKey != tdtKey {
+		t.Fatalf("probe saw url %q; the stored url must be unchanged", probedURL)
+	}
+
+	redirect["key"] = tdtNewKey
+	h.mustDo("PUT", path, redirect, http.StatusOK)
+}
+
+func TestTerraDuckTelKeyRuleMatchesTheClient(t *testing.T) {
+	h := newHarness(t)
+	// A non-ASCII character is refused by the client, so the API refuses it too.
+	if code, _ := h.do("POST", "/api/v1/admin/terraducktel-connections", tdtBody("prod-tdt", "tdt_secret\u00e9key01234")); code != http.StatusBadRequest {
+		t.Fatalf("non-ascii key = %d; want 400", code)
 	}
 }

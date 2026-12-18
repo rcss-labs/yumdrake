@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -357,6 +358,8 @@ func BuildWithInputs(job spec.Job, inv spec.Inventory, envName string, sel Selec
 	// max_parallel says.
 	type workspaceUse struct{ step, lock string }
 	workspaceServices := map[workspaceUse][]string{}
+	// The steps that apply each workspace lock, and the services they apply it for.
+	lockSteps := map[string]map[string]map[string]bool{}
 	built.Accounts = map[string]string{}
 	needAccount := func(account, why string) {
 		if account != "" && account != environment.AWSAccount && built.Accounts[account] == "" {
@@ -476,6 +479,13 @@ func BuildWithInputs(job spec.Job, inv spec.Inventory, envName string, sel Selec
 					take(step.Name, lock)
 					use := workspaceUse{step.Name, lock}
 					workspaceServices[use] = append(workspaceServices[use], c.service)
+					if lockSteps[lock] == nil {
+						lockSteps[lock] = map[string]map[string]bool{}
+					}
+					if lockSteps[lock][step.Name] == nil {
+						lockSteps[lock][step.Name] = map[string]bool{}
+					}
+					lockSteps[lock][step.Name][c.service] = true
 				}
 				for field, account := range expanded.AccountFields() {
 					needAccount(account, fmt.Sprintf("%s of step %s", field, step.Name))
@@ -518,6 +528,16 @@ func BuildWithInputs(job spec.Job, inv spec.Inventory, envName string, sel Selec
 		}
 		add("services %s and %s apply the same workspace in step %q: one workspace takes one apply at a time",
 			strings.Join(quoted[:len(quoted)-1], ", "), quoted[len(quoted)-1], use.step)
+	}
+	for _, lock := range sortedKeys(lockSteps) {
+		names := sortedKeys(lockSteps[lock])
+		for i, first := range names {
+			for _, second := range names[i+1:] {
+				if !applyStepsOrdered(job, first, second, lockSteps[lock][first], lockSteps[lock][second]) {
+					add("steps %q and %q apply the same workspace (%s): one must need the other, so that one workspace takes one apply at a time", first, second, lock)
+				}
+			}
+		}
 	}
 	for use, services := range distributionServices {
 		if len(services) < 2 || distributionStep[use.step].MaxParallel == 1 || oneAtATime(distributionStep[use.step]) {
@@ -576,6 +596,48 @@ func BuildWithInputs(job spec.Job, inv spec.Inventory, envName string, sel Selec
 		built.StepResources[name] = sortedKeys(set)
 	}
 	return built, nil
+}
+
+// applyStepsOrdered says whether one of two steps runs after the other for
+// every service they share a workspace on: one needs the other, directly or
+// through other steps. A per-service need orders the two steps only for the
+// same service, so it counts only when both steps apply for that one service.
+func applyStepsOrdered(job spec.Job, first, second string, firstServices, secondServices map[string]bool) bool {
+	byName := map[string]spec.Step{}
+	for _, step := range job.AllSteps() {
+		byName[step.Name] = step
+	}
+	// reaches follows needs from one step to another, over step-scope edges
+	// only unless anyScope.
+	reaches := func(from, to string, anyScope bool) bool {
+		visited := map[string]bool{}
+		var walk func(name string) bool
+		walk = func(name string) bool {
+			for _, need := range byName[name].Needs {
+				if !anyScope && need.Scope == "service" {
+					continue
+				}
+				if need.Step == to {
+					return true
+				}
+				if !visited[need.Step] {
+					visited[need.Step] = true
+					if walk(need.Step) {
+						return true
+					}
+				}
+			}
+			return false
+		}
+		return walk(from)
+	}
+	if reaches(first, second, false) || reaches(second, first, false) {
+		return true
+	}
+	if len(firstServices) == 1 && len(secondServices) == 1 && maps.Equal(firstServices, secondServices) {
+		return reaches(first, second, true) || reaches(second, first, true)
+	}
+	return false
 }
 
 // keptNeeds lists the needs of a kept step among the kept steps. A need on a
