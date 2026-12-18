@@ -158,6 +158,8 @@ A `helm-diff`, `helm-upgrade`, `helm-rollback` or `helm-uninstall` step runs Hel
 - **Private repositories.** A repository's password is encrypted under `helm-repository` and decrypted only by the orchestrator and the runner. The runner gives the user name and the password to the task as masked variables, so neither reaches the copied log, the leg's outcome or the audit record. A password that cannot be read fails the leg.
 - **Stale is refused.** The act task pulls the chart again and refuses to upgrade or roll back unless the chart digest, the release's revision and the diff's hash are the ones the inspect task found. Nothing changes in that case.
 - **What the run page shows.** Kinds, names, change types and counts. Never a value, a manifest or a credential.
+- **The plan holds the `set` values.** A step's `set` values are part of the run's plan, so anyone who can view the run's plan through the API can read them; the web app shows only the keys. Never put a secret in `set`. The contents of values files and the rendered manifests never leave the task.
+- **Helm's errors.** Helm's own error lines are printed to the log with quoted values redacted. A chart's own `fail` or `required` message is printed as the chart wrote it, so a chart should not put a secret in its messages.
 - **Who can change what.** Whoever can write a job file can run Helm with the role of its run location. Protect job files as you protect the code that deploys, name only run locations whose roles you would give to a CI job, and put `approve` on `helm-uninstall` and on each `helm-upgrade` or `helm-rollback` that must be reviewed before it changes a release.
 - **No restore.** Yumdrake does not undo a Helm change. A restore lists the leg as not undone.
 

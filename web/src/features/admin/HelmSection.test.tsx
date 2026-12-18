@@ -163,13 +163,61 @@ describe('the Helm section: private repositories', () => {
     mockState().helmRepositories = [stored]
     await openSection()
     await userEvent.click(await screen.findByRole('button', { name: 'Edit charts-internal' }))
-    await userEvent.clear(screen.getByLabelText('URL'))
-    await userEvent.type(screen.getByLabelText('URL'), 'https://charts2.example.com')
+    await userEvent.clear(screen.getByLabelText('Username'))
+    await userEvent.type(screen.getByLabelText('Username'), 'ci-2')
     await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
     await waitFor(() => expect(repositoryRequests('PUT')).toHaveLength(1))
     const body = repositoryRequests('PUT')[0]!.body as Record<string, unknown>
-    expect(body).toMatchObject({ url: 'https://charts2.example.com', username: 'ci', version: 1 })
+    expect(body).toMatchObject({ url: 'https://charts.example.com', username: 'ci-2', version: 1 })
     expect(body).not.toHaveProperty('password')
+  })
+
+  it('shows the server reason when a changed URL is saved without the password', async () => {
+    mockState().helmRepositories = [stored]
+    await openSection()
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit charts-internal' }))
+    await userEvent.clear(screen.getByLabelText('URL'))
+    await userEvent.type(screen.getByLabelText('URL'), 'https://charts2.example.com')
+    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    expect(await screen.findByText('a new url needs the password sent again')).toBeInTheDocument()
+  })
+
+  it('empties the password field after a failed save, so the password does not stay in the form', async () => {
+    mockState().helmRepositories = [stored]
+    await openSection()
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit charts-internal' }))
+    await userEvent.type(screen.getByLabelText('Password'), 'new-secret-7Lm2')
+    failNext('PUT', '/api/v1/admin/helm-repositories/1', 409, 'conflict', 'the repository changed; reload it')
+    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    expect(await screen.findByText('the repository changed; reload it')).toBeInTheDocument()
+    expect(screen.getByLabelText('Password')).toHaveValue('')
+  })
+
+  it('shows Set, and no masked characters, for a stored password shorter than 8 characters', async () => {
+    mockState().helmRepositories = [{ ...stored, password_hint: '' }]
+    await openSection()
+    const row = within(screen.getByRole('table', { name: 'Helm repositories' })).getByRole('row', { name: /charts-internal/ })
+    expect(within(row).getByText('Set')).toBeInTheDocument()
+    expect(within(row).queryByText(/••••/)).not.toBeInTheDocument()
+    await userEvent.click(within(row).getByRole('button', { name: 'Edit charts-internal' }))
+    expect(screen.getByText('Stored encrypted.')).toBeInTheDocument()
+  })
+
+  it('says what deleting a repository does to the steps that pull from it', async () => {
+    mockState().helmRepositories = [stored]
+    await openSection()
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete charts-internal' }))
+    expect(
+      screen.getByText(
+        'The stored password is deleted for good. Steps whose chart is in this repository will pull it without a login, which fails for a private repository.',
+      ),
+    ).toBeInTheDocument()
+  })
+
+  it('names an empty cluster row, so its remove button has a clear name', async () => {
+    await openSection()
+    await userEvent.click(screen.getByRole('button', { name: 'Add cluster' }))
+    expect(screen.getByRole('button', { name: 'Remove this cluster row' })).toBeInTheDocument()
   })
 
   it('deletes a repository once the administrator confirms it', async () => {

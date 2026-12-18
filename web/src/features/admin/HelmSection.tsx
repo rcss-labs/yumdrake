@@ -88,7 +88,7 @@ function HelmSettingsForm({ settings }: { settings: HelmSettings }) {
             <Button
               size="sm"
               variant="danger"
-              aria-label={`Remove cluster ${row.cluster}`}
+              aria-label={row.cluster.trim() === '' ? 'Remove this cluster row' : `Remove cluster ${row.cluster}`}
               onClick={() => setRows(rows.filter((candidate) => candidate.id !== row.id))}
             >
               Remove
@@ -199,7 +199,13 @@ function RepositoryForm({ repository, onClose }: { repository?: HelmRepository; 
           </Field>
           <Field
             label="Password"
-            hint={repository ? `Stored encrypted. Shown as ••••${repository.password_hint}.` : 'Stored encrypted and never shown again.'}
+            hint={
+              repository
+                ? repository.password_hint === ''
+                  ? 'Stored encrypted.'
+                  : `Stored encrypted. Shown as ••••${repository.password_hint}.`
+                : 'Stored encrypted and never shown again.'
+            }
           >
             <TextInput
               type="password"
@@ -242,7 +248,12 @@ function RepositoriesCard() {
     { key: 'name', header: 'Name', render: (repository) => <span className="conn-name">{repository.name}</span> },
     { key: 'url', header: 'URL', render: (repository) => repository.url },
     { key: 'username', header: 'Username', render: (repository) => repository.username },
-    { key: 'password', header: 'Password', render: (repository) => <span className="mono">{`••••${repository.password_hint}`}</span> },
+    {
+      key: 'password',
+      header: 'Password',
+      render: (repository) =>
+        repository.password_hint === '' ? 'Set' : <span className="mono">{`••••${repository.password_hint}`}</span>,
+    },
     {
       key: 'edit',
       header: 'Edit',
@@ -296,7 +307,7 @@ function RepositoriesCard() {
       <ConfirmDialog
         open={deleting !== null}
         title={`Delete ${deleting?.name ?? ''}?`}
-        body="The stored password is deleted for good. Steps that name this repository will fail their plan."
+        body="The stored password is deleted for good. Steps whose chart is in this repository will pull it without a login, which fails for a private repository."
         confirmLabel="Delete repository"
         danger
         onConfirm={confirmDelete}

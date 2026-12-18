@@ -74,7 +74,7 @@ describe("stepFacts for the helm steps", () => {
             release: "web",
             chart: "oci://registry.example.com/charts/web",
             version: "1.4.2",
-            set: { "image.tag": "{{ tag }}" },
+            set: { "image.tag": "{tag}" },
           },
         }),
       ),
