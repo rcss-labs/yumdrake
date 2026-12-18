@@ -209,6 +209,10 @@ type StepPlan struct {
 	// digest's findings. The gate is pinned; what was seen is not part of
 	// Identity, since the leg reads the findings again.
 	Scan *ScanPlan `json:"scan,omitempty"`
+	// Signing is the step's signed_by and what the plan saw of ECR's signing
+	// record of the pinned digest; nil when the step has no signed_by. Profile
+	// and Wait are pinned; the rest is outside Identity.
+	Signing *SigningPlan `json:"signing,omitempty"`
 
 	// slack-message: the channel and the message with the placeholders filled
 	// in. Values from vars and the like are already escaped for Slack, so the
@@ -630,6 +634,10 @@ func identitySteps(steps []StepPlan) []StepPlan {
 			step.Scan = &ScanPlan{Gate: step.Scan.Gate}
 			changed = true
 		}
+		if step.Signing != nil {
+			step.Signing = &SigningPlan{Profile: step.Signing.Profile, Wait: step.Signing.Wait}
+			changed = true
+		}
 		if step.Use == "log-check" && step.LogsFromTaskDefinition && len(step.LogGroups) > 0 {
 			step.LogGroups = nil
 			changed = true
@@ -1040,4 +1048,21 @@ type ScanFinding struct {
 	Version      string `json:"version,omitempty"`
 	FixedVersion string `json:"fixed_version,omitempty"` // "" when none is known (basic scanning never says)
 	URI          string `json:"uri,omitempty"`
+}
+
+// Signing statuses, as the plan and the leg name them.
+const (
+	SigningComplete = "complete" // ECR's record for the profile is COMPLETE
+	SigningPending  = "pending"  // IN_PROGRESS: wait
+	SigningFailed   = "failed"   // FAILED, with ECR's failure code and reason
+	SigningMissing  = "missing"  // no record for the profile, or one without a status
+)
+
+// SigningPlan is an ecr-promote step's signed_by and what was seen of it.
+type SigningPlan struct {
+	Profile string        `json:"profile"`
+	Wait    time.Duration `json:"wait,omitempty"`
+	Status  string        `json:"status,omitempty"` // a Signing* value
+	// Reason is one line for people, such as "FAILED (SIGNING_FAILED): …".
+	Reason string `json:"reason,omitempty"`
 }

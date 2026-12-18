@@ -353,6 +353,9 @@ type Step struct {
 	// means none.
 	ToRegions []string  `json:"to_regions,omitempty"`
 	Scan      *ScanGate `json:"scan,omitempty"`
+	// SignedBy (ecr-promote) asks for ECR's managed-signing record of the
+	// source digest; nil means no signing check at all.
+	SignedBy *SignedBy `json:"signed_by,omitempty"`
 
 	// git-checkout: Repo is a literal owner/name, Ref a branch or tag name that
 	// may use placeholders, and To (shared with s3-action) the workspace folder

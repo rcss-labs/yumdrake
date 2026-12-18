@@ -193,3 +193,23 @@ func (p *parser) scanNames(n *yaml.Node, context string) []string {
 	}
 	return names
 }
+
+// Limits of signed_by.wait.
+const (
+	DefaultSigningWait = 10 * time.Minute
+	MaxSigningWait     = 2 * time.Hour
+)
+
+// signedByFields are the fields of an ecr-promote step's signed_by mapping.
+var signedByFields = []string{"profile", "wait"}
+
+// SignedBy is an ecr-promote step's signed_by: the source digest must have a
+// COMPLETE ECR managed-signing record for Profile (an AWS Signer signing
+// profile ARN). It reads ECR's own signing record; it is not a cryptographic
+// verification, and an image signed by hand with notation has no record. A
+// record still IN_PROGRESS is waited for up to Wait (default
+// DefaultSigningWait). Off unless written.
+type SignedBy struct {
+	Profile string        `json:"profile"`
+	Wait    time.Duration `json:"wait,omitempty"`
+}
