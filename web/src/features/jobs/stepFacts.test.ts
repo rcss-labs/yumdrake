@@ -97,3 +97,45 @@ describe("stepFacts for the helm steps", () => {
     ).toEqual(["Cluster: c", "Namespace: n", "Release: r", "Chart: web", "Chart repository: https://charts.example.com", "Revision: 3", "Run location: fargate"]);
   });
 });
+
+describe("stepFacts for the k8s steps", () => {
+  const k8sStep = (over: Partial<JobStep>): JobStep =>
+    ({ name: "change", use: "k8s-restart", max_parallel: 0, timeout: 0, run_in: "fargate", ...over }) as JobStep;
+
+  it("names the cluster, namespace and workload", () => {
+    expect(stepFacts(k8sStep({ k8s: { cluster: "prod", namespace: "shop", workload: "deployment/api" } }))).toEqual([
+      "Cluster: prod",
+      "Namespace: shop",
+      "Workload: deployment/api",
+      "Run location: fargate",
+    ]);
+  });
+
+  it("names the replicas of k8s-scale, even zero, or the bounds of an hpa", () => {
+    expect(stepFacts(k8sStep({ use: "k8s-scale", k8s: { cluster: "c", namespace: "n", workload: "deployment/api", replicas: 0 } }))).toContain("Replicas: 0");
+    expect(stepFacts(k8sStep({ use: "k8s-scale", k8s: { cluster: "c", namespace: "n", workload: "hpa/api", min: 2, max: 5 } }))).toEqual(
+      expect.arrayContaining(["Min: 2", "Max: 5"]),
+    );
+  });
+
+  it("names the workloads and the condition of k8s-wait, and the selector of k8s-shutdown", () => {
+    expect(stepFacts(k8sStep({ use: "k8s-wait", k8s: { cluster: "c", namespace: "n", workloads: ["deployment/a", "job/b"], condition: "Complete" } }))).toEqual(
+      expect.arrayContaining(["Workloads: deployment/a, job/b", "Condition: Complete"]),
+    );
+    expect(stepFacts(k8sStep({ use: "k8s-shutdown", k8s: { cluster: "c", namespace: "n", selector: "tier=web" } }))).toContain("Selector: tier=web");
+  });
+
+  it("names what k8s-apply applies and whether it prunes", () => {
+    expect(stepFacts(k8sStep({ use: "k8s-apply", k8s: { cluster: "c", namespace: "n", manifests: "deploy", kustomize: true, allow_prune: true } }))).toEqual(
+      expect.arrayContaining(["Manifests: deploy", "Kustomize: yes", "Prune: allowed"]),
+    );
+  });
+
+  it("names the manifest or CronJob of k8s-job, and what k8s-cronjob does", () => {
+    expect(stepFacts(k8sStep({ use: "k8s-job", k8s: { cluster: "c", namespace: "n", manifest: "deploy/migrate.yaml" } }))).toContain("Manifest: deploy/migrate.yaml");
+    expect(stepFacts(k8sStep({ use: "k8s-job", k8s: { cluster: "c", namespace: "n", from_cronjob: "nightly" } }))).toContain("From CronJob: nightly");
+    expect(stepFacts(k8sStep({ use: "k8s-cronjob", k8s: { cluster: "c", namespace: "n", cronjob: "nightly", do: "trigger", wait: true } }))).toEqual(
+      expect.arrayContaining(["CronJob: nightly", "Does: trigger", "Waits for the Job"]),
+    );
+  });
+});

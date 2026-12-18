@@ -220,6 +220,20 @@ describe('the details of a leg', () => {
     expect(toggle('web')).toHaveAttribute('aria-expanded', 'false')
   })
 
+  it('opens by itself for a k8s-apply leg that waits for its approval, and stays closed once done', () => {
+    const view = { use: 'k8s-apply', cluster: 'prod-cluster', namespace: 'shop' }
+    showStep(
+      runWith('apply', 'k8s-apply', {
+        billing: { state: 'running', k8s: { phase: 'awaiting_approval', ...view } },
+        web: { state: 'succeeded', k8s: { phase: 'done', ...view } },
+      }),
+      'apply',
+    )
+    expect(toggle('billing')).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByText('Waiting for approval')).toBeInTheDocument()
+    expect(toggle('web')).toHaveAttribute('aria-expanded', 'false')
+  })
+
   it('stays closed for a restore that had ECS roll back, which is what was asked for', () => {
     showStep(runWith('deploy', 'ecs-deploy', { billing: { state: 'succeeded', ecs_rollout: rollout({ via: 'ecs-rollback', status: 'ROLLBACK_SUCCESSFUL' }) } }), 'deploy')
     expect(toggle('billing')).toHaveAttribute('aria-expanded', 'false')

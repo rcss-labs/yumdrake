@@ -24,6 +24,7 @@ describe('the Helm section: settings', () => {
       image: digest,
       helm_version: '3.16.2',
       diff_version: '3.9.11',
+      kubectl_version: '1.31.2',
       clusters: [{ run_location: 'prod-eu', cluster: 'prod-cluster' }],
       diff_timeout_seconds: 900,
       approval_timeout_seconds: 86400,
@@ -36,6 +37,7 @@ describe('the Helm section: settings', () => {
     expect(screen.getByLabelText('Image')).toHaveValue(digest)
     expect(screen.getByLabelText('Helm version')).toHaveValue('3.16.2')
     expect(screen.getByLabelText('helm-diff version')).toHaveValue('3.9.11')
+    expect(screen.getByLabelText('kubectl version')).toHaveValue('1.31.2')
     expect(screen.getByLabelText('Approval timeout')).toHaveValue(1440)
     expect(screen.getByLabelText('Helm timeout')).toHaveValue(10)
     expect(screen.getByLabelText('Run location')).toHaveValue('prod-eu')
@@ -67,6 +69,7 @@ describe('the Helm section: settings', () => {
     await userEvent.type(screen.getByLabelText('Image'), digest)
     await userEvent.type(screen.getByLabelText('Helm version'), '3.16.2')
     await userEvent.type(screen.getByLabelText('helm-diff version'), '3.9.11')
+    await userEvent.type(screen.getByLabelText('kubectl version'), '1.31.2')
     await userEvent.clear(screen.getByLabelText('Diff timeout'))
     await userEvent.type(screen.getByLabelText('Diff timeout'), '20')
     await userEvent.clear(screen.getByLabelText('Approval timeout'))
@@ -82,6 +85,7 @@ describe('the Helm section: settings', () => {
       image: digest,
       helm_version: '3.16.2',
       diff_version: '3.9.11',
+      kubectl_version: '1.31.2',
       clusters: [{ run_location: 'dev-us', cluster: 'dev-cluster' }],
       diff_timeout_seconds: 1200,
       approval_timeout_seconds: 3600,
@@ -89,11 +93,39 @@ describe('the Helm section: settings', () => {
     })
   })
 
+  it('says the k8s-* steps use the same image and clusters and need the kubectl version', async () => {
+    await openSection()
+    expect(screen.getByLabelText('kubectl version')).toHaveAccessibleDescription(/k8s-\* steps/)
+    expect(screen.getByLabelText('kubectl version')).toHaveAccessibleDescription(/same image and clusters/)
+  })
+
+  it('saves an empty kubectl version, which leaves the k8s-* steps unconfigured', async () => {
+    await openSection()
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByText('Settings saved')).toBeInTheDocument()
+    expect(puts()[0]!.body).toMatchObject({ kubectl_version: '' })
+  })
+
+  it.each(['1.31', 'v1.31.2', '1.31.2-eks', '1.31.x'])('refuses the kubectl version %s before sending anything', async (version) => {
+    await openSection()
+    await userEvent.type(screen.getByLabelText('kubectl version'), version)
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByText('The kubectl version must be exact, for example 1.31.2.')).toBeInTheDocument()
+    expect(puts()).toHaveLength(0)
+    expect(screen.queryByText('Settings saved')).not.toBeInTheDocument()
+  })
+
+  it('mentions the k8s-* steps in what the section is for', async () => {
+    await openSection()
+    expect(screen.getByText(/k8s-\* steps/, { selector: '.conn-intro p' })).toBeInTheDocument()
+  })
+
   it('removes a cluster row the administrator takes out', async () => {
     mockState().helm = {
       image: digest,
       helm_version: '3.16.2',
       diff_version: '3.9.11',
+      kubectl_version: '1.31.2',
       clusters: [
         { run_location: 'prod-eu', cluster: 'prod-cluster' },
         { run_location: 'dev-us', cluster: 'dev-cluster' },
