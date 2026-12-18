@@ -73,6 +73,9 @@ func (p *parser) step(n *yaml.Node) Step {
 	if node := fields["timeout"]; node != nil && step.Use == "run-code" && step.Timeout > maxRunCodeTimeout {
 		p.add(node.Line, "timeout %s is more than 6h on a run-code step: the task's presigned links are signed with the runner's role session, which lasts a few hours at most, and a link cannot live longer than 7 days", step.Timeout)
 	}
+	if node := fields["timeout"]; node != nil && IsTerragrunt(step.Use) && step.Timeout > maxRunCodeTimeout {
+		p.add(node.Line, "timeout %s is more than 6h on a %s step: the task's presigned links are signed with the runner's role session, which lasts a few hours at most", step.Timeout, step.Use)
+	}
 	needItems := p.optionalSequence(fields["needs"], "needs")
 	p.limitEntries(fields["needs"], len(needItems), "needs", maxNeedsPerStep)
 	for _, item := range needItems {
@@ -148,6 +151,8 @@ func (p *parser) step(n *yaml.Node) Step {
 		p.runJobStep(n, fields, &step)
 	case ActionHTTPRequest:
 		p.httpRequestStep(n, fields, &step)
+	case ActionTerragruntPlan, ActionTerragruntApply:
+		p.terragruntStep(n, fields, &step)
 	case "ssm-command":
 		p.ssmCommandStep(n, fields, &step)
 	}
@@ -177,7 +182,7 @@ func (p *parser) step(n *yaml.Node) Step {
 
 // allowFailureRefused lists the actions that change what runs in production: a
 // failed one must fail the run, so it cannot be allowed to.
-var allowFailureRefused = []string{"copy-config", "ecs-deploy", "lambda-deploy", "s3-publish", "ecr-promote", "cf-origin", "route53-record", "run-job"}
+var allowFailureRefused = []string{"copy-config", "ecs-deploy", "lambda-deploy", "s3-publish", "ecr-promote", "cf-origin", "route53-record", "run-job", ActionTerragruntApply}
 
 // allowFailure reads allow_failure: a literal true or false (a quoted or
 // templated value is not a boolean, so a param can never give it), refused
@@ -857,21 +862,7 @@ func (p *parser) runCodeStep(n *yaml.Node, fields map[string]*yaml.Node, step *S
 	if node := fields["secrets"]; node != nil {
 		step.Secrets = p.runCodeSecrets(node, step.Env)
 	}
-	if node := fields["cpu"]; node != nil {
-		step.CPU = p.integer(node, "cpu", 1, 16384)
-	}
-	if node := fields["memory"]; node != nil {
-		step.Memory = p.integer(node, "memory", 1, 122880)
-	}
-	if fields["cpu"] != nil || fields["memory"] != nil {
-		anchor := fields["memory"]
-		if anchor == nil {
-			anchor = fields["cpu"]
-		}
-		if problem := FargateSizeProblem(step.EffectiveCPU(), step.EffectiveMemory()); problem != "" {
-			p.add(anchor.Line, "%s", problem)
-		}
-	}
+	p.fargateSize(fields, step)
 	if node := fields["retries_on_interruption"]; node != nil {
 		retries := p.integer(node, "retries_on_interruption", 0, MaxRetries)
 		step.RetriesOnInterruption = &retries
@@ -922,6 +913,27 @@ func (p *parser) ssmCommandStep(n *yaml.Node, fields map[string]*yaml.Node, step
 		step.Timeout = SSMDefaultTimeout
 	} else if step.Timeout < SSMTimeoutMin || step.Timeout > SSMTimeoutMax {
 		p.add(node.Line, "timeout %s is outside 30s to 1h on an ssm-command step", step.Timeout)
+	}
+}
+
+// fargateSize reads cpu and memory and checks that they form a Fargate size,
+// the defaults filling what is left out. run-code and the Terragrunt steps take
+// the same rules.
+func (p *parser) fargateSize(fields map[string]*yaml.Node, step *Step) {
+	if node := fields["cpu"]; node != nil {
+		step.CPU = p.integer(node, "cpu", 1, 16384)
+	}
+	if node := fields["memory"]; node != nil {
+		step.Memory = p.integer(node, "memory", 1, 122880)
+	}
+	if fields["cpu"] != nil || fields["memory"] != nil {
+		anchor := fields["memory"]
+		if anchor == nil {
+			anchor = fields["cpu"]
+		}
+		if problem := FargateSizeProblem(step.EffectiveCPU(), step.EffectiveMemory()); problem != "" {
+			p.add(anchor.Line, "%s", problem)
+		}
 	}
 }
 

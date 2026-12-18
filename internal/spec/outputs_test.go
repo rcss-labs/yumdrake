@@ -42,7 +42,7 @@ func TestOutputsDeclaration(t *testing.T) {
 		{"empty name", run(`[""]`), "must not be empty"},
 		{"repeated", run("[a, b, a]"), `output "a" is listed more than once`},
 		{"not a list", run("bundle"), "outputs must be a list"},
-		{"on another action", "  - {name: tell, use: slack-message, group: site, channel: \"#x\", text: t, outputs: [a]}\n", `outputs is only allowed on run-code steps, but step "tell" uses "slack-message"`},
+		{"on another action", "  - {name: tell, use: slack-message, group: site, channel: \"#x\", text: t, outputs: [a]}\n", `outputs is only allowed on run-code and terragrunt-apply steps, but step "tell" uses "slack-message"`},
 		{"with cache", "  - {name: build, use: run-code, group: site, image: \"node:22.11-slim\", code: x, outputs: [a], cache: true}\n", "outputs cannot be used together with cache: true"},
 	}
 	for _, tc := range cases {

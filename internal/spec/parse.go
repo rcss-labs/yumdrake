@@ -84,7 +84,7 @@ var (
 		"command", "container", "entrypoint", "strategy", "run_in", "max_concurrency",
 		"pattern", "watch",
 		"channel", "text", "retry", "batch", "allow_failure", "job", "versions",
-		"method", "headers", "body",
+		"method", "headers", "body", "all", "allow_destroy", "expect",
 	}
 	inputFields        = []string{"type", "title", "help", "default", "required", "min", "max", "max_length", "pattern", "options"}
 	retryFields        = []string{"attempts", "wait"}
