@@ -2,6 +2,7 @@ package resolve_test
 
 import (
 	"context"
+	"strconv"
 	"sync"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -21,6 +22,8 @@ type fakeEKS struct {
 	addon     *fakeAddon
 	// offered lists the add-on versions DescribeAddonVersions answers with.
 	offered []string
+	// offeredPerPage, when set, makes DescribeAddonVersions answer that many versions a page.
+	offeredPerPage int
 
 	denied map[string]bool
 
@@ -91,11 +94,20 @@ func (f *fakeEKS) DescribeAddonVersions(_ context.Context, in *eks.DescribeAddon
 	f.mu.Lock()
 	f.offeredFor = aws.ToString(in.KubernetesVersion)
 	f.mu.Unlock()
+	start := 0
+	if in.NextToken != nil {
+		start, _ = strconv.Atoi(*in.NextToken)
+	}
+	end, next := len(f.offered), (*string)(nil)
+	if f.offeredPerPage > 0 && start+f.offeredPerPage < end {
+		end = start + f.offeredPerPage
+		next = aws.String(strconv.Itoa(end))
+	}
 	info := ekstypes.AddonInfo{}
-	for _, v := range f.offered {
+	for _, v := range f.offered[start:end] {
 		info.AddonVersions = append(info.AddonVersions, ekstypes.AddonVersionInfo{AddonVersion: aws.String(v)})
 	}
-	return &eks.DescribeAddonVersionsOutput{Addons: []ekstypes.AddonInfo{info}}, nil
+	return &eks.DescribeAddonVersionsOutput{Addons: []ekstypes.AddonInfo{info}, NextToken: next}, nil
 }
 
 // The plan never changes anything: these fail a test that reaches for them.

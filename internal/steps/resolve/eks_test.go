@@ -60,6 +60,9 @@ func eksHarness(t *testing.T, step spec.Step, settings store.HelmSettings, fake 
 	h.deps.HelmSettings = func(context.Context) (store.HelmSettings, error) { return settings, nil }
 	clients := h.deps.Clients
 	h.deps.Clients = func(cfg aws.Config) resolve.Clients {
+		if cfg.Region != "us-east-1" {
+			t.Errorf("the clients were built for region %q, want the run location's us-east-1", cfg.Region)
+		}
 		c := clients(cfg)
 		c.EKS = fake
 		return c
@@ -230,6 +233,40 @@ func TestEKSAddonPlanPinsTheCurrentVersionAndDefaultsResolveConflicts(t *testing
 	if p := eksPlanOf(t, m).EKS; p == nil || p.ResolveConflicts != "preserve" {
 		t.Errorf("plan = %+v", p)
 	}
+}
+
+func TestEKSAddonInUpdateFailedIsPlanned(t *testing.T) {
+	fake := healthyEKS()
+	fake.addon.status = "UPDATE_FAILED"
+	m, state := eksHarness(t, addonStep(), eksSettings(), fake)()
+	if p := eksPlanOf(t, m).EKS; state == "failed" || p == nil || p.CurrentVersion != "v1.18.1-eksbuild.1" {
+		t.Errorf("state %q, plan %+v", state, p)
+	}
+}
+
+func TestEKSAddonVersionOnALaterPageOfOfferedVersionsIsFound(t *testing.T) {
+	fake := healthyEKS()
+	fake.offered = []string{"v1.17.1-eksbuild.1", "v1.18.1-eksbuild.1", "v1.18.3-eksbuild.1"}
+	fake.offeredPerPage = 1
+	m, state := eksHarness(t, addonStep(), eksSettings(), fake)()
+	if p := eksPlanOf(t, m).EKS; state == "failed" || p == nil {
+		t.Errorf("state %q, plan %+v", state, p)
+	}
+	if n := countCalls(fake, "DescribeAddonVersions"); n != 3 {
+		t.Errorf("DescribeAddonVersions was called %d times, want 3 pages", n)
+	}
+}
+
+func countCalls(f *fakeEKS, call string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, c := range f.calls {
+		if c == call {
+			n++
+		}
+	}
+	return n
 }
 
 func TestEKSAddonRefusals(t *testing.T) {

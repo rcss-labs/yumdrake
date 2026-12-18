@@ -15,6 +15,8 @@ package eksaction
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -143,7 +145,8 @@ type target struct {
 	nodegroup         bool
 	read              func(ctx context.Context) (live, error)
 	// start asks for the update and returns its id.
-	start func(ctx context.Context) (string, error)
+	// token is the call's ClientRequestToken, see requestToken.
+	start func(ctx context.Context, token string) (string, error)
 	// ready, when set, is asked once the update succeeded: the add-on must be
 	// ACTIVE at its version. what says what it still waits for.
 	ready func(ctx context.Context) (done bool, what string, err error)
@@ -166,7 +169,8 @@ type leg struct {
 	// has not yet reconciled against AWS.
 	pending      map[string]bool
 	cancelLogged bool
-	// started is when the leg began; timeout counts from it.
+	// started is when the change is about to be made, after any approval;
+	// timeout counts from it.
 	started  time.Time
 	updateID string
 	lastOp   store.Op
@@ -219,19 +223,9 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 	if !earlier {
 		// An earlier attempt's change was approved and may be under way: only
 		// when there is none is the state read to decide whether to start one.
-		now, out := l.readLive()
+		now, out := l.gate()
 		if out != nil {
 			return *out
-		}
-		l.liveNow = now
-		switch {
-		case !now.usable:
-			short := fmt.Sprintf("%s is %s, not ACTIVE", l.t.label, now.status)
-			env.Log("error", short+"; nothing was changed.")
-			return l.end("failed", short, "nothing was changed")
-		case now.inPlace:
-			env.Log("ok", fmt.Sprintf("The %s is already as the step wants it; nothing was changed.", l.t.label))
-			return l.succeed("", false, "Successful")
 		}
 		if len(ops) == 0 && env.CancelRequested(ctx) {
 			env.Log("warn", "Cancelled before anything was changed.")
@@ -245,9 +239,16 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 			if !verdict.Approved {
 				return verdict.Outcome
 			}
+			// The approval may have taken long: the node group or add-on may
+			// have changed meanwhile, so the gate is run again.
+			if _, out := l.gate(); out != nil {
+				return *out
+			}
 		}
 	}
 
+	// The timeout covers the change and the wait for it, not the approval.
+	l.started = x.d.Clock.Now()
 	if out := l.change(); out != nil {
 		return *out
 	}
@@ -263,6 +264,28 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 		return l.end("unknown", "could not identify the update of the "+l.t.label, "")
 	}
 	return l.wait()
+}
+
+// gate reads the live state and ends the leg when a change may not or need not
+// be made: the resource is not usable (failed, nothing changed) or the targets
+// are already in place (succeeded, nothing changed). A nil outcome says go on.
+func (l *leg) gate() (live, *queue.Outcome) {
+	now, out := l.readLive()
+	if out != nil {
+		return live{}, out
+	}
+	l.liveNow = now
+	switch {
+	case !now.usable:
+		short := fmt.Sprintf("%s is %s, not ACTIVE", l.t.label, now.status)
+		l.env.Log("error", short+"; nothing was changed.")
+		return now, l.stopped("failed", short, "nothing was changed")
+	case now.inPlace:
+		l.env.Log("ok", fmt.Sprintf("The %s is already as the step wants it; nothing was changed.", l.t.label))
+		done := l.succeed("", false, "Successful")
+		return now, &done
+	}
+	return now, nil
 }
 
 // stepParameters reads the step from the run's job snapshot; the zero step
@@ -380,6 +403,17 @@ func (l *leg) key() string {
 	return l.t.opName + ":" + strconv.FormatInt(l.task.Leg.ID, 10) + ":" + l.plan.Cluster + "/" + l.t.name
 }
 
+// requestToken is the ClientRequestToken of the call made under an Env.Do key:
+// the same for the same run, leg and key, so EKS answers a repeat of one
+// request with the update it started instead of starting a second. A call under
+// a new key (:throttle-N, :retry-N) is a new request: it is made once the live
+// state still lacks the change, and a stale answer to the old token would be
+// wrong then. It is 32 hex characters, well inside what EKS accepts.
+func (l *leg) requestToken(key string) string {
+	sum := sha256.Sum256([]byte(strconv.FormatInt(l.task.Run.ID, 10) + "/" + strconv.FormatInt(l.task.Leg.ID, 10) + "/" + key))
+	return hex.EncodeToString(sum[:16])
+}
+
 // opTime is when the change was first recorded (under any of its keys), or the
 // start of this leg when it was not.
 func (l *leg) opTime() time.Time {
@@ -399,7 +433,13 @@ func (l *leg) opTime() time.Time {
 // change makes the update, or adopts the one an earlier attempt started.
 func (l *leg) change() *queue.Outcome {
 	needed := func() (bool, error) {
-		id, found, err := l.findUpdate(l.opTime().Add(-updateClockSkew))
+		since := l.opTime().Add(-updateClockSkew)
+		var id string
+		var found bool
+		err := resolve.Retry(l.ctx, 4, time.Second, func(context.Context) (err error) {
+			id, found, err = l.findUpdate(since)
+			return err
+		})
 		if err != nil {
 			return false, err
 		}
@@ -407,14 +447,18 @@ func (l *leg) change() *queue.Outcome {
 			l.updateID = id
 			return false, nil
 		}
-		now, err := l.t.read(l.ctx)
+		var now live
+		err = resolve.Retry(l.ctx, 4, time.Second, func(ctx context.Context) (err error) {
+			now, err = l.t.read(ctx)
+			return err
+		})
 		if err != nil {
 			return false, err
 		}
 		return !now.usable || !now.inPlace, nil
 	}
-	return l.ensure("update of the "+l.t.label, l.t.changeAPI, needed, func(ctx context.Context) (any, error) {
-		id, err := l.t.start(ctx)
+	return l.ensure("update of the "+l.t.label, l.t.changeAPI, needed, func(ctx context.Context, token string) (any, error) {
+		id, err := l.t.start(ctx, token)
 		if err != nil {
 			return nil, err
 		}
@@ -527,13 +571,13 @@ type attempt struct {
 
 // once makes one change through Env.Do. call is the AWS call; it runs under the
 // per-call timeout.
-func (l *leg) once(key string, intent any, call func(ctx context.Context) (any, error)) attempt {
+func (l *leg) once(key string, intent any, call func(ctx context.Context, token string) (any, error)) attempt {
 	var a attempt
 	op, err := l.env.Do(l.ctx, l.t.opName, key, intent, func() (any, error) {
 		a.fnRan = true
 		callCtx, cancel := l.callContext()
 		defer cancel()
-		result, err := call(callCtx)
+		result, err := call(callCtx, l.requestToken(key))
 		if err != nil {
 			return nil, l.classify(&a, err)
 		}
@@ -610,7 +654,7 @@ func (l *leg) refused(a attempt, label, api string) *queue.Outcome {
 // attempt started (adopting it) and says whether the change is still to be
 // made; it is asked first when an earlier attempt left the change intended,
 // and again when a key turns out ambiguous.
-func (l *leg) ensure(label, api string, needed func() (bool, error), call func(ctx context.Context) (any, error)) *queue.Outcome {
+func (l *leg) ensure(label, api string, needed func() (bool, error), call func(ctx context.Context, token string) (any, error)) *queue.Outcome {
 	key := l.key()
 	if l.pending[key] {
 		todo, err := needed()
@@ -679,7 +723,7 @@ const maxEarlierTries = 50
 // persist makes the call under key. A throttled call is asked for again under
 // a new key after a pause, once needed() has confirmed the change is still to
 // be made. adopted says an update was found instead (needed() set it).
-func (l *leg) persist(key string, needed func() (bool, error), call func(ctx context.Context) (any, error), label, api string) (a attempt, adopted bool, out *queue.Outcome) {
+func (l *leg) persist(key string, needed func() (bool, error), call func(ctx context.Context, token string) (any, error), label, api string) (a attempt, adopted bool, out *queue.Outcome) {
 	clock := l.x.d.Clock
 	for try := 1; ; try++ {
 		tryKey := key

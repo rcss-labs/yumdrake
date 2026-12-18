@@ -79,8 +79,8 @@ func (l *leg) nodegroupTarget(plan manifest.PlannedEKS) bool {
 			}
 			return now, nil
 		}
-		t.start = func(ctx context.Context) (string, error) {
-			in := &eks.UpdateNodegroupVersionInput{ClusterName: aws.String(plan.Cluster), NodegroupName: aws.String(plan.Nodegroup)}
+		t.start = func(ctx context.Context, token string) (string, error) {
+			in := &eks.UpdateNodegroupVersionInput{ClusterName: aws.String(plan.Cluster), NodegroupName: aws.String(plan.Nodegroup), ClientRequestToken: aws.String(token)}
 			if plan.KubernetesVersion != "" {
 				in.Version = aws.String(plan.KubernetesVersion)
 			}
@@ -122,9 +122,9 @@ func (l *leg) nodegroupTarget(plan manifest.PlannedEKS) bool {
 			}
 			return now, nil
 		}
-		t.start = func(ctx context.Context) (string, error) {
+		t.start = func(ctx context.Context, token string) (string, error) {
 			out, err := l.cl.EKS.UpdateNodegroupConfig(ctx, &eks.UpdateNodegroupConfigInput{
-				ClusterName: aws.String(plan.Cluster), NodegroupName: aws.String(plan.Nodegroup),
+				ClusterName: aws.String(plan.Cluster), NodegroupName: aws.String(plan.Nodegroup), ClientRequestToken: aws.String(token),
 				ScalingConfig: &ekstypes.NodegroupScalingConfig{MinSize: plan.Min, MaxSize: plan.Max, DesiredSize: plan.Desired},
 			})
 			if err != nil {

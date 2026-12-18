@@ -764,7 +764,7 @@
           "type": "string",
           "pattern": "^(v?[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?|.*\\{[a-z][a-z0-9_]*\\}.*)$",
           "maxLength": 128,
-          "description": "helm-diff and helm-upgrade: the exact chart version, such as 1.4.2. Required for an oci:// chart and a chart from repo, refused for a local chart. Ranges, wildcards and latest are refused. eks-addon, required: the exact add-on version to install, such as v1.18.3-eksbuild.1, or a placeholder that fills in to one; never latest."
+          "description": "helm-diff and helm-upgrade: the exact chart version, such as 1.4.2, with no placeholder: the pattern below also lets a placeholder through for eks-addon, but a helm step with one is refused. Required for an oci:// chart and a chart from repo, refused for a local chart. Ranges, wildcards and latest are refused. eks-addon, required: the exact add-on version to install, such as v1.18.3-eksbuild.1, or a placeholder that fills in to one; never latest."
         },
         "values": {
           "type": "array",

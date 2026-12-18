@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -87,6 +88,10 @@ type fakeEKS struct {
 	failAlways  map[string]error
 	applyThenEr map[string]error
 	onCall      func(api string)
+	// tokens are the ClientRequestTokens of the change calls, in order.
+	tokens []string
+	// pageSize, when set, makes ListUpdates answer that many ids a page.
+	pageSize int
 }
 
 func newFakeEKS(clock *fakeClock) *fakeEKS {
@@ -153,6 +158,7 @@ func (f *fakeEKS) DescribeNodegroup(_ context.Context, in *eks.DescribeNodegroup
 func (f *fakeEKS) UpdateNodegroupVersion(_ context.Context, in *eks.UpdateNodegroupVersionInput, _ ...func(*eks.Options)) (*eks.UpdateNodegroupVersionOutput, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.tokens = append(f.tokens, aws.ToString(in.ClientRequestToken))
 	if err := f.begin("eks:UpdateNodegroupVersion", aws.ToString(in.NodegroupName)); err != nil {
 		return nil, err
 	}
@@ -169,6 +175,7 @@ func (f *fakeEKS) UpdateNodegroupVersion(_ context.Context, in *eks.UpdateNodegr
 func (f *fakeEKS) UpdateNodegroupConfig(_ context.Context, in *eks.UpdateNodegroupConfigInput, _ ...func(*eks.Options)) (*eks.UpdateNodegroupConfigOutput, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.tokens = append(f.tokens, aws.ToString(in.ClientRequestToken))
 	if err := f.begin("eks:UpdateNodegroupConfig", aws.ToString(in.NodegroupName)); err != nil {
 		return nil, err
 	}
@@ -209,6 +216,7 @@ func (f *fakeEKS) DescribeAddonVersions(context.Context, *eks.DescribeAddonVersi
 func (f *fakeEKS) UpdateAddon(_ context.Context, in *eks.UpdateAddonInput, _ ...func(*eks.Options)) (*eks.UpdateAddonOutput, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.tokens = append(f.tokens, aws.ToString(in.ClientRequestToken))
 	if err := f.begin("eks:UpdateAddon", aws.ToString(in.AddonName)); err != nil {
 		return nil, err
 	}
@@ -225,8 +233,16 @@ func (f *fakeEKS) ListUpdates(_ context.Context, in *eks.ListUpdatesInput, _ ...
 		return nil, err
 	}
 	out := &eks.ListUpdatesOutput{}
-	for _, update := range f.updates {
-		out.UpdateIds = append(out.UpdateIds, update.id)
+	start := 0
+	if in.NextToken != nil {
+		start, _ = strconv.Atoi(*in.NextToken)
+	}
+	for i := start; i < len(f.updates); i++ {
+		if f.pageSize > 0 && len(out.UpdateIds) == f.pageSize {
+			out.NextToken = aws.String(strconv.Itoa(i))
+			break
+		}
+		out.UpdateIds = append(out.UpdateIds, f.updates[i].id)
 	}
 	return out, nil
 }
