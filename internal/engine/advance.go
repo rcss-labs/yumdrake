@@ -15,6 +15,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/auth"
 	"github.com/rcss-labs/yumdrake/internal/awsx"
 	"github.com/rcss-labs/yumdrake/internal/manifest"
+	"github.com/rcss-labs/yumdrake/internal/notify"
 	"github.com/rcss-labs/yumdrake/internal/spec"
 	"github.com/rcss-labs/yumdrake/internal/store"
 	"github.com/rcss-labs/yumdrake/internal/wake"
@@ -125,6 +126,9 @@ type Engine struct {
 	// lastPruned is when the loop last deleted old runner rows and system
 	// events. Only the loop goroutine touches it.
 	lastPruned time.Time
+	// enqueueStepApproval queues the Slack message of a mid-run approval event
+	// (notify.EnqueueStepApproval; a test may replace it).
+	enqueueStepApproval enqueueStepApprovalFunc
 	// dbClock is set when no clock was given: the batch wait then reads the
 	// database's time. A test that gives a clock moves the database's time too.
 	dbClock bool
@@ -132,7 +136,7 @@ type Engine struct {
 
 // New builds an Engine, filling defaults for the clock, logger and limits.
 func New(deps Deps) *Engine {
-	e := &Engine{db: deps.DB, limits: deps.Limits, now: deps.Now, log: deps.Log, quotas: deps.Quotas, pub: deps.Publisher, aws: deps.AWS, publicURL: deps.PublicURL, onRunFinal: deps.OnRunFinal, versions: deps.Versions, markerMetric: deps.MarkerMetric}
+	e := &Engine{db: deps.DB, limits: deps.Limits, now: deps.Now, log: deps.Log, quotas: deps.Quotas, pub: deps.Publisher, aws: deps.AWS, publicURL: deps.PublicURL, onRunFinal: deps.OnRunFinal, versions: deps.Versions, markerMetric: deps.MarkerMetric, enqueueStepApproval: notify.EnqueueStepApproval}
 	if e.limits == (Limits{}) {
 		e.limits = Limits{PerEnvironment: defaultLimitPerEnvironment, PerAccount: defaultLimitPerAccount}
 	}
@@ -267,6 +271,9 @@ func (e *Engine) advanceLocked(ctx context.Context, tx pgx.Tx, run store.Run, o 
 	if view.Children, err = e.childStates(ctx, tx, steps, legs); err != nil {
 		return err
 	}
+	if view.StepApprovals, err = e.stepApprovalStates(ctx, tx, steps, legs); err != nil {
+		return err
+	}
 	if run.State == "running" || run.State == "needs_reconciliation" {
 		// A run leaving needs_reconciliation may queue its failure legs: they count
 		// against the same capacity.
@@ -366,6 +373,33 @@ func (e *Engine) apply(ctx context.Context, tx pgx.Tx, run store.Run, legs []sto
 	// message is posted in this very transaction and must find them stored.
 	for _, s := range d.SettleChildLegs {
 		if err := e.settleChildLeg(ctx, tx, run, s, o, now); err != nil {
+			return err
+		}
+	}
+	for _, s := range d.SettleApprovalLegs {
+		if err := e.settleApprovalLeg(ctx, tx, run, s, o, now); err != nil {
+			return err
+		}
+	}
+	if len(d.OpenApprovalLegs) > 0 {
+		steps, err := store.StepsOfRun(ctx, tx, run.ID)
+		if err != nil {
+			return err
+		}
+		byID := make(map[int64]store.Leg, len(legs))
+		for _, l := range legs {
+			byID[l.ID] = l
+		}
+		for _, id := range sortedIDs(d.OpenApprovalLegs) {
+			if err := e.openApprovalLeg(ctx, tx, run, steps, legs, byID[id], o, now); err != nil {
+				return err
+			}
+		}
+	}
+	if run.CancelRequestedAt != nil || run.CancelRequestedBy != nil {
+		// Whoever waits for a decision on a cancelled run waits for nothing: the
+		// requests of the legs a runner holds end here too, and its waiter stops.
+		if err := e.cancelStepApprovals(ctx, tx, run.ID, "the run was cancelled", now); err != nil {
 			return err
 		}
 	}

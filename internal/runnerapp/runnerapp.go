@@ -9,7 +9,6 @@ package runnerapp
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 
@@ -113,6 +112,14 @@ func (g guardingRegistrar) Register(kind string, e runner.Executor) {
 	g.Registrar.Register(kind, e)
 }
 
+// NewApprovalWaiter is the approval.Waiter of the runner: it opens requests in
+// step_approvals and polls them, with the runner's own database role. Steps
+// that pause for an approval (terraducktel-apply, terragrunt-apply,
+// ecr-promote) take it in their Deps (Deps.Approval).
+func NewApprovalWaiter(pool *pgxpool.Pool) approval.Waiter {
+	return approval.NewDBWaiter(pool)
+}
+
 // RegisterExecutors registers the real executors on r, replacing any fakes
 // registered earlier under those names: "resolve", "revalidate",
 // "copy-config", "ecr-promote", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown",
@@ -138,6 +145,8 @@ func RegisterExecutors(ctx context.Context, log *slog.Logger, cfg config.Runner,
 	githubClient := app.GitHubClients(pool, id.cipher, cfg.GitHubAPIURL, log)
 	tdtClients := app.NewTerraDuckTelClients(pool, id.cipher, log)
 	deps := resolveDeps(cfg, pool, id, copies, githubClient, tdtClients)
+	// The steps that pause for an approval put this in their Deps as they are registered below.
+	approvals := NewApprovalWaiter(pool)
 	r.Register("resolve", resolve.New(deps))
 	r.Register("revalidate", revalidate.New(deps))
 	r.Register("copy-config", copyconfig.New(copyconfig.Deps{
@@ -211,21 +220,19 @@ func RegisterExecutors(ctx context.Context, log *slog.Logger, cfg config.Runner,
 		return fmt.Errorf("the artifact store cannot keep files, which s3-publish needs")
 	}
 	registerGenericSteps(cfg, id, pool, files, githubClient, r)
-	registerTerraDuckTel(r, terraducktelDeps(tdtClients, id.jobSecrets(cfg)))
+	registerTerraDuckTel(r, terraducktelDeps(tdtClients, id.jobSecrets(cfg), approvals))
 	return nil
 }
 
 // terraducktelDeps are what the terraducktel-* executors need: clients built
 // from the stored connections (errors name the connection, never the key),
-// and the Secrets Manager reader run-code and http-request use.
-func terraducktelDeps(clients *app.TerraDuckTelClients, secrets terraducktel.SecretsAPI) terraducktel.Deps {
+// the Secrets Manager reader run-code and http-request use, and the approval
+// waiter terraducktel-apply pauses on between its plan and its apply.
+func terraducktelDeps(clients *app.TerraDuckTelClients, secrets terraducktel.SecretsAPI, approvals approval.Waiter) terraducktel.Deps {
 	return terraducktel.Deps{
-		Client:  clients.Client,
-		Secrets: secrets,
-		// TODO(approvals): replace with the `approvals` variable from
-		// NewApprovalWaiter(pool) once the approvals PR lands; until then an
-		// apply leg fails cleanly at its approval point.
-		Approval: unavailableApprovals{},
+		Client:   clients.Client,
+		Secrets:  secrets,
+		Approval: approvals,
 	}
 }
 
@@ -234,25 +241,6 @@ func registerTerraDuckTel(r Registrar, deps terraducktel.Deps) {
 	r.Register(spec.UseTerraDuckTelPlan, terraducktel.NewPlan(deps))
 	r.Register(spec.UseTerraDuckTelDrift, terraducktel.NewDrift(deps))
 }
-
-// unavailableApprovals is the runner's Waiter until the database-backed one
-// lands: Open fails, so terraducktel-apply rejects its TerraDuckTel run and
-// ends the leg at the approval point.
-type unavailableApprovals struct{}
-
-var errApprovalsUnavailable = errors.New("approvals are not available on this runner yet")
-
-func (unavailableApprovals) Open(context.Context, approval.Leg, approval.Request) (approval.Pending, error) {
-	return approval.Pending{}, errApprovalsUnavailable
-}
-
-func (unavailableApprovals) Wait(context.Context, approval.Pending) (approval.Decision, error) {
-	return approval.Decision{}, errApprovalsUnavailable
-}
-
-func (unavailableApprovals) Withdraw(context.Context, approval.Pending, string) error { return nil }
-
-var _ approval.Waiter = unavailableApprovals{}
 
 // registerGenericSteps registers the actions of frontend jobs: s3-action,
 // git-checkout,

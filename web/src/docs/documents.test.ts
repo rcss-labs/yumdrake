@@ -98,6 +98,6 @@ describe('the steps and blocks a guide uses, read against the real guides', () =
   it('still lists each where it is used', () => {
     expect(used('write-the-yaml-files')).toEqual(expect.arrayContaining(['when', 'health', 'retry', 'needs']))
     expect(used('start-a-run-from-a-trigger')).toContain('triggers')
-    expect(used('require-approvals')).toContain('approval')
+    expect(used('require-approvals')).toContain('job-approval')
   })
 })

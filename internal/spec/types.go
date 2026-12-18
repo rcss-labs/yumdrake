@@ -632,7 +632,7 @@ const (
 // OnFailureForbiddenActions are the actions the blocks after the run refuse
 // (on_failure, on_success and always): the ones that deploy a version. Undoing
 // a deploy is what restore is for.
-var OnFailureForbiddenActions = []string{"copy-config", "ecs-deploy", "lambda-deploy", "s3-publish", "ecr-promote"}
+var OnFailureForbiddenActions = []string{"copy-config", "ecs-deploy", "lambda-deploy", "s3-publish", "ecr-promote", "approval"}
 
 // AllSteps lists the steps of the job followed by the steps of its on_failure,
 // on_success and always blocks: every step a run may have a leg for. Names are

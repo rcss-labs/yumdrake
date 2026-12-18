@@ -32,6 +32,7 @@ func TestActionNeedsVersion(t *testing.T) {
 		"github-workflow":    false, // only a field that writes {version}, by Step.NeedsVersion
 		"http-request":       false, // only a field that writes {version}, by Step.NeedsVersion
 		"slack-message":      false,
+		"approval":           false,
 		"run-job":            false,
 		"terraducktel-apply": false, "terraducktel-plan": false, "terraducktel-drift": false,
 	}

@@ -60,7 +60,8 @@ var (
 	stepBlockFields      = []string{"steps"}
 	jobEnvironment       = []string{"labels"}
 	groupFields          = []string{"label", "services"}
-	approvalFields       = []string{"when", "expires", "slack"}
+	approvalFields       = []string{"when", "expires", "slack", "from"}
+	approvalFromEntry    = []string{"labels", "groups", "users"}
 	approvalWhen         = []string{"labels"}
 	requiresFields       = []string{"job", "label", "environment", "when", "same_version", "within"}
 	requiresWhen         = []string{"labels"}
@@ -71,7 +72,7 @@ var (
 	datadogFields        = []string{"site", "secret"}
 	stepFields           = []string{
 		"name", "use", "group", "max_parallel", "timeout", "stable_for", "count", "needs", "when",
-		"approve",
+		"approve", "required", "expires",
 		"do", "from", "from_account", "to", "to_account", "target", "account", "max_objects",
 		"repo", "ref", "fallback_ref", "from_region", "tag", "workflow", "inputs",
 		"image", "code", "path", "keep", "env", "secrets", "cpu", "memory", "retries_on_interruption", "cache", "outputs",
@@ -1539,6 +1540,9 @@ func (p *parser) approval(n *yaml.Node) *Approval {
 			approval.Expires = expires
 		}
 	}
+	if node := fields["from"]; node != nil {
+		approval.From = p.approvalFrom(node)
+	}
 	if node := fields["slack"]; node != nil {
 		// An unquoted #channel is a YAML comment, so the value is null: report it
 		// as an empty channel rather than as a missing string.
@@ -1553,6 +1557,39 @@ func (p *parser) approval(n *yaml.Node) *Approval {
 		}
 	}
 	return approval
+}
+
+// approvalFrom reads approval.from: one {groups, users} mapping that applies to
+// every label of approval.when, or a list of {labels, groups, users} entries,
+// each naming approvers for the labels it lists.
+func (p *parser) approvalFrom(n *yaml.Node) []ApprovalFrom {
+	if n.Kind == yaml.MappingNode {
+		approvers := p.approvers(n, "approval.from")
+		if approvers == nil {
+			return nil
+		}
+		return []ApprovalFrom{{Approvers: *approvers}}
+	}
+	var entries []ApprovalFrom
+	seen := map[string]bool{}
+	for _, item := range p.sequence(n, "approval.from") {
+		fields := p.fields(item, "approval.from entry", approvalFromEntry...)
+		if fields == nil {
+			continue
+		}
+		labels := p.labels(p.require(fields, item, "labels"), "approval.from labels")
+		for _, label := range labels {
+			if seen[label] {
+				p.add(item.Line, "approval.from names label %q twice", label)
+			}
+			seen[label] = true
+		}
+		approvers := p.approverNames(item, fields, "approval.from entry")
+		if approvers != nil && len(labels) > 0 {
+			entries = append(entries, ApprovalFrom{Labels: labels, Approvers: *approvers})
+		}
+	}
+	return entries
 }
 
 // need reads a needs item: a bare step name or a {step, scope} mapping.

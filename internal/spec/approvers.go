@@ -61,6 +61,12 @@ func (p *parser) approvers(n *yaml.Node, context string) *Approvers {
 	if fields == nil {
 		return nil
 	}
+	return p.approverNames(n, fields, context)
+}
+
+// approverNames reads the groups and users of fields, a mapping the caller has
+// already split, so an entry of approval.from can keep its labels key apart.
+func (p *parser) approverNames(n *yaml.Node, fields map[string]*yaml.Node, context string) *Approvers {
 	a := &Approvers{Line: n.Line}
 	seen := map[string]bool{}
 	for _, item := range p.optionalSequence(fields["groups"], context+".groups") {

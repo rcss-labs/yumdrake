@@ -28,11 +28,11 @@ func (p *parser) step(n *yaml.Node) Step {
 	p.refuseOutputsOutsideReadableFields(fields, use)
 	step.Name = p.name(p.require(fields, n, "name"), "step name")
 	step.Use = p.oneOf(p.require(fields, n, "use"), "step use", Actions)
-	if step.Use == "run-job" {
+	if hasNoService(step.Use) {
 		// One leg for the whole run: no service, so no group and no fan-out.
 		for _, refused := range []string{"group", "max_parallel", "batch"} {
 			if node := fields[refused]; node != nil {
-				p.add(node.Line, "%s is not allowed on run-job steps: the step makes a single leg for the run", refused)
+				p.add(node.Line, "%s is not allowed on %s steps: the step makes a single leg for the run", refused, step.Use)
 				delete(fields, refused)
 			}
 		}
@@ -47,6 +47,9 @@ func (p *parser) step(n *yaml.Node) Step {
 		}
 		if step.Use == "log-check" {
 			p.add(node.Line, "timeout is not allowed on log-check steps, because watch is its length")
+		}
+		if step.Use == "approval" {
+			p.add(node.Line, "timeout is not allowed on approval steps, because expires is its length")
 		}
 	}
 	if node := fields["timeout"]; node != nil && step.Use == "lambda-invoke" && step.Timeout > MaxInvokeTimeout {
@@ -147,6 +150,8 @@ func (p *parser) step(n *yaml.Node) Step {
 		p.slackMessageStep(n, fields, &step)
 	case "run-job":
 		p.runJobStep(n, fields, &step)
+	case "approval":
+		p.approvalStep(n, fields, &step)
 	case ActionHTTPRequest:
 		p.httpRequestStep(n, fields, &step)
 	case "ssm-command":
@@ -178,9 +183,30 @@ func (p *parser) step(n *yaml.Node) Step {
 	return step
 }
 
+// hasNoService says whether the action belongs to no service: it makes one leg
+// for the run, so it takes no group.
+func hasNoService(use string) bool { return use == "run-job" || use == "approval" }
+
+// approvalStep reads from (who may decide, as approval.from's mapping form),
+// required (how many distinct approvers, 1 when left out) and expires (how long
+// the request waits, DefaultApprovalExpires when left out).
+func (p *parser) approvalStep(n *yaml.Node, fields map[string]*yaml.Node, step *Step) {
+	if node := p.require(fields, n, "from"); node != nil {
+		step.Approvers = p.approvers(node, "from")
+	}
+	step.Required = p.integer(fields["required"], "required", 1, MaxApprovalRequired)
+	if node := fields["expires"]; node != nil {
+		step.Expires = p.duration(node, "expires")
+		if step.Expires != 0 && (step.Expires < time.Minute || step.Expires > MaxApprovalExpires) {
+			p.add(node.Line, "expires %s must be between 1m and %s", node.Value, shortDuration(MaxApprovalExpires))
+		}
+	}
+}
+
 // allowFailureRefused lists the actions that change what runs in production: a
-// failed one must fail the run, so it cannot be allowed to.
-var allowFailureRefused = []string{"copy-config", "ecs-deploy", "lambda-deploy", "s3-publish", "ecr-promote", "cf-origin", "route53-record", "run-job", UseTerraDuckTelApply}
+// failed one must fail the run, so it cannot be allowed to. An approval is
+// refused too: it is a gate, and a failure in front of it must fail the run.
+var allowFailureRefused = []string{"copy-config", "ecs-deploy", "lambda-deploy", "s3-publish", "ecr-promote", "cf-origin", "route53-record", "run-job", "approval", UseTerraDuckTelApply}
 
 // allowFailure reads allow_failure: a literal true or false (a quoted or
 // templated value is not a boolean, so a param can never give it), refused

@@ -7,7 +7,7 @@ var Actions = []string{
 	"lambda-deploy", "lambda-invoke",
 	"ecs-scale", "ecs-run-task", "log-check", "github-workflow", "http-request", "ssm-command",
 	"terraducktel-apply", "terraducktel-plan", "terraducktel-drift",
-	"slack-message", "run-job",
+	"slack-message", "approval", "run-job",
 }
 
 // OrchestratorActions are the actions the orchestrator carries out itself while
@@ -16,7 +16,7 @@ var Actions = []string{
 //
 // run-job is one of them: the orchestrator creates the child run itself, in the
 // transaction that records the child's id on the leg.
-var OrchestratorActions = []string{"slack-message", "run-job"}
+var OrchestratorActions = []string{"slack-message", "approval", "run-job"}
 
 // RunsOnOrchestrator says whether the orchestrator, not a runner, carries out
 // the action.

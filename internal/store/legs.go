@@ -204,6 +204,7 @@ func FlagLegCancel(ctx context.Context, tx DBTX, legID int64) error {
 // other than runID: in the same environment, and per AWS account of accounts
 // (an empty account never matches). The scheduler uses it to stay under the
 // concurrency limits. byAccount has an entry for every account asked about.
+// Legs that wait without a runner (run-job, approval) do not count.
 func ActiveLegsOfOtherRuns(ctx context.Context, db DBTX, runID int64, environment string, accounts []string) (inEnvironment int, byAccount map[string]int, err error) {
 	byAccount = map[string]int{}
 	for _, account := range accounts {
@@ -213,7 +214,7 @@ func ActiveLegsOfOtherRuns(ctx context.Context, db DBTX, runID int64, environmen
 		`SELECT count(*)
 		 FROM legs l JOIN runs r ON r.id = l.run_id
 		 WHERE l.run_id <> $1 AND l.state IN ('queued', 'claimed', 'running') AND r.environment = $2
-		   AND NOT EXISTS (SELECT 1 FROM run_steps st WHERE st.id = l.step_id AND st.use = 'run-job')`,
+		   AND NOT EXISTS (SELECT 1 FROM run_steps st WHERE st.id = l.step_id AND st.use IN ('run-job', 'approval'))`,
 		runID, environment).Scan(&inEnvironment)
 	if err != nil {
 		return 0, nil, fmt.Errorf("active legs of other runs: %w", mapError(err))
@@ -225,7 +226,7 @@ func ActiveLegsOfOtherRuns(ctx context.Context, db DBTX, runID int64, environmen
 		        (SELECT count(*)
 		         FROM legs l JOIN runs r ON r.id = l.run_id LEFT JOIN run_steps st ON st.id = l.step_id
 		         WHERE l.run_id <> $1 AND l.state IN ('queued', 'claimed', 'running')
-		           AND st.use IS DISTINCT FROM 'run-job'
+		           AND (st.use IS NULL OR st.use NOT IN ('run-job', 'approval'))
 		           AND (r.aws_account = a.account OR a.account = ANY(st.changed_accounts)))
 		 FROM unnest($2::text[]) AS a(account) WHERE a.account <> ''`,
 		runID, accounts)

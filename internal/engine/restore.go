@@ -469,10 +469,14 @@ func (e *Engine) RerunSelection(ctx context.Context, p auth.Principal, sourceRun
 	allowed := allowedStepIDs(steps)     // a leg allowed to fail did not fail its service: it is not run again
 	versions := map[string]string{}      // the version of each service with a leg that did not succeed
 	runJobSteps := map[int64]bool{}
+	approvalSteps := map[int64]string{} // approval steps by id: a gate, not a service
 	for _, s := range steps {
 		runJobSteps[s.ID] = s.Use == "run-job"
+		if s.Use == "approval" {
+			approvalSteps[s.ID] = s.Name
+		}
 	}
-	unfinishedChild := ""
+	unfinishedChild, unfinishedGate := "", ""
 	for _, leg := range legs {
 		if isAfterLeg(leg, afterwards) || isAllowedFailure(leg, allowed) {
 			continue
@@ -486,6 +490,13 @@ func (e *Engine) RerunSelection(ctx context.Context, p auth.Principal, sourceRun
 				} else {
 					unfinishedChild = "a job it starts did not run"
 				}
+			}
+			continue
+		}
+		if leg.StepID != nil && approvalSteps[*leg.StepID] != "" {
+			// Not a service: a new run asks again. It is a reason to refuse only when nothing else is left.
+			if leg.State != legSucceeded && unfinishedGate == "" {
+				unfinishedGate = approvalSteps[*leg.StepID]
 			}
 			continue
 		}
@@ -505,6 +516,9 @@ func (e *Engine) RerunSelection(ctx context.Context, p auth.Principal, sourceRun
 		}
 		if unfinishedChild != "" {
 			why = "; only a job the run starts did not succeed (" + unfinishedChild + "): run that job again from its own run"
+		}
+		if unfinishedGate != "" && unfinishedChild == "" {
+			why = fmt.Sprintf("; only the approval step %s did not succeed; start a new run", unfinishedGate)
 		}
 		return 0, "", nil, fmt.Errorf("re-run failed services of run %d: %w: no service of run #%d failed, was skipped or was cancelled%s", sourceRunID, ErrWrongState, sourceRunID, why)
 	}

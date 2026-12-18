@@ -2382,6 +2382,12 @@ export const handlers: HttpHandler[] = [
     return json(runView(run))
   }),
 
+  // Mid-run approvals: none by default; a test lists some with server.use(http.get(...)).
+  route('GET', '/api/v1/runs/:id/step-approvals', 'session', () => json({ step_approvals: [] })),
+  route('GET', '/api/v1/step-approvals', 'session', () => json({ step_approvals: [] })),
+  route('POST', '/api/v1/step-approvals/:id/approve', 'session', () => new HttpResponse(null, { status: 204 })),
+  route('POST', '/api/v1/step-approvals/:id/reject', 'session', () => new HttpResponse(null, { status: 204 })),
+
   route('GET', '/api/v1/approvals', view, ({ me }) => {
     const approvals: ApprovalItem[] = state.runs
       .filter((run) => run.state === 'waiting_approval' && run.approval)
