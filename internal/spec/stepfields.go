@@ -1319,9 +1319,39 @@ func (s Step) PromoteProblem(environmentAccount, destinationURI string) string {
 	return ""
 }
 
+// PromoteRegionURI is the repository of the destination's name in region of the
+// destination's account, as <account>.dkr.ecr.<region>.amazonaws.com/<name>. It
+// is false when destinationURI does not parse.
+func PromoteRegionURI(destinationURI, region string) (string, bool) {
+	destination, ok := ParseRepositoryURI(destinationURI)
+	if !ok {
+		return "", false
+	}
+	return destination.Account + ".dkr.ecr." + region + ".amazonaws.com/" + destination.Name, true
+}
+
+// PromoteExtraRegions lists the regions of to_regions other than the
+// destination's own region, sorted; nil when there are none.
+func (s Step) PromoteExtraRegions(destinationURI string) []string {
+	destination, ok := ParseRepositoryURI(destinationURI)
+	if !ok {
+		return nil
+	}
+	var regions []string
+	for _, region := range s.ToRegions {
+		if region != destination.Region {
+			regions = append(regions, region)
+		}
+	}
+	sort.Strings(regions)
+	return regions
+}
+
 // PromoteLocks lists the lock resources of a filled-in ecr-promote step: the
 // version tag and the extra tag in the destination repository, each in its
-// account and region. Another run that writes the same tag waits for this one.
+// account and region, then the same for each extra region of to_regions. The
+// primary region comes first. Another run that writes the same tag waits for
+// this one.
 func (s Step) PromoteLocks(destinationURI, version string) []string {
 	destination, ok := ParseRepositoryURI(destinationURI)
 	if !ok || s.Use != "ecr-promote" {
@@ -1331,9 +1361,12 @@ func (s Step) PromoteLocks(destinationURI, version string) []string {
 	if s.Tag != "" && s.Tag != version {
 		tags = append(tags, s.Tag)
 	}
-	locks := make([]string, len(tags))
-	for i, tag := range tags {
-		locks[i] = "ecr:" + destination.Account + ":" + destination.Region + ":" + destination.Name + ":" + tag
+	regions := append([]string{destination.Region}, s.PromoteExtraRegions(destinationURI)...)
+	var locks []string
+	for _, region := range regions {
+		for _, tag := range tags {
+			locks = append(locks, "ecr:"+destination.Account+":"+region+":"+destination.Name+":"+tag)
+		}
 	}
 	return locks
 }

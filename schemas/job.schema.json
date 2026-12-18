@@ -615,6 +615,35 @@
           "description": "ecr-promote only: the region of the source repository, or a placeholder. Default: the region of the service's own repository.",
           "pattern": "^([a-z]{2}(-[a-z]+)+-\\d|.*\\{[a-z][a-z0-9_]*\\}.*)$"
         },
+        "to_regions": {
+          "type": "array",
+          "description": "ecr-promote only: more regions of the environment's account the image is copied to, into a repository of the same name. Literal regions, no duplicates.",
+          "minItems": 1,
+          "maxItems": 10,
+          "uniqueItems": true,
+          "items": {"type": "string", "pattern": "^[a-z]{2}(-[a-z]+)+-\\d$"}
+        },
+        "scan": {
+          "type": "object",
+          "description": "ecr-promote only: the scan gate on the ECR scan findings of the source image.",
+          "additionalProperties": false,
+          "properties": {
+            "fail_on": {"type": "string", "enum": ["low", "medium", "high", "critical"], "description": "A finding of this severity or worse fails the leg."},
+            "approve_on": {"type": "string", "enum": ["low", "medium", "high", "critical"], "description": "A finding of this severity or worse, below fail_on, asks for an approval before the copy. Needs approve."},
+            "approve": {
+              "type": "object",
+              "description": "Who may approve an image approve_on asks about.",
+              "additionalProperties": false,
+              "properties": {
+                "groups": {"type": "array", "items": {"type": "string"}, "maxItems": 20},
+                "users": {"type": "array", "items": {"type": "string"}, "maxItems": 20},
+                "required": {"type": "integer", "minimum": 1, "maximum": 10}
+              }
+            },
+            "wait": {"type": "string", "description": "How long the leg waits for a scan that has not finished, 1s to 2h. Default 10m."},
+            "allow_unscanned": {"type": "boolean", "description": "An unscanned image fails unless this is true. Default false."}
+          }
+        },
         "tag": {
           "type": "string",
           "description": "ecr-promote only: an extra tag to put on the promoted image in the service's repository, such as stable. It may move from another image; the version tag never does. Placeholders {name} are allowed.",

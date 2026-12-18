@@ -1,8 +1,11 @@
 package spec
 
 import (
+	"fmt"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 // promoteService has an ECR repository in the environment's own account, and
@@ -175,6 +178,153 @@ func TestECRPromotionsFor(t *testing.T) {
 	}
 	if none := job.PromotionsFor("nope", always); len(none) != 0 {
 		t.Errorf("an unknown group has none: %v", none)
+	}
+}
+
+func TestEcrPromoteReadsToRegionsSorted(t *testing.T) {
+	job, problems := ParseJob("jobs/promote.yaml", []byte(jobYAML(promoteGroup,
+		"  - {name: promote, use: ecr-promote, group: backends, from: apps/api, to_regions: [us-east-1, eu-west-1]}\n")))
+	if len(problems) > 0 {
+		t.Fatalf("parse: %v", problems)
+	}
+	step, _ := job.Step("promote")
+	if got := strings.Join(step.ToRegions, ","); got != "eu-west-1,us-east-1" {
+		t.Errorf("to_regions = %q, want the regions sorted", got)
+	}
+}
+
+func TestEcrPromoteRefusesBadToRegions(t *testing.T) {
+	eleven := make([]string, 11)
+	for i := range eleven {
+		eleven[i] = fmt.Sprintf("a%c-east-1", rune('a'+i))
+	}
+	cases := []struct{ name, value, fragment string }{
+		{"placeholder", `["{region}"]`, "to_regions cannot use placeholders"},
+		{"bad region", `[Europe]`, `to_regions "Europe" is invalid: expected a region such as eu-central-1`},
+		{"duplicate", `[eu-west-1, eu-west-1]`, "to_regions lists eu-west-1 twice"},
+		{"empty list", `[]`, "to_regions needs at least one region"},
+		{"11 entries", "[" + strings.Join(eleven, ", ") + "]", "to_regions lists 11 regions, at most 10 are allowed"},
+		{"a string instead of a list", "eu-west-1", "to_regions must be a list"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			step := "  - {name: p, use: ecr-promote, group: backends, from: apps/api, to_regions: " + tc.value + "}\n"
+			_, problems := ParseJob("jobs/promote.yaml", []byte(jobYAML(promoteGroup, step)))
+			expectProblem(t, problems, tc.fragment)
+		})
+	}
+}
+
+func TestEcrPromoteReadsAScanGate(t *testing.T) {
+	job, problems := ParseJob("jobs/promote.yaml", []byte(jobYAML(promoteGroup, strings.Join([]string{
+		"  - {name: fast, use: ecr-promote, group: backends, from: apps/api, scan: {fail_on: high}}",
+		"  - {name: full, use: ecr-promote, group: backends, from: apps/api, scan: {fail_on: critical, approve_on: high, approve: {groups: [security], users: [pavel], required: 2}, wait: 5m, allow_unscanned: true}}",
+		"  - {name: approved, use: ecr-promote, group: backends, from: apps/api, scan: {fail_on: critical, approve_on: high, approve: {groups: [security]}}}",
+		"",
+	}, "\n"))))
+	if len(problems) > 0 {
+		t.Fatalf("parse: %v", problems)
+	}
+	fast, _ := job.Step("fast")
+	if fast.Scan == nil || fast.Scan.FailOn != "high" || fast.Scan.Wait != DefaultScanWait || fast.Scan.Approve != nil || fast.Scan.AllowUnscanned {
+		t.Errorf("fail_on only: scan = %+v, want the default wait and no approvers", fast.Scan)
+	}
+	full, _ := job.Step("full")
+	want := ScanGate{FailOn: "critical", ApproveOn: "high", Wait: 5 * time.Minute, AllowUnscanned: true,
+		Approve: &ScanApprovers{Groups: []string{"security"}, Users: []string{"pavel"}, Required: 2}}
+	if full.Scan == nil || !reflect.DeepEqual(*full.Scan, want) {
+		t.Errorf("full scan = %+v, want %+v", full.Scan, want)
+	}
+	approved, _ := job.Step("approved")
+	if approved.Scan == nil || approved.Scan.Approve == nil || approved.Scan.Approve.Required != 0 || approved.Scan.Wait != DefaultScanWait {
+		t.Errorf("approvers without required = %+v: required stays 0 (one) and wait the default", approved.Scan)
+	}
+}
+
+func TestEcrPromoteRefusesBadScanGates(t *testing.T) {
+	long := make([]string, 21)
+	for i := range long {
+		long[i] = fmt.Sprintf("user%d", i)
+	}
+	cases := []struct{ name, scan, fragment string }{
+		{"unknown field", "{fail_on: high, bogus: 1}", `unknown field "bogus" in scan`},
+		{"fail_on not a severity", "{fail_on: Severe}", `scan fail_on "Severe" is not one of low, medium, high, critical`},
+		{"approve_on not a severity", "{approve_on: urgent, approve: {users: [a]}}", `scan approve_on "urgent" is not one of low, medium, high, critical`},
+		{"neither gate", "{allow_unscanned: true}", "scan needs fail_on or approve_on"},
+		{"approve_on without approve", "{approve_on: high}", "scan approve_on needs approve: who may approve"},
+		{"approve without approve_on", "{fail_on: high, approve: {users: [a]}}", "scan approve is only used with approve_on"},
+		{"approve_on not below fail_on", "{fail_on: high, approve_on: high, approve: {users: [a]}}", "scan approve_on (high) must be below fail_on (high): a finding at fail_on fails the leg"},
+		{"wait not a duration", "{fail_on: high, wait: soon}", `scan wait "soon" is not a duration such as 30s or 10m`},
+		{"wait below 1s", "{fail_on: high, wait: 500ms}", `scan wait "500ms" must be between 1s and 2h`},
+		{"wait above 2h", "{fail_on: high, wait: 3h}", `scan wait "3h" must be between 1s and 2h`},
+		{"approve with no groups or users", "{fail_on: high, approve_on: low, approve: {}}", "scan approve needs groups or users"},
+		{"required above the users", "{fail_on: high, approve_on: low, approve: {users: [a, b], required: 3}}", "scan approve required (3) is more than the 2 users named"},
+		{"required out of range", "{fail_on: high, approve_on: low, approve: {users: [a], required: 11}}", "scan approve required is 11, must be between 1 and 10"},
+		{"approver placeholder", `{fail_on: high, approve_on: low, approve: {users: ["{user}"]}}`, "scan approve users cannot use placeholders"},
+		{"too many approvers", "{fail_on: high, approve_on: low, approve: {users: [" + strings.Join(long, ", ") + "]}}", "scan approve users has 21 entries, at most 20 are allowed"},
+		{"unknown approve field", "{fail_on: high, approve_on: low, approve: {who: a, users: [a]}}", `unknown field "who" in scan approve`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			step := "  - {name: p, use: ecr-promote, group: backends, from: apps/api, scan: " + tc.scan + "}\n"
+			_, problems := ParseJob("jobs/promote.yaml", []byte(jobYAML(promoteGroup, step)))
+			expectProblem(t, problems, tc.fragment)
+		})
+	}
+}
+
+func TestScanAndToRegionsAreOnlyForEcrPromote(t *testing.T) {
+	cases := []struct{ field, value string }{
+		{"scan", "{fail_on: high}"},
+		{"to_regions", "[eu-west-1]"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.field, func(t *testing.T) {
+			step := "  - {name: d, use: ecs-deploy, group: backends, " + tc.field + ": " + tc.value + "}\n"
+			_, problems := ParseJob("jobs/promote.yaml", []byte(jobYAML(promoteGroup, step)))
+			expectProblem(t, problems, `step "d" uses "ecs-deploy"`)
+			expectProblem(t, problems, tc.field+" is only allowed on ecr-promote steps")
+		})
+	}
+}
+
+func TestPromoteLocksCoverEveryRegion(t *testing.T) {
+	step := Step{Use: "ecr-promote", Tag: "stable", ToRegions: []string{"eu-central-1", "eu-west-1"}}
+	const destination = "111111111111.dkr.ecr.eu-central-1.amazonaws.com/apps/api"
+	got := step.PromoteLocks(destination, "v1")
+	want := []string{
+		"ecr:111111111111:eu-central-1:apps/api:v1",
+		"ecr:111111111111:eu-central-1:apps/api:stable",
+		"ecr:111111111111:eu-west-1:apps/api:v1",
+		"ecr:111111111111:eu-west-1:apps/api:stable",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("locks = %v, want %v: the primary region gets no second lock, and each extra region gets its own", got, want)
+	}
+}
+
+func TestPromoteRegionURI(t *testing.T) {
+	got, ok := PromoteRegionURI("111111111111.dkr.ecr.eu-central-1.amazonaws.com/apps/api", "us-east-1")
+	if !ok || got != "111111111111.dkr.ecr.us-east-1.amazonaws.com/apps/api" {
+		t.Errorf("PromoteRegionURI = %q, %v", got, ok)
+	}
+	if got, ok := PromoteRegionURI("apps/api", "us-east-1"); ok || got != "" {
+		t.Errorf("a URI that does not parse = %q, %v; want \"\", false", got, ok)
+	}
+}
+
+func TestPromoteExtraRegions(t *testing.T) {
+	const destination = "111111111111.dkr.ecr.eu-central-1.amazonaws.com/apps/api"
+	step := Step{Use: "ecr-promote", ToRegions: []string{"eu-central-1", "eu-west-1", "us-east-1"}}
+	if got := strings.Join(step.PromoteExtraRegions(destination), ","); got != "eu-west-1,us-east-1" {
+		t.Errorf("extra regions = %q, want the regions besides the primary, sorted", got)
+	}
+	if got := (Step{Use: "ecr-promote"}).PromoteExtraRegions(destination); got != nil {
+		t.Errorf("no to_regions: extra regions = %v, want nil", got)
+	}
+	only := Step{Use: "ecr-promote", ToRegions: []string{"eu-central-1"}}
+	if got := only.PromoteExtraRegions(destination); got != nil {
+		t.Errorf("only the primary region: extra regions = %v, want nil", got)
 	}
 }
 
