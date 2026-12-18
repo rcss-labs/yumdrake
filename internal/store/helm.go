@@ -96,9 +96,9 @@ func (s HelmSettings) AllowsRunLocation(runLocation string) bool {
 // lists read as empty ones.
 func LoadHelmSettings(ctx context.Context, db DBTX) (HelmSettings, error) {
 	s := DefaultHelmSettings()
-	err := db.QueryRow(ctx, `SELECT image, helm_version, diff_version, diff_timeout_seconds,
+	err := db.QueryRow(ctx, `SELECT image, helm_version, diff_version, kubectl_version, diff_timeout_seconds,
 approval_timeout_seconds, helm_timeout_seconds, updated_at, updated_by
-FROM helm_settings WHERE id = 1`).Scan(&s.Image, &s.HelmVersion, &s.DiffVersion,
+FROM helm_settings WHERE id = 1`).Scan(&s.Image, &s.HelmVersion, &s.DiffVersion, &s.KubectlVersion,
 		&s.DiffTimeoutSeconds, &s.ApprovalTimeoutSeconds, &s.HelmTimeoutSeconds, &s.UpdatedAt, &s.UpdatedBy)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return HelmSettings{}, fmt.Errorf("load helm settings: %w", err)
@@ -127,14 +127,16 @@ FROM helm_settings WHERE id = 1`).Scan(&s.Image, &s.HelmVersion, &s.DiffVersion,
 // transaction: the row and the clusters change together, with the audit
 // entry. It does not validate.
 func SaveHelmSettings(ctx context.Context, db DBTX, s HelmSettings, by string) error {
-	if _, err := db.Exec(ctx, `INSERT INTO helm_settings (id, image, helm_version, diff_version,
+	if _, err := db.Exec(ctx, `INSERT INTO helm_settings (id, image, helm_version, diff_version, kubectl_version,
 diff_timeout_seconds, approval_timeout_seconds, helm_timeout_seconds, updated_at, updated_by)
-VALUES (1, $1, $2, $3, $4, $5, $6, now(), $7)
+VALUES (1, $1, $2, $3, $4, $5, $6, $7, now(), $8)
 ON CONFLICT (id) DO UPDATE SET image = EXCLUDED.image, helm_version = EXCLUDED.helm_version,
-diff_version = EXCLUDED.diff_version, diff_timeout_seconds = EXCLUDED.diff_timeout_seconds,
+diff_version = EXCLUDED.diff_version, kubectl_version = EXCLUDED.kubectl_version,
+diff_timeout_seconds = EXCLUDED.diff_timeout_seconds,
 approval_timeout_seconds = EXCLUDED.approval_timeout_seconds, helm_timeout_seconds = EXCLUDED.helm_timeout_seconds,
 updated_at = now(), updated_by = EXCLUDED.updated_by`,
-		s.Image, s.HelmVersion, s.DiffVersion, s.DiffTimeoutSeconds, s.ApprovalTimeoutSeconds, s.HelmTimeoutSeconds, by); err != nil {
+		s.Image, s.HelmVersion, s.DiffVersion, s.KubectlVersion,
+		s.DiffTimeoutSeconds, s.ApprovalTimeoutSeconds, s.HelmTimeoutSeconds, by); err != nil {
 		return fmt.Errorf("save helm settings: %w", err)
 	}
 	if _, err := db.Exec(ctx, "DELETE FROM helm_clusters"); err != nil {

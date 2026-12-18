@@ -27,7 +27,7 @@ func helmRepoPath(created map[string]any) string {
 func helmSettingsBody() map[string]any {
 	return map[string]any{
 		"image":        "ghcr.io/example/helm@sha256:" + strings.Repeat("d", 64),
-		"helm_version": "3.16.2", "diff_version": "3.9.11",
+		"helm_version": "3.16.2", "diff_version": "3.9.11", "kubectl_version": "1.31.2",
 		"clusters": []map[string]string{
 			{"run_location": " prod-eu ", "cluster": " prod-1 "},
 			{"run_location": "prod-eu", "cluster": "prod-2"},
@@ -44,7 +44,7 @@ func TestHelmSettingsDefaultsThenPutAndGet(t *testing.T) {
 		t.Fatalf("defaults = %v", got)
 	}
 	put := h.mustDo("PUT", helmSettingsPath, helmSettingsBody(), http.StatusOK)
-	if put["helm_version"] != "3.16.2" || put["diff_version"] != "3.9.11" || put["updated_by"] == "someone else" {
+	if put["helm_version"] != "3.16.2" || put["diff_version"] != "3.9.11" || put["kubectl_version"] != "1.31.2" || put["updated_by"] == "someone else" {
 		t.Fatalf("PUT = %v", put)
 	}
 	clusters := put["clusters"].([]any)
