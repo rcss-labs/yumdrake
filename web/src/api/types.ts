@@ -2096,6 +2096,28 @@ export interface GeneralSettings {
   default_job_branch: string;
 }
 
+/** "run" deletes plan files at the end of the run; "leg" as soon as the step's leg ends. */
+export type TerragruntPlanRetention = "run" | "leg";
+
+/** Admin, Terragrunt: what terragrunt-plan and terragrunt-apply steps may use. Holds no credentials. GET and PUT /api/v1/settings/terragrunt. */
+export interface TerragruntSettings {
+  /** The default image (Terragrunt with Terraform or OpenTofu), pinned by digest; "" means not configured. */
+  image: string;
+  /** Further images a step may name, each pinned by digest. */
+  other_images: string[];
+  /** Run location names a step may use; their task role is the AWS identity Terraform runs as. */
+  run_locations: string[];
+  plan_timeout_seconds: number;
+  approval_timeout_seconds: number;
+  apply_timeout_seconds: number;
+  /** Passed as --parallelism to `terragrunt run --all`. */
+  max_parallelism: number;
+  plan_retention: TerragruntPlanRetention;
+  /** Set by a save; absent when the settings were never saved. */
+  updated_at?: string;
+  updated_by?: string;
+}
+
 // ---- Secret references ---------------------------------------------------------------
 
 /** A reference to a secret in AWS Secrets Manager. Yumdrake never holds the value. */
