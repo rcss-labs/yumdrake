@@ -199,6 +199,24 @@ type RestoreScope struct {
 	// Records are the steps that changed Route 53 records, in the order the run
 	// applied them.
 	Records []RecordSource
+	// TerraDuckTel are the terraducktel-apply steps that succeeded. A restore
+	// cannot undo Terraform; it only lists them as not restored. They never make
+	// a service restorable on their own.
+	TerraDuckTel []TerraDuckTelSource
+}
+
+// TerraDuckTelSource is a terraducktel-apply step of the run being restored.
+type TerraDuckTelSource struct {
+	Step   string
+	RunURL string // the TerraDuckTel run, where its changes are shown
+}
+
+// NotRestored is the reason a restore gives for a terraducktel-apply step.
+func (s TerraDuckTelSource) NotRestored() string {
+	if s.RunURL == "" {
+		return "Terraform changes are not undone"
+	}
+	return "Terraform changes are not undone; see " + s.RunURL
 }
 
 // RestoreScopes is the scope of every service a run changed.
@@ -360,7 +378,56 @@ func LoadRestoreScopes(ctx context.Context, db store.DBTX, runID int64) (Restore
 		}
 		scopes[op.Service].Records = append(scopes[op.Service].Records, RecordSource{Step: op.Step, Use: op.Use, Change: change})
 	}
+	if err := addTerraDuckTelSources(ctx, db, runID, scopes); err != nil {
+		return nil, err
+	}
 	return scopes, nil
+}
+
+// addTerraDuckTelSources notes the succeeded terraducktel-apply legs on the
+// services the restore already touches. A service only Terraform changed gets
+// no scope: there is nothing a restore could do for it.
+func addTerraDuckTelSources(ctx context.Context, db store.DBTX, runID int64, scopes RestoreScopes) error {
+	if len(scopes) == 0 {
+		return nil
+	}
+	steps, err := store.StepsOfRun(ctx, db, runID)
+	if err != nil {
+		return err
+	}
+	stepName := map[int64]string{}
+	for _, s := range steps {
+		if s.Use == spec.UseTerraDuckTelApply {
+			stepName[s.ID] = s.Name
+		}
+	}
+	if len(stepName) == 0 {
+		return nil
+	}
+	legs, err := store.LegsOfRun(ctx, db, runID)
+	if err != nil {
+		return err
+	}
+	for _, l := range legs {
+		name, ok := stepName[derefID(l.StepID)]
+		scope := scopes[l.Service]
+		if !ok || l.Kind != "step" || l.State != legSucceeded || scope == nil {
+			continue
+		}
+		var result struct {
+			RunURL string `json:"run_url"`
+		}
+		_ = json.Unmarshal(l.Result, &result) // a result that cannot be read only loses the link
+		scope.TerraDuckTel = append(scope.TerraDuckTel, TerraDuckTelSource{Step: name, RunURL: result.RunURL})
+	}
+	return nil
+}
+
+func derefID(id *int64) int64 {
+	if id == nil {
+		return 0
+	}
+	return *id
 }
 
 // stepApplyOrder ranks the steps of a run by the order it applied them: a step

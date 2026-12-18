@@ -1579,6 +1579,8 @@ export interface PlanStep {
   route53?: PlannedRecord;
   /** Only for a restore-route53-record step: the run and step it undoes. */
   restore_route53?: PlanRestoreRoute53;
+  /** In a restore's plan: why the restore leaves this step of the restored run as it is (terraducktel-apply). */
+  not_restored?: string;
   /** ecs-run-task: the command (one item per argument, placeholders filled in), the container, the pinned task definition and whether a revision with the version's image (`image`) is registered first. */
   command?: string[];
   /** ecs-run-task: replaces the container's entrypoint; a one-off revision of the task definition is registered for it. */

@@ -296,6 +296,10 @@ type StepPlan struct {
 	Route53 *PlannedRecord `json:"route53,omitempty"`
 	// RestoreRoute53 is set for a restore-route53-record step: the run and step it undoes.
 	RestoreRoute53 *RestoreRoute53Source `json:"restore_route53,omitempty"`
+	// NotRestored is set, in a restore's plan only, on an entry that stands for a
+	// step of the restored run that the restore cannot undo (terraducktel-apply):
+	// why, in words. The entry is shown to the approver and never runs.
+	NotRestored string `json:"not_restored,omitempty"`
 	// events-rule: the event bus (Region and Tags above are the selector), the
 	// rules the plan found and the rules matching the tags that AWS services
 	// manage and that are therefore left alone. The executor acts only on rules

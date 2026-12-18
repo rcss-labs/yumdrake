@@ -101,3 +101,41 @@ func TestApplyApprovedInTerraDuckTelOfAJobWithoutSlackQueuesNothing(t *testing.T
 		t.Fatalf("alerts = %+v, want none", alerts)
 	}
 }
+
+func TestRestoreScopeListsEachSucceededTerraDuckTelApplyAsNotUndone(t *testing.T) {
+	h := newSiteHarness(t, harnessOptions{})
+	source := h.finishedRecordRun(testAWSAccount, recordStep{"publish", 100, 0})
+	h.setUse(source.ID, "build-web", spec.UseTerraDuckTelApply)
+	leg := h.stepLeg(source.ID, "build-web", "web")
+	h.setLeg(leg.ID, "succeeded")
+	if _, err := h.pool.Exec(context.Background(), `UPDATE legs SET result = $2 WHERE id = $1`, leg.ID, `{"run_url":"https://tdt.example/runs/r1"}`); err != nil {
+		t.Fatal(err)
+	}
+
+	scopes, err := LoadRestoreScopes(context.Background(), h.pool, source.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := scopes["web"].TerraDuckTel
+	if len(got) != 1 || got[0].Step != "build-web" || got[0].RunURL != "https://tdt.example/runs/r1" {
+		t.Fatalf("terraducktel sources = %+v", got)
+	}
+}
+
+func TestARunThatOnlyAppliedTerraformHasNothingToRestore(t *testing.T) {
+	h := newSiteHarness(t, harnessOptions{})
+	source := h.finishedRecordRun(testAWSAccount, recordStep{"publish", 100, 0})
+	h.setUse(source.ID, "publish", spec.UseTerraDuckTelApply)
+	leg := h.stepLeg(source.ID, "publish", "web")
+	h.setLeg(leg.ID, "succeeded")
+	if _, err := h.pool.Exec(context.Background(), `DELETE FROM operations WHERE leg_id = $1`, leg.ID); err != nil {
+		t.Fatal(err)
+	}
+	scopes, err := LoadRestoreScopes(context.Background(), h.pool, source.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(scopes) != 0 {
+		t.Fatalf("scopes = %+v, want none: Terraform cannot be restored, so it alone makes nothing restorable", scopes)
+	}
+}
