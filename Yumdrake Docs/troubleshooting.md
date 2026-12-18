@@ -151,6 +151,24 @@ The task of a `terragrunt-plan` or `terragrunt-apply` step ends with one of thes
 
 Other failures of these steps come from the plan, before any task starts (`terragrunt is configured`, `image is allowed` and `run location is allowed` in the plan), and are listed in [yaml-reference.md](yaml-reference.md#common-mistakes).
 
+## Helm steps
+
+The task of a `helm-diff`, `helm-upgrade`, `helm-rollback` or `helm-uninstall` step ends with one of these exit statuses (10 to 18). The run page words each failure, and the status is in the step's log. Nothing in the log or on the run page shows a value, a rendered manifest or a credential.
+
+| Status | Meaning | What to do |
+| --- | --- | --- |
+| 10 | The image lacks `helm`, the helm-diff plugin, `aws` or `sha256sum`. | Use the image built as in [Run Helm from a job](how-to/run-helm-from-a-job.md#build-the-runner-image). |
+| 11 | The image's `helm` or helm-diff is not the version Admin, Helm pins. | Rebuild the image with the versions in Admin, Helm, or change the versions there. |
+| 12 | The kubeconfig could not be made, or the cluster refused the run location's task role. The run page names the cluster: `the run location's task role could not reach cluster X: check its EKS access entry`. | Check the EKS access entry and the access policy of the task role, as in [Give the task role access to the cluster](how-to/run-helm-from-a-job.md#give-the-task-role-access-to-the-cluster). |
+| 13 | A registry or repository login failed. | Check the repository's user name and password in Admin, Helm, and the ECR pull permissions of the task role. |
+| 14 | The chart could not be pulled or packaged. | Check the chart reference, and that the version exists in the repository or registry. |
+| 15 | `helm diff` failed. | Read the log. Fix the chart or the values, then run again. |
+| 16 | The release, the chart or the values changed since the diff. Nothing was changed. The run page says: `the release, chart or values changed since the diff; nothing was changed; run the job again`. | Run the job again, so the diff and the approval are of the current state. |
+| 17 | `helm upgrade`, `helm rollback` or `helm uninstall` failed. An upgrade runs with `--atomic`, so Helm rolled it back. | Read the log, fix the cause, then run again. |
+| 18 | `helm-rollback`: the release or the revision does not exist. | Check `release` and `revision` against the release's history. |
+
+A `helm-diff` step with `expect: no-changes` fails with `the diff changes N resources; expect: no-changes` when the diff changes anything. That is the drift gate working, not an error in the task.
+
 ## Data and encryption
 
 | Symptom | Likely cause and fix |
