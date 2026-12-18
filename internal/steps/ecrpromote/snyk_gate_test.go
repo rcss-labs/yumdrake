@@ -134,7 +134,9 @@ func TestGateSnykWithoutConnectionFails(t *testing.T) {
 	f.noWrites()
 
 	f = newFixture(t)
-	f.deps.Snyk = func(context.Context) (snyk.API, error) { return nil, errors.New("no Snyk connection: add it in Admin, Snyk") }
+	f.deps.Snyk = func(context.Context) (snyk.API, error) {
+		return nil, errors.New("no Snyk connection: add it in Admin, Snyk")
+	}
 	f.gated(snykGate, nil)
 	out = f.run()
 	f.want(out, "failed")
