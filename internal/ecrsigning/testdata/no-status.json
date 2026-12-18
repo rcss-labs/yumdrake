@@ -1,0 +1,1 @@
+{"imageId":{"imageDigest":"sha256:0000000000000000000000000000000000000000000000000000000000000001"},"registryId":"111111111111","repositoryName":"apps/api","signingStatuses":[{"signingProfileArn":"arn:aws:signer:eu-central-1:555566667777:/signing-profiles/release_signing"}]}
