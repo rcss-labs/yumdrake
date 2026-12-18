@@ -51,8 +51,8 @@ func (l *leg) markOf(keep string, kind workspace.Kind) (string, error) {
 // markKeeps records, before a task starts, what each kept path holds now. It
 // goes into the checkpoint, so a takeover still knows what the task changed.
 func (l *leg) markKeeps() *queue.Outcome {
-	marks := make(map[string]keepMark, len(l.plan.Keep))
-	for _, keep := range l.plan.Keep {
+	marks := make(map[string]keepMark, len(l.keep))
+	for _, keep := range l.keep {
 		var mark keepMark
 		for _, kind := range keptKinds {
 			id, err := l.markOf(keep, kind)
@@ -78,7 +78,7 @@ func (l *leg) markKeeps() *queue.Outcome {
 // other kind, so that the path holds one entry and readers see the new one.
 // An entry the task did not write is a missing output, however old it is.
 func (l *leg) settleKept() *queue.Outcome {
-	for _, keep := range l.plan.Keep {
+	for _, keep := range l.keep {
 		before := l.st.Marks[keep] // none recorded: anything present counts as written
 		var written []workspace.Kind
 		var present []workspace.Kind

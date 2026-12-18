@@ -614,6 +614,8 @@ type harness struct {
 	remote    *remoteAccount
 	// ctx is the leg's context; nil means context.Background().
 	ctx context.Context
+	// ifMatch makes the store honour If-Match on HeadObject (task_test.go).
+	ifMatch bool
 }
 
 func newHarness(t *testing.T, modify ...func(*harness)) *harness {
