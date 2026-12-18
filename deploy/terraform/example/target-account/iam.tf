@@ -355,7 +355,7 @@ data "aws_iam_policy_document" "deployment" {
     for_each = var.enable_ecr_promote && length(var.ecr_promote_source_repository_arns) > 0 ? [1] : []
     content {
       sid       = "ReadImagesOfNamedSourceRepositories"
-      actions   = ["ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer", "ecr:DescribeImages", "ecr:BatchCheckLayerAvailability"]
+      actions   = ["ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer", "ecr:DescribeImages", "ecr:BatchCheckLayerAvailability", "ecr:DescribeImageScanFindings"]
       resources = var.ecr_promote_source_repository_arns
     }
   }

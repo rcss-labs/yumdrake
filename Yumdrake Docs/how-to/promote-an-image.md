@@ -53,6 +53,41 @@ Start the run. The log of the promote step tells how many layers were copied and
 
 If the step ends **unknown**, use **Check again**: the step reads the destination, and if the image is there it ends well.
 
+## Copy to more regions
+
+`to_regions` copies the image also into a repository of the same name in each listed region of the environment's account:
+
+```yaml
+    to_regions: [us-west-2, eu-west-1]
+```
+
+- The list has 1 to 10 literal regions: no placeholders and no duplicates.
+- The region of the service's `ecr_repository` is always copied first. Listing it again changes nothing.
+- Each listed region must already have the repository, or the plan fails. The plan lists what will happen in each region.
+- The destination account's `ecr_promote_destination_repository_arns` must list the repository in every listed region: see [Access for ecr-promote](connect-an-aws-account.md#access-for-ecr-promote).
+- The version tag and the extra `tag` are locked in every region.
+- Regions are copied one after another. If one fails, the step stops and the regions already copied keep their image.
+
+## Stop images with vulnerabilities
+
+`scan` reads the ECR scan findings of the exact source digest, from basic or enhanced scanning, and decides from them before anything is copied:
+
+```yaml
+    scan: {fail_on: critical, approve_on: high, approve: {groups: [security]}}
+```
+
+- `fail_on` is `low`, `medium`, `high` or `critical`. A finding of that severity or worse fails the leg before anything is copied.
+- `approve_on` is the same values, and must be below `fail_on`. A finding of that severity or worse asks for an approval before the copy. `approve` names who may approve: `groups` and `users`, and `required` for how many approvals are needed (default 1). The person who started the run never counts.
+- Give at least one of `fail_on` or `approve_on`.
+- `wait` (default `10m`, from `1s` to `2h`) is how long the leg waits for a scan that has not finished. After that the image counts as unscanned.
+- `allow_unscanned` (default `false`): an unscanned image fails unless it is `true`. A failed scan, an unsupported image and expired scan eligibility also count as unscanned, and fail at once without waiting.
+- Informational, undefined and untriaged findings are listed but never decide.
+- The plan lists the findings (CVE, severity, package and fixed version; at most 100, with the counts of all of them). A plan whose scan is complete and already reaches `fail_on` fails its check, so the run does not start.
+- For a multi-architecture image, the findings of every image in it are judged.
+- The leg reads the findings again before copying. The gate runs even when the image is already in the destination.
+- The time spent waiting for a scan or an approval does not count against the step's `timeout`.
+- The source account's deployment role needs `ecr:DescribeImageScanFindings` on the source repositories. See [Access for ecr-promote](connect-an-aws-account.md#access-for-ecr-promote).
+
 ## Things to know
 
 - Restore does not cover `ecr-promote`: nothing is removed. An extra `tag` that moved is not moved back (the log says where it was).
