@@ -512,6 +512,8 @@ func (s *Step) templateFields() []templateField {
 		for i := range s.Command {
 			add(fmt.Sprintf("command[%d]", i), &s.Command[i])
 		}
+	case ActionTerragruntPlan, ActionTerragruntApply:
+		add("path", &s.Path)
 	case "git-checkout", "github-workflow":
 		add("ref", &s.Ref)
 		for name := range s.Inputs {
