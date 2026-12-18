@@ -562,13 +562,20 @@ function k8sWords(step: PlanStep): Pick<StepDescription, "headline" | "details">
   if (pinned.use === "k8s-apply" && pinned.allow_prune) {
     details.push(`Prune deletes only objects this step applied${pinned.apply_set ? ` (apply set ${pinned.apply_set})` : ""}.`);
   }
+  const inspects = ["k8s-scale", "k8s-shutdown", "k8s-resume", "k8s-apply"].includes(pinned.use);
   if (pinned.use === "k8s-shutdown" || pinned.use === "k8s-resume") {
     details.push("A namespace with nothing to change succeeds with nothing asked.");
+  } else if (inspects) {
+    details.push("When there is nothing to change the step succeeds with nothing asked.");
   }
   details.push(`Run location: ${pinned.run_in}${pinned.region ? `, region ${pinned.region}` : ""}`);
   details.push(`Image: ${pinned.image}`);
   details.push(`kubectl ${pinned.kubectl_version}`);
-  details.push(`Timeouts: inspect ${formatDuration(pinned.inspect_timeout)}, wait ${formatDuration(pinned.timeout)}`);
+  details.push(
+    inspects
+      ? `Timeouts: inspect ${formatDuration(pinned.inspect_timeout)}, wait ${formatDuration(pinned.timeout)}`
+      : `Timeout: wait ${formatDuration(pinned.timeout)}`,
+  );
   if (pinned.approval_timeout) details.push(`Approval timeout: ${formatDuration(pinned.approval_timeout)}`);
   details.push("Manifests, diffs, and Secret and ConfigMap data are never shown.");
   return { headline: k8sHeadline(pinned), details };

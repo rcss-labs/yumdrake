@@ -20,7 +20,7 @@ There are eight steps:
 - **The setup of the Helm steps.** The k8s steps use the same run location, the same image and the same allowed clusters as the Helm steps. If you have set up [Run Helm from a job](run-helm-from-a-job.md), you have most of this already.
 - **A run location whose task role may reach the cluster.** Add it under `run_locations` of the account in `accounts.yaml`. See [Run locations](../yaml-reference.md#run-locations).
 - **Admin, Helm** (the Helm section of Admin, with the manage connections grant):
-  - **Image:** the same image as for Helm, pinned by digest, with `kubectl` added at the version you pin below. Take the Dockerfile shown in [Run Helm from a job](run-helm-from-a-job.md#build-the-runner-image) (it is in that guide, not a file of the repository), add `kubectl` to its download stage and copy it to the final image beside `helm`: download `https://dl.k8s.io/release/v${KUBECTL_VERSION}/bin/linux/amd64/kubectl` with `curl`, `install -m 0755` it into `/usr/local/bin`, and add a matching `COPY --from=download` line. `kubectl` carries Kustomize, so `kustomize: true` needs nothing more. The task also needs `aws`, `sha256sum`, `awk`, `sed`, `grep`, `cat`, `tr`, `rm`, `mkdir`, `mktemp`, `sort`, `head`, `tail`, `touch`, `date`, `sleep` and `cut`; the packages of that Dockerfile (`coreutils`, `gawk`, `grep`, `sed`) provide them. A task that finds one missing ends with exit status 10.
+  - **Image:** the same image as for Helm, pinned by digest, with `kubectl` added at the version you pin below. Take the Dockerfile shown in [Run Helm from a job](run-helm-from-a-job.md#build-the-runner-image) (it is in that guide, not a file of the repository), add `kubectl` to its download stage and copy it to the final image beside `helm`: download `https://dl.k8s.io/release/v${KUBECTL_VERSION}/bin/linux/amd64/kubectl` with `curl`, `install -m 0755` it into `/usr/local/bin`, and add a matching `COPY --from=download` line. `kubectl` carries Kustomize, so `kustomize: true` needs nothing more. The task also needs `aws`, `sha256sum`, `awk`, `sed`, `grep`, `cat`, `tr`, `rm`, `mkdir`, `mktemp`, `sort`, `head`, `tail`, `touch`, `diff`, `date`, `sleep` and `cut`; the packages of that Dockerfile (`coreutils`, `gawk`, `grep`, `sed`) provide them. A task that finds one missing ends with exit status 10.
   - **kubectl version:** the field is optional in Admin, Helm, but a plan with a k8s step fails without it. An exact version such as `1.31.2`, without a `v`. The task checks that its `kubectl` is exactly this version and ends with exit status 11 otherwise. Use one within one minor version of the cluster.
   - **Clusters:** the EKS clusters each run location may use, the same list as Helm's. A step that names another cluster is refused by the plan.
   - **Timeouts:** the diff timeout bounds the inspect task of `k8s-scale`, `k8s-shutdown`, `k8s-resume` and `k8s-apply`; the approval timeout bounds the wait for an approver; the helm timeout is the default `timeout` of the k8s steps (the act task has ten minutes more).
@@ -128,9 +128,9 @@ steps:
 - **Resource requests and limits.** Every container of the Job (and its init containers) must set requests and limits for both `cpu` and `memory`. A manifest that does not is refused with exit status 14, and nothing is created; the log names the containers. The same rule applies to a CronJob's Job template.
 - **A run-unique name.** Yumdrake does not use the Job's own name. With `manifest` it names the Job after the step (the step `migrate` makes `migrate-yd<run>-<leg>-<attempt>`); with `from_cronjob` it names it after the CronJob. The name is lower-cased, anything but letters, digits and `-` becomes `-`, and it is cut so the whole fits 63 characters. Two runs never collide, and a takeover of the same attempt finds the same Job and adopts it; a Job of that name that this run did not create is refused (exit status 14). The Job carries the labels `yumdrake.io/run` and `yumdrake.io/step`, so you can find the Jobs of a run with `kubectl get jobs -l yumdrake.io/run=<run id>`.
 - **It cleans itself up.** Yumdrake sets `ttlSecondsAfterFinished` to 3600 on every Job it creates: Kubernetes deletes the Job, and its pods, an hour after it ends.
-- **The wait.** The step waits for the Job up to `timeout` (default the helm timeout in Admin, Helm). A Job that fails ends the step with exit status 18 and is left in place until its time to live ends; a Job still running at the timeout ends the step with exit status 17, and the Job is deleted.
+- **The wait.** The step waits for the Job up to `timeout` (default the helm timeout in Admin, Helm). Yumdrake sets `spec.activeDeadlineSeconds` to the `timeout` unless the manifest asks for a smaller one, so a timeout may show as the Job failing (exit status 18). A Job that fails ends the step with exit status 18 and is left in place until its time to live ends; a Job still running at the timeout ends the step with exit status 17, and the Job is deleted.
 - **The log tail on failure only.** When the Job fails or times out, the last 50 lines of its log are printed to the step's log, as `ecs-run-task` does. Control characters are removed and each line is cut to 500 bytes. A Job that succeeds prints and keeps no log. Do not let a Job print a secret: a failure copies it into the step's log.
-- **Cancel deletes the Job.** Cancelling the run stops the wait, and a cleanup task deletes the Job the step created. A timeout runs the same cleanup. A cleanup that cannot delete the Job says so in the failure: Kubernetes deletes it an hour after it ends anyway.
+- **Cancel deletes the Job.** Cancelling the run stops the wait, and a cleanup task deletes the Job the step created, and only a Job that carries `yumdrake.io/run=<this run>`. A timeout runs the same cleanup. A cleanup that cannot delete the Job says so in the failure: Kubernetes deletes it an hour after it ends anyway.
 - **Outputs:** `job` (the Job's name), `status` (`Complete`) and `exit_code` (the exit code of the first container of the Job's newest pod, empty when Kubernetes did not report one).
 
 ## k8s-restart
@@ -148,7 +148,7 @@ steps:
     timeout: 10m
 ```
 
-`workload` is `<kind>/<name>` with the kind in lower case: `deployment`, `statefulset` or `daemonset`. The step fails with exit status 13 when the workload does not exist and with exit status 17 when the rollout does not finish within `timeout`. It has no inspect task: with `approve`, the request is asked before the task starts. It has no outputs.
+`workload` is `<kind>/<name>` with the kind in lower case: `deployment`, `statefulset` or `daemonset`. A StatefulSet whose `updateStrategy` is `OnDelete` is refused (exit status 14, nothing changed): a restart would change nothing, so delete its pods one by one instead. The step fails with exit status 13 when the workload does not exist and with exit status 17 when the rollout does not finish within `timeout`. It has no inspect task: with `approve`, the request is asked before the task starts. It has no outputs.
 
 ## k8s-scale
 
@@ -179,10 +179,10 @@ steps:
 
 - `deployment/` and `statefulset/` take `replicas`, 0 to 1000, and refuse `min` and `max`. `hpa/` takes `min`, `max` or both, 1 to 1000 (and `min` at most `max`), and refuses `replicas`.
 - An inspect task reads the current values first. When they already are what you ask for, the step ends succeeded with nothing asked and nothing changed. Otherwise it waits for `approve` when the step has one, and then changes exactly what the inspect task found: when the workload changed in between, the step stops with exit status 15 and nothing is changed.
-- On a deployment or statefulset the step then waits for the rollout to be ready, up to `timeout` (exit status 17 when it is not). On an HPA it ends once the bounds are patched: an HPA has nothing to wait for. A bound you leave out keeps the HPA's value.
+- On a deployment or statefulset the step then waits for the rollout to be ready, up to `timeout` (exit status 17 when it is not); a StatefulSet whose `updateStrategy` is `OnDelete` has no rollout, so the step waits until `readyReplicas` equals `replicas` instead. On an HPA it ends once the bounds are patched: an HPA has nothing to wait for. A bound you leave out keeps the HPA's value.
 - **Outputs:** `previous_replicas` (deployment and statefulset) or `previous_min` and `previous_max` (HPA), the values before the change, so a later step can put them back. The ones that do not apply are empty.
 
-Scaling a workload that an HPA manages is overridden by the HPA: scale the HPA's `min` and `max` instead.
+Scaling a workload that an HPA manages is overridden by the HPA, except `replicas: 0`, which switches the HPA off until `replicas` is raised: scale the HPA's `min` and `max` instead.
 
 ## k8s-shutdown and k8s-resume
 
@@ -216,7 +216,9 @@ Scaling a workload that an HPA manages is overridden by the HPA: scale the HPA's
 - **A second shutdown keeps the first record.** If an object already carries the annotation, `k8s-shutdown` leaves it as it is, so running it twice never replaces the real replica count with 0.
 - **Resume.** `k8s-resume` reads the annotation of each object, restores the replicas or the suspend setting, waits until the restored workloads are ready (up to `timeout`), and only then removes the annotations. An object with no annotation is left alone; an annotation that cannot be read ends the step with exit status 14 and nothing changed. Like the other changing steps, both steps inspect first and ask for `approve` only when there is something to change, and then act on exactly what they inspected; a namespace that moved in between ends with exit status 15 and nothing changed.
 - **A failure part way keeps the records.** When a step stops after changing some objects, it ends with exit status 20 and the log says how far it got; the records stay, so run the same step again.
-- **Lock.** The two steps share one lock for the whole namespace, so a shutdown and a resume of one namespace never overlap.
+- **Lock.** The two steps take the namespace-wide lock (see [Locks](#locks)), so a shutdown and a resume of one namespace never overlap.
+- **At most 500 objects.** More than 500 deployments, statefulsets and CronJobs in scope are refused (exit status 14, nothing changed): narrow it with `selector`.
+- **OnDelete StatefulSets.** `k8s-resume` waits for a StatefulSet whose `updateStrategy` is `OnDelete` until `readyReplicas` equals `replicas`, as it has no rollout to follow.
 - **Outputs:** `workloads` and `cronjobs`. On `k8s-shutdown` they count the deployments and statefulsets, and the CronJobs, the selector matched; on `k8s-resume`, those that carry a record. Both are `0` when there is nothing to change.
 
 ### Workloads that an HPA manages
@@ -272,12 +274,12 @@ An HPA may change the replica count between the inspection and the shutdown. The
 
 What it does:
 
-1. **Render and diff.** The inspect task reads `manifests` (a file or folder inside `from`, default `.`). A folder holding a `kustomization.yaml`, `kustomization.yml` or `Kustomization` file is rendered with Kustomize; any other folder is read as the `.yaml` and `.yml` files directly in it (not in subfolders), in the order of their names. `kustomize: true` on a folder without a kustomization file, or on a file, ends with exit status 19. The render is then diffed against the cluster with a server-side dry run. The task keeps the kind and name of each object that would be added, changed or removed, the counts, and the SHA-256 of the render. The rendered manifests and the diff themselves are never printed or kept.
+1. **Render and diff.** The inspect task reads `manifests` (a file or folder inside `from`, default `.`). A folder holding a `kustomization.yaml`, `kustomization.yml` or `Kustomization` file is rendered with Kustomize; any other folder is read as the `.yaml` and `.yml` files directly in it (not in subfolders), in the order of their names. `kustomize: true` on a folder without a kustomization file, or on a file, ends with exit status 19. The render is then diffed against the cluster with a server-side dry run. The task keeps the kind and name of each object that would be added, changed or removed, the counts, and the SHA-256 of the render and of the diff body. The objects are rendered labelled as JSON and every one is kept. The rendered manifests and the diff themselves are never printed or kept.
 2. **No change.** When nothing changes, the step ends succeeded with nothing asked, with `changed: false`.
 3. **Approval.** With `approve`, the approvers see the counts and the objects.
-4. **Apply exactly what was diffed.** The act task renders again and compares its SHA-256 with the inspect task's. When they differ, or the cluster moved, it stops with exit status 15 as stale, and nothing is changed; run the job again. A render that is not deterministic (a generator that adds a random value) therefore always ends stale. Otherwise it runs a server-side apply of those objects, as the field manager `yumdrake`; a field that another manager owns is a conflict and fails the step with exit status 16. `k8s-apply` does not wait for a rollout: follow it with `k8s-wait`.
+4. **Apply exactly what was diffed.** The act task renders again and compares its SHA-256 with the inspect task's, and diffs again and compares the live diff too (the SHA-256 of the `kubectl diff` body with its headers removed, the report key `render_diff`). When either differs, or the cluster moved, it stops with exit status 15 as stale, and nothing is changed; run the job again. A render that is not deterministic (a generator that adds a random value) therefore always ends stale. Otherwise it runs a server-side apply of those objects, as the field manager `yumdrake`; a field that another manager owns is a conflict and fails the step with exit status 16. `k8s-apply` does not wait for a rollout: follow it with `k8s-wait`.
 5. **A label on everything it applies.** Each object gets the label `yumdrake.io/apply-set`, with a value of this step (`yd-` and 16 characters taken from the account, cluster, namespace, job and step name). The value stays the same on every run of the step, so a later run finds what an earlier one applied.
-6. **Pruning is off by default.** With `allow_prune: true`, objects that carry this step's `yumdrake.io/apply-set` label but are no longer in the manifests are deleted. Only objects this step created and labelled can be deleted: an object without the label is never touched, whatever the manifests say. Without `allow_prune`, nothing is deleted. An object that has an owner (a ReplicaSet that a Deployment made) is never pruned, and a prune of more than 500 objects is refused. A prune delete that fails after the apply ends with exit status 20.
+6. **Pruning is off by default.** With `allow_prune: true`, objects that carry this step's `yumdrake.io/apply-set` label but are no longer in the manifests are deleted. Only objects this step created and labelled can be deleted: an object without the label is never touched, whatever the manifests say. Without `allow_prune`, nothing is deleted. Each prune delete is scoped by the label and the name (`-l yumdrake.io/apply-set=<set> --field-selector metadata.name=<name>`), so it can never reach an object without the label. An object that has an owner (a ReplicaSet that a Deployment made) is never pruned, and a prune of more than 500 objects is refused. A prune delete that fails after the apply ends with exit status 20.
 
 Every object must be in the step's namespace: a manifest that names another namespace, holds a cluster-wide kind, a `List` kind or an object without a name, is refused with exit status 14. `expect: no-changes` makes the step a drift check: it fails, applying nothing, when the diff finds anything to add, change or remove.
 
@@ -323,21 +325,21 @@ Every object must be in the step's namespace: a manifest that names another name
 
 ## Locks
 
-A step that changes the cluster takes a lock on the account, the cluster, the namespace and the object it changes, so two runs never change one object at once. The second run waits for the first. The object is:
+A step that changes the cluster takes a lock `k8s:<account>:<cluster>:<namespace>/<object>`, so two runs never change one object at once. The second run waits for the first. The object is:
 
 | Step | Locked object |
 | --- | --- |
 | `k8s-job` | `cronjob/<from_cronjob>`, or `manifest/<manifest>` |
 | `k8s-restart`, `k8s-scale` | the workload as written, such as `deployment/api` |
-| `k8s-shutdown`, `k8s-resume` | the whole namespace |
-| `k8s-apply` | `apply/<manifests>` |
+| `k8s-shutdown`, `k8s-resume` | the whole namespace: the lock `k8s:<account>:<cluster>:<namespace>/` is a prefix that conflicts with every k8s lock of that namespace, in both directions |
+| `k8s-apply` | `apply/<step name>`: two jobs with the same step name serialise |
 | `k8s-cronjob` | `cronjob/<cronjob>` |
 
 `k8s-wait` takes no lock. A different namespace or cluster is not held, and the run location is not part of the lock.
 
 ## What never leaves the task
 
-The task keeps and prints kinds, names, counts, statuses and replica numbers, and nothing else. Secret and ConfigMap data are never read. Environment values, rendered manifests and diffs are never printed or kept; only the SHA-256 of what `k8s-apply` renders is. `kubectl`'s own error lines are printed with every quoted value removed. The one exception is the log tail of a failed or timed-out Job, which is the Job's own output. See [Kubernetes steps](../security.md#kubernetes-steps).
+The task keeps and prints kinds, names, counts, statuses and replica numbers, and nothing else. Secret and ConfigMap data are never printed or kept. (`k8s-apply` reads the rendered manifests, and `kubectl diff` fetches the live objects, but only the SHA-256 of the render and of the diff body leave the task.) Environment values, rendered manifests and diffs are never printed or kept. `kubectl`'s own error lines are printed with every "…", '…' and `…` span redacted. The one exception is the log tail of a failed or timed-out Job, which is the Job's own output. See [Kubernetes steps](../security.md#kubernetes-steps).
 
 ## What the run page shows
 

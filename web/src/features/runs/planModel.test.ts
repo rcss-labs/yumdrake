@@ -1559,7 +1559,7 @@ describe("describeStep for the k8s steps", () => {
   });
 
   it("gives the run location, image, kubectl version and timeouts as details", () => {
-    const words = describeStep(k8sStep("k8s-restart", { workload: "deployment/api" }));
+    const words = describeStep(k8sStep("k8s-scale", { workload: "deployment/api", replicas: 3 }));
     expect(words.details).toEqual(
       expect.arrayContaining([
         "Run location: fargate, region eu-west-1",
@@ -1588,6 +1588,21 @@ describe("describeStep for the k8s steps", () => {
     expect(describeStep(k8sStep("k8s-restart", { workload: "deployment/api" })).details).not.toContain(
       "A namespace with nothing to change succeeds with nothing asked.",
     );
+  });
+
+  it("shows the inspect timeout and the nothing-to-change line only for the four steps with an inspect task", () => {
+    const nothing = "When there is nothing to change the step succeeds with nothing asked.";
+    for (const use of ["k8s-scale", "k8s-apply"]) {
+      const details = describeStep(k8sStep(use, { workload: "deployment/api" })).details;
+      expect(details).toContain("Timeouts: inspect 15 minutes, wait 10 minutes");
+      expect(details).toContain(nothing);
+    }
+    for (const use of ["k8s-restart", "k8s-wait", "k8s-job", "k8s-cronjob"]) {
+      const details = describeStep(k8sStep(use, { workload: "deployment/api" })).details;
+      expect(details).toContain("Timeout: wait 10 minutes");
+      expect(details.some((line) => line.startsWith("Timeouts: inspect"))).toBe(false);
+      expect(details).not.toContain(nothing);
+    }
   });
 
   it("says manifests, diffs and Secret data are never shown", () => {
