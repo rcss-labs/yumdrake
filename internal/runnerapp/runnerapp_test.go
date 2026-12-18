@@ -14,6 +14,7 @@ import (
 
 	"context"
 	"fmt"
+	"github.com/rcss-labs/yumdrake/internal/approval"
 	"github.com/rcss-labs/yumdrake/internal/config"
 	"github.com/rcss-labs/yumdrake/internal/hostrules"
 	"github.com/rcss-labs/yumdrake/internal/manifest"
@@ -226,5 +227,22 @@ func TestTheSSMCommandMaskerHidesTheRunsSecrets(t *testing.T) {
 	}
 	if got := mask("pw is hunter2-value"); got != "pw is ***" {
 		t.Errorf("masked = %q", got)
+	}
+}
+
+func TestTheTerraDuckTelUsesAreRegistered(t *testing.T) {
+	registered := recordingRegistrar{}
+	registerTerraDuckTel(registered, terraducktelDeps(nil, nil))
+	for _, use := range []string{spec.UseTerraDuckTelApply, spec.UseTerraDuckTelPlan, spec.UseTerraDuckTelDrift} {
+		if registered[use] == nil {
+			t.Errorf("%s is not registered", use)
+		}
+	}
+}
+
+func TestWithoutAnApprovalEngineAnApplyFailsAtTheApprovalPoint(t *testing.T) {
+	_, err := unavailableApprovals{}.Open(context.Background(), approval.Leg{RunID: 1, LegID: 2}, approval.Request{Key: "apply"})
+	if err == nil || !strings.Contains(err.Error(), "approvals are not available on this runner yet") {
+		t.Fatalf("Open error = %v", err)
 	}
 }
