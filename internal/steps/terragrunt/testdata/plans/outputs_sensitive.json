@@ -1,0 +1,24 @@
+{
+  "format_version": "1.2",
+  "terraform_version": "1.9.8",
+  "planned_values": {
+    "root_module": {"resources": []},
+    "outputs": {
+      "bucket_name": {"sensitive": false, "value": "yd-logs"},
+      "region": {"sensitive": false, "value": "eu-west-1"},
+      "db_password": {"sensitive": true},
+      "api_key": {"sensitive": true}
+    }
+  },
+  "resource_changes": [],
+  "output_changes": {
+    "bucket_name": {
+      "actions": ["create"],
+      "before": null,
+      "after": "yd-logs",
+      "after_unknown": false,
+      "before_sensitive": false,
+      "after_sensitive": false
+    }
+  }
+}
