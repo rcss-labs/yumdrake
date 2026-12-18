@@ -1,5 +1,5 @@
 import { useApiGet, useApiMutation } from '../../api/hooks'
-import type { GeneralSettings, TerragruntSettings, WeekStart } from '../../api/types'
+import type { GeneralSettings, HelmSettings, TerragruntSettings, WeekStart } from '../../api/types'
 
 /** What PUT /api/v1/settings/terragrunt takes: the stored settings without who and when saved. */
 export type TerragruntSettingsInput = Omit<TerragruntSettings, 'updated_at' | 'updated_by'>
@@ -33,4 +33,19 @@ export function useSaveTerragruntSettings() {
   return useApiMutation<TerragruntSettings, TerragruntSettingsInput>('PUT', '/api/v1/settings/terragrunt', {
     invalidate: [terragruntKey],
   })
+}
+
+/** What PUT /api/v1/settings/helm takes: the stored settings without who and when saved. */
+export type HelmSettingsInput = Omit<HelmSettings, 'updated_at' | 'updated_by'>
+
+export const helmKey = ['settings', 'helm'] as const
+
+/** GET /api/v1/settings/helm: the image, versions, clusters and timeouts Helm steps use (manage_connections). */
+export function useHelmSettings() {
+  return useApiGet<HelmSettings>(helmKey, '/api/v1/settings/helm')
+}
+
+/** PUT /api/v1/settings/helm (manage_connections); the answer is the stored settings. */
+export function useSaveHelmSettings() {
+  return useApiMutation<HelmSettings, HelmSettingsInput>('PUT', '/api/v1/settings/helm', { invalidate: [helmKey] })
 }

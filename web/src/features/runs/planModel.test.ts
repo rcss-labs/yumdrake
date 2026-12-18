@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { plansFixture, runIds } from "../../test/fixtures";
 import type { PlanService, RunLeg, RunStep } from "../../api/types";
-import type { PlanStep } from "../../api/types";
+import type { PlanStep, PlannedHelm } from "../../api/types";
 import { batchPlanText, describeStep, failedChecks, fallbackItems, formatBytes, taskNotes } from "./planModel";
 
 describe("failedChecks", () => {
@@ -1426,5 +1426,92 @@ describe("batchPlanText", () => {
   it("is empty for a step with one batch or none", () => {
     expect(batchPlanText(batched({ batches: 1 }), legsOfFourBatches)).toBe("");
     expect(batchPlanText(batched({ batches: 0, batch_size: 0 }), [])).toBe("");
+  });
+});
+
+describe("describeStep for the helm steps", () => {
+  const pinned = {
+    run_in: "fargate",
+    region: "eu-west-1",
+    cluster: "prod-cluster",
+    namespace: "shop",
+    release: "web",
+    chart: "oci://registry.example.com/charts/web",
+    chart_kind: "oci",
+    version: "1.4.2",
+    image: "registry.example.com/helm@sha256:0123456789abcdef",
+    helm_version: "3.16.2",
+    diff_version: "3.9.11",
+    cpu: 512,
+    memory: 1024,
+    inspect_timeout: 900e9,
+    helm_timeout: 600e9,
+    approval_timeout: 86400e9,
+  };
+  const helmStep = (use: string, helm: Partial<PlannedHelm> = {}) =>
+    ({ name: "release", use, helm: { ...pinned, ...helm } }) as PlanStep;
+
+  it("words helm-upgrade with its release, chart, run location, versions and timeouts", () => {
+    const words = describeStep(helmStep("helm-upgrade"));
+    expect(words.headline).toBe('Upgrade release "web" in namespace "shop" on cluster "prod-cluster"');
+    expect(words.details).toEqual(
+      expect.arrayContaining([
+        "Chart: oci://registry.example.com/charts/web version 1.4.2",
+        "Run location: fargate, region eu-west-1",
+        "Image: registry.example.com/helm@sha256:0123456789abcdef",
+        "Helm 3.16.2, helm-diff 3.9.11",
+        "Timeouts: inspect 15 minutes, Helm 10 minutes",
+        "Approval timeout: 24 hours",
+      ]),
+    );
+  });
+
+  it("names the keys of the --set values and never their values", () => {
+    const words = describeStep(helmStep("helm-upgrade", { set: { "image.tag": "v1-secret-build" } }));
+    expect(words.details).toContain("Sets: image.tag");
+    expect(JSON.stringify(words)).not.toContain("v1-secret-build");
+  });
+
+  it("names the folder, its commit and the values files of a local chart", () => {
+    const words = describeStep(
+      helmStep("helm-diff", {
+        chart: "chart",
+        chart_kind: "local",
+        version: undefined,
+        from: "app",
+        from_repo: "shop/app",
+        commit: "0123456789abcdef0123",
+        values: ["values/prod.yaml"],
+      }),
+    );
+    expect(words.details).toEqual(
+      expect.arrayContaining(["Folder: app from shop/app at 0123456789ab", "Values: values/prod.yaml", "Chart: chart in the folder app"]),
+    );
+  });
+
+  it("names the private repository the chart is pulled with", () => {
+    const words = describeStep(helmStep("helm-upgrade", { repo: "https://charts.example.com", chart: "web", chart_kind: "repo", repository: "charts-internal" }));
+    expect(words.details).toEqual(expect.arrayContaining(["Chart: web version 1.4.2", "Private repository: charts-internal"]));
+  });
+
+  it("says helm-diff fails on any change when it expects none", () => {
+    expect(describeStep(helmStep("helm-diff", { expect: "no-changes" })).details).toContain("The step fails if there are any changes.");
+  });
+
+  it("words helm-rollback to the revision it names, or to the previous one", () => {
+    expect(describeStep(helmStep("helm-rollback", { revision: 5 })).details).toContain("Rolls back to revision 5");
+    expect(describeStep(helmStep("helm-rollback")).details).toContain("Rolls back to the previous revision");
+  });
+
+  it("words helm-uninstall and says a release that is not installed succeeds with nothing asked", () => {
+    const words = describeStep(helmStep("helm-uninstall", { chart: undefined, version: undefined, chart_kind: undefined }));
+    expect(words.headline).toBe('Uninstall release "web" in namespace "shop" on cluster "prod-cluster"');
+    expect(words.details).toContain("A release that is not installed succeeds with nothing asked.");
+  });
+
+  it("words a step without pinned settings the way the other steps do", () => {
+    const words = describeStep({ name: "release", use: "helm-upgrade" } as PlanStep);
+    expect(words.headline).toBe("The plan pinned no settings for this step");
+    expect(words.details).toEqual([]);
   });
 });
