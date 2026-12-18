@@ -304,6 +304,10 @@ type StepPlan struct {
 	// Helm is what a helm-* step will run, as the plan pinned it from the
 	// job and Admin, Helm.
 	Helm *PlannedHelm `json:"helm,omitempty"`
+
+	// EKS is what an eks-* step will change, as the plan pinned it from the
+	// job, Admin, Helm (the allowed clusters) and what the cluster showed.
+	EKS *PlannedEKS `json:"eks,omitempty"`
 	// lambda-invoke: the JSON sent, placeholders filled in, and the alias or
 	// version called ("" is the unpublished code).
 	Payload   string `json:"payload,omitempty"`

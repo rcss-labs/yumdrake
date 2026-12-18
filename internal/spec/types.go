@@ -379,6 +379,9 @@ type Step struct {
 	// Helm holds the fields of the helm-* steps; nil otherwise.
 	Helm *HelmStep `json:"helm,omitempty"`
 
+	// EKS holds the fields of the eks-* steps; nil otherwise.
+	EKS *EKSStep `json:"eks,omitempty"`
+
 	// run-job: Job is the id of the job whose run it starts. Versions is "same"
 	// (each group of that job gets the version of the group of this job with
 	// the same id) or "" with GroupVersions, which maps each group of that job
