@@ -153,7 +153,7 @@ Other failures of these steps come from the plan, before any task starts (`terra
 
 ## Helm steps
 
-The task of a `helm-diff`, `helm-upgrade`, `helm-rollback` or `helm-uninstall` step ends with one of these exit statuses (10 to 18). The run page words each failure, and the status is in the step's log. Nothing in the log or on the run page shows a value, a rendered manifest or a credential.
+The task of a `helm-diff`, `helm-upgrade`, `helm-rollback` or `helm-uninstall` step ends with one of these exit statuses (10 to 19). The run page words each failure, and the status is in the step's log. Nothing in the log or on the run page shows a value, a rendered manifest or a credential.
 
 | Status | Meaning | What to do |
 | --- | --- | --- |
@@ -164,8 +164,10 @@ The task of a `helm-diff`, `helm-upgrade`, `helm-rollback` or `helm-uninstall` s
 | 14 | The chart could not be pulled or packaged. | Check the chart reference, and that the version exists in the repository or registry. |
 | 15 | `helm diff` failed. | Read the log. Fix the chart or the values, then run again. |
 | 16 | The release, the chart or the values changed since the diff. Nothing was changed. The run page says: `the release, chart or values changed since the diff; nothing was changed; run the job again`. | Run the job again, so the diff and the approval are of the current state. |
-| 17 | `helm upgrade`, `helm rollback` or `helm uninstall` failed. An upgrade runs with `--atomic`, so Helm rolled it back. | Read the log, fix the cause, then run again. |
+| 17 | The run page says `helm upgrade failed; --atomic rolled it back; see the log` (an upgrade, which Helm rolled back), `helm rollback failed; see the log` or `helm uninstall failed; see the log`. | Read the log, fix the cause, then run again. |
 | 18 | `helm-rollback`: the release or the revision does not exist. | Check `release` and `revision` against the release's history. |
+| 19 | The change was made, but the release's new revision could not be read. The run page says: `the change was made, but the release's new revision could not be read; check it with helm history`. | Check `helm history` on the release. Do not run the job again blindly: the change is already in the cluster. |
+| (no exit status) | The run page says: `repository X's URL changed since the plan; run the job again`. The URL of the private repository in Admin, Helm changed after the plan, so the step was not run with it. | Run the job again, so the plan uses the current URL. |
 
 A `helm-diff` step with `expect: no-changes` fails with `the diff changes N resources; expect: no-changes` when the diff changes anything. That is the drift gate working, not an error in the task.
 
