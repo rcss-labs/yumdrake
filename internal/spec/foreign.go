@@ -59,6 +59,8 @@ func (s Step) ChangeClass() (ChangeClass, error) {
 		return ChangesNoAccount, nil
 	case "s3-publish", "restore-publish", "cf-invalidation", "cf-origin", "restore-cf-origin", "route53-record", "restore-route53-record":
 		return MayChangeNamedAccount, nil
+	case UseSnykCheck:
+		return ReadsOnly, nil // reads Snyk and the image's manifest; changes nothing
 	case "s3-action":
 		switch s.Do {
 		case "get":

@@ -26,11 +26,12 @@ locals {
 
   # Encryption-context purposes (the application passes {"purpose": <name>}).
   # Split by who may decrypt: see kms.tf and iam.tf.
-  orchestrator_purposes = ["aws-discovery", "github-connection", "terraducktel-connection", "helm-repository", "slack", "saml-sp-key", "saml-relay-key"]
+  orchestrator_purposes = ["aws-discovery", "github-connection", "terraducktel-connection", "snyk-connection", "helm-repository", "slack", "saml-sp-key", "saml-relay-key"]
   runner_secret_purposes = [
     "aws-deploy",              # deployment credentials: the runner only
     "github-connection",       # the runner reads env files from GitHub too
     "terraducktel-connection", # the runner calls TerraDuckTel with the API key
+    "snyk-connection",         # the runner reads Snyk with the API token
     "helm-repository",         # the runner passes a chart repository's password to the Helm task
   ]
   # Purposes only the runner both encrypts and decrypts: the plan key of a

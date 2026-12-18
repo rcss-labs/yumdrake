@@ -136,6 +136,8 @@ func (s *serviceRun) planSteps(ctx context.Context) {
 			s.planTerraDuckTel(ctx, expanded, &plan)
 		case step.Use == "ecr-promote":
 			s.planPromote(ctx, expanded, &plan)
+		case step.Use == spec.UseSnykCheck:
+			s.planSnykCheck(ctx, expanded, &plan)
 		case step.Use == "s3-action" && step.Do == "put":
 			s.planDestination(ctx, expanded, &plan)
 		case step.Use == "s3-publish":
@@ -309,6 +311,11 @@ func (s *serviceRun) stepPlanOf(step spec.Step) manifest.StepPlan {
 		}
 		plan.Scan = scanPlanOf(step.Scan)
 		plan.Signing = signingPlanOf(step.SignedBy)
+	case spec.UseSnykCheck:
+		plan.Scan = scanPlanOf(step.Scan)
+		if plan.Scan != nil {
+			plan.Scan.Gate.Sources = []string{manifest.ScanSourceSnyk}
+		}
 	case "slack-message":
 		plan.Channel, plan.Text = step.Channel, step.Text
 	case "run-code":

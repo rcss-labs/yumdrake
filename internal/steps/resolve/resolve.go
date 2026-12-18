@@ -41,6 +41,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/manifest"
 	"github.com/rcss-labs/yumdrake/internal/queue"
 	"github.com/rcss-labs/yumdrake/internal/runner"
+	"github.com/rcss-labs/yumdrake/internal/snyk"
 	"github.com/rcss-labs/yumdrake/internal/spec"
 	"github.com/rcss-labs/yumdrake/internal/store"
 )
@@ -140,6 +141,11 @@ type Deps struct {
 	// key) for a connection name; store.ErrNotFound means there is none. Nil
 	// means a terraducktel-* step cannot be planned on this runner.
 	TerraDuckTel func(ctx context.Context, connection string) (TerraDuckTelPlanner, store.TerraDuckTelConnection, error)
+	// Snyk returns the client of the Snyk connection set up in Admin, Snyk; an
+	// error wrapping store.ErrNotFound means there is none. Nil means no Snyk
+	// connection can be read on this runner: a scan gate that names snyk and
+	// a snyk-check step fail their plan.
+	Snyk func(ctx context.Context) (snyk.API, error)
 	// Now is the clock the rotate-by dates of secrets are judged by; nil means time.Now.
 	Now func() time.Time
 	// HTTPRequestAllow is the operator's list of private addresses an
@@ -498,7 +504,7 @@ func genericSteps(job spec.Job, group string, runs func(spec.Step) bool) []spec.
 			continue
 		}
 		switch step.Use {
-		case "s3-action", "git-checkout", "ecr-promote", "run-code", "s3-publish", "cf-invalidation", "cf-origin", "route53-record", "ec2-action", "ssm-command", "asg-action", "rds-action", "lambda-deploy", "lambda-invoke", "events-rule", "ecs-scale", "ecs-run-task", "log-check", "github-workflow", "slack-message", "http-request", spec.ActionTerragruntPlan, spec.ActionTerragruntApply, spec.ActionHelmDiff, spec.ActionHelmUpgrade, spec.ActionHelmRollback, spec.ActionHelmUninstall, spec.UseTerraDuckTelApply, spec.UseTerraDuckTelPlan, spec.UseTerraDuckTelDrift:
+		case "s3-action", "git-checkout", "ecr-promote", spec.UseSnykCheck, "run-code", "s3-publish", "cf-invalidation", "cf-origin", "route53-record", "ec2-action", "ssm-command", "asg-action", "rds-action", "lambda-deploy", "lambda-invoke", "events-rule", "ecs-scale", "ecs-run-task", "log-check", "github-workflow", "slack-message", "http-request", spec.ActionTerragruntPlan, spec.ActionTerragruntApply, spec.ActionHelmDiff, spec.ActionHelmUpgrade, spec.ActionHelmRollback, spec.ActionHelmUninstall, spec.UseTerraDuckTelApply, spec.UseTerraDuckTelPlan, spec.UseTerraDuckTelDrift:
 			steps = append(steps, step)
 		case "verify":
 			if step.URL != "" || step.Health {

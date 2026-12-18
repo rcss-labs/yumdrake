@@ -38,7 +38,7 @@ var stepFieldUses = map[string][]string{
 	"pattern":                 {"log-check"},
 	"watch":                   {"log-check"},
 	"from":                    {"s3-action", "s3-publish", "ecr-promote", "lambda-deploy", "approval", ActionTerragruntPlan, ActionTerragruntApply, ActionHelmDiff, ActionHelmUpgrade},
-	"required":                {"approval"},
+	"required":                {"approval", UseSnykCheck},
 	"expires":                 {"approval"},
 	"alias":                   {"lambda-deploy"},
 	"payload":                 {"lambda-invoke"},
@@ -62,7 +62,7 @@ var stepFieldUses = map[string][]string{
 	"account":                 {"s3-action"},
 	"max_objects":             {"s3-action"},
 	"run_in":                  slices.Concat([]string{"run-code", ActionTerragruntPlan, ActionTerragruntApply}, HelmActions),
-	"image":                   {"run-code", ActionTerragruntPlan, ActionTerragruntApply},
+	"image":                   {"run-code", ActionTerragruntPlan, ActionTerragruntApply, UseSnykCheck},
 	"code":                    {"run-code"},
 	"path":                    {"run-code", ActionTerragruntPlan, ActionTerragruntApply},
 	"keep":                    {"run-code"},
@@ -104,7 +104,10 @@ var stepFieldUses = map[string][]string{
 	"branch":                  {UseTerraDuckTelApply, UseTerraDuckTelPlan},
 	"variables":               {UseTerraDuckTelApply, UseTerraDuckTelPlan},
 	"secret_variables":        {UseTerraDuckTelApply, UseTerraDuckTelPlan},
-	"fail_on":                 {UseTerraDuckTelDrift},
+	"fail_on":                 {UseTerraDuckTelDrift, UseSnykCheck},
+	"approve_on":              {UseSnykCheck},
+	"wait":                    {UseSnykCheck},
+	"allow_unscanned":         {UseSnykCheck},
 	"max_age":                 {UseTerraDuckTelDrift},
 	"cluster":                 HelmActions,
 	"namespace":               HelmActions,
@@ -116,7 +119,7 @@ var stepFieldUses = map[string][]string{
 	"revision":                {ActionHelmRollback},
 	"channel":                 {"slack-message"},
 	"text":                    {"slack-message"},
-	"approve":                 slices.Concat(ApproveSteps, OptionalApproveSteps),
+	"approve":                 append(slices.Concat(ApproveSteps, OptionalApproveSteps), UseSnykCheck),
 }
 
 // s3ActionFieldDo maps an s3-action field to the do values that take it.
@@ -549,6 +552,8 @@ func (s *Step) templateFields() []templateField {
 		for name := range s.GroupVersions {
 			addCopy("versions "+name, s.GroupVersions[name])
 		}
+	case UseSnykCheck:
+		add("image", &s.Image)
 	case "ecr-promote":
 		add("from", &s.From)
 		add("from_account", &s.FromAccount)
@@ -840,6 +845,10 @@ func (s Step) CheckExpanded() []string {
 	case "asg-action":
 		if s.Do == "set" {
 			problems = append(problems, s.checkGroupSizes()...)
+		}
+	case UseSnykCheck:
+		if problem := SnykImageProblem(s.Image); problem != "" {
+			problems = append(problems, problem+" once the placeholders are filled in")
 		}
 	case "ecr-promote":
 		if !repositoryNamePattern.MatchString(s.From) || len(s.From) < 2 || len(s.From) > 256 {

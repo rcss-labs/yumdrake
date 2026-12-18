@@ -49,6 +49,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/manifest"
 	"github.com/rcss-labs/yumdrake/internal/queue"
 	"github.com/rcss-labs/yumdrake/internal/runner"
+	"github.com/rcss-labs/yumdrake/internal/snyk"
 	"github.com/rcss-labs/yumdrake/internal/spec"
 	"github.com/rcss-labs/yumdrake/internal/steps/resolve"
 )
@@ -89,6 +90,9 @@ type Deps struct {
 	// ScanPoll is the wait between reads of a scan that has not finished;
 	// default 30s.
 	ScanPoll time.Duration
+	// Snyk returns the client of the Snyk connection, for a scan gate that names
+	// snyk; nil, or an error, fails such a gate.
+	Snyk func(ctx context.Context) (snyk.API, error)
 	// Signing builds the client that reads ECR's signing status; nil means the
 	// SDK client, like ECR.
 	Signing func(cfg aws.Config) ecrsigning.API

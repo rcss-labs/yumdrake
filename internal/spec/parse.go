@@ -88,6 +88,7 @@ var (
 		"method", "headers", "body", "all", "allow_destroy", "expect",
 		"connection", "workspace", "branch", "variables", "secret_variables", "fail_on", "max_age",
 		"cluster", "namespace", "release", "chart", "version", "values", "set", "revision",
+		"approve_on", "wait", "allow_unscanned",
 	}
 	inputFields        = []string{"type", "title", "help", "default", "required", "min", "max", "max_length", "pattern", "options"}
 	retryFields        = []string{"attempts", "wait"}

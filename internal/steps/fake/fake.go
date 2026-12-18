@@ -217,6 +217,7 @@ func deploySteps(r Registrar, f *fakes) {
 		{"terraducktel-apply", "pretending to plan, approve and apply the workspace", "the pretend workspace is applied"},
 		{"terraducktel-plan", "pretending to plan the workspace", "the pretend plan is ready"},
 		{"terraducktel-drift", "pretending to read the drift report of the workspace", "the pretend workspace has not drifted"},
+		{"snyk-check", "pretending to read Snyk's findings of the image", "the pretend image passed the Snyk gate"},
 		{"restore-lambda", "pointing the pretend function's alias back", "the pretend alias is back"},
 	} {
 		r.Register(action.use, withFakeOutputs(action.use, executorFunc(f.versionless(action.use, action.doing, action.done))))
@@ -234,7 +235,9 @@ var fakeOutputs = map[string]string{
 	"location":     "s3://pretend-bucket/site/", "snapshot": "yumdrake-1-pretend-db", "commit": "0123456789abcdef0123456789abcdef01234567",
 	"run_url": "https://example.invalid/pretend/actions/runs/1", "conclusion": "success",
 	"run_id": "pretend-run-1", "workspace_id": "pretend-workspace-1", "add": "0", "change": "0", "destroy": "0",
-	"revision": "1", "changed": "false", "drifted": "false", "detected_at": "2026-01-01T00:00:00Z",
+	"digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000", "verdict": "pass",
+	"revision": "1", "changed": "false",
+	"drifted": "false", "detected_at": "2026-01-01T00:00:00Z",
 }
 
 // withFakeOutputs gives a succeeded pretend step the outputs of its action.

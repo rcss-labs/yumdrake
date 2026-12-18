@@ -91,8 +91,8 @@ func TestSharedAndRunnerPurposes(t *testing.T) {
 	ctx := context.Background()
 	orchestrator, runner, _ := localPair(t)
 
-	// Admin stores both keys in the orchestrator; the runner uses them in steps.
-	for _, purpose := range []string{"github-connection", "terraducktel-connection", "helm-repository"} {
+	// Admin stores these keys in the orchestrator; the runner uses them in steps.
+	for _, purpose := range []string{"github-connection", "terraducktel-connection", "snyk-connection", "helm-repository"} {
 		sealed, err := orchestrator.Encrypt(ctx, purpose, []byte("token"))
 		if err != nil {
 			t.Fatalf("Encrypt(%s): %v", purpose, err)

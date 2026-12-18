@@ -28,7 +28,7 @@ const (
 )
 
 // scanFields are the fields of an ecr-promote step's scan mapping.
-var scanFields = []string{"fail_on", "approve_on", "approve", "required", "wait", "allow_unscanned"}
+var scanFields = []string{"sources", "fail_on", "approve_on", "approve", "required", "wait", "allow_unscanned"}
 
 // maxToRegions is the most regions an ecr-promote step's to_regions names.
 const maxToRegions = 10
@@ -50,7 +50,20 @@ type ScanGate struct {
 	Required       int           `json:"required,omitempty"`
 	Wait           time.Duration `json:"wait,omitempty"`
 	AllowUnscanned bool          `json:"allow_unscanned,omitempty"`
+	// Sources (ecr-promote scan.sources) are where findings are read, in the
+	// order written, without duplicates; nil means [ScanSourceECR]. A
+	// snyk-check step's gate is always [ScanSourceSnyk].
+	Sources []string `json:"sources,omitempty"`
 }
+
+// Scan sources a gate may name (the same values as manifest.ScanSource*).
+const (
+	ScanSourceECR  = "ecr"
+	ScanSourceSnyk = "snyk"
+)
+
+// ScanSources lists the sources scan.sources may name.
+var ScanSources = []string{ScanSourceECR, ScanSourceSnyk}
 
 // SeverityRank orders severities: 0 for one a gate cannot name (informational,
 // undefined, untriaged, ""), then 1 (low) to 4 (critical). Case is ignored.
@@ -68,59 +81,99 @@ func SeverityRank(severity string) int {
 	return 0
 }
 
-// scanGate reads an ecr-promote step's scan mapping: fail_on or approve_on (at
-// least one; approve_on needs approve, and sits below fail_on), wait (1s to 2h,
-// 10m when left out) and allow_unscanned.
+// scanGate reads an ecr-promote step's scan mapping: sources, fail_on or
+// approve_on (at least one; approve_on needs approve, and sits below fail_on),
+// wait (1s to 2h, 10m when left out) and allow_unscanned.
 func (p *parser) scanGate(n *yaml.Node) *ScanGate {
 	fields := p.fields(n, "scan", scanFields...)
 	if fields == nil {
 		return nil
 	}
+	gate := p.readScanGate(n, fields, scanGateWording{prefix: "scan ", subject: "scan", approveContext: "scan.approve"})
+	if node := fields["sources"]; node != nil {
+		gate.Sources = p.scanSources(node)
+	}
+	return gate
+}
+
+// scanGateWording is how the problems of a scan gate name it: ecr-promote's
+// gate is the scan mapping, snyk-check's fields sit on the step itself.
+type scanGateWording struct {
+	prefix         string // in front of a field's name: "scan " or ""
+	subject        string // what needs fail_on or approve_on
+	approveContext string // the name approve's problems start with
+}
+
+// readScanGate reads the gate fields found in fields (fail_on, approve_on,
+// approve, required, wait, allow_unscanned); n is where a missing field is
+// reported. ecr-promote and snyk-check share it, so they judge a gate alike.
+func (p *parser) readScanGate(n *yaml.Node, fields map[string]*yaml.Node, w scanGateWording) *ScanGate {
 	gate := &ScanGate{Wait: DefaultScanWait}
 	failOn, approveOn, approve := fields["fail_on"], fields["approve_on"], fields["approve"]
-	gate.FailOn = p.scanSeverity(failOn, "scan fail_on")
-	gate.ApproveOn = p.scanSeverity(approveOn, "scan approve_on")
+	gate.FailOn = p.scanSeverity(failOn, w.prefix+"fail_on")
+	gate.ApproveOn = p.scanSeverity(approveOn, w.prefix+"approve_on")
 	if failOn == nil && approveOn == nil {
-		p.add(n.Line, "scan needs fail_on or approve_on")
+		p.add(n.Line, "%s needs fail_on or approve_on", w.subject)
 	}
 	if approveOn != nil && approve == nil {
-		p.add(approveOn.Line, "scan approve_on needs approve: who may approve")
+		p.add(approveOn.Line, "%sapprove_on needs approve: who may approve", w.prefix)
 	}
 	if approve != nil && approveOn == nil {
-		p.add(approve.Line, "scan approve is only used with approve_on")
+		p.add(approve.Line, "%sapprove is only used with approve_on", w.prefix)
 	}
 	if gate.FailOn != "" && gate.ApproveOn != "" && SeverityRank(gate.ApproveOn) >= SeverityRank(gate.FailOn) {
-		p.add(approveOn.Line, "scan approve_on (%s) must be below fail_on (%s): a finding at fail_on fails the leg", gate.ApproveOn, gate.FailOn)
+		p.add(approveOn.Line, "%sapprove_on (%s) must be below fail_on (%s): a finding at fail_on fails the leg", w.prefix, gate.ApproveOn, gate.FailOn)
 	}
 	if approve != nil {
-		gate.Approve = p.approvers(approve, "scan.approve")
+		gate.Approve = p.approvers(approve, w.approveContext)
 	}
 	if node := fields["required"]; node != nil {
 		if approve == nil {
-			p.add(node.Line, "scan required is only used with approve")
+			p.add(node.Line, "%srequired is only used with approve", w.prefix)
 		}
-		gate.Required = p.integer(node, "scan required", 1, MaxApprovalRequired)
+		gate.Required = p.integer(node, w.prefix+"required", 1, MaxApprovalRequired)
 		if a := gate.Approve; a != nil && len(a.Groups) == 0 && len(a.Users) > 0 && gate.Required > len(a.Users) {
-			p.add(node.Line, "scan required (%d) is more than the %d users named", gate.Required, len(a.Users))
+			p.add(node.Line, "%srequired (%d) is more than the %d users named", w.prefix, gate.Required, len(a.Users))
 		}
 	}
 	if node := fields["wait"]; node != nil {
-		text := p.text(node, "scan wait")
+		text := p.text(node, w.prefix+"wait")
 		wait, err := time.ParseDuration(text)
 		switch {
 		case text == "":
 		case err != nil:
-			p.add(node.Line, "scan wait %q is not a duration such as 30s or 10m", text)
+			p.add(node.Line, "%swait %q is not a duration such as 30s or 10m", w.prefix, text)
 		case wait < time.Second || wait > MaxScanWait:
-			p.add(node.Line, "scan wait %q must be between 1s and 2h", text)
+			p.add(node.Line, "%swait %q must be between 1s and 2h", w.prefix, text)
 		default:
 			gate.Wait = wait
 		}
 	}
-	if flag := p.boolean(fields["allow_unscanned"], "scan allow_unscanned"); flag != nil {
+	if flag := p.boolean(fields["allow_unscanned"], w.prefix+"allow_unscanned"); flag != nil {
 		gate.AllowUnscanned = *flag
 	}
 	return gate
+}
+
+// scanSources reads scan.sources: a non-empty list of ScanSources, each once,
+// in the order written, written out.
+func (p *parser) scanSources(n *yaml.Node) []string {
+	var sources []string
+	for _, item := range p.sequence(n, "scan sources") {
+		source := p.text(item, "scan sources")
+		switch {
+		case source == "":
+		case strings.Contains(source, "{"):
+			p.add(item.Line, "scan sources cannot use placeholders: where findings are read is fixed when the job is read")
+		case !contains(ScanSources, source):
+			p.add(item.Line, "scan sources %q is not one of %s", source, strings.Join(ScanSources, ", "))
+		case contains(sources, source):
+			p.add(item.Line, "scan sources lists %s twice", source)
+		default:
+			sources = append(sources, source)
+		}
+	}
+	return sources
 }
 
 // scanSeverity reads a severity a gate names, "" when it is left out or not one

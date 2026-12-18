@@ -11,6 +11,7 @@ import { GroupsSection } from './GroupsSection'
 import { HealthPage } from '../health/HealthPage'
 import { HelmSection } from './HelmSection'
 import { SlackSection } from './SlackSection'
+import { SnykSection } from './SnykSection'
 import { SourcesSection } from './SourcesSection'
 import { TerragruntSection } from './TerragruntSection'
 import { SSOSection } from './SSOSection'
@@ -46,6 +47,7 @@ export const adminSections: readonly AdminSection[] = [
   { slug: 'aws', label: 'AWS accounts', action: 'manage_connections', component: AWSAccountsSection },
   { slug: 'github', label: 'GitHub', action: 'manage_connections', component: GitHubSection },
   { slug: 'terraducktel', label: 'TerraDuckTel', action: 'manage_connections', component: TerraDuckTelSection },
+  { slug: 'snyk', label: 'Snyk', action: 'manage_connections', component: SnykSection },
   { slug: 'sources', label: 'Git sources', action: 'manage_connections', component: SourcesSection },
   { slug: 'terragrunt', label: 'Terragrunt', action: 'manage_connections', component: TerragruntSection },
   { slug: 'helm', label: 'Helm', action: 'manage_connections', component: HelmSection },
