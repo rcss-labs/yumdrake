@@ -42,6 +42,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/steps/githubworkflow"
 	"github.com/rcss-labs/yumdrake/internal/steps/helm"
 	"github.com/rcss-labs/yumdrake/internal/steps/httprequest"
+	"github.com/rcss-labs/yumdrake/internal/steps/k8s"
 	"github.com/rcss-labs/yumdrake/internal/steps/lambdadeploy"
 	"github.com/rcss-labs/yumdrake/internal/steps/lambdainvoke"
 	"github.com/rcss-labs/yumdrake/internal/steps/logcheck"
@@ -127,6 +128,7 @@ func NewApprovalWaiter(pool *pgxpool.Pool) approval.Waiter {
 // registered earlier under those names: "resolve", "revalidate",
 // "copy-config", "ecr-promote", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown",
 // "ecs-resume", "ecs-scale", "ecs-run-task", "log-check", "ec2-action", "ssm-command", "asg-action", "rds-action", "events-rule", "s3-action", "git-checkout", "run-code", "terragrunt-plan", "terragrunt-apply", "helm-diff", "helm-upgrade", "helm-rollback", "helm-uninstall",
+// "k8s-job", "k8s-restart", "k8s-scale", "k8s-shutdown", "k8s-resume", "k8s-wait", "k8s-apply", "k8s-cronjob",
 // "s3-publish", "cf-invalidation", "cf-origin" (with its generated restore), "github-workflow", "http-request", "terraducktel-apply", "terraducktel-plan", "terraducktel-drift" and "snyk-check". The artifact store is built once and shared
 // by the steps that read or write config copies.
 func RegisterExecutors(ctx context.Context, log *slog.Logger, cfg config.Runner, pool *pgxpool.Pool, r Registrar) error {
@@ -341,6 +343,14 @@ func registerGenericSteps(cfg config.Runner, id identity, pool *pgxpool.Pool, co
 	r.Register(spec.ActionHelmUpgrade, helm.NewUpgrade(helmDeps))
 	r.Register(spec.ActionHelmRollback, helm.NewRollback(helmDeps))
 	r.Register(spec.ActionHelmUninstall, helm.NewUninstall(helmDeps))
+	// The k8s steps share run-code's task machinery the same way; they need no chart repository or cipher.
+	k8sDeps := k8s.Deps{
+		Tasks: runcode.NewTasks(runCodeDeps), Approvals: approvals,
+		Store: runCodeDeps.Store, Workspace: runCodeDeps.Workspace, PollEvery: cfg.RolloutPoll,
+	}
+	for _, use := range spec.K8sActions {
+		r.Register(use, k8s.New(k8sDeps, use))
+	}
 	workspaceDeps := s3publish.WorkspaceDeps{
 		Client: clientOf(id.awsConfig), Bucket: cfg.Workspace.Bucket, Prefix: cfg.Workspace.Prefix,
 		Limits: workspace.Limits{MaxUnpackedBytes: cfg.Workspace.MaxUnpackedBytes, MaxEntries: cfg.Workspace.MaxEntries},
