@@ -68,13 +68,13 @@ func (p *parser) step(n *yaml.Node) Step {
 		p.add(node.Line, "timeout %s is more than 12h on a run-job step", step.Timeout)
 	}
 	if node := fields["timeout"]; node != nil && step.Use == "rds-action" && step.Timeout > maxRDSActionTimeout {
-		p.add(node.Line, "timeout %s is more than 6h on an rds-action step", step.Timeout)
+		p.add(node.Line, "timeout %s is more than 6h on an rds-action step", node.Value)
 	}
 	if node := fields["timeout"]; node != nil && step.Use == "run-code" && step.Timeout > maxRunCodeTimeout {
 		p.add(node.Line, "timeout %s is more than 6h on a run-code step: the task's presigned links are signed with the runner's role session, which lasts a few hours at most, and a link cannot live longer than 7 days", step.Timeout)
 	}
 	if node := fields["timeout"]; node != nil && IsTerragrunt(step.Use) && step.Timeout > maxRunCodeTimeout {
-		p.add(node.Line, "timeout %s is more than 6h on a %s step: the task's presigned links are signed with the runner's role session, which lasts a few hours at most", step.Timeout, step.Use)
+		p.add(node.Line, "timeout %s is more than 6h on a %s step: the task's presigned links are signed with the runner's role session, which lasts a few hours at most", node.Value, step.Use)
 	}
 	needItems := p.optionalSequence(fields["needs"], "needs")
 	p.limitEntries(fields["needs"], len(needItems), "needs", maxNeedsPerStep)
@@ -407,6 +407,12 @@ func (p *parser) template(n *yaml.Node, context string) string {
 	return value
 }
 
+// reservedWorkspaceFolder is the folder of the run's workspace Yumdrake keeps
+// for itself (the saved plans of Terragrunt steps, for one). A job may not
+// name it; Yumdrake's own code reaches it through ValidWorkspacePath, which
+// does not refuse it.
+const reservedWorkspaceFolder = ".yumdrake"
+
 // workspacePath reads a path of the run's workspace.
 func (p *parser) workspacePath(n *yaml.Node, context string) string {
 	value := p.text(n, context)
@@ -415,6 +421,8 @@ func (p *parser) workspacePath(n *yaml.Node, context string) string {
 	}
 	if err := ValidWorkspacePath(value); err != nil {
 		p.add(n.Line, "%s: workspace path %q is invalid: it %v", context, value, err)
+	} else if value == reservedWorkspaceFolder || strings.HasPrefix(value, reservedWorkspaceFolder+"/") {
+		p.add(n.Line, "%s: workspace path %q is reserved: paths under %s/ are Yumdrake's own", context, value, reservedWorkspaceFolder)
 	}
 	return value
 }
