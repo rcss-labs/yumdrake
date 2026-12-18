@@ -30,10 +30,7 @@
 // "run-task", so a restore lists the leg as not undone.
 package helm
 
-import (
-	"errors"
-	"time"
-)
+import "time"
 
 // Phases of a leg, as View.Phase shows them.
 const (
@@ -162,36 +159,3 @@ type ScriptInput struct {
 	// (ChangesFile, MetaFile) or the act task's ResultFile.
 	Out string
 }
-
-var errNotImplemented = errors.New("helm: not implemented")
-
-// DiffScript is the inspect task of helm-diff and helm-upgrade.
-func DiffScript(in ScriptInput) (string, error) { return "", errNotImplemented }
-
-// UpgradeScript is helm-upgrade's act task; it refuses to change anything
-// unless the chart digest, the release revision and the render hash are still m's.
-func UpgradeScript(in ScriptInput, m Meta) (string, error) { return "", errNotImplemented }
-
-// RollbackInspectScript is helm-rollback's inspect task.
-func RollbackInspectScript(in ScriptInput) (string, error) { return "", errNotImplemented }
-
-// RollbackScript is helm-rollback's act task; it refuses unless the release is still at m.Revision.
-func RollbackScript(in ScriptInput, m Meta) (string, error) { return "", errNotImplemented }
-
-// UninstallInspectScript is helm-uninstall's inspect task.
-func UninstallInspectScript(in ScriptInput) (string, error) { return "", errNotImplemented }
-
-// UninstallScript is helm-uninstall's act task; it refuses unless the release is still at m.Revision.
-func UninstallScript(in ScriptInput, m Meta) (string, error) { return "", errNotImplemented }
-
-// ParseChanges reads a ChangesFile: helm-diff's JSON report, a list of
-// {"api","kind","namespace","name","change"} with change ADD, MODIFY, REMOVE
-// or OWNERSHIP (counted as a change). Unknown fields are ignored; its errors
-// never quote the file.
-func ParseChanges(raw []byte) (Summary, error) { return Summary{}, errNotImplemented }
-
-// ParseMeta reads a MetaFile.
-func ParseMeta(raw []byte) (Meta, error) { return Meta{}, errNotImplemented }
-
-// ParseResult reads the act task's ResultFile: the release's revision after the change.
-func ParseResult(raw []byte) (int, error) { return 0, errNotImplemented }
