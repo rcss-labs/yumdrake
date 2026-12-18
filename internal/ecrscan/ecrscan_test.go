@@ -3,6 +3,7 @@ package ecrscan_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -60,8 +61,11 @@ func newClient(t *testing.T, byDigest map[string][]answer) (*ecr.Client, *reques
 		answers := byDigest[in.ImageId.ImageDigest]
 		index := 0
 		if in.NextToken != "" {
-			fmt.Sscanf(in.NextToken, "token-%d", &index)
-			index--
+			if _, err := fmt.Sscanf(in.NextToken, "token-%d", &index); err != nil {
+				index = -1
+			} else {
+				index--
+			}
 		}
 		if index < 0 || index >= len(answers) {
 			t.Errorf("no recorded answer for %s token %q", in.ImageId.ImageDigest, in.NextToken)
@@ -282,7 +286,7 @@ func TestReadReturnsOtherErrorsAsTheyAre(t *testing.T) {
 	_, err := ecrscan.Read(context.Background(), stubAPI(func(*ecr.DescribeImageScanFindingsInput) (*ecr.DescribeImageScanFindingsOutput, error) {
 		return nil, boom
 	}), repo, digest1)
-	if err != boom {
+	if !errors.Is(err, boom) {
 		t.Fatalf("err = %v", err)
 	}
 }
@@ -350,7 +354,7 @@ func TestReadCutsLongDescriptions(t *testing.T) {
 func TestJudge(t *testing.T) {
 	counts := func(kv ...any) map[string]int {
 		m := map[string]int{}
-		for i := 0; i < len(kv); i += 2 {
+		for i := 0; i+1 < len(kv); i += 2 {
 			m[kv[i].(string)] = kv[i+1].(int)
 		}
 		return m
