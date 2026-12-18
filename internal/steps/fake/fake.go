@@ -220,6 +220,8 @@ var fakeOutputs = map[string]string{
 	"version": "1", "code_sha256": "ZmFrZS1jb2RlLXNoYTI1Ng==", "status": "200", "result": `{"ok":true}`,
 	"task_id": "0f4ke7a5k1d", "exit_code": "0", "task_definition": "pretend:1",
 	"image_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+	"image_uri":    "000000000000.dkr.ecr.eu-west-1.amazonaws.com/pretend@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+	"image_uris":   `{"eu-west-1":"000000000000.dkr.ecr.eu-west-1.amazonaws.com/pretend@sha256:0000000000000000000000000000000000000000000000000000000000000000"}`,
 	"location":     "s3://pretend-bucket/site/", "snapshot": "yumdrake-1-pretend-db", "commit": "0123456789abcdef0123456789abcdef01234567",
 	"run_url": "https://example.invalid/pretend/actions/runs/1", "conclusion": "success",
 }
