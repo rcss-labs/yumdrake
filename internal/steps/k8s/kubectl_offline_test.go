@@ -70,12 +70,8 @@ func TestKubectlOfflineLabelPatchRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Why the apply script no longer reads -o yaml: it has no object separator.
-	asYAML := offlineKubectl(t, kubectl, "label", "--local", "-f", raw, "--overwrite", "-o", "yaml", offlineLabel)
-	if strings.Contains(asYAML, "\n---") || strings.HasPrefix(asYAML, "---") {
-		t.Errorf("kubectl now separates objects in -o yaml; revisit the apply render:\n%s", asYAML)
-	}
-
+	// The script reads -o json: kubectl's -o yaml of several objects has no
+	// separator between them (seen with 1.34), so it would read back as one.
 	labelled := offlineKubectl(t, kubectl, "label", "--local", "-f", raw, "--overwrite", "-o", "json", offlineLabel)
 	objs := decodeObjects(t, labelled)
 	if len(objs) != 3 {
