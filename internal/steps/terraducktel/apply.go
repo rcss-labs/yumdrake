@@ -2,6 +2,7 @@ package terraducktel
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -32,13 +33,13 @@ func (l *leg) outside(run tdt.Run, _ string) {
 func (l *leg) applyFlow(run tdt.Run) queue.Outcome {
 	if run.Status == tdt.StatusApplying || run.Status == tdt.StatusApplied {
 		if l.res.ApprovedBy == "" && l.res.ApprovedOutside == "" {
-			l.outside(run, "")
+			l.settleApproval(run)
 		}
 		return l.applyWait()
 	}
 	if l.sumErr != nil {
-		_ = l.stop(run.Status, fmt.Sprintf("Yumdrake run #%d: the plan could not be read", l.task.Leg.RunID))
-		return l.end("failed", "the plan of the TerraDuckTel run could not be read, so it was not approved", errText(l.sumErr))
+		return l.stopThenEnd(run.Status, fmt.Sprintf("Yumdrake run #%d: the plan could not be read", l.task.Leg.RunID),
+			"failed", "the plan of the TerraDuckTel run could not be read, so it was not approved", errText(l.sumErr))
 	}
 	switch {
 	case l.res.Destroy > 0 && !l.plan.AllowDestroy:
@@ -67,14 +68,67 @@ type waited struct {
 	err      error
 }
 
+// openApproval opens the Yumdrake request for the leg, or returns the one an
+// earlier attempt opened (Open is idempotent per leg and key).
+func (l *leg) openApproval() (approval.Pending, error) {
+	_, approvalTimeout, _ := l.timeouts()
+	return l.x.d.Approval.Open(l.ctx, approval.Leg{RunID: l.task.Leg.RunID, LegID: l.task.Leg.ID}, approval.Request{
+		Key:     approvalKey,
+		From:    spec.Approvers{Groups: l.plan.ApproverGroups, Users: l.plan.ApproverUsers},
+		Expires: approvalTimeout,
+		Title:   "Apply Terraform changes to " + l.plan.WorkspaceName,
+		Summary: l.mask(l.summary),
+		Link:    l.res.RunURL,
+	})
+}
+
+// settleApproval records who approved a run that was already applying when
+// the leg started. After a restart in the approval phase the answer may be a
+// Yumdrake approver (the approve operation is done) or someone in
+// TerraDuckTel, in which case the Yumdrake request an earlier attempt opened
+// is withdrawn.
+func (l *leg) settleApproval(run tdt.Run) {
+	if l.cp.Phase != phaseApproval || l.x.d.Approval == nil {
+		l.outside(run, "")
+		return
+	}
+	key := "approve:" + strconv.FormatInt(l.task.Leg.ID, 10)
+	if ops, err := l.env.Ops(l.ctx); err == nil {
+		for _, op := range ops {
+			if op.Key != key || op.State != "done" {
+				continue
+			}
+			var result struct {
+				By string `json:"approved_by"`
+			}
+			_ = json.Unmarshal(op.Result, &result)
+			if result.By == "" {
+				result.By = "a Yumdrake approver"
+			}
+			l.res.ApprovedBy, l.cp.ApprovedBy = result.By, result.By
+			l.log("info", "Approved in Yumdrake by "+result.By+" before a restart; the TerraDuckTel run is applying.")
+			l.save()
+			return
+		}
+	}
+	l.outside(run, "")
+	pending, err := l.openApproval()
+	if err != nil {
+		l.log("warn", "The approval request an earlier attempt opened could not be found to withdraw it: "+errText(err))
+		return
+	}
+	if err := l.x.d.Approval.Withdraw(l.ctx, pending, "approved in TerraDuckTel by "+l.res.ApprovedOutside); err != nil {
+		l.log("warn", "The approval request could not be withdrawn: "+errText(err))
+	}
+}
+
 // approvalFlow asks for a Yumdrake approval and waits for it, polling
 // TerraDuckTel meanwhile so an approval made there is seen at once.
 func (l *leg) approvalFlow(run tdt.Run) queue.Outcome {
 	short := fmt.Sprintf("Yumdrake run #%d", l.task.Leg.RunID)
 	if l.x.d.Approval == nil {
-		_ = l.stop(run.Status, short+": no approval is possible")
-		l.log("error", "No approval engine is available; the TerraDuckTel run was rejected.")
-		return l.end("failed", "no approval engine is available: the TerraDuckTel run was rejected", l.res.RunURL)
+		l.log("error", "No approval engine is available; the TerraDuckTel run is being rejected.")
+		return l.stopThenEnd(run.Status, short+": no approval is possible", "failed", "no approval engine is available: the TerraDuckTel run was rejected", l.res.RunURL)
 	}
 	_, approvalTimeout, _ := l.timeouts()
 	if l.cp.ApprovalStarted.IsZero() {
@@ -82,21 +136,13 @@ func (l *leg) approvalFlow(run tdt.Run) queue.Outcome {
 	}
 	l.cp.Phase = phaseApproval
 	l.save()
-	pending, err := l.x.d.Approval.Open(l.ctx, approval.Leg{RunID: l.task.Leg.RunID, LegID: l.task.Leg.ID}, approval.Request{
-		Key:     approvalKey,
-		From:    spec.Approvers{Groups: l.plan.ApproverGroups, Users: l.plan.ApproverUsers},
-		Expires: approvalTimeout,
-		Title:   "Apply Terraform changes to " + l.plan.WorkspaceName,
-		Summary: l.summary,
-		Link:    l.res.RunURL,
-	})
+	pending, err := l.openApproval()
 	if err != nil {
 		if l.ctx.Err() != nil {
 			return *l.stopped()
 		}
-		_ = l.stop(run.Status, short+": approval could not be asked for")
 		l.log("error", "Approval could not be asked for: "+errText(err))
-		return l.end("failed", "approval could not be asked for: the TerraDuckTel run was rejected", errText(err))
+		return l.stopThenEnd(run.Status, short+": approval could not be asked for", "failed", "approval could not be asked for: the TerraDuckTel run was rejected", errText(err))
 	}
 	l.log("info", "Waiting for approval in Yumdrake.")
 
@@ -147,9 +193,9 @@ func (l *leg) approvalFlow(run tdt.Run) queue.Outcome {
 			}
 			if l.x.d.Clock.Now().Sub(l.cp.ApprovalStarted) > approvalTimeout {
 				withdraw("nobody approved in time")
-				_ = l.stop(cur.Status, short+": nobody approved in time")
-				l.log("error", "Nobody approved within "+approvalTimeout.String()+"; the TerraDuckTel run was rejected.")
-				return l.end("failed", fmt.Sprintf("nobody approved within %s: the TerraDuckTel run was rejected", approvalTimeout), l.res.RunURL)
+				l.log("error", "Nobody approved within "+approvalTimeout.String()+"; the TerraDuckTel run is being rejected.")
+				return l.stopThenEnd(cur.Status, short+": nobody approved in time", "failed",
+					fmt.Sprintf("nobody approved within %s: the TerraDuckTel run was rejected", approvalTimeout), l.res.RunURL)
 			}
 		}
 		select {
@@ -177,22 +223,25 @@ func (l *leg) decided(w waited, cur tdt.Run, short string) (queue.Outcome, bool)
 		l.log("error", "The approval could not be read: "+errText(w.err))
 		return l.end("unknown", "the approval could not be read: the TerraDuckTel run still waits", errText(w.err)), true
 	}
+	if cur.Status == "" {
+		// The last read failed: reject rather than cancel (stop falls back to
+		// a cancel when the run no longer awaits approval).
+		cur.Status = tdt.StatusAwaitingApproval
+	}
 	by := w.decision.DecidedBy()
 	switch w.decision.Outcome {
 	case approval.Approved:
 		return l.approve(by, cur)
 	case approval.Rejected:
-		_ = l.stop(cur.Status, fmt.Sprintf("%s: rejected in Yumdrake by %s", short, by))
-		l.log("error", "Rejected in Yumdrake by "+by+"; the TerraDuckTel run was rejected.")
-		return l.end("failed", "rejected in Yumdrake by "+by+": the TerraDuckTel run was rejected", l.res.RunURL), true
+		l.log("error", "Rejected in Yumdrake by "+by+"; the TerraDuckTel run is being rejected.")
+		return l.stopThenEnd(cur.Status, fmt.Sprintf("%s: rejected in Yumdrake by %s", short, by), "failed",
+			"rejected in Yumdrake by "+by+": the TerraDuckTel run was rejected", l.res.RunURL), true
 	case approval.Expired:
-		_ = l.stop(cur.Status, short+": the approval expired")
-		l.log("error", "The approval expired; the TerraDuckTel run was rejected.")
-		return l.end("failed", "the approval expired: the TerraDuckTel run was rejected", l.res.RunURL), true
+		l.log("error", "The approval expired; the TerraDuckTel run is being rejected.")
+		return l.stopThenEnd(cur.Status, short+": the approval expired", "failed", "the approval expired: the TerraDuckTel run was rejected", l.res.RunURL), true
 	default:
-		_ = l.stop(cur.Status, short+": the approval was cancelled")
-		l.log("warn", "The approval was cancelled; the TerraDuckTel run was stopped.")
-		return l.end("cancelled", "the approval was cancelled: the TerraDuckTel run was stopped", l.res.RunURL), true
+		l.log("warn", "The approval was cancelled; the TerraDuckTel run is being stopped.")
+		return l.stopThenEnd(cur.Status, short+": the approval was cancelled", "cancelled", "the approval was cancelled: the TerraDuckTel run was stopped", l.res.RunURL), true
 	}
 }
 
@@ -203,7 +252,7 @@ func (l *leg) approve(by string, cur tdt.Run) (queue.Outcome, bool) {
 		if err := l.cl.Approve(l.ctx, l.res.RunID, comment); err != nil {
 			return nil, classify(err)
 		}
-		return nil, nil
+		return map[string]string{"approved_by": by}, nil
 	})
 	if err != nil {
 		// Did it take effect anyway (a restart, or an approval in TerraDuckTel at once)?

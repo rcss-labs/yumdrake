@@ -185,8 +185,8 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 
 	if found, err := env.Resume(&l.cp); err == nil && found && l.cp.RunID != "" {
 		env.Log("info", "Continuing with the TerraDuckTel run an earlier attempt recorded.")
-		if vars, out := l.readSecrets(); out == nil {
-			l.secrets = vars
+		if out := l.maskExisting(); out != nil {
+			return *out
 		}
 		l.res.RunID = l.cp.RunID
 		l.res.RunURL = cl.RunURL(l.cp.RunID)
@@ -218,6 +218,8 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 			return *out
 		}
 		l.secrets = vars
+	} else if out := l.maskExisting(); out != nil {
+		return *out
 	}
 	runID, out := l.create()
 	if out != nil {
@@ -228,6 +230,20 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 	l.cp = checkpoint{RunID: runID, Phase: phasePlan, PlanStarted: x.d.Clock.Now()}
 	l.save()
 	return l.drive()
+}
+
+// maskExisting builds the mask when the TerraDuckTel run already exists (a
+// restart): what the run prints may echo a secret, so a run whose secrets
+// cannot be read is not followed.
+func (l *leg) maskExisting() *queue.Outcome {
+	vars, out := l.readSecrets()
+	if out == nil {
+		l.secrets = vars
+		return nil
+	}
+	l.env.Log("error", "The TerraDuckTel run is not followed: its output could not be masked.")
+	unknown := l.end("unknown", "the TerraDuckTel run exists but its secrets could not be read to mask its output, so it is not followed: a person has to look at it", out.FailureShort)
+	return &unknown
 }
 
 const (
@@ -281,6 +297,16 @@ func classify(err error) error {
 	return fmt.Errorf("%w: %w", runner.ErrMaybeApplied, err)
 }
 
+// maskedError keeps err for errors.Is/As but prints masked text, so what Env.Do
+// records of a failed call cannot carry a secret the server echoed.
+type maskedError struct {
+	err  error
+	mask func(string) string
+}
+
+func (e maskedError) Error() string { return e.mask(e.err.Error()) }
+func (e maskedError) Unwrap() error { return e.err }
+
 func errText(err error) string {
 	if err == nil {
 		return ""
@@ -314,7 +340,7 @@ func (l *leg) create() (string, *queue.Outcome) {
 		defer cancel()
 		run, err := l.cl.CreateRun(ctx, l.plan.WorkspaceID, req)
 		if err != nil {
-			return nil, classify(err)
+			return nil, maskedError{err: classify(err), mask: l.mask}
 		}
 		created = run
 		return createResult{RunID: run.ID}, nil

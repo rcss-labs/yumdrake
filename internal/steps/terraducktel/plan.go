@@ -79,6 +79,17 @@ func (l *leg) stop(status, comment string) error {
 	return err
 }
 
+// stopThenEnd stops the TerraDuckTel run and ends the leg in state. When the
+// stop failed the run may still wait for approval after Yumdrake lets go of
+// its lock, so the leg ends unknown and says so.
+func (l *leg) stopThenEnd(status, comment, state, short, detail string) queue.Outcome {
+	if err := l.stop(status, comment); err != nil {
+		l.log("error", "The TerraDuckTel run could not be stopped: "+errText(err))
+		return l.end("unknown", short+" (stopping the TerraDuckTel run failed: it may still wait for approval)", detail)
+	}
+	return l.end(state, short, detail)
+}
+
 // failedRun is the outcome of a run TerraDuckTel itself marked failed.
 func (l *leg) failedRun(run tdt.Run, short string) queue.Outcome {
 	detail := truncate(l.mask(run.ErrorOutput), maxErrorOutput)

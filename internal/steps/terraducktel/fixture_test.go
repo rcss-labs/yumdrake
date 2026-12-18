@@ -70,6 +70,7 @@ type fakeApprovals struct {
 	waiting   int
 	released  chan struct{}
 	waitEnded int
+	openErr   error
 }
 
 func newApprovals(decide func() (approval.Decision, bool)) *fakeApprovals {
@@ -93,6 +94,9 @@ func blocks() *fakeApprovals {
 func (a *fakeApprovals) Open(_ context.Context, _ approval.Leg, req approval.Request) (approval.Pending, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.openErr != nil {
+		return approval.Pending{}, a.openErr
+	}
 	a.opened = append(a.opened, req)
 	return approval.Pending{ID: 5, Key: req.Key}, nil
 }
@@ -151,6 +155,8 @@ type fixture struct {
 	secrets   fakeSecrets
 	apply     bool
 	ctx       context.Context
+	// wrap, when set, wraps the client the leg gets (to make a call fail).
+	wrap func(tdt.API) tdt.API
 }
 
 func newFixture(t *testing.T, apply bool) *fixture {
@@ -196,7 +202,11 @@ func (f *fixture) run() queue.Outcome {
 		Run:  store.Run{ID: runNo, Manifest: raw},
 		Step: &store.RunStep{Name: "tf", Use: "terraducktel-apply"},
 	}
-	deps := Deps{Client: func(context.Context, string) (tdt.API, error) { return cl, nil }, Secrets: f.secrets,
+	var api tdt.API = cl
+	if f.wrap != nil {
+		api = f.wrap(cl)
+	}
+	deps := Deps{Client: func(context.Context, string) (tdt.API, error) { return api, nil }, Secrets: f.secrets,
 		PollEvery: 10 * time.Second, Clock: f.clock}
 	if f.approvals != nil {
 		deps.Approval = f.approvals

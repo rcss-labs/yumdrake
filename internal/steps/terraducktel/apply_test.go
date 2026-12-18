@@ -59,7 +59,7 @@ func TestApplyHappyPathPlansAsksApprovesAndApplies(t *testing.T) {
 func TestApplyWithNoChangesSucceedsRejectsTheRunAndAsksNoOne(t *testing.T) {
 	f := newFixture(t, true)
 	f.approvals = decides(approval.Approved, "bob")
-	f.srv.NextRun(tdtfake.Script{Graph: graph(0, 0, 0)})
+	f.srv.NextRun(tdtfake.Script{Graph: graph(0, 0, 0), Steps: []tdt.RunStep{planStep(0, 0, 0)}})
 	out := f.run()
 	f.want(out, "succeeded")
 	if n, _, _ := f.approvals.counts(); n != 0 {
