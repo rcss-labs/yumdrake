@@ -260,3 +260,15 @@ func TestHelmRollbackAndUninstallPinNoChart(t *testing.T) {
 		t.Errorf("state %q, pinned %+v", state, *got)
 	}
 }
+
+func TestHelmStepWithoutFromStillNeedsTheWorkspaceBucket(t *testing.T) {
+	step := helmUpgradeStep()
+	step.From, step.Needs = "", nil
+	step.Helm = &spec.HelmStep{Cluster: "prod", Namespace: "web", Release: "web", Chart: "oci://registry.example.com/charts/web", Version: "1.2.3"}
+	h, run := helmHarness(t, step, helmSettings(), nil)
+	h.deps.WorkspaceBucket = ""
+	m, state := run()
+	if c, ok := check(m, "site", "workspace configured"); state != "failed" || !ok || c.Status != "failed" || !strings.Contains(c.Detail, "YUMDRAKE_WORKSPACE_BUCKET") {
+		t.Errorf("state %q, check %+v (%v)", state, c, ok)
+	}
+}

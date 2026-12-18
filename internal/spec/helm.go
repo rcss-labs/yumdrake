@@ -81,11 +81,13 @@ func (h HelmStep) ChartKind() string {
 }
 
 // HelmLock is the lock a filled-in helm step that changes its release takes,
-// "" for any other step: helm:<account>:<run_in>:<cluster>:<namespace>/<release>.
+// "" for any other step: helm:<account>:<cluster>:<namespace>/<release>. It
+// leaves run_in out: clusters of the same name in two regions share a lock,
+// which serialises more than needed but is the safe side.
 func (s Step) HelmLock(account string) string {
 	if s.Helm == nil || !HelmChangesRelease(s.Use) {
 		return ""
 	}
 	h := s.Helm
-	return "helm:" + account + ":" + s.RunIn + ":" + h.Cluster + ":" + h.Namespace + "/" + h.Release
+	return "helm:" + account + ":" + h.Cluster + ":" + h.Namespace + "/" + h.Release
 }

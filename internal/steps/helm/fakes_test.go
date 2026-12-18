@@ -207,6 +207,8 @@ type fakeTasks struct {
 	// onTask, when set and returning handled, replaces the default behaviour.
 	onTask func(t runcode.Task, call int) (res runcode.TaskResult, out *queue.Outcome, handled bool)
 	calls  map[string]int
+	// checkpointAtStart is the leg's last checkpoint at the moment each phase's RunTask was entered.
+	checkpointAtStart map[string][]byte
 }
 
 func (f *fakeTasks) RunTask(ctx context.Context, env runner.Env, _ queue.Claimed, t runcode.Task) (runcode.TaskResult, *queue.Outcome) {
@@ -217,6 +219,10 @@ func (f *fakeTasks) RunTask(ctx context.Context, env runner.Env, _ queue.Claimed
 	}
 	f.calls[t.Phase]++
 	call := f.calls[t.Phase]
+	if f.checkpointAtStart == nil {
+		f.checkpointAtStart = map[string][]byte{}
+	}
+	f.checkpointAtStart[t.Phase] = append([]byte(nil), f.h.env.Resumed...)
 	f.mu.Unlock()
 	// RunTask keeps its progress through env; do the same so the wrapper is exercised.
 	var progress struct{ Calls int }

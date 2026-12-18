@@ -1102,10 +1102,10 @@ func (s Step) WrittenS3Locations() []string {
 // UsesWorkspace says whether the step reads or writes the run's workspace.
 func (s Step) UsesWorkspace() bool {
 	switch s.Use {
-	case "run-code", "s3-publish", "git-checkout", ActionTerragruntPlan, ActionTerragruntApply:
+	case "run-code", "s3-publish", "git-checkout", ActionTerragruntPlan, ActionTerragruntApply,
+		ActionHelmDiff, ActionHelmUpgrade, ActionHelmRollback, ActionHelmUninstall:
+		// Every helm step keeps files in the run workspace (inspect folder, act result).
 		return true
-	case ActionHelmDiff, ActionHelmUpgrade:
-		return s.From != ""
 	case "s3-action":
 		return s.Do == "get" || s.Do == "put"
 	case "lambda-deploy":
@@ -1117,7 +1117,7 @@ func (s Step) UsesWorkspace() bool {
 // ActionUsesWorkspace says whether some step of the action uses the workspace;
 // an s3-action only does with do: get or put.
 func ActionUsesWorkspace(use string) bool {
-	return use == "run-code" || IsTerragrunt(use) || use == "s3-publish" || use == "s3-action" || use == "git-checkout" || use == "lambda-deploy" || IsHelmWithChart(use)
+	return use == "run-code" || IsTerragrunt(use) || use == "s3-publish" || use == "s3-action" || use == "git-checkout" || use == "lambda-deploy" || IsHelm(use)
 }
 
 // WorkspaceReads lists the workspace paths the step reads.

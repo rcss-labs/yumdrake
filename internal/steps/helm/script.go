@@ -21,7 +21,6 @@ var (
 	chartVersion     = regexp.MustCompile(`^v?[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]*)?$`)
 	ociChartPattern  = regexp.MustCompile(`^oci://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._-]+)+$`)
 	chartNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,99}$`)
-	httpsURLPattern  = regexp.MustCompile(`^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~%/-]*)?$`)
 	ociURLPattern    = regexp.MustCompile(`^oci://([A-Za-z0-9.-]+(:[0-9]+)?)(/[A-Za-z0-9._/-]*)?$`)
 	setKeyPattern    = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.\-\[\]]{0,252}$`)
 	ecrHostPattern   = regexp.MustCompile(`^[0-9]+\.dkr\.ecr\.([a-z0-9-]+)\.amazonaws\.com(\.cn)?$`)
@@ -90,7 +89,7 @@ func (c *checked) checkChart() error {
 		if !chartNamePattern.MatchString(in.Chart) {
 			return errors.New("helm: Chart is not a chart name")
 		}
-		if !httpsURLPattern.MatchString(in.Repo) {
+		if spec.HelmRepoURLProblem(in.Repo) != "" {
 			return errors.New("helm: Repo is not an https:// URL")
 		}
 	case spec.HelmChartLocal:
@@ -139,7 +138,7 @@ func (c *checked) checkLogin() error {
 	in := c.in
 	switch {
 	case in.Login && in.ChartKind == spec.HelmChartRepo:
-		if in.RepositoryURL != in.Repo && !httpsURLPattern.MatchString(in.RepositoryURL) {
+		if in.RepositoryURL != in.Repo && spec.HelmRepoURLProblem(in.RepositoryURL) != "" {
 			return errors.New("helm: RepositoryURL is not an https:// URL")
 		}
 	case in.Login && in.ChartKind == spec.HelmChartOCI:
@@ -210,8 +209,19 @@ done
 	b.line(`export HELM_CACHE_HOME HELM_CONFIG_HOME HELM_DATA_HOME HELM_REGISTRY_CONFIG HELM_REPOSITORY_CONFIG HELM_REPOSITORY_CACHE`)
 	b.line(`mkdir -p "$yd_tmp/helm/cache" "$yd_tmp/helm/config" "$yd_tmp/helm/data" || yd_fail %d 'could not make a temporary folder'`, ExitMissingTool)
 	b.line(`HELM_NO_COLOR=1; export HELM_NO_COLOR`)
-	// Only Helm's own "Error:" lines are ever printed, never its other output.
-	b.raw(`yd_errs() { [ -f "$yd_tmp/err" ] && awk '/^Error:/ && n < 5 { print substr($0, 1, 300); n++ }' "$yd_tmp/err" >&2 || true; }
+	// Only Helm's own "Error:" lines are ever printed, never its other output,
+	// and never a value in them: Kubernetes validation errors quote the value
+	// they refuse, so each "..." span and the text after "Invalid value:" go.
+	b.raw(`yd_errs() { [ -f "$yd_tmp/err" ] && awk '
+function redact(s,  i) {
+  gsub(/"[^"]*"/, "\001", s)
+  i = index(s, "\"")
+  if (i) s = substr(s, 1, i - 1) "\001"
+  sub(/Invalid value:.*/, "Invalid value: \002", s)
+  gsub(/\001/, "\"***\"", s); gsub(/\002/, "***", s)
+  return s
+}
+/^Error:/ && n < 5 { print substr(redact($0), 1, 300); n++ }' "$yd_tmp/err" >&2 || true; }
 `)
 	b.line(`KUBECONFIG="$yd_tmp/kubeconfig"; export KUBECONFIG`)
 	b.line(`aws eks update-kubeconfig --name %s --region %s --kubeconfig "$yd_tmp/kubeconfig" >/dev/null 2>"$yd_tmp/err" || { yd_errs; yd_fail %d %s; }`,
@@ -276,7 +286,15 @@ done
 
 // history defines yd_history, which sets yd_cur to the release's current
 // revision (0: not installed) and leaves every revision in $yd_tmp/revs.
-func (b *scriptBuilder) history(c checked) {
+func (b *scriptBuilder) history(c checked) { b.historyExiting(c, ExitCluster, "") }
+
+// historyAfterChange reads the revision after a change that succeeded: a
+// failure exits ExitRevisionUnread, so the leg says the change was made.
+func (b *scriptBuilder) historyAfterChange(c checked) {
+	b.historyExiting(c, ExitRevisionUnread, "the change was made, but ")
+}
+
+func (b *scriptBuilder) historyExiting(c checked, exit int, prefix string) {
 	b.line(`yd_history() {`)
 	b.line(`  if helm history %s -n %s -o json > "$yd_tmp/hist" 2> "$yd_tmp/err"; then`, quote(c.in.Release), quote(c.in.Namespace))
 	b.raw(`    grep -o '"revision":[0-9]*' "$yd_tmp/hist" | sed 's/.*://' > "$yd_tmp/revs" || : > "$yd_tmp/revs"
@@ -285,9 +303,9 @@ func (b *scriptBuilder) history(c checked) {
     : > "$yd_tmp/revs"; yd_cur=0
   else
 `)
-	b.line(`    yd_errs; yd_fail %d 'helm could not read the release history: the cluster did not answer'`, ExitCluster)
+	b.line(`    yd_errs; yd_fail %d %s`, exit, quote(prefix+"helm could not read the release history: the cluster did not answer"))
 	b.line(`  fi`)
-	b.line(`  case $yd_cur in ''|*[!0-9]*) yd_fail %d 'could not read the release revision' ;; esac`, ExitCluster)
+	b.line(`  case $yd_cur in ''|*[!0-9]*) yd_fail %d %s ;; esac`, exit, quote(prefix+"could not read the release revision"))
 	b.line(`}`)
 	b.line(`yd_history`)
 }
@@ -325,9 +343,9 @@ func (b *scriptBuilder) keepInspect(c checked, meta string, args string) {
 // keepResult writes the result file: the release's revision after the change.
 func (b *scriptBuilder) keepResult(c checked, revision string) {
 	if c.outDir != "" {
-		b.line(`mkdir -p %s || yd_fail %d 'could not make the result folder'`, c.outDir, ExitHelmFailed)
+		b.line(`mkdir -p %s || yd_fail %d 'the change was made, but the result folder could not be made'`, c.outDir, ExitRevisionUnread)
 	}
-	b.line(`printf 'revision=%%s\n' %s > %s || yd_fail %d 'could not keep the result'`, revision, c.out, ExitHelmFailed)
+	b.line(`printf 'revision=%%s\n' %s > %s || yd_fail %d 'the change was made, but the result could not be kept'`, revision, c.out, ExitRevisionUnread)
 }
 
 // requireRevision refuses to go on unless the release is at the revision the inspect task saw.
@@ -390,8 +408,8 @@ func UpgradeScript(in ScriptInput, m Meta) (string, error) {
 	}
 	b.line(`helm upgrade --install %s "$yd_chart" -n %s --wait %s --timeout %ds%s > /dev/null 2> "$yd_tmp/err" || { yd_errs; yd_fail %d 'helm upgrade failed'; }`,
 		quote(in.Release), quote(in.Namespace), atomic, c.timeoutSeconds, c.flags, ExitHelmFailed)
-	b.history(c)
-	b.line(`[ "$yd_cur" -gt 0 ] || yd_fail %d 'the release is not there after the upgrade'`, ExitHelmFailed)
+	b.historyAfterChange(c)
+	b.line(`[ "$yd_cur" -gt 0 ] || yd_fail %d 'the change was made, but the release is not there after the upgrade'`, ExitRevisionUnread)
 	b.keepResult(c, `"$yd_cur"`)
 	return b.String(), nil
 }
@@ -444,7 +462,7 @@ func RollbackScript(in ScriptInput, m Meta) (string, error) {
 	b.line(`grep -qx %d "$yd_tmp/revs" || yd_fail %d 'the target revision is no longer in the release history'`, m.Target, ExitNotFound)
 	b.line(`helm rollback %s %d -n %s %s > /dev/null 2> "$yd_tmp/err" || { yd_errs; yd_fail %d 'helm rollback failed'; }`,
 		quote(in.Release), m.Target, quote(in.Namespace), c.timeoutFlags(), ExitHelmFailed)
-	b.history(c)
+	b.historyAfterChange(c)
 	b.keepResult(c, `"$yd_cur"`)
 	return b.String(), nil
 }

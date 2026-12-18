@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
@@ -17,6 +16,7 @@ import (
 
 	"github.com/rcss-labs/yumdrake/internal/audit"
 	"github.com/rcss-labs/yumdrake/internal/auth"
+	"github.com/rcss-labs/yumdrake/internal/spec"
 	"github.com/rcss-labs/yumdrake/internal/store"
 )
 
@@ -157,9 +157,7 @@ func helmRepositoryURLProblem(raw string) string {
 	}
 	switch {
 	case strings.HasPrefix(raw, "https://"):
-		u, err := url.Parse(raw)
-		if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.ForceQuery || u.RawQuery != "" ||
-			u.Fragment != "" || strings.Contains(raw, "#") || strings.Contains(raw, "@") {
+		if spec.HelmRepoURLProblem(raw) != "" {
 			return messageHelmRepositoryURL
 		}
 	case strings.HasPrefix(raw, "oci://"):
@@ -212,10 +210,11 @@ func helmRepositoryUsernameProblem(username string) string {
 // helmPasswordHint is the last four characters of a password, to show which
 // one is set, or "" when the password is too short for that to be safe.
 func helmPasswordHint(password string) string {
-	if len(password) < 8 {
+	runes := []rune(password)
+	if len(runes) < 8 {
 		return ""
 	}
-	return password[len(password)-4:]
+	return string(runes[len(runes)-4:])
 }
 
 // helmRepositoryRequest is the body of a create (Version ignored) and of an

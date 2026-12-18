@@ -234,32 +234,64 @@ func TestTakeoverReattachesToTheOpenRequest(t *testing.T) {
 }
 
 func TestActExitStatusesAreWorded(t *testing.T) {
+	type tc struct {
+		kind   string
+		status int
+		want   string
+	}
+	var cases []tc
 	for status, want := range map[int]string{
-		ExitStale:       "the release, chart or values changed since the diff; nothing was changed; run the job again",
-		ExitVersion:     "the image's helm or helm-diff is not the version Admin, Helm pins",
-		ExitCluster:     "the run location's task role could not reach cluster prod: check its EKS access entry",
-		ExitMissingTool: "the image lacks helm, the helm-diff plugin, aws or sha256sum",
-		ExitLogin:       "the login to the chart repository failed",
-		ExitChart:       "the chart could not be pulled or packaged",
-		ExitDiff:        "helm diff failed",
-		ExitHelmFailed:  "helm failed",
-		ExitNotFound:    "the release or the revision does not exist",
+		ExitStale:          "the release, chart or values changed since the diff; nothing was changed; run the job again",
+		ExitVersion:        "the image's helm or helm-diff is not the version Admin, Helm pins",
+		ExitCluster:        "the run location's task role could not reach cluster prod: check its EKS access entry",
+		ExitMissingTool:    "the image lacks helm, the helm-diff plugin, aws or sha256sum",
+		ExitLogin:          "the login to the chart repository failed",
+		ExitChart:          "the chart could not be pulled or packaged",
+		ExitDiff:           "helm diff failed",
+		ExitNotFound:       "the release or the revision does not exist",
+		ExitRevisionUnread: "the change was made, but the release's new revision could not be read; check it with helm history",
 	} {
-		h := newHarness(t, spec.ActionHelmUpgrade)
+		cases = append(cases, tc{spec.ActionHelmUpgrade, status, want})
+	}
+	cases = append(cases,
+		tc{spec.ActionHelmUpgrade, ExitHelmFailed, "helm upgrade failed; --atomic rolled it back; see the log"},
+		tc{spec.ActionHelmRollback, ExitHelmFailed, "helm rollback failed; see the log"},
+		tc{spec.ActionHelmUninstall, ExitHelmFailed, "helm uninstall failed; see the log"},
+	)
+	for _, c := range cases {
+		h := newHarness(t, c.kind)
+		if c.kind != spec.ActionHelmUpgrade {
+			h.step.Approvers = &spec.Approvers{Groups: []string{"ops"}}
+		}
 		h.tasks.onTask = func(task runcode.Task, _ int) (runcode.TaskResult, *queue.Outcome, bool) {
 			if task.Phase != "act" {
 				return runcode.TaskResult{}, nil, false
 			}
-			return runcode.TaskResult{ExitStatus: exitStatus(status)}, &queue.Outcome{State: "failed", FailureShort: "the code exited with status"}, true
+			return runcode.TaskResult{ExitStatus: exitStatus(c.status)}, &queue.Outcome{State: "failed", FailureShort: "the code exited with status"}, true
 		}
 		out := h.execute()
 		wantState(t, out, "failed")
-		if !strings.Contains(out.FailureShort, want) {
-			t.Errorf("exit %d: short = %q, want %q", status, out.FailureShort, want)
+		if !strings.Contains(out.FailureShort, c.want) {
+			t.Errorf("%s exit %d: short = %q, want %q", c.kind, c.status, out.FailureShort, c.want)
 		}
 		if view, _ := viewOf(t, out); view.Phase != PhaseFailed {
-			t.Errorf("exit %d: view = %+v", status, view)
+			t.Errorf("%s exit %d: view = %+v", c.kind, c.status, view)
 		}
+	}
+}
+
+func TestActStartedIsCheckpointedBeforeTheActTaskStarts(t *testing.T) {
+	h := newHarness(t, spec.ActionHelmUpgrade)
+	wantState(t, h.execute(), "succeeded")
+	var atInspect, atAct legState
+	if err := json.Unmarshal(h.tasks.checkpointAtStart["inspect"], &atInspect); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(h.tasks.checkpointAtStart["act"], &atAct); err != nil {
+		t.Fatal(err)
+	}
+	if atInspect.ActStarted || !atAct.ActStarted {
+		t.Errorf("ActStarted at the inspect task %v, at the act task %v; the act task must be recorded before it starts", atInspect.ActStarted, atAct.ActStarted)
 	}
 }
 
@@ -381,7 +413,7 @@ func TestRepositoryCredentialsThatCannotBeReadFailTheLegBeforeAnyTask(t *testing
 	h := newHarness(t, spec.ActionHelmUpgrade)
 	privateRepository(t, h)
 	h.repository = func(context.Context, string) (store.HelmRepository, []byte, error) {
-		return store.HelmRepository{}, []byte("not a sealed password"), nil
+		return store.HelmRepository{Name: "corp", URL: "oci://registry.example/charts"}, []byte("not a sealed password"), nil
 	}
 	out := h.execute()
 	wantState(t, out, "failed")
@@ -427,5 +459,95 @@ func TestRealParsersReadTheTasksFiles(t *testing.T) {
 	}
 	if view, _ := viewOf(t, out); view.Summary == nil || view.Summary.Add != 1 || view.Summary.Change != 1 {
 		t.Errorf("view = %+v", view)
+	}
+}
+
+func TestTakeoverAfterActStartedAdoptsEvenWhenTheRepositoryCannotBeRead(t *testing.T) {
+	h := newHarness(t, spec.ActionHelmUpgrade).withApprovers()
+	h.noWaiter = true // adopting needs no approval engine either
+	privateRepository(t, h)
+	h.repository = func(context.Context, string) (store.HelmRepository, []byte, error) {
+		return store.HelmRepository{}, nil, errors.New("database is down")
+	}
+	state, _ := json.Marshal(legState{
+		Summary:    &Summary{Add: 1},
+		Meta:       &Meta{Revision: 3, ChartDigest: sampleDigest, Render: sampleRender},
+		ActStarted: true, View: &View{Phase: PhaseChanging, Release: "api", ApprovedBy: []string{"A"}},
+	})
+	h.env.Resumed = state
+	out := h.execute()
+	wantState(t, out, "succeeded")
+	act := h.tasks.task("act")
+	if strings.Join(h.tasks.phases(), ",") != "act" || len(act.Vars) != 0 || len(act.Masks) != 0 {
+		t.Errorf("phases %v, vars %v, masks %v", h.tasks.phases(), act.Vars, act.Masks)
+	}
+	if !strings.Contains(h.lines(), "warn:") {
+		t.Errorf("no warning in the log:\n%s", h.lines())
+	}
+}
+
+func TestRepositoryURLThatChangedSinceThePlanFailsTheLeg(t *testing.T) {
+	const want = "repository corp's URL changed since the plan; run the job again"
+	moved := func(h *harness, url string) {
+		inner := h.repository
+		h.repository = func(ctx context.Context, name string) (store.HelmRepository, []byte, error) {
+			repo, sealed, err := inner(ctx, name)
+			repo.URL = url
+			return repo, sealed, err
+		}
+	}
+	t.Run("oci chart outside the repository's URL", func(t *testing.T) {
+		h := newHarness(t, spec.ActionHelmUpgrade)
+		privateRepository(t, h)
+		moved(h, "oci://registry.example/chart") // a prefix, but not at a "/" boundary
+		out := h.execute()
+		wantState(t, out, "failed")
+		if out.FailureShort != want || len(h.tasks.phases()) != 0 {
+			t.Errorf("short = %q, phases %v", out.FailureShort, h.tasks.phases())
+		}
+	})
+	t.Run("repo chart whose repo moved", func(t *testing.T) {
+		h := newHarness(t, spec.ActionHelmUpgrade)
+		privateRepository(t, h)
+		h.pl.ChartKind, h.pl.Chart, h.pl.Repo = spec.HelmChartRepo, "api", "https://charts.example/stable"
+		moved(h, "https://evil.example/stable")
+		out := h.execute()
+		wantState(t, out, "failed")
+		if out.FailureShort != want || len(h.tasks.phases()) != 0 {
+			t.Errorf("short = %q, phases %v", out.FailureShort, h.tasks.phases())
+		}
+	})
+	t.Run("a trailing slash is not a change, and the pinned URL goes to the script", func(t *testing.T) {
+		h := newHarness(t, spec.ActionHelmUpgrade)
+		privateRepository(t, h)
+		h.pl.ChartKind, h.pl.Chart, h.pl.Repo = spec.HelmChartRepo, "api", "https://charts.example/stable"
+		moved(h, "https://charts.example/stable/")
+		wantState(t, h.execute(), "succeeded")
+		if code := h.tasks.task("inspect").Code; !strings.Contains(code, "repo=https://charts.example/stable ") && !strings.HasSuffix(code, "repo=https://charts.example/stable") {
+			t.Errorf("code = %q", code)
+		}
+	})
+}
+
+func TestShortUsernamesAreNotMasked(t *testing.T) {
+	h := newHarness(t, spec.ActionHelmUpgrade)
+	privateRepository(t, h)
+	inner := h.repository
+	h.repository = func(ctx context.Context, name string) (store.HelmRepository, []byte, error) {
+		repo, sealed, err := inner(ctx, name)
+		repo.Username = "ci"
+		return repo, sealed, err
+	}
+	wantState(t, h.execute(), "succeeded")
+	task := h.tasks.task("act")
+	if strings.Join(task.Masks, "|") != secretPassword {
+		t.Errorf("masks = %v, want only the password", task.Masks)
+	}
+	vars := map[string]string{}
+	for _, v := range task.Vars {
+		vars[v.Name] = v.Value
+	}
+	if vars[UsernameVar] != "ci" {
+		t.Errorf("the username still goes to the task: %v", vars)
 	}
 }

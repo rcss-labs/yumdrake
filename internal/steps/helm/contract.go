@@ -59,6 +59,8 @@ const (
 	ExitStale       = 16 // the release, the chart or the render moved since the inspect task
 	ExitHelmFailed  = 17 // helm upgrade, rollback or uninstall failed
 	ExitNotFound    = 18 // helm-rollback: the release or the revision does not exist
+	// ExitRevisionUnread: the change was made, but the release's new revision could not be read.
+	ExitRevisionUnread = 19
 )
 
 // Environment variables of a task that logs in to a private repository; the
