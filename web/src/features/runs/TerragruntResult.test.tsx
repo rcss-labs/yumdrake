@@ -67,10 +67,16 @@ describe('TerragruntResult', () => {
     expect(within(app).queryByText('update')?.tagName).not.toBe('STRONG')
   })
 
-  it('says when the changes of a unit were cut', () => {
+  it('shows the counts of each unit next to its table', () => {
+    render(<TerragruntResult view={{ phase: 'planned', summary }} />)
+    expect(screen.getByText('network: 1 to add, 0 to change, 0 to destroy')).toBeInTheDocument()
+    expect(screen.getByText('app: 1 to add, 1 to change, 2 to destroy')).toBeInTheDocument()
+  })
+
+  it('says when the changes of a unit were cut, and that the counts are exact', () => {
     const truncated: TerragruntSummary = { ...summary, units: [{ ...network, truncated: true }] }
     render(<TerragruntResult view={{ phase: 'planned', summary: truncated }} />)
-    expect(screen.getByText('and more, not listed')).toBeInTheDocument()
+    expect(screen.getByText('and more, not listed (the counts above are exact)')).toBeInTheDocument()
   })
 
   it('says a unit without changes has none', () => {
@@ -85,10 +91,11 @@ describe('TerragruntResult', () => {
     expect(screen.queryByRole('table')).not.toBeInTheDocument()
   })
 
-  it('names the approvers and the commit', () => {
-    render(<TerragruntResult view={{ phase: 'applied', approved_by: ['ana', 'ben'], commit: 'abc123' }} />)
+  it('names the approvers and the commit, cut to twelve characters', () => {
+    render(<TerragruntResult view={{ phase: 'applied', approved_by: ['ana', 'ben'], commit: '0123456789abcdef0123' }} />)
     expect(screen.getByText('Approved by ana, ben')).toBeInTheDocument()
-    expect(screen.getByText('Commit abc123')).toBeInTheDocument()
+    expect(screen.getByText('Commit 0123456789ab')).toBeInTheDocument()
+    expect(screen.queryByText(/0123456789abcdef/)).not.toBeInTheDocument()
   })
 
   it('points to the log for the full output', () => {

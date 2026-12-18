@@ -372,10 +372,17 @@ describe("describeStep", () => {
       "Size: cpu 2048, memory 4096",
       "Parallelism: 4 at a time",
       "Timeouts: plan 10 minutes, apply 30 minutes",
+      "Approval timeout: 24 hours",
       "Destroy: allowed",
       "Outputs: vpc_id, subnet_ids",
       "Plan files: deleted at the end of the step",
     ]);
+  });
+
+  it("words a terragrunt step without pinned settings the way the CLI does, not with empty names", () => {
+    const words = describeStep(step({ use: "terragrunt-apply", terragrunt: undefined }));
+    expect(words.headline).toBe("The plan pinned no settings for this step");
+    expect(words.details).toEqual([]);
   });
 
   it("says refused for a destroy that is not allowed and no changes for a plan that expects none", () => {

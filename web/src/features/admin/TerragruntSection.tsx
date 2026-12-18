@@ -80,14 +80,14 @@ function TerragruntForm({ settings }: { settings: TerragruntSettings }) {
         />
       </Field>
       <div className="conn-grid">
-        <Field label="Plan timeout" hint="Minutes.">
-          <TextInput type="number" min={1} value={planMinutes} onChange={(event) => setPlanMinutes(event.target.value)} />
+        <Field label="Plan timeout" hint="Minutes, 1 to 360">
+          <TextInput type="number" min={1} max={360} value={planMinutes} onChange={(event) => setPlanMinutes(event.target.value)} />
         </Field>
-        <Field label="Approval timeout" hint="Minutes.">
-          <TextInput type="number" min={1} value={approvalMinutes} onChange={(event) => setApprovalMinutes(event.target.value)} />
+        <Field label="Approval timeout" hint="Minutes, 5 to 10080">
+          <TextInput type="number" min={5} max={10080} value={approvalMinutes} onChange={(event) => setApprovalMinutes(event.target.value)} />
         </Field>
-        <Field label="Apply timeout" hint="Minutes.">
-          <TextInput type="number" min={1} value={applyMinutes} onChange={(event) => setApplyMinutes(event.target.value)} />
+        <Field label="Apply timeout" hint="Minutes, 1 to 360">
+          <TextInput type="number" min={1} max={360} value={applyMinutes} onChange={(event) => setApplyMinutes(event.target.value)} />
         </Field>
       </div>
       <Field label="Max parallelism" hint="Passed as --parallelism for all: true. From 1 to 64.">

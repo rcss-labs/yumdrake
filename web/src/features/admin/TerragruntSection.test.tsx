@@ -42,9 +42,22 @@ describe('the Terragrunt section', () => {
     expect(screen.queryByText('Terragrunt steps fail their plan until an image is set.')).not.toBeInTheDocument()
   })
 
+  it('says the range of each timeout in minutes, and the inputs carry the same limits', async () => {
+    await openSection()
+    expect(screen.getByLabelText('Plan timeout')).toHaveAccessibleDescription('Minutes, 1 to 360')
+    expect(screen.getByLabelText('Plan timeout')).toHaveAttribute('min', '1')
+    expect(screen.getByLabelText('Plan timeout')).toHaveAttribute('max', '360')
+    expect(screen.getByLabelText('Approval timeout')).toHaveAccessibleDescription('Minutes, 5 to 10080')
+    expect(screen.getByLabelText('Approval timeout')).toHaveAttribute('min', '5')
+    expect(screen.getByLabelText('Approval timeout')).toHaveAttribute('max', '10080')
+    expect(screen.getByLabelText('Apply timeout')).toHaveAccessibleDescription('Minutes, 1 to 360')
+    expect(screen.getByLabelText('Apply timeout')).toHaveAttribute('min', '1')
+    expect(screen.getByLabelText('Apply timeout')).toHaveAttribute('max', '360')
+  })
+
   it('saves the timeouts converted to seconds', async () => {
     await openSection()
-    await userEvent.type(screen.getByLabelText('Image'), digest)
+    await userEvent.type(screen.getByLabelText('Image'), ` ${digest}`)
     await userEvent.clear(screen.getByLabelText('Plan timeout'))
     await userEvent.type(screen.getByLabelText('Plan timeout'), '20')
     await userEvent.clear(screen.getByLabelText('Approval timeout'))
