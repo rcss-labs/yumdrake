@@ -146,7 +146,6 @@ func RegisterExecutors(ctx context.Context, log *slog.Logger, cfg config.Runner,
 	deps := resolveDeps(cfg, pool, id, copies, githubClient)
 	// The steps that pause for an approval put this in their Deps as they are registered below.
 	approvals := NewApprovalWaiter(pool)
-	_ = approvals
 	r.Register("resolve", resolve.New(deps))
 	r.Register("revalidate", revalidate.New(deps))
 	r.Register("copy-config", copyconfig.New(copyconfig.Deps{
@@ -219,14 +218,14 @@ func RegisterExecutors(ctx context.Context, log *slog.Logger, cfg config.Runner,
 	if !ok {
 		return fmt.Errorf("the artifact store cannot keep files, which s3-publish needs")
 	}
-	registerGenericSteps(cfg, id, pool, files, githubClient, r)
+	registerGenericSteps(cfg, id, pool, files, githubClient, approvals, r)
 	return nil
 }
 
 // registerGenericSteps registers the actions of frontend jobs: s3-action,
 // git-checkout,
 // run-code, s3-publish, cf-invalidation and cf-origin.
-func registerGenericSteps(cfg config.Runner, id identity, pool *pgxpool.Pool, copies artifacts.FileStore, githubClient func(ctx context.Context, owner string) (*github.Client, error), r Registrar) {
+func registerGenericSteps(cfg config.Runner, id identity, pool *pgxpool.Pool, copies artifacts.FileStore, githubClient func(ctx context.Context, owner string) (*github.Client, error), approvals approval.Waiter, r Registrar) {
 	clientOf := func(c aws.Config) workspace.S3 {
 		return s3.NewFromConfig(c, func(o *s3.Options) { o.UsePathStyle = cfg.AWS.UsePathStyleS3() })
 	}
@@ -288,9 +287,8 @@ func registerGenericSteps(cfg config.Runner, id identity, pool *pgxpool.Pool, co
 		PollEvery:      cfg.RolloutPoll,
 	}
 	r.Register("run-code", runcode.New(runCodeDeps))
-	// Approvals stays nil until the approval engine's adapter lands: a terragrunt-apply leg then fails before its plan task starts.
 	terragruntDeps := terragrunt.Deps{
-		Tasks: runcode.NewTasks(runCodeDeps), Cipher: id.cipher,
+		Tasks: runcode.NewTasks(runCodeDeps), Approvals: approvals, Cipher: id.cipher,
 		Store: runCodeDeps.Store, Workspace: runCodeDeps.Workspace, PollEvery: cfg.RolloutPoll,
 	}
 	r.Register(spec.ActionTerragruntPlan, terragrunt.NewPlan(terragruntDeps))
