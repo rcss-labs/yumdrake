@@ -64,9 +64,6 @@ func (p *parser) terraDuckTelStep(n *yaml.Node, fields map[string]*yaml.Node, st
 			t.AllowDestroy = *value
 		}
 	}
-	if step.Use == UseTerraDuckTelApply {
-		t.Approve = parseTerraDuckTelApprove(p, n, fields["approve"])
-	}
 	if node := fields["expect"]; node != nil {
 		t.Expect = p.oneOf(node, "expect", []string{TerraDuckTelExpectNoChanges})
 	}
@@ -76,54 +73,6 @@ func (p *parser) terraDuckTelStep(n *yaml.Node, fields map[string]*yaml.Node, st
 	if node := fields["max_age"]; node != nil {
 		t.MaxAge = p.duration(node, "max_age")
 	}
-}
-
-// parseTerraDuckTelApprove reads approve: of a terraducktel-apply step (stepNode
-// is the step, node its approve value or nil): required, groups and users each
-// a list of names, at least one entry in all. Both the parse and the "approve
-// required" rule live here, so wiring in the approval engine deletes this one
-// function.
-//
-// TODO(approvals): temporary. The approval engine will own this parse; when
-// its contract is on main, replace this function with the engine's parser and
-// TerraDuckTelApprove with its type. The YAML shape stays.
-func parseTerraDuckTelApprove(p *parser, stepNode, n *yaml.Node) *TerraDuckTelApprove {
-	if n == nil {
-		p.add(stepNode.Line, "terraducktel-apply needs approve: (groups and/or users) — a person approves between the plan and the apply")
-		return nil
-	}
-	fields := p.fields(n, "approve", "groups", "users")
-	if fields == nil {
-		return nil
-	}
-	approve := &TerraDuckTelApprove{}
-	read := func(key string) []string {
-		node := fields[key]
-		if node == nil {
-			return nil
-		}
-		if node.Kind != yaml.SequenceNode {
-			p.add(node.Line, "approve.%s must be a list, found %s", key, describe(node))
-			return nil
-		}
-		var names []string
-		for _, item := range node.Content {
-			p.noteTemplate(item)
-			if name := p.text(item, "approve."+key+" entry"); name != "" {
-				if strings.IndexFunc(name, unicode.IsControl) >= 0 {
-					p.add(item.Line, "approve.%s entry must not contain control characters", key)
-				}
-				names = append(names, name)
-			}
-		}
-		return names
-	}
-	approve.Groups = read("groups")
-	approve.Users = read("users")
-	if len(approve.Groups)+len(approve.Users) == 0 {
-		p.add(n.Line, "approve needs at least one group or user")
-	}
-	return approve
 }
 
 // terraDuckTelWorkspace reads workspace: a name (placeholders allowed), or a
@@ -274,10 +223,6 @@ func (t *TerraDuckTelStep) clone() *TerraDuckTelStep {
 	out.Workspace.Tags = copyStringMap(t.Workspace.Tags)
 	out.Variables = copyStringMap(t.Variables)
 	out.SecretVariables = copyStringMap(t.SecretVariables)
-	if t.Approve != nil {
-		approve := TerraDuckTelApprove{Groups: append([]string(nil), t.Approve.Groups...), Users: append([]string(nil), t.Approve.Users...)}
-		out.Approve = &approve
-	}
 	return &out
 }
 

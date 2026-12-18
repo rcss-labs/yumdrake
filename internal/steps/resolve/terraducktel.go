@@ -110,8 +110,8 @@ func (s *serviceRun) planTerraDuckTel(ctx context.Context, step spec.Step, plan 
 		ApplyTimeout:    connection.ApplyTimeout,
 		DriftStatus:     detailed.DriftStatus,
 	}
-	if block.Approve != nil {
-		tdt.ApproverGroups, tdt.ApproverUsers = block.Approve.Groups, block.Approve.Users
+	if step.Approvers != nil {
+		tdt.ApproverGroups, tdt.ApproverUsers = step.Approvers.Groups, step.Approvers.Users
 	}
 	plan.TerraDuckTel = tdt
 

@@ -93,8 +93,9 @@ func TestATerraDuckTelPlanRecordsWhatItResolved(t *testing.T) {
 	block.Branch = "main"
 	block.Variables = map[string]string{"size": "small"}
 	block.AllowDestroy = true
-	block.Approve = &spec.TerraDuckTelApprove{Groups: []string{"ops"}, Users: []string{"ann"}}
-	m, plan := tdtPlan(t, tdtStep(spec.UseTerraDuckTelApply, block), planner, nil)
+	step := tdtStep(spec.UseTerraDuckTelApply, block)
+	step.Approvers = &spec.Approvers{Groups: []string{"ops"}, Users: []string{"ann"}}
+	m, plan := tdtPlan(t, step, planner, nil)
 
 	got := plan.TerraDuckTel
 	if got == nil || plan.Unreadable {

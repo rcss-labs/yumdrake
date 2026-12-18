@@ -45,7 +45,6 @@ func TestTerraDuckTelStepsParse(t *testing.T) {
 			Variables:       map[string]string{"image_tag": "{version}", "region": "eu-west-1"},
 			SecretVariables: map[string]string{"db_password": "payments_db_password"},
 			AllowDestroy:    true,
-			Approve:         &TerraDuckTelApprove{Groups: []string{"platform"}, Users: []string{"alice@example.com"}},
 		}
 		if !reflect.DeepEqual(step.TerraDuckTel, want) {
 			t.Fatalf("TerraDuckTel = %+v, want %+v", step.TerraDuckTel, want)
@@ -120,8 +119,8 @@ func TestTerraDuckTelParseRejections(t *testing.T) {
 		manyTags.WriteString("k" + strings.Repeat("a", i+1) + ": x")
 	}
 	cases := []struct{ name, steps, fragment string }{
-		{"apply without approve", tdtApplyBase + "workspace: net}", "terraducktel-apply needs approve: (groups and/or users) — a person approves between the plan and the apply"},
-		{"approve with nothing in it", tdtApplyBase + "workspace: net, approve: {groups: [], users: []}}", "approve needs at least one group or user"},
+		{"apply without approve", tdtApplyBase + "workspace: net}", "uses terraducktel-apply, which needs approve: name the groups or users who approve its change"},
+		{"approve with nothing in it", tdtApplyBase + "workspace: net, approve: {groups: [], users: []}}", "approve.groups must not be empty"},
 		{"approve with an empty name", tdtApplyBase + `workspace: net, approve: {users: [""]}}`, "must not be empty"},
 		{"approve with an unknown key", tdtApplyBase + "workspace: net, approve: {teams: [a]}}", `unknown field "teams"`},
 		{"approve groups as text", tdtApplyBase + "workspace: net, approve: {groups: platform}}", "must be a list"},

@@ -21,8 +21,7 @@ func terraDuckTelPlanFixture(workspace spec.TerraDuckTelWorkspace, use string) (
 		Groups: []spec.Group{{ID: "fe", Services: []string{"site", "docs"}}},
 		Steps: []spec.Step{{Name: "apply-net", Use: use, Group: "fe", TerraDuckTel: &spec.TerraDuckTelStep{
 			Connection: "main", Workspace: workspace,
-			Approve: &spec.TerraDuckTelApprove{Groups: []string{"platform"}},
-		}}},
+		}, Approvers: &spec.Approvers{Groups: []string{"platform"}}}},
 	}
 	return job, inv, Selection{"fe": {Services: map[string]string{"site": "", "docs": ""}}}
 }

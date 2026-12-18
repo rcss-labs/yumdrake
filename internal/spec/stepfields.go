@@ -96,12 +96,12 @@ var stepFieldUses = map[string][]string{
 	"variables":               {UseTerraDuckTelApply, UseTerraDuckTelPlan},
 	"secret_variables":        {UseTerraDuckTelApply, UseTerraDuckTelPlan},
 	"allow_destroy":           {UseTerraDuckTelApply},
-	"approve":                 {UseTerraDuckTelApply},
 	"expect":                  {UseTerraDuckTelPlan},
 	"fail_on":                 {UseTerraDuckTelDrift},
 	"max_age":                 {UseTerraDuckTelDrift},
 	"channel":                 {"slack-message"},
 	"text":                    {"slack-message"},
+	"approve":                 ApproveSteps,
 }
 
 // s3ActionFieldDo maps an s3-action field to the do values that take it.

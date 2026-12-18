@@ -470,6 +470,14 @@ type Step struct {
 	Method  string            `json:"method,omitempty"`
 	Headers map[string]string `json:"headers,omitempty"`
 	Body    string            `json:"body,omitempty"`
+
+	// Approvers is who may decide the step's approval: the approval step's
+	// from, or the approve field of an action in ApproveSteps; nil otherwise.
+	Approvers *Approvers `json:"approvers,omitempty"`
+	// approval: Required is how many distinct people must approve (0 means 1),
+	// Expires how long the request waits (0 means DefaultApprovalExpires).
+	Required int           `json:"required,omitempty"`
+	Expires  time.Duration `json:"expires,omitempty"`
 }
 
 // Retry is a step's permission to be tried again: Attempts is the total number
@@ -514,6 +522,9 @@ type Approval struct {
 	// follow notify.slack), ApprovalSlackNone, or a channel starting with #.
 	Slack string `json:"slack"`
 	Line  int    `json:"line"` // line of approval.when.labels
+	// From narrows who may approve, per label of approval.when; nil means
+	// anyone with the approve grant (see ApprovalFrom).
+	From []ApprovalFrom `json:"from,omitempty"`
 }
 
 // Limits of a job's folder path.

@@ -26,16 +26,6 @@ type TerraDuckTelWorkspace struct {
 	Tags map[string]string `json:"tags,omitempty"`
 }
 
-// TerraDuckTelApprove is who may approve a terraducktel-apply between its plan
-// and its apply. It has the shape of the approval engine's from: field.
-//
-// TODO(approvals): replace with the approval engine's type once its contract
-// is on main; the YAML shape (groups, users) stays the same.
-type TerraDuckTelApprove struct {
-	Groups []string `json:"groups,omitempty"`
-	Users  []string `json:"users,omitempty"`
-}
-
 // Expect values of terraducktel-plan.
 const TerraDuckTelExpectNoChanges = "no-changes"
 
@@ -49,7 +39,7 @@ const TerraDuckTelFailOnDrifted = "drifted"
 //   - apply and plan: Branch (placeholders), Variables (non-secret; values
 //     take placeholders) and SecretVariables (a TerraDuckTel variable name →
 //     the name of a Yumdrake secret).
-//   - apply: AllowDestroy and Approve (required).
+//   - apply: AllowDestroy. Who approves is Step.Approvers (approve:, required).
 //   - plan: Expect ("" or TerraDuckTelExpectNoChanges).
 //   - drift: FailOn ("" or TerraDuckTelFailOnDrifted) and MaxAge (0 means any
 //     age).
@@ -60,7 +50,6 @@ type TerraDuckTelStep struct {
 	Variables       map[string]string     `json:"variables,omitempty"`
 	SecretVariables map[string]string     `json:"secret_variables,omitempty"`
 	AllowDestroy    bool                  `json:"allow_destroy,omitempty"`
-	Approve         *TerraDuckTelApprove  `json:"approve,omitempty"`
 	Expect          string                `json:"expect,omitempty"`
 	FailOn          string                `json:"fail_on,omitempty"`
 	MaxAge          time.Duration         `json:"max_age,omitempty"`

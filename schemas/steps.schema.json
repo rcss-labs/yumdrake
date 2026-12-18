@@ -611,15 +611,6 @@
           "type": "boolean",
           "description": "terraducktel-apply only: true lets the apply destroy resources; default false."
         },
-        "approve": {
-          "type": "object",
-          "description": "terraducktel-apply only, required: who approves between the plan and the apply. At least one group or user.",
-          "additionalProperties": false,
-          "properties": {
-            "groups": { "type": "array", "items": { "type": "string", "minLength": 1 } },
-            "users": { "type": "array", "items": { "type": "string", "minLength": 1 } }
-          }
-        },
         "expect": {
           "enum": ["no-changes"],
           "description": "terraducktel-plan only: no-changes fails the step when the plan has changes."
@@ -632,6 +623,23 @@
           "type": "string",
           "description": "terraducktel-drift only: a Go duration such as 24h; a drift check older than this counts as missing. Default: any age.",
           "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h))+$"
+        },
+        "approve": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "terraducktel-apply and terragrunt-apply only, and required there: who approves the change between the plan and the apply. Name groups, users or both. It only narrows who may approve: an approver also needs the approve grant for the environment, and the person who started the run never counts.",
+          "properties": {
+            "groups": {
+              "type": "array",
+              "items": {"type": "string", "minLength": 1},
+              "description": "Yumdrake group names (case is ignored)."
+            },
+            "users": {
+              "type": "array",
+              "items": {"type": "string", "pattern": "^[^@\\s{}]+@[^@\\s{}]+$"},
+              "description": "Email addresses of single people."
+            }
+          }
         },
         "allow_failure": {
           "type": "boolean",
