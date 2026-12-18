@@ -20,7 +20,7 @@ export function hasDetails(leg: RunLeg): boolean {
 
 /** Trouble shows its details without being asked. */
 export function opensByItself(leg: RunLeg): boolean {
-  return hasDetails(leg) && (needsAttention(leg.state) || (leg.ecs_rollout !== undefined && rolloutNeedsAttention(leg.ecs_rollout)))
+  return hasDetails(leg) && (needsAttention(leg.state) || (leg.ecs_rollout !== undefined && rolloutNeedsAttention(leg.ecs_rollout)) || leg.terragrunt?.phase === 'awaiting_approval')
 }
 
 export function LegDetails({ leg }: { leg: RunLeg }) {
