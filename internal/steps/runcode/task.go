@@ -2,10 +2,13 @@ package runcode
 
 import (
 	"context"
+	"regexp"
+	"strings"
 	"time"
 
 	"github.com/rcss-labs/yumdrake/internal/queue"
 	"github.com/rcss-labs/yumdrake/internal/runner"
+	"github.com/rcss-labs/yumdrake/internal/spec"
 )
 
 // Task is a one-off task another step's executor runs with run-code's
@@ -84,5 +87,67 @@ type Tasks interface {
 
 // NewTasks returns run-code's task machinery over the same dependencies as New.
 func NewTasks(d Deps) Tasks {
-	panic("runcode.NewTasks: not implemented yet")
+	return &tasks{x: newExecutor(d)}
+}
+
+type tasks struct{ x *executor }
+
+var phasePattern = regexp.MustCompile(`^[a-z]{1,8}$`)
+
+// problem is what is wrong with the task as given, or "".
+func (t Task) problem() string {
+	switch {
+	case !phasePattern.MatchString(t.Phase):
+		return "the task's phase must be 1 to 8 lower-case letters"
+	case t.Image == "":
+		return "the task has no image"
+	case t.Code == "":
+		return "the task has no code"
+	}
+	if p := spec.FargateSizeProblem(t.CPU, t.Memory); p != "" {
+		return p
+	}
+	for _, v := range t.Vars {
+		if strings.HasPrefix(v.Name, "AWS_") {
+			return "the task sets " + v.Name + ", a name Yumdrake reserves"
+		}
+	}
+	return ""
+}
+
+func (ts *tasks) RunTask(ctx context.Context, env runner.Env, claimed queue.Claimed, t Task) (TaskResult, *queue.Outcome) {
+	fail := func(out queue.Outcome) (TaskResult, *queue.Outcome) { return TaskResult{}, &out }
+	if claimed.Step == nil {
+		return fail(end("failed", "the leg has no step", ""))
+	}
+	if problem := t.problem(); problem != "" {
+		env.Log("error", "The task was refused: "+problem+".")
+		return fail(end("failed", "the task was refused: "+problem, ""))
+	}
+	l := &leg{
+		x: ts.x, ctx: ctx, env: env, task: claimed,
+		stepName: claimed.Step.Name, image: t.Image, cpu: t.CPU, memory: t.Memory, runIn: t.RunIn,
+		code: t.Code, dir: t.Dir, keep: t.Keep, retries: max(t.Retries, 0), phase: t.Phase,
+		asTask: true, reads: t.Reads, own: t.Own, taskVars: t.Vars, finishOnCancel: t.FinishOnCancel,
+	}
+	if len(t.Masks) > 0 {
+		l.masks = newMasker(t.Masks)
+	}
+	if out := l.checkConfigured(); out != nil {
+		return fail(*out)
+	}
+	timeout := ts.x.d.DefaultTimeout
+	if t.Timeout > 0 {
+		timeout = t.Timeout
+	}
+	if out := l.begin(timeout, false); out != nil {
+		return fail(l.scrub(*out))
+	}
+	out := l.scrub(l.run())
+	l.removeScripts()
+	result := TaskResult{Tasks: l.res.Tasks, ExitStatus: l.res.ExitStatus, Kept: l.res.KeptOutputs}
+	if out.State != "succeeded" {
+		return result, &out
+	}
+	return result, nil
 }

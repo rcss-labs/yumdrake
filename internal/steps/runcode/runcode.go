@@ -193,7 +193,9 @@ type executor struct {
 }
 
 // New returns the "run-code" executor.
-func New(d Deps) runner.Executor {
+func New(d Deps) runner.Executor { return newExecutor(d) }
+
+func newExecutor(d Deps) *executor {
 	if d.PollEvery <= 0 {
 		d.PollEvery = 5 * time.Second
 	}
