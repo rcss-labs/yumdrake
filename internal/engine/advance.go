@@ -253,6 +253,9 @@ func (e *Engine) advanceLocked(ctx context.Context, tx pgx.Tx, run store.Run, o 
 	if err != nil {
 		return err
 	}
+	if err := e.alertApprovedOutside(ctx, tx, run, steps, legs); err != nil {
+		return err
+	}
 	locks, err := store.LocksOfRun(ctx, tx, run.ID)
 	if err != nil {
 		return err

@@ -53,7 +53,7 @@ const (
 // error, so the rule fails closed when an action is added.
 func (s Step) ChangeClass() (ChangeClass, error) {
 	switch s.Use {
-	case "copy-config", "ecr-promote", "ecs-deploy", "ecs-restart", "ecs-shutdown", "ecs-resume", "ec2-action", "ssm-command", "asg-action", "rds-action", "lambda-deploy", "lambda-invoke", "restore-lambda", "events-rule", "ecs-scale", "ecs-run-task", "github-workflow", "http-request":
+	case "copy-config", "ecr-promote", "ecs-deploy", "ecs-restart", "ecs-shutdown", "ecs-resume", "ec2-action", "ssm-command", "asg-action", "rds-action", "lambda-deploy", "lambda-invoke", "restore-lambda", "events-rule", "ecs-scale", "ecs-run-task", "github-workflow", "http-request", "terraducktel-apply", "terraducktel-plan", "terraducktel-drift":
 		return ChangesOwnAccountOnly, nil
 	case "verify", "run-code", "git-checkout", "slack-message", "log-check", "approval", "run-job", ActionTerragruntPlan, ActionTerragruntApply:
 		return ChangesNoAccount, nil

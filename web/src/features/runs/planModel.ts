@@ -428,6 +428,37 @@ function githubWorkflowWords(step: PlanStep): Pick<StepDescription, "headline" |
   };
 }
 
+/** Plain words for a terraducktel-plan, -apply or -drift: the workspace, what the plan saw of it and the rules the step enforces. */
+function terraDuckTelWords(step: PlanStep): Pick<StepDescription, "headline" | "details"> {
+  const tdt = step.terraducktel;
+  const workspace = `${tdt?.workspace_name ?? ""} (${tdt?.workspace_id ?? ""})`;
+  const headline = {
+    "terraducktel-plan": `Plan Terraform in workspace ${workspace}`,
+    "terraducktel-apply": `Apply Terraform in workspace ${workspace}`,
+    "terraducktel-drift": `Check workspace ${workspace} for drift`,
+  }[step.use] ?? `Use workspace ${workspace}`;
+  const details = [`Connection: ${tdt?.connection ?? ""} at ${tdt?.connection_url ?? ""}`];
+  if (tdt?.branch) details.push(`Branch: ${tdt.branch}`);
+  if (tdt?.drift_status) details.push(`Drift status: ${tdt.drift_status}`);
+  if (tdt?.lock_held)
+    details.push(`Warning: the workspace's state is locked${tdt.lock_run_id ? ` (TerraDuckTel run ${tdt.lock_run_id})` : ""}.`);
+  if (step.use === "terraducktel-plan" && tdt?.expect === "no-changes") details.push("The step fails if the plan has any changes.");
+  if (step.use === "terraducktel-apply") {
+    details.push(tdt?.allow_destroy ? "Destroying resources is allowed." : "A plan that destroys resources fails the step.");
+    const approvers = [
+      ...(tdt?.approver_groups?.length ? [`groups ${tdt.approver_groups.join(", ")}`] : []),
+      ...(tdt?.approver_users?.length ? [`users ${tdt.approver_users.join(", ")}`] : []),
+    ];
+    if (approvers.length > 0)
+      details.push(`Approvers: ${approvers.join("; ")}. The person who started the run never counts.`);
+  }
+  if (step.use === "terraducktel-drift") {
+    if (tdt?.fail_on === "drifted") details.push("The step fails if the workspace has drift.");
+    if (tdt?.max_age) details.push(`The latest drift report must be at most ${formatDuration(tdt.max_age)} old.`);
+  }
+  return { headline, details };
+}
+
 function eventsWords(step: PlanStep): Pick<StepDescription, "headline" | "details"> {
   const rules = step.rules ?? [];
   const verb = { disable: "Disable", enable: "Enable" }[step.do ?? ""] ?? "Act on";
@@ -859,6 +890,17 @@ function describeAction(step: PlanStep): StepDescription {
         unreadable,
       };
     }
+    case "terraducktel-plan":
+    case "terraducktel-drift":
+      return { ...base, ...terraDuckTelWords(step), unreadable };
+    case "terraducktel-apply":
+      if (!step.not_restored) return { ...base, ...terraDuckTelWords(step), unreadable };
+      return {
+        ...base,
+        headline: step.not_restored ? `Terraform applied by ${step.name} is not restored` : `${step.use} ${step.name}`,
+        details: step.not_restored ? [step.not_restored] : [],
+        unreadable,
+      };
     case "verify":
       return {
         ...base,

@@ -95,6 +95,10 @@ type Deps struct {
 	// after a connection is created or edited so caches for that owner can be
 	// dropped.
 	OnConnectionChanged func(owner string)
+	// TerraDuckTelProbe, when set, answers the test button of a TerraDuckTel
+	// connection: the server's version and its workspace count, or why it
+	// could not be reached. Nil means connections cannot be tested here.
+	TerraDuckTelProbe func(ctx context.Context, url, key string) (version string, workspaces int, err error)
 
 	// Sessions stores browser sessions; Valkey holds the sign-in failure
 	// counters. Both are required.
@@ -454,7 +458,7 @@ func (s *server) routes() []routeDef {
 		{"GET /api/v1/jobs/{id}/versions", auth.View, s.getJobVersions},
 		{"GET /api/v1/jobs/{id}/config-branches", auth.View, s.getJobConfigBranches},
 	}, append(s.runRoutes(), append(s.stepApprovalRoutes(), append(s.accessRoutes(), append(s.freezeRoutes(), append(s.changeWindowRoutes(), append(s.calendarRoutes(), append(s.scheduleRoutes(), append(s.triggerRoutes(), append(append(s.slackRoutes(), s.digestRoutes()...), append(s.overviewRoutes(), append(s.versionRoutes(),
-		append(s.queueRoutes(), append(s.serviceRoutes(), append(s.secretRoutes(), append(append(s.generalRoutes(), s.terragruntRoutes()...), append(s.assistantRoutes(), append(s.stepHealthRoutes(), s.healthRoutes()...)...)...)...)...)...)...)...)...)...)...)...)...)...)...)...)...)...)
+		append(s.queueRoutes(), append(s.serviceRoutes(), append(s.secretRoutes(), append(s.terraDuckTelRoutes(), append(append(s.generalRoutes(), s.terragruntRoutes()...), append(s.assistantRoutes(), append(s.stepHealthRoutes(), s.healthRoutes()...)...)...)...)...)...)...)...)...)...)...)...)...)...)...)...)...)...)...)
 }
 
 type errorBody struct {

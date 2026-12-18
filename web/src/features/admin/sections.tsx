@@ -13,6 +13,7 @@ import { SlackSection } from './SlackSection'
 import { SourcesSection } from './SourcesSection'
 import { TerragruntSection } from './TerragruntSection'
 import { SSOSection } from './SSOSection'
+import { TerraDuckTelSection } from './TerraDuckTelSection'
 import { TokensSection } from './TokensSection'
 import { UsersSection } from './UsersSection'
 
@@ -43,6 +44,7 @@ export const adminSections: readonly AdminSection[] = [
   { slug: 'sso', label: 'Single sign-on', action: 'manage_access', component: SSOSection },
   { slug: 'aws', label: 'AWS accounts', action: 'manage_connections', component: AWSAccountsSection },
   { slug: 'github', label: 'GitHub', action: 'manage_connections', component: GitHubSection },
+  { slug: 'terraducktel', label: 'TerraDuckTel', action: 'manage_connections', component: TerraDuckTelSection },
   { slug: 'sources', label: 'Git sources', action: 'manage_connections', component: SourcesSection },
   { slug: 'terragrunt', label: 'Terragrunt', action: 'manage_connections', component: TerragruntSection },
   { slug: 'slack', label: 'Slack', action: 'manage_connections', component: SlackSection },

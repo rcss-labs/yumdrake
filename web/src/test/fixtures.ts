@@ -37,6 +37,7 @@ import type {
   TeamDigests,
   TerragruntSettings,
 } from '../api/types'
+import type { TerraDuckTelConnection } from '../features/admin/terraDuckTelQueries'
 import { logsFixture, plansFixture, runsFixtureList } from './runFixtures'
 
 export * from './runFixtures'
@@ -622,6 +623,35 @@ export const githubConnectionsFixture: GithubConnection[] = [
   { id: 2, owner: 'example-labs', method: 'token', app_id: 0, installation_id: 0, created_at: t('2026-10-12T14:00:00Z'), version: 1 },
 ]
 
+export const terraDuckTelConnectionsFixture: TerraDuckTelConnection[] = [
+  {
+    id: 1,
+    name: 'tdt-prod',
+    url: 'https://tdt.example.com',
+    key_hint: 'x7Qa',
+    allowed_labels: ['prod', 'staging'],
+    plan_timeout_seconds: 1800,
+    approval_timeout_seconds: 86400,
+    apply_timeout_seconds: 3600,
+    version: 1,
+    created_at: t('2026-11-20T09:00:00Z'),
+    updated_at: t('2026-11-20T09:00:00Z'),
+  },
+  {
+    id: 2,
+    name: 'tdt-lab',
+    url: 'http://localhost:8080',
+    key_hint: 'M2PD',
+    allowed_labels: [],
+    plan_timeout_seconds: 900,
+    approval_timeout_seconds: 3600,
+    apply_timeout_seconds: 1800,
+    version: 1,
+    created_at: t('2026-11-22T14:00:00Z'),
+    updated_at: t('2026-11-22T14:00:00Z'),
+  },
+]
+
 export const awsAccountsFixture: AwsAccount[] = [
   {
     id: 1,
@@ -1085,6 +1115,7 @@ export interface MockState {
   mappings: IdpMapping[]
   audit: AuditEntry[]
   githubConnections: GithubConnection[]
+  terraDuckTelConnections: TerraDuckTelConnection[]
   awsAccounts: AwsAccount[]
   sso: SsoSettings
   tokens: Record<number, ApiToken[]>
@@ -1133,6 +1164,7 @@ export function createMockState(): MockState {
     mappings: mappingsFixture,
     audit: auditFixture,
     githubConnections: githubConnectionsFixture,
+    terraDuckTelConnections: terraDuckTelConnectionsFixture,
     awsAccounts: awsAccountsFixture,
     sso: ssoFixture,
     tokens: tokensFixture,

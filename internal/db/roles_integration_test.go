@@ -204,17 +204,19 @@ var expectedPrivileges = map[string]struct{ orchestrator, runner string }{
 	// column grant (state, comment, decided_at) that has_table_privilege does not
 	// report, like aws_accounts' columns; TestRunnerRoleCannotForgeStepApprovals
 	// checks what it may write.
-	"step_approvals":       {"SELECT INSERT UPDATE DELETE", "SELECT INSERT"},
-	"step_approval_votes":  {"SELECT INSERT UPDATE DELETE", ""},
-	"secrets":              {"SELECT INSERT UPDATE DELETE", "SELECT"}, // the plan pins a secret's ARN
-	"system_events":        {"SELECT INSERT UPDATE DELETE", "INSERT"},
-	"team_digest_sends":    {"SELECT INSERT UPDATE DELETE", ""},
-	"team_digests":         {"SELECT INSERT UPDATE DELETE", ""},
-	"terragrunt_settings":  {"SELECT INSERT UPDATE DELETE", "SELECT"}, // the plan reads Admin, Terragrunt
-	"trigger_firings":      {"SELECT INSERT UPDATE DELETE", ""},
-	"trigger_webhook_seen": {"SELECT INSERT UPDATE DELETE", ""},
-	"triggers":             {"SELECT INSERT UPDATE DELETE", ""},
-	"users":                {"SELECT INSERT UPDATE DELETE", ""},
+	"step_approvals":      {"SELECT INSERT UPDATE DELETE", "SELECT INSERT"},
+	"step_approval_votes": {"SELECT INSERT UPDATE DELETE", ""},
+	"secrets":             {"SELECT INSERT UPDATE DELETE", "SELECT"}, // the plan pins a secret's ARN
+	"system_events":       {"SELECT INSERT UPDATE DELETE", "INSERT"},
+	"team_digest_sends":   {"SELECT INSERT UPDATE DELETE", ""},
+	"team_digests":        {"SELECT INSERT UPDATE DELETE", ""},
+	"terragrunt_settings": {"SELECT INSERT UPDATE DELETE", "SELECT"}, // the plan reads Admin, Terragrunt
+	// The runner reads the connection and its encrypted key to call TerraDuckTel.
+	"terraducktel_connections": {"SELECT INSERT UPDATE DELETE", "SELECT"},
+	"trigger_firings":          {"SELECT INSERT UPDATE DELETE", ""},
+	"trigger_webhook_seen":     {"SELECT INSERT UPDATE DELETE", ""},
+	"triggers":                 {"SELECT INSERT UPDATE DELETE", ""},
+	"users":                    {"SELECT INSERT UPDATE DELETE", ""},
 }
 
 func grantedPrivileges(t *testing.T, conn *pgx.Conn, role, table string) string {

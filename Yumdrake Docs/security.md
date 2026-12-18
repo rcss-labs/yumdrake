@@ -179,6 +179,17 @@ An `http-request` step makes the runner send a request to an address chosen by w
 
 It needs no AWS permission that is not already there: the runner reads job secrets in its own account to mask them, and nothing more is added to the role. The runner needs a network path to the address, so the security groups of the runner decide how far a job can reach.
 
+## TerraDuckTel connections
+
+A TerraDuckTel connection holds one API key of a TerraDuckTel server. The key is stored encrypted under its own purpose, `terraducktel-connection`, and only the orchestrator and the runner decrypt it.
+
+- **Masked.** An administrator enters the key once. It is shown afterwards only as `tdt_…` and its last four characters. The API never returns it, and no log line or audit record holds it. An empty key field on edit keeps the stored key.
+- **Addresses.** Only `https`, or `http` to a loopback address (`localhost`, `127.0.0.0/8`, `::1`). Private addresses are allowed, because an administrator sets them. Redirects are never followed, so the key's `Authorization` header never reaches a second address.
+- **The key's rights.** Use an apply key, with an allowlist of the workspaces the jobs need, and an expiry. A key without an allowlist reaches every workspace of its business unit. A higher tier than the steps need gives a job more than it needs.
+- **Secret variables.** A `secret_variables` value is pinned at plan time to the ARN of its Secrets Manager secret, as in [run-code](#secrets-in-run-code-steps). The runner reads it just before it creates the run, sends it to TerraDuckTel as a secret, and never logs it. Whoever writes a job can name any secret that job may read, so limit this as for `run-code`.
+- **Approval.** `approve:` names `groups` (Yumdrake group names) and/or `users` (email addresses), at least one entry, no placeholders. It only narrows who may approve: an approver also needs the approve grant for the run's environment. The people named approve the plan in Yumdrake, between the plan and the apply. The person who started the run never counts, administrators included. An approval given in TerraDuckTel itself is not stopped by Yumdrake; the step records who gave it and sends an alert.
+- **No restore.** Yumdrake does not undo a Terraform apply. A restore lists the step as not undone.
+
 ## Changing another AWS account
 
 A job may read from any connected account. A step that changes another account (`put`, `delete`, `s3-publish`, `cf-invalidation`) needs the job to be allowed in an environment of that account, the person who starts the run needs `run` in every such environment, and the run follows those environments' approvals and freezes. See [Concepts](concepts.md#changing-another-aws-account). The rule guards the boundary between accounts. It does not separate environments of one account, it does not look inside the account (the role decides which bucket of that account a step may write), and it does not cover a `run-code` step. Every S3 request made with a connected account's credential carries that account as the expected bucket owner, so a step cannot use one account's role to change a bucket that another account owns, even when that bucket's policy allows it: the bucket must be owned by the account the step names. (Yumdrake's own buckets, the workspace, the artifact store and the log archive, are reached with its own identity and are not bound this way. The local emulator ignores the check.)
@@ -199,7 +210,7 @@ A token of a `service` account acts as that account. Whoever holds the token (a 
 
 ## Encryption and KMS purposes
 
-Stored secrets are encrypted before they reach the database: GitHub tokens and App keys, AWS access keys, the Slack token and the SAML keys. Config copies and archived logs are encrypted when they are written to a directory.
+Stored secrets are encrypted before they reach the database: GitHub tokens and App keys, TerraDuckTel API keys, AWS access keys, the Slack token and the SAML keys. Config copies and archived logs are encrypted when they are written to a directory.
 
 Connection secrets stay write-only when an administrator edits a connection. Edits never return a secret. An empty secret field keeps the stored ciphertext as it is; a new secret is encrypted under the same purpose as the one it replaces. The audit record of an edit (`connection.update` for GitHub, `aws_account.update` for AWS) lists the connection and the names of the fields that changed, never their values.
 
@@ -213,6 +224,7 @@ There are two modes (`YUMDRAKE_SECRETS_MODE`):
 | `aws-discovery` | Discovery access keys | Orchestrator |
 | `aws-deploy` | Deployment access keys | **Runner only** |
 | `github-connection` | GitHub tokens and App private keys | Orchestrator and runner |
+| `terraducktel-connection` | TerraDuckTel API keys | Orchestrator and runner |
 | `slack` | The Slack bot token | Orchestrator |
 | `saml-sp-key` | The SAML signing key | Orchestrator |
 | `saml-relay-key` | The key that seals SAML sign-in state | Orchestrator |
@@ -220,7 +232,7 @@ There are two modes (`YUMDRAKE_SECRETS_MODE`):
 | `artifact` | Config copies stored in a directory | Runner |
 | `log-archive` | Archived logs stored in a directory | Orchestrator |
 
-The first six and `terragrunt-plan-key` are what the Terraform example lists. The last two exist only when you store copies or archives in a directory; the example uses S3 buckets instead (config copies with the `config_copies` KMS key, logs with S3-managed keys).
+All but the last two are what the Terraform example lists. The last two exist only when you store copies or archives in a directory; the example uses S3 buckets instead (config copies with the `config_copies` KMS key, logs with S3-managed keys).
 
 In `kms` mode, the orchestrator's `kms:Decrypt` grant must carry a condition on `kms:EncryptionContext:purpose` that **excludes** `aws-deploy`. The orchestrator may `kms:Encrypt` that purpose, but only the runner's grant may decrypt it. The example's `kms.tf` and `iam.tf` do this.
 
@@ -249,7 +261,7 @@ See [Ask for approval in the middle of a run](how-to/ask-for-approval-in-the-mid
 
 ## The audit log
 
-Every change is written to an append-only log: sign-ins and failures, token creation and revocation, user, group, grant and mapping changes, connections, freezes, Slack and SSO changes, inventory and job changes, and every run action (create, start, cancel, approve, reject, restore, reconcile, check again, release locks). It never contains passwords, tokens, keys or secret values. Read it under **Admin, Audit log** with `view_audit`, or with `GET /api/v1/admin/audit`. The log is never pruned.
+Every change is written to an append-only log: sign-ins and failures, token creation and revocation, user, group, grant and mapping changes, connections (including `terraducktel_connection.update`), freezes, Slack and SSO changes, inventory and job changes, and every run action (create, start, cancel, approve, reject, restore, reconcile, check again, release locks). It never contains passwords, tokens, keys or secret values. Read it under **Admin, Audit log** with `view_audit`, or with `GET /api/v1/admin/audit`. The log is never pruned.
 
 Each event is also chained: it carries the hash of the event before it, so a changed or removed event breaks the chain. `yumdrake-orchestrator verify-audit` checks the chain in the database. The chain only proves something against a copy kept outside Yumdrake, so you can also send each event to an S3 bucket with Object Lock, a CloudWatch Logs group or a signed webhook. See [Stream the audit log](how-to/stream-the-audit-log.md).
 

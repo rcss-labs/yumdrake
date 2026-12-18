@@ -188,6 +188,10 @@ type StepPlan struct {
 	Workflow string            `json:"workflow,omitempty"`
 	Inputs   map[string]string `json:"inputs,omitempty"`
 
+	// TerraDuckTel is what the plan resolved for a terraducktel-* step; nil
+	// for every other step.
+	TerraDuckTel *TerraDuckTelPlan `json:"terraducktel,omitempty"`
+
 	// ecr-promote: From, FromAccount and (here) FromRegion say where the image
 	// comes from, To is the service's repository it goes to, Tag the extra tag
 	// and Digest the image the plan pinned: the run copies exactly it. Bytes,
@@ -309,6 +313,10 @@ type StepPlan struct {
 	Route53 *PlannedRecord `json:"route53,omitempty"`
 	// RestoreRoute53 is set for a restore-route53-record step: the run and step it undoes.
 	RestoreRoute53 *RestoreRoute53Source `json:"restore_route53,omitempty"`
+	// NotRestored is set, in a restore's plan only, on an entry that stands for a
+	// step of the restored run that the restore cannot undo (terraducktel-apply):
+	// why, in words. The entry is shown to the approver and never runs.
+	NotRestored string `json:"not_restored,omitempty"`
 	// events-rule: the event bus (Region and Tags above are the selector), the
 	// rules the plan found and the rules matching the tags that AWS services
 	// manage and that are therefore left alone. The executor acts only on rules

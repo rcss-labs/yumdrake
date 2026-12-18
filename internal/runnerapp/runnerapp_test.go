@@ -228,3 +228,24 @@ func TestTheSSMCommandMaskerHidesTheRunsSecrets(t *testing.T) {
 		t.Errorf("masked = %q", got)
 	}
 }
+
+func TestTheTerraDuckTelUsesAreRegistered(t *testing.T) {
+	registered := recordingRegistrar{}
+	deps := terraducktelDeps(nil, nil, NewApprovalWaiter(nil))
+	if deps.Approval == nil {
+		t.Fatal("terraducktel-apply has no approval waiter: every apply would fail at its approval point")
+	}
+	registerTerraDuckTel(registered, deps)
+	for _, use := range []string{spec.UseTerraDuckTelApply, spec.UseTerraDuckTelPlan, spec.UseTerraDuckTelDrift} {
+		if registered[use] == nil {
+			t.Errorf("%s is not registered", use)
+		}
+	}
+}
+
+func TestThePlanTimeResolverCanCheckTerraDuckTel(t *testing.T) {
+	deps := resolveDeps(config.Runner{}, nil, identity{}, nil, nil, nil)
+	if deps.TerraDuckTel == nil {
+		t.Fatal("resolve.Deps.TerraDuckTel is not set: terraducktel steps would fail at plan time with \"this runner cannot check TerraDuckTel\"")
+	}
+}

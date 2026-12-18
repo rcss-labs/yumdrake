@@ -213,6 +213,7 @@ func OrchestratorExtension(cfg config.Orchestrator) func(context.Context, *slog.
 			Slack:                  slack,
 			Log:                    log,
 			OnConnectionChanged:    sources.Forget,
+			TerraDuckTelProbe:      TerraDuckTelProbe,
 			Sessions:               session.NewManager(client, time.Now, recordKey, session.WithKeyPrefix(cfg.ValkeyKeyPrefix)),
 			Valkey:                 client,
 			KeyPrefix:              cfg.ValkeyKeyPrefix,

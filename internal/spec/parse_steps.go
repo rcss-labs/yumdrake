@@ -68,6 +68,7 @@ func (p *parser) step(n *yaml.Node) Step {
 	if node := fields["timeout"]; node != nil && step.Use == "github-workflow" && step.Timeout > MaxWorkflowTimeout {
 		p.add(node.Line, "timeout %s is more than 6h on a github-workflow step", step.Timeout)
 	}
+	p.refuseTerraDuckTelTimeout(fields["timeout"], step.Use)
 	if node := fields["timeout"]; node != nil && step.Use == "run-job" && step.Timeout > MaxRunJobTimeout {
 		p.add(node.Line, "timeout %s is more than 12h on a run-job step", step.Timeout)
 	}
@@ -161,6 +162,8 @@ func (p *parser) step(n *yaml.Node) Step {
 		p.terragruntStep(n, fields, &step)
 	case "ssm-command":
 		p.ssmCommandStep(n, fields, &step)
+	case UseTerraDuckTelApply, UseTerraDuckTelPlan, UseTerraDuckTelDrift:
+		p.terraDuckTelStep(n, fields, &step)
 	}
 	if NeedsApprove(step.Use) {
 		// Refused without it: the step pauses between its plan and its change,
@@ -209,7 +212,7 @@ func (p *parser) approvalStep(n *yaml.Node, fields map[string]*yaml.Node, step *
 // allowFailureRefused lists the actions that change what runs in production: a
 // failed one must fail the run, so it cannot be allowed to. An approval is
 // refused too: it is a gate, and a failure in front of it must fail the run.
-var allowFailureRefused = []string{"copy-config", "ecs-deploy", "lambda-deploy", "s3-publish", "ecr-promote", "cf-origin", "route53-record", "run-job", "approval", ActionTerragruntApply}
+var allowFailureRefused = []string{"copy-config", "ecs-deploy", "lambda-deploy", "s3-publish", "ecr-promote", "cf-origin", "route53-record", "run-job", "approval", ActionTerragruntApply, UseTerraDuckTelApply}
 
 // allowFailure reads allow_failure: a literal true or false (a quoted or
 // templated value is not a boolean, so a param can never give it), refused

@@ -67,6 +67,7 @@ export const guides: GuideEntry[] = [
   { file: 'deploy-an-ecs-service-blue-green.md', group: 'deploy', summary: 'Let ECS shift traffic and roll back; Yumdrake waits on its verdict.', added: '2026-12-12' },
   { file: 'build-a-release-from-several-jobs.md', group: 'deploy', summary: 'One job starts others and waits for each.', added: '2026-12-04' },
   { file: 'stop-and-start-services.md', group: 'deploy', summary: 'Shut an environment down and bring it back.', added: '2026-11-30' },
+  { file: 'run-terraducktel-from-a-job.md', group: 'deploy', summary: 'Plan a Terraform workspace in TerraDuckTel, then apply it after an approval in Yumdrake.', added: '2026-12-18' },
   { file: 'pass-a-value-from-one-step-to-the-next.md', group: 'jobs', summary: 'Outputs, and where a later step may read them.', added: '2026-12-04' },
   { file: 'share-steps-between-jobs.md', group: 'jobs', summary: 'A steps file with parameters, used by many jobs.', added: '2026-12-03' },
   { file: 'pause-scheduled-rules-during-a-deploy.md', group: 'jobs', summary: 'Switch rules off, deploy, always switch them on.', added: '2026-12-03' },
@@ -163,6 +164,9 @@ export const reference: ReferenceEntry[] = [
   step('run-job', 'Code and other systems', 'Starts another job of the repository in the same environment and waits for it.', '2026-12-04', inReference('run-job')),
   step('approval', 'Code and other systems', 'Pauses the run until the named people approve, keeping its locks.', '2026-12-18', inReference('approval')),
   step('http-request', 'Code and other systems', 'Sends one request to another system, such as a status page or a webhook, and checks its answer; it is never sent twice.', '2026-12-07', inReference('http-request')),
+  step('terraducktel-apply', 'Code and other systems', 'Plans a Terraform workspace in TerraDuckTel, waits for an approval in Yumdrake, then has TerraDuckTel apply the plan.', '2026-12-18', inReference('terraducktel-apply')),
+  step('terraducktel-plan', 'Code and other systems', 'Plans a Terraform workspace in TerraDuckTel without applying it; expect: no-changes makes it a drift gate.', '2026-12-18', inReference('terraducktel-plan')),
+  step('terraducktel-drift', 'Code and other systems', 'Reads the latest drift report of a TerraDuckTel workspace and fails on drift or on a report that is too old.', '2026-12-18', inReference('terraducktel-drift')),
   block('needs', 'step block', 'Blocks on a step', 'Makes one step wait for another; the order of steps in the file means nothing.', '2026-11-28', {
     doc: YAML_GUIDE,
     heading: 'Putting steps in order: needs',

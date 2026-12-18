@@ -91,12 +91,15 @@ func TestSharedAndRunnerPurposes(t *testing.T) {
 	ctx := context.Background()
 	orchestrator, runner, _ := localPair(t)
 
-	sealed, err := orchestrator.Encrypt(ctx, "github-connection", []byte("token"))
-	if err != nil {
-		t.Fatalf("Encrypt: %v", err)
-	}
-	if got, err := runner.Decrypt(ctx, "github-connection", sealed); err != nil || string(got) != "token" {
-		t.Errorf("runner Decrypt(github-connection) = %q, %v", got, err)
+	// Admin stores both keys in the orchestrator; the runner uses them in steps.
+	for _, purpose := range []string{"github-connection", "terraducktel-connection"} {
+		sealed, err := orchestrator.Encrypt(ctx, purpose, []byte("token"))
+		if err != nil {
+			t.Fatalf("Encrypt(%s): %v", purpose, err)
+		}
+		if got, err := runner.Decrypt(ctx, purpose, sealed); err != nil || string(got) != "token" {
+			t.Errorf("runner Decrypt(%s) = %q, %v", purpose, got, err)
+		}
 	}
 
 	// artifact belongs to the runner alone.

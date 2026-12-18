@@ -47,6 +47,8 @@ var purposeClasses = map[string]purposeClass{
 	"terragrunt-plan-key": classRunner,
 	awsx.PurposeDeploy:    classDeploy,
 	"github-connection":   classShared,
+	// The TerraDuckTel API key: Admin stores it, the runner calls TerraDuckTel with it.
+	"terraducktel-connection": classShared,
 }
 
 // LocalKeys holds the keys of local secrets mode. Each service gets only its

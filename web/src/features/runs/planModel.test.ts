@@ -1072,6 +1072,82 @@ describe("describeStep for the lambda steps", () => {
   });
 });
 
+describe("describeStep for the terraducktel steps", () => {
+  const resolved = {
+    connection: "tdt-prod",
+    connection_url: "https://tdt.example.com",
+    workspace_id: "ws-1",
+    workspace_name: "network",
+  };
+  const step = (use: string, terraducktel: PlanStep["terraducktel"]): PlanStep => ({ name: "net", use, terraducktel });
+
+  it("words a plan with workspace, connection, branch, drift status and the no-changes expectation", () => {
+    const words = describeStep(
+      step("terraducktel-plan", { ...resolved, branch: "main", drift_status: "drifted", expect: "no-changes" }),
+    );
+    expect(words.headline).toBe("Plan Terraform in workspace network (ws-1)");
+    expect(words.details).toEqual([
+      "Connection: tdt-prod at https://tdt.example.com",
+      "Branch: main",
+      "Drift status: drifted",
+      "The step fails if the plan has any changes.",
+    ]);
+  });
+
+  it("words an apply with the destroy rule and who may approve", () => {
+    const words = describeStep(
+      step("terraducktel-apply", { ...resolved, approver_groups: ["platform"], approver_users: ["ann@example.com"] }),
+    );
+    expect(words.headline).toBe("Apply Terraform in workspace network (ws-1)");
+    expect(words.details).toEqual([
+      "Connection: tdt-prod at https://tdt.example.com",
+      "A plan that destroys resources fails the step.",
+      "Approvers: groups platform; users ann@example.com. The person who started the run never counts.",
+    ]);
+    const destroying = describeStep(step("terraducktel-apply", { ...resolved, allow_destroy: true }));
+    expect(destroying.details).toContain("Destroying resources is allowed.");
+  });
+
+  it("warns when the workspace's state is locked, naming the holding run", () => {
+    const words = describeStep(step("terraducktel-apply", { ...resolved, lock_held: true, lock_run_id: "run-9" }));
+    expect(words.details).toContain("Warning: the workspace's state is locked (TerraDuckTel run run-9).");
+    const unnamed = describeStep(step("terraducktel-plan", { ...resolved, lock_held: true }));
+    expect(unnamed.details).toContain("Warning: the workspace's state is locked.");
+    const free = describeStep(step("terraducktel-plan", resolved));
+    expect(free.details.join(" ")).not.toContain("locked");
+  });
+
+  it("words a drift check with its fail_on and max_age", () => {
+    const words = describeStep(
+      step("terraducktel-drift", { ...resolved, drift_status: "clean", fail_on: "drifted", max_age: 6 * 3600 * 1e9 }),
+    );
+    expect(words.headline).toBe("Check workspace network (ws-1) for drift");
+    expect(words.details).toEqual([
+      "Connection: tdt-prod at https://tdt.example.com",
+      "Drift status: clean",
+      "The step fails if the workspace has drift.",
+      "The latest drift report must be at most 6 hours old.",
+    ]);
+  });
+
+  it("keeps the restore wording when a restore's plan marks the apply as not restored", () => {
+    const words = describeStep({ name: "net", use: "terraducktel-apply", terraducktel: resolved, not_restored: "see run" });
+    expect(words.headline).toBe("Terraform applied by net is not restored");
+  });
+});
+
+describe("describeStep for terraducktel-apply in a restore", () => {
+  it("says the Terraform changes are not undone and links the TerraDuckTel run", () => {
+    const words = describeStep({
+      name: "net",
+      use: "terraducktel-apply",
+      not_restored: "Terraform changes are not undone; see https://tdt.example/runs/r1",
+    });
+    expect(words.headline).toBe("Terraform applied by net is not restored");
+    expect(words.details).toEqual(["Terraform changes are not undone; see https://tdt.example/runs/r1"]);
+  });
+});
+
 describe("describeStep for rds-action", () => {
   const step = (over: Partial<PlanStep>): PlanStep => ({ name: "s", use: "rds-action", ...over });
   const orders = { id: "orders-db", kind: "instance" as const, engine: "postgres", state: "available" };

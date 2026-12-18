@@ -26,10 +26,11 @@ locals {
 
   # Encryption-context purposes (the application passes {"purpose": <name>}).
   # Split by who may decrypt: see kms.tf and iam.tf.
-  orchestrator_purposes = ["aws-discovery", "github-connection", "slack", "saml-sp-key", "saml-relay-key"]
+  orchestrator_purposes = ["aws-discovery", "github-connection", "terraducktel-connection", "slack", "saml-sp-key", "saml-relay-key"]
   runner_secret_purposes = [
-    "aws-deploy",        # deployment credentials: the runner only
-    "github-connection", # the runner reads env files from GitHub too
+    "aws-deploy",              # deployment credentials: the runner only
+    "github-connection",       # the runner reads env files from GitHub too
+    "terraducktel-connection", # the runner calls TerraDuckTel with the API key
   ]
   # Purposes only the runner both encrypts and decrypts: the plan key of a
   # Terragrunt leg is wrapped and unwrapped on the runner and never leaves it.

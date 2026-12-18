@@ -330,14 +330,14 @@ steps:
 | `requires[].within` | duration | With `same_version: false` | A whole number followed by `h` or `d`, from `1h` to `365d` (`12h`, `7d`). Optional with `same_version: true`, where the version itself is the proof. |
 | `steps` | list | Yes | At least one step. |
 | `steps[].name` | string | Yes | A name, unique in the job. |
-| `steps[].use` | string | Yes | One of `copy-config`, `ecr-promote`, `ecs-deploy`, `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `ecs-scale`, `ecs-run-task`, `log-check`, `ec2-action`, `ssm-command`, `asg-action`, `events-rule`, `rds-action`, `lambda-deploy`, `lambda-invoke`, `github-workflow`, `http-request`, `s3-action`, `git-checkout`, `run-code`, `terragrunt-plan`, `terragrunt-apply`, `s3-publish`, `cf-invalidation`, `cf-origin`, `route53-record`, `slack-message`, `run-job` and `approval`. |
+| `steps[].use` | string | Yes | One of `copy-config`, `ecr-promote`, `ecs-deploy`, `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `ecs-scale`, `ecs-run-task`, `log-check`, `ec2-action`, `ssm-command`, `asg-action`, `events-rule`, `rds-action`, `lambda-deploy`, `lambda-invoke`, `github-workflow`, `http-request`, `s3-action`, `git-checkout`, `run-code`, `terragrunt-plan`, `terragrunt-apply`, `s3-publish`, `cf-invalidation`, `cf-origin`, `route53-record`, `slack-message`, `run-job`, `approval`, `terraducktel-apply`, `terraducktel-plan` and `terraducktel-drift`. |
 | `steps[].group` | string | Yes | A group id defined in `groups`. `run-job` and `approval` take no group and are refused with one. |
 | `steps[].max_parallel` | integer | No | At least 1. How many legs of this step run at once. Not set means no limit. |
 | `steps[].batch` | mapping | No | Rolls the step out in waves: `size` legs at a time, the next wave only when the one before has passed. Not with `max_parallel`, not on `run-job`, and not in `on_failure`, `on_success` or `always`. See [batch](#batch). |
 | `steps[].batch.size` | integer | With `batch` | Whole number, 1 to 100: the legs of each wave. |
 | `steps[].batch.wait` | duration | No | The pause after a wave that passed, before the next one starts: `0s` to `1h`. Default `0s`. |
 | `steps[].when` | string | No | A one-line condition, in quotes. The step runs for a service only when it holds in the run's environment. See [When](#when). |
-| `steps[].timeout` | duration | No | On every action except `copy-config` and `log-check` (its `watch` is its length: `timeout is not allowed on log-check steps, because watch is its length`). Overrides the default wait of the action (the runner's rollout timeout for the ECS actions; 30 minutes for `s3-action`, `git-checkout`, `run-code`, `s3-publish` and `github-workflow`; 15 minutes for `cf-invalidation`; 20 minutes for `cf-origin`; 30 seconds for `http-request`; 5 minutes for `route53-record`; the plan and apply timeouts of Admin, Terragrunt for `terragrunt-plan` and `terragrunt-apply`). On `run-code`, `github-workflow`, `terragrunt-plan` and `terragrunt-apply` at most `6h`, on `cf-origin` at most `1h`, on `http-request` at most `5m` (`timeout 10m is more than 5m on an http-request step`), on `route53-record` at most `30m`. On `ssm-command` the time is per instance: `30s` to `1h`, default `10m` (see [ssm-command](#ssm-command)). On `rds-action` the default is 30 minutes for `stop`, `start` and `reboot` and 1 hour for `snapshot`, at most `6h`: `timeout 8h is more than 6h on an rds-action step`. |
+| `steps[].timeout` | duration | No | On every action except `copy-config`, `log-check` and the three TerraDuckTel steps (`timeout` is refused on those, because their waits come from the TerraDuckTel connection in Admin; on `log-check` its `watch` is its length: `timeout is not allowed on log-check steps, because watch is its length`). Overrides the default wait of the action (the runner's rollout timeout for the ECS actions; 30 minutes for `s3-action`, `git-checkout`, `run-code`, `s3-publish` and `github-workflow`; 15 minutes for `cf-invalidation`; 20 minutes for `cf-origin`; 30 seconds for `http-request`; 5 minutes for `route53-record`; the plan and apply timeouts of Admin, Terragrunt for `terragrunt-plan` and `terragrunt-apply`). On `run-code`, `github-workflow`, `terragrunt-plan` and `terragrunt-apply` at most `6h`, on `cf-origin` at most `1h`, on `http-request` at most `5m` (`timeout 10m is more than 5m on an http-request step`), on `route53-record` at most `30m`. On `ssm-command` the time is per instance: `30s` to `1h`, default `10m` (see [ssm-command](#ssm-command)). On `rds-action` the default is 30 minutes for `stop`, `start` and `reboot` and 1 hour for `snapshot`, at most `6h`: `timeout 8h is more than 6h on an rds-action step`. |
 | `steps[].retry` | mapping | No | Only on `verify`, `git-checkout`, `run-code`, `cf-invalidation`, `ecs-scale`, `ecr-promote` and `s3-action` with `do: get`. Tries a failed leg again. See [retry](#retry). |
 | `steps[].retry.attempts` | integer | With `retry` | The total number of tries, 2 to 5. |
 | `steps[].retry.wait` | duration | No | The pause before each new try, `0s` to `10m`. Default `10s`. |
@@ -451,6 +451,16 @@ The fields of the actions for files, builds and websites. Each is allowed only o
 | `steps[].health` | boolean | `verify` | `true` checks the service's `health` block (address, status and text) instead of the ECS service, and nothing else. The step runs only for services that have the block in the run's environment; a group none of whose services has it in any environment the job may run in is refused (`step "x" uses verify with health, but no service of group "g" has a health block in an environment the job may run in`). `false` is the same as leaving it out. Cannot come from a `{param.x}` of a steps file. |
 | `steps[].expect_status` | integer | `verify` | 100 to 599. Default 200. Needs `url` or `health`. With `health` a value here wins over the block's. |
 | `steps[].expect_text` | string | `verify` | At most 1024 bytes that the first 1 MiB of the answer must hold. Needs `url` or `health`. With `health` a value here wins over the block's. |
+| `steps[].connection` | string | `terraducktel-apply`, `terraducktel-plan`, `terraducktel-drift` | Required. The name of a TerraDuckTel connection (Admin, TerraDuckTel), written out: no placeholders. A lower-case letter or digit, then lower-case letters, digits or hyphens, at most 63 characters in all. |
+| `steps[].workspace` | text or mapping | The three TerraDuckTel steps | Required. The workspace's name, or a mapping with only `tags` (1 to 32 tags), such as `{tags: {team: payments, env: "{env}"}}`. Exactly one workspace the connection's key can see must match. Placeholders work in the name and in the tag values. A tag key is lower-cased (`Team` and `team` are one tag), matches `^[a-z0-9][a-z0-9._-]*[a-z0-9]$` (it starts and ends with a letter or digit, so a single character is refused) and is at most 64 characters; a tag value is at most 255 characters, and `""` matches any value. |
+| `steps[].branch` | string | `terraducktel-apply`, `terraducktel-plan` | Optional. The branch the TerraDuckTel run uses. Placeholders work. |
+| `steps[].variables` | mapping | `terraducktel-apply`, `terraducktel-plan` | Optional. Up to 50 Terraform variables that are not secret. A name is a letter or `_`, then letters, digits or `_`, at most 128 characters. A value is text of at most 4096 characters; placeholders work in it. A name may not also be in `secret_variables`. |
+| `steps[].secret_variables` | mapping | `terraducktel-apply`, `terraducktel-plan` | Optional. Up to 50 entries: a Terraform variable name (the rules of `variables`) to the name of a secret defined under **Admin, Secrets**, written out: no placeholders. A secret name is lower-case letters, digits and underscores, starting with a letter, at most 63 characters (`^[a-z][a-z0-9_]{0,62}$`). A name may not also be in `variables`. Read from Secrets Manager when the run is created, sent to TerraDuckTel as a secret and never logged. See [Security](../security.md#terraducktel-connections). |
+| `steps[].allow_destroy` | boolean | `terraducktel-apply` | Default `false`. `false`: a plan that would destroy anything is rejected in TerraDuckTel and the step fails. `true`: destroys are allowed. |
+| `steps[].approve` | mapping | `terraducktel-apply` | Required on `terraducktel-apply`, and refused on the other two. Who may approve between the plan and the apply: `groups` (Yumdrake group names) and/or `users` (email addresses), at least one entry, no placeholders. It only narrows who may approve: an approver also needs the approve grant for the run's environment. The person who started the run never counts, administrators included. |
+| `steps[].expect` | text | `terraducktel-plan` | Optional. `no-changes`: the step fails on any change in the plan, which makes it a drift gate. Left out, any plan passes. |
+| `steps[].fail_on` | text | `terraducktel-drift` | Optional. `drifted`: the step fails when the latest drift report shows drift. Left out, the step succeeds whatever the report shows; a workspace with no drift report yet always fails the step. |
+| `steps[].max_age` | duration | `terraducktel-drift` | Optional. A duration greater than zero, such as `24h`. The latest drift report must be no older than this, and must have a detection time, or the step fails. Left out, the age is not checked. |
 
 A bare name in `needs`, as in `needs: [config-backends]`, means `scope: step`.
 
@@ -479,6 +489,9 @@ What each action does:
 | `run-job` | Starts another job of the repository in the same environment and waits for it. Planned, approved and locked together with this run. See [run-job](#run-job). | No (its jobs decide) |
 | `approval` | Pauses the run until the people named in `from` approve it, or rejects it, or the request expires. Holds the run's locks while it waits. Gives no outputs. See [approval](#approval). | No |
 | `lambda-invoke` | Calls the function (`qualifier` if given) with `payload` and waits for the answer, at most `timeout` (default 1 minute, at most 15). Fails on a function error (status 200 with a `FunctionError`), on a status other than 200 and when `expect_text` is missing from the first 1 MiB of the answer. The SDK never sends the call again, so a function runs at most once per step. A call that got no answer ends unknown and is never repeated. The log shows the first 2000 characters of the answer and the tail of the function's log. | No |
+| `terraducktel-apply` | Creates an apply run in TerraDuckTel for one workspace, waits for its plan, applies it after an approval in Yumdrake, and waits until it is applied. See [terraducktel-apply](#terraducktel-apply). | Only if a field writes `{version}` |
+| `terraducktel-plan` | Creates a plan-only run in TerraDuckTel and waits for its plan. Passes unless `expect: no-changes` finds a change. See [terraducktel-plan](#terraducktel-plan). | Only if a field writes `{version}` |
+| `terraducktel-drift` | Reads the latest drift report of a workspace. Starts no run. Fails on drift with `fail_on: drifted`, or on a report older than `max_age`. See [terraducktel-drift](#terraducktel-drift). | No |
 | `http-request` | Sends one HTTP request (`method`, `url`, `headers`, `secrets`, `body`) to another system and judges the answer: it fails when the status is not `expect_status` (default 200) or `expect_text` is missing from the first 1 MiB of the answer. Counted as a change, never restored, never sent twice. A request that got no answer ends unknown. See [http-request](#http-request). | Only if a field writes `{version}` |
 | `s3-action` | `get` copies S3 objects (or a folder) into the run's workspace; `put` copies a workspace file or folder to S3 and never deletes; `delete` removes the objects of `target`. `get` fails with `the object changed since planning` when an object is not the one the plan saw; `delete` fails with `the objects under <target> changed since planning: <n> found, <m> planned` and deletes nothing. | Only if a field writes `{version}` |
 | `ecr-promote` | Copies the version's image, by digest, from the source repository `from` into the service's `ecr_repository` in the run's environment, so a later `ecs-deploy` deploys exactly that image. See [ecr-promote](#ecr-promote). | Yes |
@@ -501,7 +514,7 @@ What each action does:
 
 A group needs a version when any of its steps uses `copy-config` or `ecs-deploy`, or writes `{version}` in a field that takes placeholders. A group whose steps use only the other actions takes no version: the web application shows no version picker for it, the command line needs no `--set`, and giving a version is the error `group "x" takes no version: none of its steps deploys a version`. A group with a `copy-config` step followed by `ecs-restart` needs a version, because `copy-config` reads the config branch of that version. In the API the job definition marks each group with `needs_version`.
 
-Runs of `ecr-promote`, `terragrunt-plan`, `terragrunt-apply`, `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `ecs-scale`, `ecs-run-task`, `log-check`, `ec2-action`, `ssm-command`, `asg-action`, `events-rule`, `rds-action`, `s3-action`, `git-checkout`, `run-code`, `cf-invalidation`, `slack-message`, `github-workflow`, `lambda-invoke` and `http-request` cannot be restored. The inverse of a shutdown is a job with `ecs-resume`, and the inverse of `events-rule` `disable` is a job with `enable`. The inverse of an `rds-action` `stop` is a job with `do: start`. A snapshot is never restored by Yumdrake: restoring one creates a new database with a new endpoint and drops every write made since. A run of `s3-publish` can be restored: Restore puts back the files a publish replaced or removed and removes the files it added, leaving alone anything changed since. A run of `lambda-deploy` with an `alias` can be restored: Restore points the alias back at the version it held before, but only while it still points at the version that run set; if somebody moved it since, it is left as it is and the restore says so. A `lambda-deploy` without `alias` cannot be restored. Restoring does not undo the update of the function's unpublished code. A restore of a restore points the alias forward again. An `ssm-command` run cannot be restored either: Yumdrake cannot know what a command changed, so the step has no restore, and `on_failure` restore puts back the other steps and says nothing ran backwards for this one.
+Runs of `ecr-promote`, `terragrunt-plan`, `terragrunt-apply`, `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `ecs-scale`, `ecs-run-task`, `log-check`, `ec2-action`, `ssm-command`, `asg-action`, `events-rule`, `rds-action`, `s3-action`, `git-checkout`, `run-code`, `cf-invalidation`, `slack-message`, `github-workflow`, `lambda-invoke` and `http-request` cannot be restored, and neither can `terraducktel-apply`: Yumdrake does not undo a Terraform apply, and a restore lists the leg as not undone, with a link to its TerraDuckTel run. The inverse of a shutdown is a job with `ecs-resume`, and the inverse of `events-rule` `disable` is a job with `enable`. The inverse of an `rds-action` `stop` is a job with `do: start`. A snapshot is never restored by Yumdrake: restoring one creates a new database with a new endpoint and drops every write made since. A run of `s3-publish` can be restored: Restore puts back the files a publish replaced or removed and removes the files it added, leaving alone anything changed since. A run of `lambda-deploy` with an `alias` can be restored: Restore points the alias back at the version it held before, but only while it still points at the version that run set; if somebody moved it since, it is left as it is and the restore says so. A `lambda-deploy` without `alias` cannot be restored. Restoring does not undo the update of the function's unpublished code. A restore of a restore points the alias forward again. An `ssm-command` run cannot be restored either: Yumdrake cannot know what a command changed, so the step has no restore, and `on_failure` restore puts back the other steps and says nothing ran backwards for this one.
 
 ### Steps files and include
 
@@ -553,7 +566,7 @@ A name in braces in a field that takes placeholders is filled in once for every 
 | `{input.name}` | The answer to the job's input `name`. See [Inputs](#inputs). Refused in an account field (`an account cannot depend on an input`). |
 | `{steps.step.name}` | The output `name` that the step `step` (a `run-code` step that declares it, or an action with [fixed outputs](#outputs-of-other-actions)) gave for the same service. Only in a few fields, and filled in during the run, not when it is planned. See [Outputs](#outputs). |
 
-Placeholders work in: `ref` (`git-checkout`, `github-workflow`), the values of `inputs` (`github-workflow`), `from` and `from_account` (`s3-action` `get`), `to` and `to_account` (`put`), `target` and `account` (`delete`), the values of `env`, `to` and `to_account` of `s3-publish`, `distribution` and `paths` of `cf-invalidation`, `url` of `verify`, `pattern` of `log-check`, and `url`, the values of `headers` and `body` of `http-request` (`url` takes no `{input.x}` or `{steps.x.y}`, and a header value takes no `{steps.x.y}`). The `url` of a service's `health` block takes only `{env}`, `{label}`, `{service}`, `{account}` and the service's vars; the block belongs to the inventory, so `{input.x}`, `{version}`, `{run}`, `{steps.x.y}` and `{param.x}` are refused when the service file is read. They never work in a workspace path, in `image` or in `code`. `{{` and `}}` write a literal brace. An unknown name is an error (`unknown placeholder {x}`), found in every environment the job may run in when the file is read. Once filled in, an account must be 12 digits, an S3 location well formed, a distribution an ARN and a URL an `http` or `https` address.
+Placeholders work in: `ref` (`git-checkout`, `github-workflow`), the values of `inputs` (`github-workflow`), `branch`, `workspace` (its name and tag values) and the values of `variables` (the TerraDuckTel steps), `from` and `from_account` (`s3-action` `get`), `to` and `to_account` (`put`), `target` and `account` (`delete`), the values of `env`, `to` and `to_account` of `s3-publish`, `distribution` and `paths` of `cf-invalidation`, `url` of `verify`, `pattern` of `log-check`, and `url`, the values of `headers` and `body` of `http-request` (`url` takes no `{input.x}` or `{steps.x.y}`, and a header value takes no `{steps.x.y}`). The `url` of a service's `health` block takes only `{env}`, `{label}`, `{service}`, `{account}` and the service's vars; the block belongs to the inventory, so `{input.x}`, `{version}`, `{run}`, `{steps.x.y}` and `{param.x}` are refused when the service file is read. They never work in a workspace path, in `image` or in `code`. `{{` and `}}` write a literal brace. An unknown name is an error (`unknown placeholder {x}`), found in every environment the job may run in when the file is read. Once filled in, an account must be 12 digits, an S3 location well formed, a distribution an ARN and a URL an `http` or `https` address.
 
 ### Outputs
 
@@ -604,6 +617,9 @@ These actions give outputs without declaring any: they are always there, `output
 | `ecr-promote` | `image_digest`, `image_uri`, `image_uris` |
 | `git-checkout` | `commit` |
 | `github-workflow` | `run_url`, `conclusion` |
+| `terraducktel-apply` | `run_id`, `run_url`, `workspace_id`, `add`, `change`, `destroy` |
+| `terraducktel-plan` | `run_id`, `run_url`, `workspace_id`, `add`, `change`, `destroy` |
+| `terraducktel-drift` | `workspace_id`, `drifted`, `detected_at` |
 | `run-job` | `run`, `result` |
 | `approval` | No outputs. |
 | `route53-record` | `record`, `previous`, `current` |
@@ -621,6 +637,8 @@ These actions give outputs without declaring any: they are always there, `output
 - `ecr-promote`: `image_digest` is the digest of the image in the destination, also when it was there already. `image_uri` is the service's repository URI with the digest (`<account>.dkr.ecr.<region>.amazonaws.com/<name>@sha256:...`), and `image_uris` a JSON object of the same for every region copied to (`to_regions` included), by region name.
 - `git-checkout`: `commit` is the full commit id checked out.
 - `github-workflow`: `run_url` is the address of the workflow run, `conclusion` its conclusion (`success`, as no other passes).
+- `terraducktel-apply` and `terraducktel-plan`: `run_id` is the id of the TerraDuckTel run, `run_url` its address, `workspace_id` the workspace, and `add`, `change` and `destroy` the counts of the plan.
+- `terraducktel-drift`: `workspace_id` is the workspace, `drifted` is `true` or `false`, and `detected_at` the time of the latest drift report in RFC 3339 form, or empty when the report has no detection time.
 - `rds-action`: `snapshot` is given only by a `do: snapshot` step, and only by a leg that succeeded: the snapshot identifier, `yumdrake-<run id>-<database identifier>`. With several databases the identifiers are joined by commas, in database-identifier order. A `stop`, `start` or `reboot` step gives no outputs, and a reader that names one fails the file: `step "stop-databases" (rds-action, do: stop) has no outputs; do: snapshot has: snapshot`.
 - `run-job`: `run` is the number of the run the step started, `result` how it ended (`succeeded`). The step has no group and makes one leg for the run, so its outputs are one value per run: any step of the same block that needs it, directly or through other steps, may read them whatever its group, and the value is the same for each of the reader's services. The started run's own steps' outputs cannot be read.
 
@@ -857,6 +875,67 @@ Runs a test suite or a build that already lives in GitHub Actions as one step of
 - **Cancel.** Cancelling the leg asks GitHub to cancel the workflow run; the leg then ends cancelled. When the `timeout` passes first, the run is cancelled the same way and the step fails.
 - **One start for each service.** A group's step has one leg for each service, so a group of three services starts the workflow three times. Use a group with one service for a workflow that should start once.
 - **Counted as a change.** Like `lambda-invoke`, the step counts as a change for approval and the cross-account rules, because a workflow can do anything. It takes no lock and cannot be restored. It needs a version only when a field writes `{version}`.
+
+### terraducktel-apply
+
+```yaml
+- name: apply-network
+  use: terraducktel-apply
+  connection: main
+  workspace: { tags: { team: payments, env: "{env}" } }
+  variables: { image_tag: "{version}" }
+  secret_variables: { db_password: payments_db_password }
+  allow_destroy: false
+  approve: { groups: [platform], users: [alice@example.com] }
+```
+
+Applies a Terraform workspace that TerraDuckTel holds, after a person has approved its plan in Yumdrake.
+
+- **Plan.** At plan time the step resolves the workspace through the connection (Admin, TerraDuckTel), checks that the key can see it and that only one matches. The plan shows the workspace, the connection, the drift status and who may approve; a locked workspace state is a warning in it. `secret_variables` are pinned to Secrets Manager ARNs, as in `run-code`.
+- **Run.** The step creates an apply run and waits for the plan. It shows the add, change and destroy counts, the changed addresses, the policy and Checkov results, the cost estimate and a link to the TerraDuckTel run, on the run page.
+- **Destroy guard.** A plan that destroys anything with `allow_destroy: false` is rejected in TerraDuckTel and the step fails.
+- **No changes.** A plan that changes nothing ends the step as succeeded, with no approval. The TerraDuckTel run is rejected or cancelled.
+- **Approval.** Otherwise the people named in `approve` approve the plan in Yumdrake, between the plan and the apply. The person who started the run never counts.
+- **Apply.** After the approval the step has TerraDuckTel apply the plan, and waits until the run is `applied`. A failed apply fails the step, with the error output of TerraDuckTel in its log.
+- **Approved in TerraDuckTel.** If the TerraDuckTel run moves to `applying` without an approval in Yumdrake, the step records who approved it in TerraDuckTel, sends an alert and carries on. It does not fail.
+- **Cancel.** A cancel before the apply cancels the TerraDuckTel run. During the apply, the step waits for the outcome, because TerraDuckTel does not cancel an apply.
+- **Locks.** The step locks the connection and the workspace together when the run starts, and holds the lock through the approval wait, so two Yumdrake runs never queue applies on one workspace.
+- **Not restored.** Yumdrake does not undo the apply. A restore lists the step as not undone, with a link to the TerraDuckTel run.
+`timeout` is not allowed on the step: the waits (plan, approval, apply) come from the connection, set in **Admin, TerraDuckTel**. `allow_failure` is refused on this step.
+
+### terraducktel-plan
+
+```yaml
+- name: plan-network
+  use: terraducktel-plan
+  connection: main
+  workspace: net-{env}
+  expect: no-changes
+```
+
+Plans a TerraDuckTel workspace without applying it. The run ends `planned` in TerraDuckTel. It takes the same `connection`, `workspace`, `branch`, `variables` and `secret_variables` as `terraducktel-apply`, and shows the same summary.
+
+- **Expect.** With `expect: no-changes` the step fails on any change, so it works as a drift gate. Left out, any plan passes.
+- **Approval.** The step asks for no approval, and has no `approve` field.
+- **Counts.** The step's outputs are the plan's counts, as in the table above.
+
+### terraducktel-drift
+
+```yaml
+- name: drift-network
+  use: terraducktel-drift
+  connection: main
+  workspace: net-{env}
+  fail_on: drifted
+  max_age: 24h
+```
+
+Reads the latest drift report of a workspace. It starts no run and changes nothing.
+
+- **Drift.** With `fail_on: drifted` the step fails when the report shows drift, and its failure names the counts and up to 20 drifted addresses. Left out, the step succeeds whatever the report shows, as long as there is a report.
+- **Age.** With `max_age` the step fails when the report is older than it, or has no detection time. A missing report (404) fails the step whether or not `max_age` is set.
+- **Outputs.** `workspace_id`, `drifted` and `detected_at`.
+- **Timeouts.** Not allowed, as on `terraducktel-apply`.
 
 ### http-request
 

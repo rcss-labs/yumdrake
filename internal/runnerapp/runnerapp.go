@@ -53,6 +53,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/steps/s3action"
 	"github.com/rcss-labs/yumdrake/internal/steps/s3publish"
 	"github.com/rcss-labs/yumdrake/internal/steps/ssmcommand"
+	"github.com/rcss-labs/yumdrake/internal/steps/terraducktel"
 	"github.com/rcss-labs/yumdrake/internal/steps/terragrunt"
 	"github.com/rcss-labs/yumdrake/internal/store"
 	"github.com/rcss-labs/yumdrake/internal/workspace"
@@ -124,7 +125,7 @@ func NewApprovalWaiter(pool *pgxpool.Pool) approval.Waiter {
 // registered earlier under those names: "resolve", "revalidate",
 // "copy-config", "ecr-promote", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown",
 // "ecs-resume", "ecs-scale", "ecs-run-task", "log-check", "ec2-action", "ssm-command", "asg-action", "rds-action", "events-rule", "s3-action", "git-checkout", "run-code", "terragrunt-plan", "terragrunt-apply",
-// "s3-publish", "cf-invalidation", "cf-origin" (with its generated restore), "github-workflow" and "http-request". The artifact store is built once and shared
+// "s3-publish", "cf-invalidation", "cf-origin" (with its generated restore), "github-workflow", "http-request", "terraducktel-apply", "terraducktel-plan" and "terraducktel-drift". The artifact store is built once and shared
 // by the steps that read or write config copies.
 func RegisterExecutors(ctx context.Context, log *slog.Logger, cfg config.Runner, pool *pgxpool.Pool, r Registrar) error {
 	id, err := newIdentity(ctx, log, cfg, pool)
@@ -143,7 +144,8 @@ func RegisterExecutors(ctx context.Context, log *slog.Logger, cfg config.Runner,
 	// One client cache for every step that reads GitHub, so an edited connection
 	// is noticed by all of them at once.
 	githubClient := app.GitHubClients(pool, id.cipher, cfg.GitHubAPIURL, log)
-	deps := resolveDeps(cfg, pool, id, copies, githubClient)
+	tdtClients := app.NewTerraDuckTelClients(pool, id.cipher, log)
+	deps := resolveDeps(cfg, pool, id, copies, githubClient, tdtClients)
 	// The steps that pause for an approval put this in their Deps as they are registered below.
 	approvals := NewApprovalWaiter(pool)
 	r.Register("resolve", resolve.New(deps))
@@ -220,7 +222,26 @@ func RegisterExecutors(ctx context.Context, log *slog.Logger, cfg config.Runner,
 		return fmt.Errorf("the artifact store cannot keep files, which s3-publish needs")
 	}
 	registerGenericSteps(cfg, id, pool, files, githubClient, approvals, r)
+	registerTerraDuckTel(r, terraducktelDeps(tdtClients, id.jobSecrets(cfg), approvals))
 	return nil
+}
+
+// terraducktelDeps are what the terraducktel-* executors need: clients built
+// from the stored connections (errors name the connection, never the key),
+// the Secrets Manager reader run-code and http-request use, and the approval
+// waiter terraducktel-apply pauses on between its plan and its apply.
+func terraducktelDeps(clients *app.TerraDuckTelClients, secrets terraducktel.SecretsAPI, approvals approval.Waiter) terraducktel.Deps {
+	return terraducktel.Deps{
+		Client:   clients.Client,
+		Secrets:  secrets,
+		Approval: approvals,
+	}
+}
+
+func registerTerraDuckTel(r Registrar, deps terraducktel.Deps) {
+	r.Register(spec.UseTerraDuckTelApply, terraducktel.NewApply(deps))
+	r.Register(spec.UseTerraDuckTelPlan, terraducktel.NewPlan(deps))
+	r.Register(spec.UseTerraDuckTelDrift, terraducktel.NewDrift(deps))
 }
 
 // registerGenericSteps registers the actions of frontend jobs: s3-action,
@@ -387,7 +408,7 @@ func newIdentity(ctx context.Context, log *slog.Logger, cfg config.Runner, pool 
 // inventory snapshot (not the active one), uses the deployment credentials of
 // the run's account for ECS, ECR and S3, GitHub through the stored connections,
 // and writes config copies to the shared artifact store.
-func resolveDeps(cfg config.Runner, pool *pgxpool.Pool, id identity, copies artifacts.Store, githubClient func(ctx context.Context, owner string) (*github.Client, error)) resolve.Deps {
+func resolveDeps(cfg config.Runner, pool *pgxpool.Pool, id identity, copies artifacts.Store, githubClient func(ctx context.Context, owner string) (*github.Client, error), tdtClients *app.TerraDuckTelClients) resolve.Deps {
 	missing := cfg.RunCode.Missing()
 	if id.awsConfig.Region == "" {
 		missing = append(missing, "AWS_REGION")
@@ -412,6 +433,15 @@ func resolveDeps(cfg config.Runner, pool *pgxpool.Pool, id identity, copies arti
 				return nil, err // a fixed message that names the owner and never a credential
 			}
 			return client, nil
+		},
+		// The plan-time checks of the terraducktel-* steps; the client is cached
+		// per connection version and its errors never carry the key.
+		TerraDuckTel: func(ctx context.Context, connection string) (resolve.TerraDuckTelPlanner, store.TerraDuckTelConnection, error) {
+			client, stored, err := tdtClients.Connection(ctx, connection)
+			if err != nil {
+				return nil, store.TerraDuckTelConnection{}, err
+			}
+			return client, stored, nil
 		},
 		Artifacts: copies,
 		Inventory: inventoryOf(pool),
