@@ -204,13 +204,14 @@ There are two modes (`YUMDRAKE_SECRETS_MODE`):
 | `aws-discovery` | Discovery access keys | Orchestrator |
 | `aws-deploy` | Deployment access keys | **Runner only** |
 | `github-connection` | GitHub tokens and App private keys | Orchestrator and runner |
+| `terraducktel-connection` | TerraDuckTel API keys | Orchestrator and runner |
 | `slack` | The Slack bot token | Orchestrator |
 | `saml-sp-key` | The SAML signing key | Orchestrator |
 | `saml-relay-key` | The key that seals SAML sign-in state | Orchestrator |
 | `artifact` | Config copies stored in a directory | Runner |
 | `log-archive` | Archived logs stored in a directory | Orchestrator |
 
-The first six are what the Terraform example lists. The last two exist only when you store copies or archives in a directory; the example uses S3 buckets instead (config copies with the `config_copies` KMS key, logs with S3-managed keys).
+The first seven are what the Terraform example lists. The last two exist only when you store copies or archives in a directory; the example uses S3 buckets instead (config copies with the `config_copies` KMS key, logs with S3-managed keys).
 
 In `kms` mode, the orchestrator's `kms:Decrypt` grant must carry a condition on `kms:EncryptionContext:purpose` that **excludes** `aws-deploy`. The orchestrator may `kms:Encrypt` that purpose, but only the runner's grant may decrypt it. The example's `kms.tf` and `iam.tf` do this.
 
