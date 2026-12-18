@@ -53,8 +53,8 @@ func (l *leg) readSecrets() ([]tdt.Variable, *queue.Outcome) {
 func (l *leg) readSecret(name, arn string) (string, *queue.Outcome) {
 	region := regionOf(arn)
 	if l.x.d.Secrets == nil || region == "" {
-		l.env.Log("error", fmt.Sprintf("The secret %q cannot be read here; nothing was started.", name))
-		out := l.end("failed", fmt.Sprintf("the secret %q cannot be read here: nothing was started", name), "the runner has no Secrets Manager client or the pinned ARN is not a Secrets Manager ARN")
+		l.env.Log("error", fmt.Sprintf("The secret %q cannot be read here; %s.", name, l.notStarted()))
+		out := l.end("failed", fmt.Sprintf("the secret %q cannot be read here: %s", name, l.notStarted()), "the runner has no Secrets Manager client or the pinned ARN is not a Secrets Manager ARN")
 		return "", &out
 	}
 	ctx, cancel := context.WithTimeout(l.ctx, secretReadTimeout)
@@ -63,7 +63,7 @@ func (l *leg) readSecret(name, arn string) (string, *queue.Outcome) {
 		func(o *secretsmanager.Options) { o.Region = region })
 	if err != nil {
 		code := awsCode(err)
-		l.env.Log("error", fmt.Sprintf("The secret %q could not be read (%s); nothing was started.", name, code))
+		l.env.Log("error", fmt.Sprintf("The secret %q could not be read (%s); %s.", name, code, l.notStarted()))
 		state := "failed"
 		if l.ctx.Err() != nil {
 			state = "unknown"
@@ -78,7 +78,7 @@ func (l *leg) readSecret(name, arn string) (string, *queue.Outcome) {
 	}
 	value := *got.SecretString
 	if len(value) < minSecretLength {
-		l.env.Log("error", fmt.Sprintf("The secret %q is shorter than %d characters, which cannot be masked; nothing was started.", name, minSecretLength))
+		l.env.Log("error", fmt.Sprintf("The secret %q is shorter than %d characters, which cannot be masked; %s.", name, minSecretLength, l.notStarted()))
 		out := l.end("failed", fmt.Sprintf("secret %q is shorter than %d characters", name, minSecretLength), "a value that short cannot be masked without destroying the log, so a step may not use it")
 		return "", &out
 	}
@@ -127,4 +127,13 @@ func buildMask(vars []tdt.Variable) func(string) string {
 		}
 		return text
 	}
+}
+
+// notStarted says what a failed secret read left behind: before the create
+// nothing was started; after it, the existing run is not followed.
+func (l *leg) notStarted() string {
+	if l.runExists {
+		return "the existing TerraDuckTel run is not followed"
+	}
+	return "nothing was started"
 }

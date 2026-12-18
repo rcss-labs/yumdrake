@@ -103,6 +103,9 @@ type leg struct {
 	sumErr  error
 	// failures counts reads of the run that failed in a row.
 	failures int
+	// runExists says the TerraDuckTel run was already created, so a failed
+	// secret read means "not followed" rather than "nothing was started".
+	runExists bool
 }
 
 func (l *leg) log(level, text string) { l.env.Log(level, l.mask(text)) }
@@ -236,6 +239,7 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 // restart): what the run prints may echo a secret, so a run whose secrets
 // cannot be read is not followed.
 func (l *leg) maskExisting() *queue.Outcome {
+	l.runExists = true
 	vars, out := l.readSecrets()
 	if out == nil {
 		l.secrets = vars

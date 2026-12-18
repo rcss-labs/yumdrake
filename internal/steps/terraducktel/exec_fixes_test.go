@@ -137,6 +137,9 @@ func TestAnExistingRunWhoseSecretCannotBeReadEndsUnknownWithoutFollowing(t *test
 			if n := len(f.calls("GET", "/runs/"+id)); n != 0 {
 				t.Errorf("followed the run unmasked (%d reads)", n)
 			}
+			if strings.Contains(f.log(), "nothing was started") {
+				t.Errorf("the log says nothing was started, but the run exists:\n%s", f.log())
+			}
 		})
 	}
 }
