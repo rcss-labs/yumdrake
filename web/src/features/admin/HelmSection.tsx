@@ -204,7 +204,7 @@ function RepositoryForm({ repository, onClose }: { repository?: HelmRepository; 
             <TextInput
               type="password"
               autoComplete="new-password"
-              placeholder={repository ? 'Leave empty to keep the stored password' : undefined}
+              placeholder={repository ? 'Leave empty to keep the stored password; required when the URL changes' : undefined}
               value={password}
               onChange={(event) => setPassword(event.target.value)}
             />
