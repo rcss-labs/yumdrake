@@ -2045,7 +2045,9 @@ A run in an environment with one of these labels does not start by itself. It wa
 | `expires:` | Optional. How long the approver has. Default `24h`. After that the run expires and nothing is deployed. |
 | `slack:` | Optional. A channel in quotes, such as `"#prod-approvals"`, for the approval messages. `none` sends them nowhere. Left out, they go to the `notify` channel. |
 
-> **Why?** A second pair of eyes before production. The approver sees the exact plan: which versions, which config keys change. The person who started the run cannot approve it themselves, unless they are a global administrator.
+> **Why?** A second pair of eyes before production. The approver sees the exact plan: which versions, which config keys change. The person who started the run cannot approve it themselves, unless they are a global administrator (unless the job sets `approval.from`, which removes that exception for the labels it names).
+
+The `approval.from` field, which says who may approve each label, is in the [YAML reference](../yaml-reference.md#approval).
 
 ### Optional block: notify
 

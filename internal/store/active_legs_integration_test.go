@@ -36,6 +36,7 @@ func TestActiveLegsOfOtherRunsCountsEveryAccountAStepChanges(t *testing.T) {
 	insert(environmentB, accountB, "queued", nil, "ecs-deploy")                           // own B
 	insert(environmentA, accountA, "succeeded", []string{accountB}, "s3-publish")         // not active
 	insert(environmentA, accountA, "running", []string{accountB}, "run-job")              // waits for its child
+	insert(environmentB, accountB, "running", nil, "approval")                            // waits for people
 	asking := insert(environmentB, accountB, "pending", []string{accountA}, "s3-publish") // the run that asks
 
 	inEnv, byAccount, err := ActiveLegsOfOtherRuns(ctx, pool, asking.ID, environmentB, []string{accountA, accountB})

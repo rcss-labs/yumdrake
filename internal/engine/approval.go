@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -49,6 +50,15 @@ func (e *Engine) onEnterState(ctx context.Context, tx pgx.Tx, run store.Run, new
 			if err := store.DecideApproval(ctx, tx, open.ID, "withdrawn", nil, "", now); err != nil {
 				return err
 			}
+		}
+		// Whatever a person or a runner still waits to be approved on a run that
+		// ended is moot.
+		reason := "the run ended"
+		if newState == "cancelled" {
+			reason = "the run was cancelled"
+		}
+		if err := e.cancelStepApprovals(ctx, tx, run.ID, reason, now); err != nil {
+			return err
 		}
 		if announcesFinish(newState) {
 			return e.announceFinish(ctx, tx, run.ID, now)
@@ -158,6 +168,11 @@ func (e *Engine) decide(ctx context.Context, p auth.Principal, runID int64, acti
 			}
 			if err := checkTreeApprover(ctx, tx, p, run); err != nil {
 				return fmt.Errorf("%s %d: %w", action, runID, err)
+			}
+			if reason, err := approvalFromDenial(ctx, tx, p, run); err != nil {
+				return err
+			} else if reason != "" {
+				return fmt.Errorf("%s %d: %w: %s", action, runID, ErrForbidden, reason)
 			}
 		}
 		if run.State != "waiting_approval" {
@@ -331,4 +346,70 @@ func VersionEntries(run store.Run) []VersionEntry {
 		}
 	}
 	return entries
+}
+
+// approvalFromFor returns the entry of the pinned job's approval.from that
+// covers the run's label: the entry naming the label, else the one without
+// labels (which covers every label). found is false when the job has no
+// approval.from or none covers the label.
+func approvalFromFor(run store.Run) (spec.ApprovalFrom, bool) {
+	var job spec.Job
+	if err := json.Unmarshal(run.JobSnapshot, &job); err != nil || job.Approval == nil {
+		return spec.ApprovalFrom{}, false
+	}
+	var general *spec.ApprovalFrom
+	for i, entry := range job.Approval.From {
+		switch {
+		case len(entry.Labels) == 0:
+			general = &job.Approval.From[i]
+		case slices.Contains(entry.Labels, run.Label):
+			return entry, true
+		}
+	}
+	if general != nil {
+		return *general, true
+	}
+	return spec.ApprovalFrom{}, false
+}
+
+// approvalFromDenial applies the job's approval.from to p approving the run: the
+// person who started the run never approves it (administrators included) and the
+// approver must be named by the entry that covers the run's label (groups by name,
+// people by email). "" means p may approve; a job without approval.from for the
+// label leaves the rule as it was. Rejecting is not narrowed: it changes nothing
+// anywhere, so it needs only the permission it always needed.
+func approvalFromDenial(ctx context.Context, db store.DBTX, p auth.Principal, run store.Run) (string, error) {
+	entry, found := approvalFromFor(run)
+	if !found {
+		return "", nil
+	}
+	if p.UserID == run.RequestedBy {
+		return "you started this run, and this job's approval.from does not let the person who started a run approve it", nil
+	}
+	named, err := namedBy(ctx, db, p.UserID, p.Email, entry.Groups, entry.Users)
+	if err != nil {
+		return "", err
+	}
+	if !named {
+		return "this job's approval.from does not name you as an approver", nil
+	}
+	return "", nil
+}
+
+// ApproverFromReason says why p may not approve the run because of the job's
+// approval.from ("" when p may, or the job has none for the run). The API offers
+// the approval only to those who may.
+func ApproverFromReason(ctx context.Context, db store.DBTX, p auth.Principal, run store.Run) string {
+	reason, err := approvalFromDenial(ctx, db, p, run)
+	if err != nil {
+		return "could not check who the job names as approvers"
+	}
+	return capitalized(reason) + dotIfAny(reason)
+}
+
+func dotIfAny(s string) string {
+	if s == "" {
+		return ""
+	}
+	return "."
 }

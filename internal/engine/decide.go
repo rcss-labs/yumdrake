@@ -62,6 +62,8 @@ type View struct {
 	// Children says how the run each running run-job leg started stands, by the
 	// id of the leg. Only filled for a run that has such a leg.
 	Children map[int64]ChildState
+	// StepApprovals is the request of each running approval leg, by the id of the leg.
+	StepApprovals map[int64]store.StepApproval
 }
 
 // batchNow is the clock the batch wait is compared with: the database's, which
@@ -112,7 +114,12 @@ type Decision struct {
 	// in the decision's transaction. SettleChildLegs end the run-job legs whose
 	// child has ended. CancelChildLegs are run-job legs whose child is to be
 	// cancelled because the leg timed out, with the reason the leg ends with.
-	StartChildLegs      []int64
+	StartChildLegs []int64
+	// OpenApprovalLegs are ready approval legs: Advance opens the request each
+	// asks for and sets the leg running. SettleApprovalLegs end the approval legs
+	// whose request ended.
+	OpenApprovalLegs    []int64
+	SettleApprovalLegs  []ApprovalSettlement
 	SettleChildLegs     []ChildSettlement
 	CancelChildLegs     []ChildCancel
 	CreateRevalidateLeg bool
@@ -249,7 +256,9 @@ func isFinalRunState(state string) bool {
 // Decide computes a run's next transitions. It is pure and never changes v.
 func Decide(v View) Decision {
 	v, children := settleChildren(v)
+	v, approvals := settleApprovals(v)
 	d := decide(v)
+	d.SettleApprovalLegs = approvals
 	d.SettleChildLegs, d.CancelChildLegs = children.settled, children.cancel
 	children.explain(v, &d)
 	if v.Run.State == "running" && v.Run.CancelRequestedAt == nil && v.Run.CancelRequestedBy == nil {
@@ -910,7 +919,7 @@ func scheduleStepLegs(v View) Decision {
 	activeByStep := map[int64]int{}
 	activeOwn := 0
 	for _, l := range v.Legs {
-		waitingForChild := l.StepID != nil && stepsByID[*l.StepID].Use == "run-job"
+		waitingForChild := l.StepID != nil && holdsNoRunner(stepsByID[*l.StepID].Use)
 		if l.StepID != nil {
 			legsByStep[*l.StepID] = append(legsByStep[*l.StepID], l)
 			if legActive(l.State) && !waitingForChild {
@@ -980,6 +989,10 @@ func scheduleStepLegs(v View) Decision {
 			d.StartChildLegs = append(d.StartChildLegs, l.ID)
 			continue
 		}
+		if isApprovalUse(stepsByID[*l.StepID].Use) {
+			d.OpenApprovalLegs = append(d.OpenApprovalLegs, l.ID)
+			continue
+		}
 		if spec.RunsOnOrchestrator(stepsByID[*l.StepID].Use) {
 			d.PostLegs = append(d.PostLegs, l.ID)
 			continue
@@ -1000,7 +1013,7 @@ func scheduleStepLegs(v View) Decision {
 				if l.StepID == nil || !legActive(l.State) {
 					continue
 				}
-				if own := stepsByID[*l.StepID]; own.Use != "run-job" && slices.Contains(own.ChangedAccounts, account) {
+				if own := stepsByID[*l.StepID]; !holdsNoRunner(own.Use) && slices.Contains(own.ChangedAccounts, account) {
 					inUse++
 				}
 			}

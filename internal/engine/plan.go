@@ -207,7 +207,7 @@ func BuildWithInputs(job spec.Job, inv spec.Inventory, envName string, sel Selec
 				continue
 			}
 		}
-		if step.Use == "run-job" {
+		if singleLegStep(step.Use) {
 			// One leg for the run, whatever is selected: the step has no service.
 			runs, err := runJobRuns(step, environment, inputs)
 			switch {
@@ -292,7 +292,7 @@ func BuildWithInputs(job spec.Job, inv spec.Inventory, envName string, sel Selec
 		}
 		built.Steps = append(built.Steps, runStep)
 		withLeg := legs[step.Name]
-		if step.Use == "run-job" {
+		if singleLegStep(step.Use) {
 			stepIndex := index
 			built.Legs = append(built.Legs, store.Leg{StepID: &stepIndex, Kind: "step", State: "pending"})
 			continue

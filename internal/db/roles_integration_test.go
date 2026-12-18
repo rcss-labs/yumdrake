@@ -114,6 +114,7 @@ var neverRunner = []string{
 	"assistant_requests", "assistant_cards", "metric_totals", "audit_chain", "audit_unsealed", "calendar_feeds",
 	"team_digests", "team_digest_sends",
 	"change_windows", "emergency_starts",
+	"step_approval_votes",
 }
 
 var tablePrivileges = []string{"SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"}
@@ -164,41 +165,47 @@ var expectedPrivileges = map[string]struct{ orchestrator, runner string }{
 	"assistant_requests": {"SELECT INSERT UPDATE DELETE", ""},
 	"metric_totals":      {"SELECT INSERT UPDATE", ""},
 	// The chain is append-only for the orchestrator too; the queue is emptied as events are sealed.
-	"audit_chain":          {"SELECT INSERT", ""},
-	"audit_unsealed":       {"SELECT INSERT DELETE", ""},
-	"change_windows":       {"SELECT INSERT UPDATE DELETE", ""},
-	"emergency_starts":     {"SELECT INSERT UPDATE DELETE", ""},
-	"api_token_grants":     {"SELECT INSERT UPDATE DELETE", ""},
-	"approvals":            {"SELECT INSERT UPDATE DELETE", ""},
-	"audit_log":            {"SELECT INSERT", ""},
-	"calendar_feeds":       {"SELECT INSERT UPDATE DELETE", ""},
-	"aws_accounts":         {"SELECT INSERT UPDATE DELETE", ""}, // runner: columns only, checked below
-	"connection_checks":    {"SELECT INSERT UPDATE DELETE", ""},
-	"folders":              {"SELECT INSERT UPDATE DELETE", ""},
-	"freezes":              {"SELECT INSERT UPDATE DELETE", ""},
-	"github_connections":   {"SELECT INSERT UPDATE DELETE", "SELECT"},
-	"goose_db_version":     {"SELECT", "SELECT"},
-	"grants":               {"SELECT INSERT UPDATE DELETE", ""},
-	"group_members":        {"SELECT INSERT UPDATE DELETE", ""},
-	"groups":               {"SELECT INSERT UPDATE DELETE", ""},
-	"idp_group_mappings":   {"SELECT INSERT UPDATE DELETE", ""},
-	"instance_settings":    {"SELECT INSERT UPDATE DELETE", ""},
-	"inventory_snapshots":  {"SELECT INSERT UPDATE DELETE", "SELECT"},
-	"inventory_status":     {"SELECT INSERT UPDATE DELETE", ""},
-	"job_sources":          {"SELECT INSERT UPDATE DELETE", ""},
-	"legs":                 {"SELECT INSERT UPDATE DELETE", "SELECT UPDATE"},
-	"log_archives":         {"SELECT INSERT UPDATE DELETE", "SELECT"},
-	"log_lines":            {"SELECT INSERT UPDATE DELETE", "SELECT INSERT"},
-	"notifications":        {"SELECT INSERT UPDATE DELETE", ""},
-	"operations":           {"SELECT INSERT UPDATE DELETE", "SELECT INSERT UPDATE"},
-	"password_resets":      {"SELECT INSERT UPDATE DELETE", ""},
-	"run_locks":            {"SELECT INSERT UPDATE DELETE", ""},
-	"run_steps":            {"SELECT INSERT UPDATE DELETE", "SELECT"},
-	"run_waits":            {"SELECT INSERT UPDATE", ""},
-	"runners":              {"SELECT INSERT UPDATE DELETE", "SELECT INSERT UPDATE"},
-	"runs":                 {"SELECT INSERT UPDATE DELETE", "SELECT"},
-	"schedule_firings":     {"SELECT INSERT UPDATE DELETE", ""},
-	"schedules":            {"SELECT INSERT UPDATE DELETE", ""},
+	"audit_chain":         {"SELECT INSERT", ""},
+	"audit_unsealed":      {"SELECT INSERT DELETE", ""},
+	"change_windows":      {"SELECT INSERT UPDATE DELETE", ""},
+	"emergency_starts":    {"SELECT INSERT UPDATE DELETE", ""},
+	"api_token_grants":    {"SELECT INSERT UPDATE DELETE", ""},
+	"approvals":           {"SELECT INSERT UPDATE DELETE", ""},
+	"audit_log":           {"SELECT INSERT", ""},
+	"calendar_feeds":      {"SELECT INSERT UPDATE DELETE", ""},
+	"aws_accounts":        {"SELECT INSERT UPDATE DELETE", ""}, // runner: columns only, checked below
+	"connection_checks":   {"SELECT INSERT UPDATE DELETE", ""},
+	"folders":             {"SELECT INSERT UPDATE DELETE", ""},
+	"freezes":             {"SELECT INSERT UPDATE DELETE", ""},
+	"github_connections":  {"SELECT INSERT UPDATE DELETE", "SELECT"},
+	"goose_db_version":    {"SELECT", "SELECT"},
+	"grants":              {"SELECT INSERT UPDATE DELETE", ""},
+	"group_members":       {"SELECT INSERT UPDATE DELETE", ""},
+	"groups":              {"SELECT INSERT UPDATE DELETE", ""},
+	"idp_group_mappings":  {"SELECT INSERT UPDATE DELETE", ""},
+	"instance_settings":   {"SELECT INSERT UPDATE DELETE", ""},
+	"inventory_snapshots": {"SELECT INSERT UPDATE DELETE", "SELECT"},
+	"inventory_status":    {"SELECT INSERT UPDATE DELETE", ""},
+	"job_sources":         {"SELECT INSERT UPDATE DELETE", ""},
+	"legs":                {"SELECT INSERT UPDATE DELETE", "SELECT UPDATE"},
+	"log_archives":        {"SELECT INSERT UPDATE DELETE", "SELECT"},
+	"log_lines":           {"SELECT INSERT UPDATE DELETE", "SELECT INSERT"},
+	"notifications":       {"SELECT INSERT UPDATE DELETE", ""},
+	"operations":          {"SELECT INSERT UPDATE DELETE", "SELECT INSERT UPDATE"},
+	"password_resets":     {"SELECT INSERT UPDATE DELETE", ""},
+	"run_locks":           {"SELECT INSERT UPDATE DELETE", ""},
+	"run_steps":           {"SELECT INSERT UPDATE DELETE", "SELECT"},
+	"run_waits":           {"SELECT INSERT UPDATE", ""},
+	"runners":             {"SELECT INSERT UPDATE DELETE", "SELECT INSERT UPDATE"},
+	"runs":                {"SELECT INSERT UPDATE DELETE", "SELECT"},
+	"schedule_firings":    {"SELECT INSERT UPDATE DELETE", ""},
+	"schedules":           {"SELECT INSERT UPDATE DELETE", ""},
+	// The runner opens its leg's mid-run approvals and cancels them. Its UPDATE is a
+	// column grant (state, comment, decided_at) that has_table_privilege does not
+	// report, like aws_accounts' columns; TestRunnerRoleCannotForgeStepApprovals
+	// checks what it may write.
+	"step_approvals":       {"SELECT INSERT UPDATE DELETE", "SELECT INSERT"},
+	"step_approval_votes":  {"SELECT INSERT UPDATE DELETE", ""},
 	"secrets":              {"SELECT INSERT UPDATE DELETE", "SELECT"}, // the plan pins a secret's ARN
 	"system_events":        {"SELECT INSERT UPDATE DELETE", "INSERT"},
 	"team_digest_sends":    {"SELECT INSERT UPDATE DELETE", ""},
@@ -408,5 +415,116 @@ func TestRunnerCanReadAWSAccountVersion(t *testing.T) {
 	}
 	if account.Version != 1 {
 		t.Fatalf("version = %d, want 1", account.Version)
+	}
+}
+
+// seedStepApprovalLeg creates the user, run and leg a step approval hangs on, as the owner.
+func seedStepApprovalLeg(t *testing.T, ownerURL string) (runID, legID, userID int64) {
+	t.Helper()
+	ctx := context.Background()
+	owner, err := db.Open(ctx, ownerURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(owner.Close)
+	user, err := store.CreateLocalUser(ctx, owner, "starter@example.test", "Starter", "local", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	folder, err := store.CreateFolder(ctx, owner, "services")
+	if err != nil {
+		t.Fatal(err)
+	}
+	source, err := store.CreateJobSource(ctx, owner, store.JobSource{FolderID: folder.ID, Repo: "acme/jobs", Branch: "main", Path: "deploy.yaml"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := store.ActivateSnapshot(ctx, owner, "inv1", []byte(`{}`), nil, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	zero := int64(0)
+	run, err := store.InsertRun(ctx, owner, store.Run{
+		Kind: "deploy", JobSourceID: source.ID, JobID: "deploy-api", JobSnapshot: []byte(`{"id":"deploy-api"}`),
+		InventoryCommit: "inv1", JobCommit: "job1", InventorySnapshotID: snapshot.ID, Environment: "prod-eu", Label: "prod",
+		AWSAccount: "111122223333", FolderID: folder.ID, Selection: []byte(`{}`), State: "running", RequestedBy: user.ID, Via: "web",
+	}, []store.RunStep{{Name: "apply", Use: "terragrunt-apply", Needs: []byte(`[]`)}},
+		[]store.Leg{{Kind: "step", StepID: &zero, Service: "ws", State: "running", RunnerID: "r1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	legs, err := store.LegsOfRun(ctx, owner, run.ID)
+	if err != nil || len(legs) != 1 {
+		t.Fatalf("legs = %v, %v", legs, err)
+	}
+	return run.ID, legs[0].ID, user.ID
+}
+
+const insertStepApproval = `INSERT INTO step_approvals (run_id, leg_id, key, step_name, requested_by, expires_at, state, decided_by, decided_at, announced_at)
+	VALUES ($1, $2, $3, 'apply', $4, now() + interval '1 hour', $5, $6::jsonb, $7, $8)`
+
+func TestRunnerRoleCannotForgeStepApprovals(t *testing.T) {
+	t.Parallel()
+	ownerURL, orchestratorURL, runnerURL := testroles.New(t)
+	owner, orchestrator, runner := connect(t, ownerURL), connect(t, orchestratorURL), connect(t, runnerURL)
+	ctx := context.Background()
+	runID, legID, userID := seedStepApprovalLeg(t, ownerURL)
+	now := time.Now()
+
+	// Rows that are decided or announced cannot be inserted by the runner.
+	person := `[{"user_id":1,"email":"a@example.test","name":"A"}]`
+	for name, args := range map[string][]any{
+		"approved":     {"approved", "[]", nil, nil},
+		"cancelled":    {"cancelled", "[]", nil, nil},
+		"with voters":  {"open", person, nil, nil},
+		"with decided": {"open", "[]", now, nil},
+		"announced":    {"open", "[]", nil, now},
+	} {
+		_, err := runner.Exec(ctx, insertStepApproval, append([]any{runID, legID, "forged-" + strings.ReplaceAll(name, " ", "-"), userID}, args...)...)
+		wantPrivilegeError(t, err, "runner inserting a request "+name)
+	}
+
+	// An open request is what the runner may insert.
+	if _, err := runner.Exec(ctx, insertStepApproval, runID, legID, "apply", userID, "open", "[]", nil, nil); err != nil {
+		t.Fatalf("runner inserting an open request: %v", err)
+	}
+	var id int64
+	if err := runner.QueryRow(ctx, `SELECT id FROM step_approvals WHERE leg_id = $1 AND key = 'apply'`, legID).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+
+	for name, update := range map[string]string{
+		"approving":          `UPDATE step_approvals SET state = 'approved', decided_at = now() WHERE id = $1`,
+		"rejecting":          `UPDATE step_approvals SET state = 'rejected' WHERE id = $1`,
+		"expiring":           `UPDATE step_approvals SET state = 'expired' WHERE id = $1`,
+		"writing decided_by": `UPDATE step_approvals SET decided_by = '[{"user_id":1}]' WHERE id = $1`,
+		"writing required":   `UPDATE step_approvals SET required = 1 WHERE id = $1`,
+		"announcing":         `UPDATE step_approvals SET announced_at = now() WHERE id = $1`,
+		"moving expiry":      `UPDATE step_approvals SET expires_at = now() + interval '1 year' WHERE id = $1`,
+	} {
+		_, err := runner.Exec(ctx, update, id)
+		wantPrivilegeError(t, err, "runner "+name)
+	}
+	var state string
+	if err := owner.QueryRow(ctx, `SELECT state FROM step_approvals WHERE id = $1`, id).Scan(&state); err != nil || state != "open" {
+		t.Fatalf("state after refused updates = %q, %v; want open", state, err)
+	}
+
+	// The orchestrator is not limited by the guard.
+	if _, err := orchestrator.Exec(ctx,
+		`UPDATE step_approvals SET state = 'approved', decided_by = '[{"user_id":1}]', decided_at = now(), announced_at = now() WHERE id = $1`, id); err != nil {
+		t.Fatalf("orchestrator deciding: %v", err)
+	}
+	// A decided request cannot be cancelled by the runner.
+	_, err := runner.Exec(ctx, `UPDATE step_approvals SET state = 'cancelled' WHERE id = $1`, id)
+	wantPrivilegeError(t, err, "runner cancelling a decided request")
+
+	// Cancelling an open one works.
+	if _, err := runner.Exec(ctx, insertStepApproval, runID, legID, "second", userID, "open", "[]", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	tag, err := runner.Exec(ctx, `UPDATE step_approvals SET state = 'cancelled', comment = 'the leg was cancelled', decided_at = now() WHERE leg_id = $1 AND key = 'second' AND state = 'open'`, legID)
+	if err != nil || tag.RowsAffected() != 1 {
+		t.Fatalf("runner cancelling an open request: %v, rows %d", err, tag.RowsAffected())
 	}
 }

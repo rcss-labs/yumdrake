@@ -87,7 +87,7 @@ func readCategory(pattern string) string {
 			return "logs"
 		}
 		return "runs"
-	case "approvals", "queue":
+	case "approvals", "step-approvals", "queue":
 		return "runs"
 	case "jobs", "inventory", "folders", "services", "schedules", "freezes":
 		return "definitions"
