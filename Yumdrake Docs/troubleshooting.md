@@ -134,6 +134,23 @@ If the wait does not make sense, open **Admin, Change windows** (administrators 
 | `step "x" changes AWS account N, but the job may not run in any environment of that account`, or `this job changes AWS account N ... and you may not run jobs in E there` | See [Working across AWS accounts](how-to/write-the-yaml-files.md#working-across-aws-accounts). |
 | A version is "not in this environment" or `invalid versions.from` | The service has no block for that environment, or `versions.from` has no `{version}` segment. |
 
+## Terragrunt steps
+
+The task of a `terragrunt-plan` or `terragrunt-apply` step ends with one of these exit statuses (10 to 17). The run page words each failure with the status. Nothing in the log or the run page shows a value of a plan.
+
+| Status | Meaning | What to do |
+| --- | --- | --- |
+| 10 | The image lacks `terragrunt`, `terraform` or `tofu` (one of the two), or `openssl`. | Use an image that has them (see [Run Terragrunt from a job](how-to/run-terragrunt-from-a-job.md#what-you-need)). Admin, Terragrunt lists the image. |
+| 11 | `terragrunt --version` is older than 1.0.0. | Use an image with Terragrunt 1.0.0 or later. |
+| 12 | There is no unit at `path`: no `terragrunt.hcl` there. With `all: true`, no unit was found below `path`. | Check `path`, and that the unit folder is in `from` (the checkout). |
+| 13 | A plan failed. | Read the log of the task: the error is Terragrunt's or Terraform's own. Fix the code or the state, and run again. |
+| 14 | Terraform refused the saved plan as stale: the state changed after the plan was approved. Nothing was planned again. | Run the job again, to plan and approve the change that is current. |
+| 15 | An apply failed. | Read the log. Some resources may have changed. Fix the cause, then run again: the plan is new. |
+| 16 | `terragrunt output -json` failed after the apply. | Check the unit's outputs. The apply succeeded; the outputs are missing. |
+| 17 | A plan file or the outputs could not be encrypted or decrypted. | Check that the image has a working `openssl`. Run again. |
+
+Other failures of these steps come from the plan, before any task starts (`terragrunt is configured`, `image is allowed` and `run location is allowed` in the plan), and are listed in [yaml-reference.md](yaml-reference.md#common-mistakes).
+
 ## Data and encryption
 
 | Symptom | Likely cause and fix |
