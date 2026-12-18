@@ -1475,6 +1475,24 @@ export interface PlanSource {
   objects?: { key: string; etag: string; version_id?: string; size: number }[];
 }
 
+/** What the plan resolved for a terraducktel-* step (manifest.TerraDuckTelPlan, the parts the plan shows). */
+export interface PlanTerraDuckTel {
+  connection: string;
+  connection_url: string;
+  workspace_id: string;
+  workspace_name: string;
+  branch?: string;
+  allow_destroy?: boolean;
+  approver_groups?: string[];
+  approver_users?: string[];
+  expect?: string;
+  fail_on?: string;
+  max_age?: number;
+  drift_status?: string;
+  lock_held?: boolean;
+  lock_run_id?: string;
+}
+
 /** The resolved form of one generic step for one service (manifest.StepPlan). */
 export interface PlanStep {
   name: string;
@@ -1581,6 +1599,8 @@ export interface PlanStep {
   restore_route53?: PlanRestoreRoute53;
   /** In a restore's plan: why the restore leaves this step of the restored run as it is (terraducktel-apply). */
   not_restored?: string;
+  /** terraducktel-plan, -apply and -drift: the workspace the plan resolved and what it saw of TerraDuckTel. max_age is in nanoseconds. */
+  terraducktel?: PlanTerraDuckTel;
   /** ecs-run-task: the command (one item per argument, placeholders filled in), the container, the pinned task definition and whether a revision with the version's image (`image`) is registered first. */
   command?: string[];
   /** ecs-run-task: replaces the container's entrypoint; a one-off revision of the task definition is registered for it. */

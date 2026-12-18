@@ -1308,7 +1308,7 @@ export const handlers: HttpHandler[] = [
       return invalid('name is required')
     }
     if (!key.startsWith('tdt_')) {
-      return invalid('key must start with tdt_')
+      return invalid('key must start with "tdt_"')
     }
     if (state.terraDuckTelConnections.some((connection) => connection.name === name)) {
       return conflict(`name "${name}" is already used`)
@@ -1342,7 +1342,7 @@ export const handlers: HttpHandler[] = [
     }
     const key = text(request.key)
     if (key !== '' && !key.startsWith('tdt_')) {
-      return invalid('key must start with tdt_')
+      return invalid('key must start with "tdt_"')
     }
     connection.url = text(request.url)
     connection.allowed_labels = labelList(request.allowed_labels)
@@ -1358,10 +1358,13 @@ export const handlers: HttpHandler[] = [
     return json(connection)
   }),
 
-  route('DELETE', '/api/v1/admin/terraducktel-connections/:id', manageConnections, ({ params }) => {
+  route('DELETE', '/api/v1/admin/terraducktel-connections/:id', manageConnections, ({ params, url }) => {
     const removed = state.terraDuckTelConnections.find((candidate) => String(candidate.id) === params.id)
     if (!removed) {
       return notFound('TerraDuckTel connection')
+    }
+    if (Number(url.searchParams.get('version')) !== removed.version) {
+      return conflict(staleEditMessage)
     }
     state.terraDuckTelConnections = state.terraDuckTelConnections.filter((candidate) => candidate !== removed)
     recordAudit('terraducktel_connection.delete', 'terraducktel_connection', removed.id, { name: removed.name })
@@ -1375,7 +1378,7 @@ export const handlers: HttpHandler[] = [
       return notFound('TerraDuckTel connection')
     }
     if (connection.url.includes('localhost')) {
-      return json({ ok: false, error_code: 'unreachable', message: `Nothing answered at ${connection.url}`, version: '', workspaces: 0 })
+      return json({ ok: false, error_code: 'Unreachable', message: 'TerraDuckTel could not be reached.', version: '', workspaces: 0 })
     }
     return json({ ok: true, error_code: '', message: '', version: '2.4.1', workspaces: 3 })
   }),
