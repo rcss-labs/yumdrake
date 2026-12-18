@@ -454,3 +454,35 @@ func TestScriptsRefuseUnusableInput(t *testing.T) {
 		}
 	}
 }
+
+func TestOutputScript(t *testing.T) {
+	e := newScriptEnv(t)
+	e.unit("repo/live/vpc")
+	in := ScriptInput{From: "repo", Path: "live/vpc", Outputs: ".yumdrake/terragrunt/s/t1/outputs.json.enc"}
+	script := mustScript(t, OutputScript, in)
+	code, out := e.run(script)
+	if code != 0 {
+		t.Fatalf("exit %d:\n%s", code, out)
+	}
+	if got := e.open(in.Outputs); got != "{\"vpc_id\":{\"sensitive\":false,\"type\":\"string\",\"value\":\"vpc-123\"}}\n" {
+		t.Errorf("outputs = %q", got)
+	}
+	if strings.Contains(out, "vpc-123") || strings.Contains(e.read(in.Outputs), "vpc-123") {
+		t.Error("the outputs are printed or kept in the clear")
+	}
+	if log := e.readAbs(e.log); strings.Contains(log, "plan") || strings.Contains(log, "apply") {
+		t.Errorf("the output task must only read outputs:\n%s", log)
+	}
+	if code, out := e.run(script, "FAKE_TG_FAIL=output"); code != ExitOutput {
+		t.Errorf("failed output: exit %d, want %d:\n%s", code, ExitOutput, out)
+	}
+	e.noPlainLeft()
+	if _, err := OutputScript(ScriptInput{From: "repo", Path: "."}); err == nil {
+		t.Error("OutputScript accepted no Outputs")
+	}
+	all := in
+	all.All, all.Parallelism = true, 1
+	if _, err := OutputScript(all); err == nil {
+		t.Error("OutputScript accepted All")
+	}
+}

@@ -390,7 +390,7 @@ func (l *legRun) applyLeg(plans []UnitPlan, summary Summary) queue.Outcome {
 		switch {
 		case summary.NoChanges():
 			l.setPhase(PhaseNoChanges)
-			return queue.Outcome{State: "succeeded"}
+			return l.noChangesOutputs()
 		case summary.Destroys() && !l.tg.AllowDestroy:
 			return l.fail(PhaseDestroyRefused, fmt.Sprintf("the plan destroys %d resources and allow_destroy is not set", summary.Destroy), "nothing was applied and no approval was asked")
 		}
@@ -399,6 +399,39 @@ func (l *legRun) applyLeg(plans []UnitPlan, summary Summary) queue.Outcome {
 		}
 	}
 	return l.applyPhase()
+}
+
+// noChangesOutputs gives the outputs of a plan that changes nothing: nothing is
+// applied, so the output task reads them from the state, which a later step
+// that uses them needs as much as after an apply.
+func (l *legRun) noChangesOutputs() queue.Outcome {
+	result := queue.Outcome{State: "succeeded"}
+	if len(l.tg.Outputs) == 0 {
+		return result
+	}
+	if l.st.get().Outputs == nil {
+		in := l.scriptInput(true)
+		code, err := OutputScript(in)
+		if err != nil {
+			return l.fail(PhaseFailed, "the output script could not be made: "+err.Error(), "")
+		}
+		l.env.Log("info", "The plan changes nothing; reading the outputs.")
+		t := l.task(taskOutput, code)
+		t.Keep, t.Retries, t.Timeout = []string{l.outputsPath}, maxPlanRetries, l.tg.PlanTimeout
+		res, out := l.x.d.Tasks.RunTask(l.ctx, phaseEnv{Env: l.env, st: l.st, phase: taskOutput}, l.claimed, t)
+		l.st.update(func(s *legState) { s.OutputTasks = res.Tasks })
+		if out != nil {
+			return *l.taskFailed(*out, res)
+		}
+		kept := keptAt(res.Kept, l.outputsPath)
+		if kept == nil {
+			return l.fail(PhaseFailed, "the output task left no outputs", "")
+		}
+		if o := l.save(func(s *legState) { s.Outputs = kept }); o != nil {
+			return *o
+		}
+	}
+	return l.readOutputs(result)
 }
 
 // approve asks for the approval and waits for it; nil means approved.
@@ -535,10 +568,15 @@ func (l *legRun) applyPhase() queue.Outcome {
 	if len(l.tg.Outputs) == 0 {
 		return result
 	}
-	kept := l.st.get().Outputs
-	if kept == nil {
+	if l.st.get().Outputs == nil {
 		return l.fail(PhaseFailed, "the apply task left no outputs", "the plan was applied")
 	}
+	return l.readOutputs(result)
+}
+
+// readOutputs reads the kept outputs file into the outcome.
+func (l *legRun) readOutputs(result queue.Outcome) queue.Outcome {
+	kept := l.st.get().Outputs
 	raw, err := ReadOutputs(l.ctx, l.ws, *kept, l.key)
 	if err != nil {
 		if l.ctx.Err() != nil {
@@ -586,7 +624,7 @@ func (l *legRun) finish(out queue.Outcome) queue.Outcome {
 	case "cancelled":
 		view.Phase = PhaseCancelled
 	}
-	result, err := json.Marshal(map[string]any{"terragrunt": view, "tasks": state.PlanTasks + state.ApplyTasks})
+	result, err := json.Marshal(map[string]any{"terragrunt": view, "tasks": state.PlanTasks + state.ApplyTasks + state.OutputTasks})
 	if err == nil {
 		out.Result = result
 	}

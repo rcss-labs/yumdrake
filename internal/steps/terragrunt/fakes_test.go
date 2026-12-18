@@ -277,7 +277,7 @@ func (h *harness) playTask(t runcode.Task) (runcode.TaskResult, *queue.Outcome) 
 			h.t.Fatal(err)
 		}
 		res.Kept = []runcode.KeptOutput{{Path: h.plansPath(), Kind: "folder", ETag: e.ETag, VersionID: e.VersionID, Size: e.Size}}
-	case taskApply:
+	case taskApply, taskOutput:
 		if len(t.Keep) > 0 {
 			h.s3.objects[h.ws().FileKey(h.outputsPath())] = sealGo(h.t, key, []byte(h.outputs))
 			e, err := h.ws().StatKind(context.Background(), h.outputsPath(), workspace.File)

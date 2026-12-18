@@ -31,8 +31,10 @@ type legState struct {
 	// View is what the run page shows while the leg runs.
 	View *View `json:"terragrunt,omitempty"`
 	// PlanPhase and ApplyPhase are the progress RunTask keeps for each task.
-	PlanPhase  json.RawMessage `json:"plan_phase,omitempty"`
-	ApplyPhase json.RawMessage `json:"apply_phase,omitempty"`
+	OutputPhase json.RawMessage `json:"output_phase,omitempty"`
+	OutputTasks int             `json:"output_tasks,omitempty"`
+	PlanPhase   json.RawMessage `json:"plan_phase,omitempty"`
+	ApplyPhase  json.RawMessage `json:"apply_phase,omitempty"`
 }
 
 type pendingRef struct {

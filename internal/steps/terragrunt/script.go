@@ -139,13 +139,35 @@ func ApplyScript(in ScriptInput) (string, error) {
 	b.line(`  yd_fail %d 'terragrunt apply failed'`, ExitApplyFailed)
 	b.line(`fi`)
 	if c.outputs != "" {
-		b.line(`( cd %s && terragrunt run -- output -json ) > "$yd_tmp/out.json" || yd_fail %d 'terragrunt output failed'`, c.unitDir, ExitOutput)
-		if c.outputsDir != "" {
-			b.line(`mkdir -p %s || yd_fail %d 'could not make the outputs folder'`, c.outputsDir, ExitSeal)
-		}
-		b.line(`yd_seal "$yd_tmp/out.json" %s || yd_fail %d 'could not encrypt the outputs'`, c.outputs, ExitSeal)
+		b.sealOutputs(c)
 	}
 	return b.String(), nil
+}
+
+// OutputScript returns the code of the output task: it runs `terragrunt run --
+// output -json` in the unit and keeps it encrypted in Outputs, as ApplyScript
+// does after an apply. The leg runs it when a plan changes nothing, so the
+// outputs of a step that applies nothing are still there. Plans is not used.
+func OutputScript(in ScriptInput) (string, error) {
+	if in.Outputs == "" {
+		return "", errors.New("terragrunt: Outputs is empty")
+	}
+	c, err := in.checkFor(true, false)
+	if err != nil {
+		return "", err
+	}
+	b := newScriptBuilder(c)
+	b.sealOutputs(c)
+	return b.String(), nil
+}
+
+// sealOutputs runs `output -json` in the unit and keeps it encrypted.
+func (b *scriptBuilder) sealOutputs(c checked) {
+	b.line(`( cd %s && terragrunt run -- output -json ) > "$yd_tmp/out.json" || yd_fail %d 'terragrunt output failed'`, c.unitDir, ExitOutput)
+	if c.outputsDir != "" {
+		b.line(`mkdir -p %s || yd_fail %d 'could not make the outputs folder'`, c.outputsDir, ExitSeal)
+	}
+	b.line(`yd_seal "$yd_tmp/out.json" %s || yd_fail %d 'could not encrypt the outputs'`, c.outputs, ExitSeal)
 }
 
 // checked is a ScriptInput after validation, with each path already quoted.
@@ -161,12 +183,17 @@ type checked struct {
 }
 
 // check validates the input. needApply says the input is for ApplyScript.
-func (in ScriptInput) check(apply bool) (checked, error) {
+func (in ScriptInput) check(apply bool) (checked, error) { return in.checkFor(apply, true) }
+
+// checkFor is check; needPlans false skips the Plans folder (OutputScript).
+func (in ScriptInput) checkFor(apply, needPlans bool) (checked, error) {
 	if err := spec.ValidWorkspacePath(in.From); err != nil {
 		return checked{}, fmt.Errorf("terragrunt: From %q: %w", in.From, err)
 	}
-	if err := spec.ValidWorkspacePath(in.Plans); err != nil {
-		return checked{}, fmt.Errorf("terragrunt: Plans %q: %w", in.Plans, err)
+	if needPlans {
+		if err := spec.ValidWorkspacePath(in.Plans); err != nil {
+			return checked{}, fmt.Errorf("terragrunt: Plans %q: %w", in.Plans, err)
+		}
 	}
 	p := in.Path
 	if p == "" {
@@ -182,10 +209,13 @@ func (in ScriptInput) check(apply bool) (checked, error) {
 	if in.All && in.Parallelism < 1 {
 		return checked{}, errors.New("terragrunt: Parallelism must be at least 1 with All")
 	}
-	c := checked{all: in.All, path: quote(p), pathRaw: p, unitDir: rel(path.Join(in.From, p)), plans: rel(in.Plans)}
-	c.dest = c.plans
-	if p != "." {
-		c.dest = rel(path.Join(in.Plans, p))
+	c := checked{all: in.All, path: quote(p), pathRaw: p, unitDir: rel(path.Join(in.From, p))}
+	if needPlans {
+		c.plans = rel(in.Plans)
+		c.dest = c.plans
+		if p != "." {
+			c.dest = rel(path.Join(in.Plans, p))
+		}
 	}
 	if apply && in.Outputs != "" {
 		if in.All {

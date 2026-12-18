@@ -21,11 +21,16 @@ type phaseEnv struct {
 const (
 	taskPlan  = "plan"
 	taskApply = "apply"
+	// taskOutput reads the outputs of a plan that changes nothing.
+	taskOutput = "output"
 )
 
 func (e phaseEnv) slot(s *legState) *json.RawMessage {
-	if e.phase == taskApply {
+	switch e.phase {
+	case taskApply:
 		return &s.ApplyPhase
+	case taskOutput:
+		return &s.OutputPhase
 	}
 	return &s.PlanPhase
 }

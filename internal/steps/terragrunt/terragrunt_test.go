@@ -504,3 +504,27 @@ func TestTakeoverAfterApplyStartedDoesNotReadThePlans(t *testing.T) {
 	delete(h.s3.objects, h.ws().FolderKey(h.plansPath()))
 	wantState(t, h.execute(), "succeeded")
 }
+
+func TestNoChangesWithOutputsReadsThem(t *testing.T) {
+	h := newHarness(t, true)
+	h.tg.Outputs = []string{"vpc_id"}
+	h.units = map[string]string{".": showJSON(0, 0, 0)}
+	h.outputs = `{"vpc_id":{"value":"vpc-1","sensitive":false},"other":{"value":"x","sensitive":false}}`
+	out := h.execute()
+	wantState(t, out, "succeeded")
+	if out.Outputs["vpc_id"] != "vpc-1" || len(out.Outputs) != 1 {
+		t.Errorf("outputs = %v", out.Outputs)
+	}
+	if view, tasks := viewOf(t, out); view.Phase != PhaseNoChanges || tasks != 2 {
+		t.Errorf("view = %+v tasks %d", view, tasks)
+	}
+	if len(h.fake.Opened()) != 0 || strings.Join(h.tasks.phases(), ",") != "plan,output" {
+		t.Errorf("opened %d, phases %v", len(h.fake.Opened()), h.tasks.phases())
+	}
+	task := h.tasks.task("output")
+	if task.Retries != 2 || task.Timeout != h.tg.PlanTimeout || len(task.Keep) != 1 || task.Keep[0] != h.outputsPath() ||
+		len(task.Reads) != 1 || task.Reads[0] != "repo" || len(task.Own) != 0 || task.FinishOnCancel {
+		t.Errorf("output task = %+v", task)
+	}
+	h.checkKeyHidden(out)
+}
