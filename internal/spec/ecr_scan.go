@@ -27,16 +27,7 @@ const (
 )
 
 // scanFields are the fields of an ecr-promote step's scan mapping.
-var scanFields = []string{"fail_on", "approve_on", "approve", "wait", "allow_unscanned"}
-
-// scanApproveFields are the fields of a scan's approve mapping.
-var scanApproveFields = []string{"groups", "users", "required"}
-
-// Limits of a scan's approve.
-const (
-	maxScanApprovers       = 20 // groups, and users, each
-	maxScanApproveRequired = 10
-)
+var scanFields = []string{"fail_on", "approve_on", "approve", "required", "wait", "allow_unscanned"}
 
 // maxToRegions is the most regions an ecr-promote step's to_regions names.
 const maxToRegions = 10
@@ -48,25 +39,16 @@ const maxToRegions = 10
 //   - ApproveOn: any finding of this severity or higher (and below FailOn)
 //     asks Approve for an approval before the copy ("" none). Approve is set
 //     exactly when ApproveOn is.
+//   - Required: how many distinct people must approve (0 means 1).
 //   - Wait: how long the leg waits for a scan that has not finished; then the
 //     image counts as unscanned, which fails unless AllowUnscanned.
 type ScanGate struct {
-	FailOn         string         `json:"fail_on,omitempty"`
-	ApproveOn      string         `json:"approve_on,omitempty"`
-	Approve        *ScanApprovers `json:"approve,omitempty"`
-	Wait           time.Duration  `json:"wait,omitempty"`
-	AllowUnscanned bool           `json:"allow_unscanned,omitempty"`
-}
-
-// ScanApprovers is who may approve an image the gate asks about.
-//
-// TEMPORARY: it stands in for the approval engine's `approve:`/`from:` type
-// until that contract is on main; then it is replaced by the engine's type and
-// parse rules, and this type goes.
-type ScanApprovers struct {
-	Groups   []string `json:"groups,omitempty"`
-	Users    []string `json:"users,omitempty"`
-	Required int      `json:"required,omitempty"` // 0 means 1
+	FailOn         string        `json:"fail_on,omitempty"`
+	ApproveOn      string        `json:"approve_on,omitempty"`
+	Approve        *Approvers    `json:"approve,omitempty"`
+	Required       int           `json:"required,omitempty"`
+	Wait           time.Duration `json:"wait,omitempty"`
+	AllowUnscanned bool          `json:"allow_unscanned,omitempty"`
 }
 
 // SeverityRank orders severities: 0 for one a gate cannot name (informational,
@@ -110,7 +92,16 @@ func (p *parser) scanGate(n *yaml.Node) *ScanGate {
 		p.add(approveOn.Line, "scan approve_on (%s) must be below fail_on (%s): a finding at fail_on fails the leg", gate.ApproveOn, gate.FailOn)
 	}
 	if approve != nil {
-		gate.Approve = p.scanApprovers(approve)
+		gate.Approve = p.approvers(approve, "scan.approve")
+	}
+	if node := fields["required"]; node != nil {
+		if approve == nil {
+			p.add(node.Line, "scan required is only used with approve")
+		}
+		gate.Required = p.integer(node, "scan required", 1, MaxApprovalRequired)
+		if a := gate.Approve; a != nil && len(a.Groups) == 0 && len(a.Users) > 0 && gate.Required > len(a.Users) {
+			p.add(node.Line, "scan required (%d) is more than the %d users named", gate.Required, len(a.Users))
+		}
 	}
 	if node := fields["wait"]; node != nil {
 		text := p.text(node, "scan wait")
@@ -146,52 +137,6 @@ func (p *parser) scanSeverity(n *yaml.Node, context string) string {
 		return ""
 	}
 	return value
-}
-
-// scanApprovers reads a scan's approve mapping: groups and users (literal, at
-// most 20 each, at least one of them) and required (1 to 10, 0 meaning 1, and at
-// most the users named when there are no groups).
-//
-// TEMPORARY: the approval engine's parser replaces this when its contract is on
-// main; then this function and ScanApprovers go.
-func (p *parser) scanApprovers(n *yaml.Node) *ScanApprovers {
-	fields := p.fields(n, "scan approve", scanApproveFields...)
-	if fields == nil {
-		return nil
-	}
-	approvers := &ScanApprovers{
-		Groups: p.scanNames(fields["groups"], "scan approve groups"),
-		Users:  p.scanNames(fields["users"], "scan approve users"),
-	}
-	if len(approvers.Groups) == 0 && len(approvers.Users) == 0 {
-		p.add(n.Line, "scan approve needs groups or users")
-	}
-	if node := fields["required"]; node != nil {
-		approvers.Required = p.integer(node, "scan approve required", 1, maxScanApproveRequired)
-		if len(approvers.Groups) == 0 && len(approvers.Users) > 0 && approvers.Required > len(approvers.Users) {
-			p.add(node.Line, "scan approve required (%d) is more than the %d users named", approvers.Required, len(approvers.Users))
-		}
-	}
-	return approvers
-}
-
-// scanNames reads a list of literal names for a scan's approve: no placeholders,
-// no empty names, at most maxScanApprovers.
-func (p *parser) scanNames(n *yaml.Node, context string) []string {
-	items := p.sequenceOrEmpty(n, context)
-	p.limitEntries(n, len(items), context, maxScanApprovers)
-	var names []string
-	for _, item := range items {
-		name := p.text(item, context)
-		if strings.Contains(name, "{") {
-			p.add(item.Line, "%s cannot use placeholders: a scan's approvers are literal", context)
-			continue
-		}
-		if name != "" {
-			names = append(names, name)
-		}
-	}
-	return names
 }
 
 // Limits of signed_by.wait.

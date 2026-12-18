@@ -351,7 +351,8 @@ describe("describeStep", () => {
           gate: {
             fail_on: "high",
             approve_on: "critical",
-            approve: { groups: ["security", "platform"], users: ["ana"], required: 2 },
+            approve: { groups: ["security", "platform"], users: ["ana@example.com"] },
+            required: 2,
             wait: 90 * 60e9,
             allow_unscanned: false,
           },
@@ -367,7 +368,7 @@ describe("describeStep", () => {
       }),
     );
     expect(words.details).toEqual([
-      "Scan gate: fails on high or worse; asks groups security, platform and users ana (2 approvals) for approval on critical or worse; waits up to 1 hour 30 minutes for a scan; an unscanned image fails",
+      "Scan gate: fails on high or worse; asks groups security, platform and users ana@example.com (2 approvals) for approval on critical or worse; waits up to 1 hour 30 minutes for a scan; an unscanned image fails",
       "Scan: 2 critical findings reach the gate (2 critical, 5 high)",
       "The images already in the repository are never removed, and the version tag is never overwritten.",
       "Not covered by Restore.",

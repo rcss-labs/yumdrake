@@ -1511,7 +1511,9 @@ export interface PlanStep {
     gate: {
       fail_on?: string;
       approve_on?: string;
-      approve?: { groups?: string[]; users?: string[]; required?: number };
+      approve?: { groups?: string[]; users?: string[] };
+      /** Distinct approvers needed; absent means 1. */
+      required?: number;
       wait?: number;
       allow_unscanned?: boolean;
     };

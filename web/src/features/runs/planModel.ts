@@ -533,19 +533,19 @@ function countWords(counts: Record<string, number>): string {
 }
 
 /** "groups a, b and users x, y (2 approvals)": who the gate asks; "" when it names nobody. */
-function approverWords(approve: NonNullable<PlanScan["gate"]["approve"]>): string {
+function approverWords(approve: NonNullable<PlanScan["gate"]["approve"]>, required?: number): string {
   const parts = [];
   if (approve.groups && approve.groups.length > 0) parts.push(`groups ${approve.groups.join(", ")}`);
   if (approve.users && approve.users.length > 0) parts.push(`users ${approve.users.join(", ")}`);
   const who = parts.join(" and ");
-  return who && approve.required && approve.required > 1 ? `${who} (${approve.required} approvals)` : who;
+  return who && required && required > 1 ? `${who} (${required} approvals)` : who;
 }
 
 function scanDetails(scan: PlanScan): string[] {
   const gate = scan.gate;
   const gateParts = [];
   if (gate.fail_on) gateParts.push(`fails on ${gate.fail_on} or worse`);
-  const who = gate.approve ? approverWords(gate.approve) : "";
+  const who = gate.approve ? approverWords(gate.approve, gate.required) : "";
   if (gate.approve_on && who) gateParts.push(`asks ${who} for approval on ${gate.approve_on} or worse`);
   if (gate.wait && gate.wait > 0) gateParts.push(`waits up to ${formatDuration(gate.wait)} for a scan`);
   gateParts.push(`an unscanned image ${gate.allow_unscanned ? "is allowed" : "fails"}`);

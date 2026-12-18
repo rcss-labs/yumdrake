@@ -77,7 +77,7 @@ If the step ends **unknown**, use **Check again**: the step reads the destinatio
 ```
 
 - `fail_on` is `low`, `medium`, `high` or `critical`. A finding of that severity or worse fails the leg before anything is copied.
-- `approve_on` is the same values, and must be below `fail_on`. A finding of that severity or worse asks for an approval before the copy. `approve` names who may approve: `groups` and `users`, and `required` for how many approvals are needed (default 1). The person who started the run never counts.
+- `approve_on` is the same values, and must be below `fail_on`. A finding of that severity or worse asks for an approval before the copy. `approve` names who may approve: `groups` (group names) and `users` (email addresses); `required` (next to `approve`, default 1) is how many distinct people must approve. The person who started the run never counts.
 - Give at least one of `fail_on` or `approve_on`.
 - `wait` (default `10m`, from `1s` to `2h`) is how long the leg waits for a scan that has not finished. After that the image counts as unscanned.
 - `allow_unscanned` (default `false`): an unscanned image fails unless it is `true`. A failed scan, an unsupported image and expired scan eligibility also count as unscanned, and fail at once without waiting.

@@ -40,6 +40,7 @@ import (
 	ecrtypes "github.com/aws/aws-sdk-go-v2/service/ecr/types"
 	"github.com/aws/smithy-go"
 
+	"github.com/rcss-labs/yumdrake/internal/approval"
 	"github.com/rcss-labs/yumdrake/internal/awsx"
 	"github.com/rcss-labs/yumdrake/internal/ecrimage"
 	"github.com/rcss-labs/yumdrake/internal/ecrscan"
@@ -82,7 +83,7 @@ type Deps struct {
 	Scan func(cfg aws.Config) ecrscan.API
 	// Approvals asks for the approval a scan gate needs; nil means none can be
 	// asked, so such a gate fails the leg.
-	Approvals Approver
+	Approvals approval.Waiter
 	// ScanPoll is the wait between reads of a scan that has not finished;
 	// default 30s.
 	ScanPoll time.Duration

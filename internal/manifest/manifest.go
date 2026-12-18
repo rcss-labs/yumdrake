@@ -997,16 +997,16 @@ type ScanGate struct {
 	FailOn         string        `json:"fail_on,omitempty"`
 	ApproveOn      string        `json:"approve_on,omitempty"`
 	Approve        *ScanApprover `json:"approve,omitempty"`
+	Required       int           `json:"required,omitempty"` // distinct approvers; 0 means 1
 	Wait           time.Duration `json:"wait,omitempty"`
 	AllowUnscanned bool          `json:"allow_unscanned,omitempty"`
 }
 
-// ScanApprover is who may approve what the gate asks about. TEMPORARY, like
-// spec.ScanApprovers: it follows the approval engine's type once that lands.
+// ScanApprover is who may approve what the gate asks about: spec.Approvers
+// as the plan pins it (this package does not import spec).
 type ScanApprover struct {
-	Groups   []string `json:"groups,omitempty"`
-	Users    []string `json:"users,omitempty"`
-	Required int      `json:"required,omitempty"`
+	Groups []string `json:"groups,omitempty"`
+	Users  []string `json:"users,omitempty"`
 }
 
 // Scan statuses, as the plan and the leg name them.

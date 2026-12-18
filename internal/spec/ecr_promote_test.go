@@ -218,7 +218,7 @@ func TestEcrPromoteRefusesBadToRegions(t *testing.T) {
 func TestEcrPromoteReadsAScanGate(t *testing.T) {
 	job, problems := ParseJob("jobs/promote.yaml", []byte(jobYAML(promoteGroup, strings.Join([]string{
 		"  - {name: fast, use: ecr-promote, group: backends, from: apps/api, scan: {fail_on: high}}",
-		"  - {name: full, use: ecr-promote, group: backends, from: apps/api, scan: {fail_on: critical, approve_on: high, approve: {groups: [security], users: [pavel], required: 2}, wait: 5m, allow_unscanned: true}}",
+		"  - {name: full, use: ecr-promote, group: backends, from: apps/api, scan: {fail_on: critical, approve_on: high, approve: {groups: [security], users: [pavel@example.com]}, required: 2, wait: 5m, allow_unscanned: true}}",
 		"  - {name: approved, use: ecr-promote, group: backends, from: apps/api, scan: {fail_on: critical, approve_on: high, approve: {groups: [security]}}}",
 		"",
 	}, "\n"))))
@@ -230,39 +230,44 @@ func TestEcrPromoteReadsAScanGate(t *testing.T) {
 		t.Errorf("fail_on only: scan = %+v, want the default wait and no approvers", fast.Scan)
 	}
 	full, _ := job.Step("full")
-	want := ScanGate{FailOn: "critical", ApproveOn: "high", Wait: 5 * time.Minute, AllowUnscanned: true,
-		Approve: &ScanApprovers{Groups: []string{"security"}, Users: []string{"pavel"}, Required: 2}}
+	want := ScanGate{FailOn: "critical", ApproveOn: "high", Wait: 5 * time.Minute, AllowUnscanned: true, Required: 2,
+		Approve: &Approvers{Groups: []string{"security"}, Users: []string{"pavel@example.com"}}}
+	if full.Scan != nil && full.Scan.Approve != nil {
+		full.Scan.Approve.Line = 0
+	}
 	if full.Scan == nil || !reflect.DeepEqual(*full.Scan, want) {
 		t.Errorf("full scan = %+v, want %+v", full.Scan, want)
 	}
 	approved, _ := job.Step("approved")
-	if approved.Scan == nil || approved.Scan.Approve == nil || approved.Scan.Approve.Required != 0 || approved.Scan.Wait != DefaultScanWait {
+	if approved.Scan == nil || approved.Scan.Approve == nil || approved.Scan.Required != 0 || approved.Scan.Wait != DefaultScanWait {
 		t.Errorf("approvers without required = %+v: required stays 0 (one) and wait the default", approved.Scan)
 	}
 }
 
 func TestEcrPromoteRefusesBadScanGates(t *testing.T) {
-	long := make([]string, 21)
+	long := make([]string, 101)
 	for i := range long {
-		long[i] = fmt.Sprintf("user%d", i)
+		long[i] = fmt.Sprintf("user%d@example.com", i)
 	}
 	cases := []struct{ name, scan, fragment string }{
 		{"unknown field", "{fail_on: high, bogus: 1}", `unknown field "bogus" in scan`},
 		{"fail_on not a severity", "{fail_on: Severe}", `scan fail_on "Severe" is not one of low, medium, high, critical`},
-		{"approve_on not a severity", "{approve_on: urgent, approve: {users: [a]}}", `scan approve_on "urgent" is not one of low, medium, high, critical`},
+		{"approve_on not a severity", "{approve_on: urgent, approve: {users: [a@example.com]}}", `scan approve_on "urgent" is not one of low, medium, high, critical`},
 		{"neither gate", "{allow_unscanned: true}", "scan needs fail_on or approve_on"},
 		{"approve_on without approve", "{approve_on: high}", "scan approve_on needs approve: who may approve"},
-		{"approve without approve_on", "{fail_on: high, approve: {users: [a]}}", "scan approve is only used with approve_on"},
-		{"approve_on not below fail_on", "{fail_on: high, approve_on: high, approve: {users: [a]}}", "scan approve_on (high) must be below fail_on (high): a finding at fail_on fails the leg"},
+		{"approve without approve_on", "{fail_on: high, approve: {users: [a@example.com]}}", "scan approve is only used with approve_on"},
+		{"approve_on not below fail_on", "{fail_on: high, approve_on: high, approve: {users: [a@example.com]}}", "scan approve_on (high) must be below fail_on (high): a finding at fail_on fails the leg"},
 		{"wait not a duration", "{fail_on: high, wait: soon}", `scan wait "soon" is not a duration such as 30s or 10m`},
 		{"wait below 1s", "{fail_on: high, wait: 500ms}", `scan wait "500ms" must be between 1s and 2h`},
 		{"wait above 2h", "{fail_on: high, wait: 3h}", `scan wait "3h" must be between 1s and 2h`},
-		{"approve with no groups or users", "{fail_on: high, approve_on: low, approve: {}}", "scan approve needs groups or users"},
-		{"required above the users", "{fail_on: high, approve_on: low, approve: {users: [a, b], required: 3}}", "scan approve required (3) is more than the 2 users named"},
-		{"required out of range", "{fail_on: high, approve_on: low, approve: {users: [a], required: 11}}", "scan approve required is 11, must be between 1 and 10"},
-		{"approver placeholder", `{fail_on: high, approve_on: low, approve: {users: ["{user}"]}}`, "scan approve users cannot use placeholders"},
-		{"too many approvers", "{fail_on: high, approve_on: low, approve: {users: [" + strings.Join(long, ", ") + "]}}", "scan approve users has 21 entries, at most 20 are allowed"},
-		{"unknown approve field", "{fail_on: high, approve_on: low, approve: {who: a, users: [a]}}", `unknown field "who" in scan approve`},
+		{"approve with no groups or users", "{fail_on: high, approve_on: low, approve: {}}", "scan.approve must name groups or users"},
+		{"required above the users", "{fail_on: high, approve_on: low, approve: {users: [a@example.com, b@example.com]}, required: 3}", "scan required (3) is more than the 2 users named"},
+		{"required without approve", "{fail_on: high, required: 2}", "scan required is only used with approve"},
+		{"required out of range", "{fail_on: high, approve_on: low, approve: {users: [a@example.com]}, required: 11}", "scan required is 11, must be between 1 and 10"},
+		{"approver placeholder", `{fail_on: high, approve_on: low, approve: {groups: ["{team}"]}}`, `scan.approve.groups "{team}" must be a group name, not a placeholder`},
+		{"approver not an email", "{fail_on: high, approve_on: low, approve: {users: [pavel]}}", `scan.approve.users "pavel" must be an email address`},
+		{"too many approvers", "{fail_on: high, approve_on: low, approve: {users: [" + strings.Join(long, ", ") + "]}}", "scan.approve.users has 101 entries"},
+		{"unknown approve field", "{fail_on: high, approve_on: low, approve: {who: a, users: [a@example.com]}}", `unknown field "who" in scan.approve`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

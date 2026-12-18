@@ -209,11 +209,11 @@
               "description": "Who may approve an image approve_on asks about.",
               "additionalProperties": false,
               "properties": {
-                "groups": {"type": "array", "items": {"type": "string"}, "maxItems": 20},
-                "users": {"type": "array", "items": {"type": "string"}, "maxItems": 20},
-                "required": {"type": "integer", "minimum": 1, "maximum": 10}
+                "groups": {"type": "array", "items": {"type": "string", "minLength": 1}, "description": "Yumdrake group names (case is ignored)."},
+                "users": {"type": "array", "items": {"type": "string", "format": "email"}, "description": "Email addresses."}
               }
             },
+            "required": {"type": "integer", "minimum": 1, "maximum": 10, "description": "How many distinct people must approve. Default 1."},
             "wait": {"type": "string", "description": "How long the leg waits for a scan that has not finished, 1s to 2h. Default 10m."},
             "allow_unscanned": {"type": "boolean", "description": "An unscanned image fails unless this is true. Default false."}
           }
