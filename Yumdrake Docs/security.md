@@ -194,7 +194,7 @@ A TerraDuckTel connection holds one API key of a TerraDuckTel server. The key is
 
 The Snyk connection holds one API token of a read-only service account in your Snyk organization. The token is stored encrypted under its own purpose, `snyk-connection`, and only the orchestrator and the runner decrypt it.
 
-- **Masked.** An administrator enters the token once. It is never shown again; afterwards only its last four characters are shown. The API never returns it, and no log line, error or audit record holds it.
+- **Masked.** An administrator enters the token once. It is never shown again; afterwards only its last four characters are shown, and only for a token of 12 characters or more. The API never returns it, and no log line, error or audit record holds it.
 - **Region.** The region is `us` (api.snyk.io), `eu` (api.eu.snyk.io) or `au` (api.au.snyk.io). Changing the region needs the token to be entered again.
 - **Redirects.** The client never follows a redirect, so the token's `Authorization` header never reaches a second address.
 - **The token's rights.** Use a read-only service account. It needs to view the organization, its projects, the project snapshots and the container images.
@@ -271,7 +271,7 @@ See [Ask for approval in the middle of a run](how-to/ask-for-approval-in-the-mid
 
 ## The audit log
 
-Every change is written to an append-only log: sign-ins and failures, token creation and revocation, user, group, grant and mapping changes, connections (including `terraducktel_connection.update`), freezes, Slack and SSO changes, inventory and job changes, and every run action (create, start, cancel, approve, reject, restore, reconcile, check again, release locks). It never contains passwords, tokens, keys or secret values. Read it under **Admin, Audit log** with `view_audit`, or with `GET /api/v1/admin/audit`. The log is never pruned.
+Every change is written to an append-only log: sign-ins and failures, token creation and revocation, user, group, grant and mapping changes, connections (including `terraducktel_connection.update` and `snyk_connection.update`), freezes, Slack and SSO changes, inventory and job changes, and every run action (create, start, cancel, approve, reject, restore, reconcile, check again, release locks). It never contains passwords, tokens, keys or secret values. Read it under **Admin, Audit log** with `view_audit`, or with `GET /api/v1/admin/audit`. The log is never pruned.
 
 Each event is also chained: it carries the hash of the event before it, so a changed or removed event breaks the chain. `yumdrake-orchestrator verify-audit` checks the chain in the database. The chain only proves something against a copy kept outside Yumdrake, so you can also send each event to an S3 bucket with Object Lock, a CloudWatch Logs group or a signed webhook. See [Stream the audit log](how-to/stream-the-audit-log.md).
 

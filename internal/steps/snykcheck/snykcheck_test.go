@@ -3,6 +3,8 @@ package snykcheck_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"sync"
@@ -363,6 +365,29 @@ func TestCheckpointSkipsPassedGate(t *testing.T) {
 	}
 }
 
+func TestLaterPassWithdrawsApprovalOfEarlierAttempt(t *testing.T) {
+	f := newFixture(t, approvalGate, true, vuln("CVE-2024-5", "high"))
+	approvals := &approvaltest.Fake{OpenErr: errors.New("approvals are down")}
+	f.deps.Approvals = approvals
+	// Attempt 1 records that it may have opened the approval, then dies.
+	f.want(f.run(), "failed")
+	// Attempt 2 reaches Open again, now that approvals work, and sees a pass.
+	approvals.OpenErr = nil
+	f.snyk.mu.Lock()
+	f.snyk.issues = []snyk.Issue{vuln("CVE-2024-1", "low")}
+	f.snyk.mu.Unlock()
+	f.env.Attempt = 2
+	out := f.run()
+	f.want(out, "succeeded")
+	opened := approvals.Opened()
+	if len(opened) != 1 || opened[0].Withdrawn == "" {
+		t.Fatalf("opened = %+v, want the request of attempt 1 withdrawn", opened)
+	}
+	if out.Outputs["verdict"] != "pass" || !strings.Contains(f.log(), "was withdrawn") {
+		t.Errorf("outputs = %v\nlog:\n%s", out.Outputs, f.log())
+	}
+}
+
 func TestSnykAuthErrorNamesAdmin(t *testing.T) {
 	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden} {
 		f := newFixture(t, manifest.ScanGate{FailOn: "critical"}, true)
@@ -372,6 +397,28 @@ func TestSnykAuthErrorNamesAdmin(t *testing.T) {
 		if !strings.Contains(out.FailureShort, "Admin, Snyk") {
 			t.Errorf("status %d: short = %q", status, out.FailureShort)
 		}
+	}
+}
+
+func TestConnectionLoadErrorIsNotCalledMissing(t *testing.T) {
+	f := newFixture(t, manifest.ScanGate{FailOn: "critical"}, true)
+	f.deps.Snyk = func(context.Context) (snyk.API, error) { return nil, errors.New("database is down") }
+	out := f.run()
+	f.want(out, "failed")
+	if out.FailureShort != "could not load the Snyk connection" || !strings.Contains(out.FailureDetail, "database is down") {
+		t.Errorf("outcome = %q / %q", out.FailureShort, out.FailureDetail)
+	}
+}
+
+func TestMissingConnectionRecordFails(t *testing.T) {
+	f := newFixture(t, manifest.ScanGate{FailOn: "critical"}, true)
+	f.deps.Snyk = func(context.Context) (snyk.API, error) {
+		return nil, fmt.Errorf("no connection: %w", store.ErrNotFound)
+	}
+	out := f.run()
+	f.want(out, "failed")
+	if !strings.Contains(out.FailureShort, "has no Snyk connection") {
+		t.Errorf("short = %q", out.FailureShort)
 	}
 }
 

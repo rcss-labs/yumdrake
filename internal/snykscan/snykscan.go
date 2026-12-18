@@ -88,6 +88,9 @@ func readImage(ctx context.Context, api snyk.API, image ecrimage.Image) (imageRe
 	var result imageRead
 	seenProject := map[string]bool{}
 	for _, ref := range refs {
+		if ref.TargetID == "" {
+			continue // an empty target would list every project of the org
+		}
 		projects, err := api.Projects(ctx, ref.TargetID, ref.TargetReference)
 		if err != nil {
 			return imageRead{}, err

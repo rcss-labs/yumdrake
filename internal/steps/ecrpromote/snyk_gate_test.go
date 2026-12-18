@@ -3,6 +3,7 @@ package ecrpromote_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -13,6 +14,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/ecrimage/ecrfake"
 	"github.com/rcss-labs/yumdrake/internal/manifest"
 	"github.com/rcss-labs/yumdrake/internal/snyk"
+	"github.com/rcss-labs/yumdrake/internal/store"
 )
 
 // snykStub is an in-memory snyk.API that knows images by config digest.
@@ -135,12 +137,23 @@ func TestGateSnykWithoutConnectionFails(t *testing.T) {
 
 	f = newFixture(t)
 	f.deps.Snyk = func(context.Context) (snyk.API, error) {
-		return nil, errors.New("no Snyk connection: add it in Admin, Snyk")
+		return nil, fmt.Errorf("no Snyk connection: add it in Admin, Snyk: %w", store.ErrNotFound)
 	}
 	f.gated(snykGate, nil)
 	out = f.run()
 	f.want(out, "failed")
-	if !strings.Contains(out.FailureShort, "no Snyk connection") || !strings.Contains(out.FailureDetail, "Admin, Snyk") {
+	if !strings.Contains(out.FailureShort, "has no Snyk connection") || !strings.Contains(out.FailureDetail, "Admin, Snyk") {
+		t.Errorf("outcome = %q / %q", out.FailureShort, out.FailureDetail)
+	}
+	f.noWrites()
+
+	// Any other error is a load failure, not a missing connection.
+	f = newFixture(t)
+	f.deps.Snyk = func(context.Context) (snyk.API, error) { return nil, errors.New("database is down") }
+	f.gated(snykGate, nil)
+	out = f.run()
+	f.want(out, "failed")
+	if out.FailureShort != "could not load the Snyk connection" || !strings.Contains(out.FailureDetail, "database is down") {
 		t.Errorf("outcome = %q / %q", out.FailureShort, out.FailureDetail)
 	}
 	f.noWrites()

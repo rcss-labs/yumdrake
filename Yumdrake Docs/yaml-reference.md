@@ -362,7 +362,7 @@ steps:
 | `steps[].from` on `approval` | mapping | Yes | `{groups: [...], users: [...]}`: the groups and the people who may approve the run at this step. Names Yumdrake groups (matched ignoring case) and users by email. It only narrows who may approve: an approver also needs `approve` for the environment, administrators included, and the person who started the run never counts. See [approval](#approval). |
 | `steps[].required` on `approval` | integer | No | 1 to 10, default 1: how many distinct people must approve. One rejection ends the request. |
 | `steps[].expires` on `approval` | duration | No | From `1m` to `7d`, default `24h`: how long the request waits for its answer. When it passes, the step fails. |
-| `steps[].approve` | mapping | Yes, on a step that pauses between its plan and its apply | The same shape as `from` on `approval`: the groups and people who may approve the change before it is applied. A job with such a step and no `approve` is refused when the file is read. The field is for the two steps that apply after a plan, `terraducktel-apply` and `terragrunt-apply`; no other step takes it. |
+| `steps[].approve` | mapping | Yes, on a step that pauses between its plan and its apply | The same shape as `from` on `approval`: the groups and people who may approve the change before it is applied. A job with such a step and no `approve` is refused when the file is read. The field is for the two steps that apply after a plan, `terraducktel-apply` and `terragrunt-apply`. `snyk-check` also takes `approve`, as the approvers of its gate; it is asked only when the findings reach `approve_on`. No other step takes it. |
 | `steps[].from` on `lambda-deploy` | string | No | The package: an `s3://bucket/key.zip` object, a workspace path (a folder, which is zipped, or a `.zip` file) or, left out, the container image of the service's `ecr_repository` at the group's version. Must match how the function is deployed (zip or image). |
 | `steps[].alias` | string | No | Only on `lambda-deploy`. An alias of the function that must exist. The step publishes a version and points the alias at it. Without it the code is updated and a version is published, but no alias is moved, and the step cannot be restored. |
 | `steps[].payload` | string (JSON) | No | Only on `lambda-invoke`. The JSON sent to the function, at most 6000 characters once filled in; default `{}`. In it `{name}` is a placeholder only when `name` is a var or one of the usual names; other braces are JSON. It must be valid JSON once filled in: a var that holds a quote or a brace can break it, and the plan refuses that. `{input.name}` works too (see [Inputs](#inputs)): inside a JSON string the answer is inserted escaped, so whatever is typed stays one string value; outside a string only an `integer` or `boolean` input is allowed (it becomes a JSON number or `true`/`false`), and a `text` or `choice` input there is refused when the files are read (`input "x" is a text input and must be inside quotes in the payload`). The built-in placeholders and vars are not escaped. |
@@ -405,7 +405,7 @@ The fields of the actions for files, builds and websites. Each is allowed only o
 | `steps[].scan.wait` | duration | `ecr-promote` | How long the leg waits for a scan that has not finished, from `1s` to `2h`, such as `30m`. Default `10m`. An image with no scan at all (scan on push off, no enhanced scanning) is waited for the same way. After that the image counts as unscanned. |
 | `steps[].scan.allow_unscanned` | boolean | `ecr-promote` | `true` or `false` (default `false`), written out. An unscanned image fails unless this is `true`. Unscanned also covers a failed scan, an unsupported image, expired scan eligibility, unavailable findings and any other status ECR reports; those fail at once, without waiting. See [ecr-promote](#ecr-promote). |
 | `steps[].scan.sources` | list | `ecr-promote` | Optional. `ecr`, `snyk` or both, the sources whose findings are judged: non-empty, known values, no duplicates, no placeholders. Default `[ecr]`, so an existing job is unchanged. Naming `snyk` without a Snyk connection (Admin, Snyk) is a plan error. Findings of every source go through the same gate, and the worst finding of any source decides. See [ecr-promote](#ecr-promote) and [Check images with Snyk](how-to/check-images-with-snyk.md). |
-| `steps[].image` | string | `snyk-check` | Required. An ECR image URI, `<12 digits>.dkr.ecr.<region>.amazonaws.com/<repository>`, followed by exactly one of `:<tag>` or `@sha256:<digest>`. Placeholders work, such as `{version}`. `repo` and `branch` are refused on this step, because Snyk's API does not say which commit a project was tested at. |
+| `steps[].image` | string | `snyk-check` | Required. An ECR image URI, `<12 digits>.dkr.ecr.<region>.amazonaws.com/<repository>` (or `.amazonaws.com.cn`), followed by exactly one of `:<tag>` or `@sha256:<digest>`. Placeholders work, such as `{version}`. `repo` and `branch` are refused on this step, because Snyk's API does not say which commit a project was tested at. |
 | `steps[].fail_on` | text | `snyk-check` | `low`, `medium`, `high` or `critical`. Any finding of that severity or worse fails the step. At least one of `fail_on` or `approve_on` is required. The same rules as `scan.fail_on` on `ecr-promote`. |
 | `steps[].approve_on` | text | `snyk-check` | `low`, `medium`, `high` or `critical`, and below `fail_on`. Any finding of that severity or worse, but below `fail_on`, asks for an approval before the step passes. Needs `approve`. |
 | `steps[].approve` | mapping | `snyk-check` | Required with `approve_on`. Who may approve: `groups` (Yumdrake group names) and/or `users` (email addresses), the same shape as `scan.approve` on `ecr-promote`. It only narrows who may approve: an approver also needs the approve grant for the run's environment. The person who started the run never counts. |
@@ -773,21 +773,22 @@ Runs the image that was tested, not a rebuild: the step copies the image tagged 
 ```yaml
 - name: snyk
   use: snyk-check
+  group: backends
   image: "111122223333.dkr.ecr.eu-central-1.amazonaws.com/apps/api:{version}"
   fail_on: critical
   approve_on: high
   approve: {groups: [security]}
 ```
 
-Checks one ECR image against the vulnerabilities that Snyk found in it. It copies and changes nothing, so a restore has nothing to undo.
+Checks one ECR image against the vulnerabilities that Snyk found in it. It copies and changes nothing, so a restore has nothing to undo. The step runs once per service of its `group`, so the image usually names `{service}`, or the group has one service.
 
 - **Connection.** It needs a Snyk connection (Admin, Snyk). Without one the plan fails.
-- **Image.** `image` is an ECR image URI with `:<tag>` or `@sha256:<digest>`, placeholders allowed. `repo` and `branch` are refused, with the reason: Snyk's API does not say which commit an Open Source or Code project was tested at, so a repository cannot be checked against the commit being deployed.
+- **Image.** `image` is an ECR image URI with `:<tag>` or `@sha256:<digest>`, placeholders allowed. The host ends in `.amazonaws.com`, or `.amazonaws.com.cn` in the China regions. `repo` and `branch` are refused, with the reason: Snyk's API does not say which commit an Open Source or Code project was tested at, so a repository cannot be checked against the commit being deployed.
 - **Matching.** The step reads the manifest of the exact digest and looks for a Snyk project snapshot whose image ID equals the manifest's config digest. A tag alone never matches, so an old test of the same tag cannot approve a new image. For a multi-architecture list, every image in the list must have been tested by Snyk.
 - **Not tested.** When Snyk has not seen the image, or has only tested an older image under the same tag, the image counts as pending until `wait`, then as unscanned. Unscanned fails unless `allow_unscanned` is `true`.
 - **Findings.** Only vulnerabilities count. Issues ignored or patched in Snyk are not counted, and licence issues are not counted.
 - **Gate.** `fail_on`, `approve_on`, `approve`, `required`, `wait` and `allow_unscanned` work as the `scan` fields of [ecr-promote](#ecr-promote).
-- **Outputs.** `digest` (the image checked) and `verdict`: `pass`, or `approved` when it passed after an approval. A failed check has no outputs. See [outputs of other actions](#outputs-of-other-actions).
+- **Outputs.** `digest` (the image checked) and `verdict`: `pass`, or `approved` when it passed after an approval. A failed check has no outputs. Pass `digest` to later steps: the verdict applies to that digest, and a tag can move. See [outputs of other actions](#outputs-of-other-actions).
 
 ### When
 

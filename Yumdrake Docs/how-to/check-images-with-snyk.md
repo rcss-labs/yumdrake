@@ -16,7 +16,7 @@ There is one Snyk connection for the whole installation.
 4. Enter the **API token** of a read-only service account. The account needs to view the organization, its projects, the project snapshots and the container images.
 5. Save, then choose **Test**. It reads the organization and shows its name.
 
-The token is stored encrypted. It is never shown again after you save it; only its last four characters are shown. An empty token field on edit keeps the stored token. Changing the region needs the token to be entered again. Every change to the connection is in the audit log.
+The token is stored encrypted. It is never shown again after you save it; only its last four characters are shown, and only for a token of 12 characters or more. An empty token field on edit keeps the stored token. Changing the region needs the token to be entered again. Every change to the connection is in the audit log.
 
 ## Check the findings of a promote
 
@@ -40,16 +40,20 @@ The other `scan` fields work as they do for ECR. See [Stop images with vulnerabi
 ```yaml
 - name: snyk
   use: snyk-check
+  group: backends
   image: "111122223333.dkr.ecr.eu-central-1.amazonaws.com/apps/api:{version}"
   fail_on: critical
   approve_on: high
   approve: {groups: [security]}
 ```
 
-- `image` is an ECR image URI, followed by `:<tag>` or `@sha256:<digest>`. Placeholders work, such as `{version}`.
+- `group` names the group of services the step belongs to. The step runs once per service of the group, so the image usually names `{service}`, or the group has one service.
+- `image` is an ECR image URI, followed by `:<tag>` or `@sha256:<digest>`. Placeholders work, such as `{version}`. The registry host ends in `.amazonaws.com`, or `.amazonaws.com.cn` in the China regions.
 - `fail_on`, `approve_on`, `approve`, `required`, `wait` and `allow_unscanned` are the same as the `scan` fields of `ecr-promote`. Give at least one of `fail_on` or `approve_on`.
 - `repo` and `branch` are refused. Snyk's API does not say which commit an Open Source or Code project was tested at, so a repository cannot be checked against the commit being deployed. Check the image instead.
+- `approve` names who may approve the findings. It is asked only when the findings reach `approve_on`.
 - The step outputs `digest` (the image checked) and `verdict`: `pass`, or `approved` when it passed after an approval.
+- Pass the `digest` output to the steps that come later (as `{steps.snyk.digest}`, where a field takes step outputs) and use that digest. The verdict applies to that digest only; a tag can move to another image after the check.
 
 The full list of fields is in the [YAML reference](../yaml-reference.md#snyk-check).
 
