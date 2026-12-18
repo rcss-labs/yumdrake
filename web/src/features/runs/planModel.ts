@@ -164,6 +164,7 @@ const withAccount = (account: string | undefined, verb: string) =>
 /** The rows an approver reads for a terragrunt-plan or terragrunt-apply step; the apply adds its timeout, destroy rule and outputs. */
 function terragruntWords(step: PlanStep, applies: boolean): Pick<StepDescription, "headline" | "details"> {
   const pinned = step.terragrunt;
+  if (!pinned) return { headline: "The plan pinned no settings for this step", details: [] };
   const scope = pinned?.all ? `every unit under "${pinned.path}"` : `unit "${pinned?.path ?? ""}"`;
   const details: string[] = [];
   if (pinned?.repo) {
@@ -180,6 +181,7 @@ function terragruntWords(step: PlanStep, applies: boolean): Pick<StepDescription
   const timeouts = [`plan ${formatDuration(pinned?.plan_timeout ?? 0)}`];
   if (applies) timeouts.push(`apply ${formatDuration(pinned?.apply_timeout ?? 0)}`);
   details.push(`Timeouts: ${timeouts.join(", ")}`);
+  if (applies) details.push(`Approval timeout: ${formatDuration(pinned?.approval_timeout ?? 0)}`);
   if (applies) details.push(`Destroy: ${pinned?.allow_destroy ? "allowed" : "refused"}`);
   if (pinned?.expect === "no-changes") details.push("Expect: no changes");
   if (pinned?.outputs && pinned.outputs.length > 0) details.push(`Outputs: ${pinned.outputs.join(", ")}`);

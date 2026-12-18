@@ -136,7 +136,7 @@ If the wait does not make sense, open **Admin, Change windows** (administrators 
 
 ## Terragrunt steps
 
-The task of a `terragrunt-plan` or `terragrunt-apply` step ends with one of these exit statuses (10 to 17). The run page words each failure with the status. Nothing in the log or the run page shows a value of a plan.
+The task of a `terragrunt-plan` or `terragrunt-apply` step ends with one of these exit statuses (10 to 17). The run page words each failure; the status is in the step's log. Nothing in the log or the run page shows a value of a plan.
 
 | Status | Meaning | What to do |
 | --- | --- | --- |

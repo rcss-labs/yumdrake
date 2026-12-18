@@ -27,6 +27,7 @@ function UnitTable({ unit }: { unit: TerragruntUnit }) {
   const changes = unit.changes ?? []
   return (
     <div className="ui-table-scroll">
+      <p>{`${unit.unit}: ${unit.add} to add, ${unit.change} to change, ${unit.destroy} to destroy`}</p>
       <table className="ui-table">
         <caption>{unit.unit}</caption>
         {changes.length === 0 ? (
@@ -57,7 +58,7 @@ function UnitTable({ unit }: { unit: TerragruntUnit }) {
           </>
         )}
       </table>
-      {unit.truncated && <Note>and more, not listed</Note>}
+      {unit.truncated && <Note>and more, not listed (the counts above are exact)</Note>}
     </div>
   )
 }
@@ -68,7 +69,7 @@ export function TerragruntResult({ view }: { view: TerragruntView }) {
   return (
     <div className="rp-terragrunt">
       <p>{phaseWords[view.phase] ?? view.phase}</p>
-      {view.commit && <p>{`Commit ${view.commit}`}</p>}
+      {view.commit && <p>{`Commit ${view.commit.slice(0, 12)}`}</p>}
       {approvers.length > 0 && <p>{`Approved by ${approvers.join(', ')}`}</p>}
       {summary && <p>{`${summary.add} to add, ${summary.change} to change, ${summary.destroy} to destroy`}</p>}
       {summary?.units.map((unit) => <UnitTable key={unit.unit} unit={unit} />)}

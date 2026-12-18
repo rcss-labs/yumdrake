@@ -1482,7 +1482,6 @@ export interface PlanSource {
   objects?: { key: string; etag: string; version_id?: string; size: number }[];
 }
 
-/** The resolved form of one generic step for one service (manifest.StepPlan). */
 /** A terragrunt-plan or terragrunt-apply step as the plan pinned it. Timeouts and approval_timeout are nanoseconds. */
 export interface PlannedTerragrunt {
   from: string;
@@ -1506,6 +1505,7 @@ export interface PlannedTerragrunt {
   retention: string;
 }
 
+/** The resolved form of one generic step for one service (manifest.StepPlan). */
 export interface PlanStep {
   name: string;
   use: string;
