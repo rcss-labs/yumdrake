@@ -390,3 +390,17 @@ func TestJudge(t *testing.T) {
 		})
 	}
 }
+
+func TestReadReplacesControlCharactersInDescriptions(t *testing.T) {
+	out := completeWith()
+	out.ImageScanStatus = &ecrtypes.ImageScanStatus{Status: ecrtypes.ScanStatusFailed, Description: aws.String("one\ntwo\x1b[31m\tthree")}
+	got, err := ecrscan.Read(context.Background(), stubAPI(func(*ecr.DescribeImageScanFindingsInput) (*ecr.DescribeImageScanFindingsOutput, error) {
+		return out, nil
+	}), repo, digest1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "FAILED: one two [31m three"; got.Reason != want {
+		t.Fatalf("reason = %q, want %q", got.Reason, want)
+	}
+}

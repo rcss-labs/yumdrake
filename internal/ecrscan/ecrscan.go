@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/ecr"
@@ -135,13 +136,24 @@ func mapStatus(status *ecrtypes.ImageScanStatus) (string, string) {
 		return manifest.ScanPending, ""
 	}
 	reason := string(status.Status)
-	if description := []rune(aws.ToString(status.Description)); len(description) > 0 {
+	if description := []rune(plainText(aws.ToString(status.Description))); len(description) > 0 {
 		if len(description) > maxReasonDescribe {
 			description = description[:maxReasonDescribe]
 		}
 		reason += ": " + string(description)
 	}
 	return manifest.ScanUnscanned, reason
+}
+
+// plainText replaces control characters and newlines with spaces: the text is
+// AWS's and ends up in logs and screens.
+func plainText(text string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, text)
 }
 
 func normalise(found *ecrtypes.ImageScanFindings) []manifest.ScanFinding {

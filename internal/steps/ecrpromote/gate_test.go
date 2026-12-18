@@ -24,6 +24,8 @@ type fakeClock struct {
 	now    time.Time
 	sleeps int
 	hook   func(sleeps int)
+	// sleepErr, when set, ends every sleep with it, as a context that ends would.
+	sleepErr error
 }
 
 func newClock() *fakeClock { return &fakeClock{now: time.Now()} }
@@ -35,6 +37,9 @@ func (c *fakeClock) Now() time.Time {
 }
 
 func (c *fakeClock) Sleep(ctx context.Context, d time.Duration) error {
+	if c.sleepErr != nil {
+		return c.sleepErr
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
