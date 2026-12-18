@@ -69,6 +69,9 @@ func checkHelmSettings(s store.HelmSettings) string {
 	if s.DiffVersion != "" && !helmToolVersionPattern.MatchString(s.DiffVersion) {
 		return "diff_version must be an exact version such as 3.9.11"
 	}
+	if s.KubectlVersion != "" && !helmToolVersionPattern.MatchString(s.KubectlVersion) {
+		return "kubectl_version must be an exact version such as 1.31.2"
+	}
 	if len(s.Clusters) > maxHelmClusters {
 		return fmt.Sprintf("clusters may list at most %d entries", maxHelmClusters)
 	}
@@ -99,6 +102,7 @@ func trimHelmSettings(s *store.HelmSettings) {
 	s.Image = strings.TrimSpace(s.Image)
 	s.HelmVersion = strings.TrimSpace(s.HelmVersion)
 	s.DiffVersion = strings.TrimSpace(s.DiffVersion)
+	s.KubectlVersion = strings.TrimSpace(s.KubectlVersion)
 	if s.Clusters == nil {
 		s.Clusters = []store.HelmCluster{}
 	}
@@ -135,7 +139,7 @@ func (s *server) putHelm(w http.ResponseWriter, r *http.Request) {
 			Action: "settings.helm.update", TargetType: "settings", TargetID: "helm",
 			Detail: map[string]any{
 				"image": req.Image, "helm_version": req.HelmVersion, "diff_version": req.DiffVersion,
-				"clusters":             req.Clusters,
+				"kubectl_version": req.KubectlVersion, "clusters": req.Clusters,
 				"diff_timeout_seconds": req.DiffTimeoutSeconds, "approval_timeout_seconds": req.ApprovalTimeoutSeconds,
 				"helm_timeout_seconds": req.HelmTimeoutSeconds,
 			},

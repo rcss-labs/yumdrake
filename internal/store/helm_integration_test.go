@@ -22,6 +22,9 @@ func TestHelmSettingsDefaultsWhenEmpty(t *testing.T) {
 	if want := DefaultHelmSettings(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("defaults = %+v, want %+v", got, want)
 	}
+	if got.KubectlVersion != "" {
+		t.Fatalf("default KubectlVersion = %q, want empty (k8s-* steps unconfigured)", got.KubectlVersion)
+	}
 }
 
 func TestHelmSettingsSaveThenLoadRoundTripReplacesClusters(t *testing.T) {
@@ -33,6 +36,7 @@ func TestHelmSettingsSaveThenLoadRoundTripReplacesClusters(t *testing.T) {
 		Image:                  "ghcr.io/example/helm@sha256:" + sha256Hex('a'),
 		HelmVersion:            "3.16.2",
 		DiffVersion:            "3.9.11",
+		KubectlVersion:         "1.31.2",
 		Clusters:               []HelmCluster{{RunLocation: "staging", Cluster: "stg"}, {RunLocation: "prod-eu", Cluster: "eu-1"}, {RunLocation: "prod-eu", Cluster: "eu-1"}},
 		DiffTimeoutSeconds:     900,
 		ApprovalTimeoutSeconds: 7200,
@@ -44,6 +48,9 @@ func TestHelmSettingsSaveThenLoadRoundTripReplacesClusters(t *testing.T) {
 	got, err := LoadHelmSettings(ctx, pool)
 	if err != nil {
 		t.Fatalf("LoadHelmSettings: %v", err)
+	}
+	if got.KubectlVersion != "1.31.2" {
+		t.Fatalf("KubectlVersion = %q, want 1.31.2", got.KubectlVersion)
 	}
 	if got.UpdatedAt.IsZero() || got.UpdatedBy != "Pavel Ratnitsky" {
 		t.Fatalf("UpdatedAt/UpdatedBy not stored: %v %q", got.UpdatedAt, got.UpdatedBy)
