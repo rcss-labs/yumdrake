@@ -127,7 +127,7 @@ func TestEventsRuleStepParsesAndRefuses(t *testing.T) {
 		{"without do", "{name: a, use: events-rule, group: box}", `missing required field "do"`},
 		{"do invalid", "{name: a, use: events-rule, group: box, do: stop}", `do "stop" is invalid: must be one of disable, enable`},
 		{"count", "{name: a, use: events-rule, group: box, do: enable, count: 1}", "count is only allowed on ecs-resume and asg-action steps"},
-		{"min", "{name: a, use: events-rule, group: box, do: enable, min: 1}", `min is only allowed on asg-action and ecs-scale steps, but step "a" uses "events-rule"`},
+		{"min", "{name: a, use: events-rule, group: box, do: enable, min: 1}", `min is only allowed on asg-action and ecs-scale and eks-nodegroup steps, but step "a" uses "events-rule"`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

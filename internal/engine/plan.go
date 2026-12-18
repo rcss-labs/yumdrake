@@ -359,6 +359,7 @@ func BuildWithInputs(job spec.Job, inv spec.Inventory, envName string, sel Selec
 	type workspaceUse struct{ step, lock string }
 	workspaceServices := map[workspaceUse][]string{}
 	helmServices := map[workspaceUse][]string{} // the services that change one helm release in a step
+	eksServices := map[workspaceUse][]string{}  // the services that change one node group or add-on in a step
 	// The steps that apply each workspace lock, and the services they apply it for.
 	lockSteps := map[string]map[string]map[string]bool{}
 	built.Accounts = map[string]string{}
@@ -481,6 +482,11 @@ func BuildWithInputs(job spec.Job, inv spec.Inventory, envName string, sel Selec
 					use := workspaceUse{step.Name, lock}
 					helmServices[use] = append(helmServices[use], c.service)
 				}
+				if lock := expanded.EKSLock(environment.AWSAccount); lock != "" {
+					take(step.Name, lock)
+					use := workspaceUse{step.Name, lock}
+					eksServices[use] = append(eksServices[use], c.service)
+				}
 				if lock := expanded.TerraDuckTelLock(); lock != "" {
 					take(step.Name, lock)
 					use := workspaceUse{step.Name, lock}
@@ -546,6 +552,22 @@ func BuildWithInputs(job spec.Job, inv spec.Inventory, envName string, sel Selec
 		}
 		add("services %s and %s change the same release in step %q: one release takes one change at a time",
 			strings.Join(quoted[:len(quoted)-1], ", "), quoted[len(quoted)-1], use.step)
+	}
+	for use, services := range eksServices {
+		if len(services) < 2 {
+			continue
+		}
+		sort.Strings(services)
+		quoted := make([]string, len(services))
+		for i, name := range services {
+			quoted[i] = fmt.Sprintf("%q", name)
+		}
+		noun := "node group"
+		if strings.Contains(use.lock, ":addon/") {
+			noun = "add-on"
+		}
+		add("services %s and %s change the same %s in step %q: one %s takes one change at a time",
+			strings.Join(quoted[:len(quoted)-1], ", "), quoted[len(quoted)-1], noun, use.step, noun)
 	}
 	for _, lock := range sortedKeys(lockSteps) {
 		names := sortedKeys(lockSteps[lock])
