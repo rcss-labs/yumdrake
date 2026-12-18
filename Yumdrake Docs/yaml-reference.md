@@ -787,7 +787,7 @@ Checks one ECR image against the vulnerabilities that Snyk found in it. It copie
 - **Not tested.** When Snyk has not seen the image, or has only tested an older image under the same tag, the image counts as pending until `wait`, then as unscanned. Unscanned fails unless `allow_unscanned` is `true`.
 - **Findings.** Only vulnerabilities count. Issues ignored or patched in Snyk are not counted, and licence issues are not counted.
 - **Gate.** `fail_on`, `approve_on`, `approve`, `required`, `wait` and `allow_unscanned` work as the `scan` fields of [ecr-promote](#ecr-promote).
-- **Outputs.** `digest` and `verdict`. See [outputs of other actions](#outputs-of-other-actions).
+- **Outputs.** `digest` (the image checked) and `verdict`: `pass`, or `approved` when it passed after an approval. A failed check has no outputs. See [outputs of other actions](#outputs-of-other-actions).
 
 ### When
 

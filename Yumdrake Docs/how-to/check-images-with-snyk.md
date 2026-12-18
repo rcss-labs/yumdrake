@@ -49,7 +49,7 @@ The other `scan` fields work as they do for ECR. See [Stop images with vulnerabi
 - `image` is an ECR image URI, followed by `:<tag>` or `@sha256:<digest>`. Placeholders work, such as `{version}`.
 - `fail_on`, `approve_on`, `approve`, `required`, `wait` and `allow_unscanned` are the same as the `scan` fields of `ecr-promote`. Give at least one of `fail_on` or `approve_on`.
 - `repo` and `branch` are refused. Snyk's API does not say which commit an Open Source or Code project was tested at, so a repository cannot be checked against the commit being deployed. Check the image instead.
-- The step outputs `digest` and `verdict`.
+- The step outputs `digest` (the image checked) and `verdict`: `pass`, or `approved` when it passed after an approval.
 
 The full list of fields is in the [YAML reference](../yaml-reference.md#snyk-check).
 
