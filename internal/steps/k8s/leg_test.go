@@ -518,7 +518,7 @@ func TestLegExitStatusesAreWorded(t *testing.T) {
 		spec.ActionK8sRestart:  "the rollout did not finish within 15m0s",
 		spec.ActionK8sWait:     "the workloads were not ready within 15m0s",
 		spec.ActionK8sScale:    "the workloads were not ready within 15m0s; the change was made",
-		spec.ActionK8sApply:    "the rollout did not finish within 15m0s; the change was made",
+		spec.ActionK8sApply:    "the workloads were not ready within 15m0s; the change was made",
 		spec.ActionK8sShutdown: "the workloads were not ready within 15m0s; the change was made",
 	} {
 		cases = append(cases, tc{use, ExitTimeout, want})

@@ -457,8 +457,6 @@ func (l *legRun) exitText(status int) string {
 			return "the rollout did not finish within " + timeout
 		case spec.ActionK8sWait:
 			return "the workloads were not ready within " + timeout
-		case spec.ActionK8sApply:
-			return "the rollout did not finish within " + timeout + "; the change was made"
 		}
 		return "the workloads were not ready within " + timeout + "; the change was made"
 	case ExitJobFailed:
