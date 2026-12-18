@@ -279,7 +279,7 @@ func registerGenericSteps(cfg config.Runner, id identity, pool *pgxpool.Pool, co
 	// Approvals stays nil until the approval engine's adapter lands: a terragrunt-apply leg then fails before its plan task starts.
 	terragruntDeps := terragrunt.Deps{
 		Tasks: runcode.NewTasks(runCodeDeps), Cipher: id.cipher,
-		Store: runCodeDeps.Store, Workspace: runCodeDeps.Workspace,
+		Store: runCodeDeps.Store, Workspace: runCodeDeps.Workspace, PollEvery: cfg.RolloutPoll,
 	}
 	r.Register(spec.ActionTerragruntPlan, terragrunt.NewPlan(terragruntDeps))
 	r.Register(spec.ActionTerragruntApply, terragrunt.NewApply(terragruntDeps))

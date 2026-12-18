@@ -33,7 +33,6 @@ import (
 	"context"
 	"time"
 
-	"github.com/rcss-labs/yumdrake/internal/queue"
 	"github.com/rcss-labs/yumdrake/internal/runner"
 	"github.com/rcss-labs/yumdrake/internal/secrets"
 	"github.com/rcss-labs/yumdrake/internal/steps/runcode"
@@ -69,6 +68,22 @@ type View struct {
 // Clock lets tests run the waits without real time.
 type Clock interface {
 	Now() time.Time
+	// Sleep waits d or until ctx ends, and returns ctx's error in that case.
+	Sleep(ctx context.Context, d time.Duration) error
+}
+
+type realClock struct{}
+
+func (realClock) Now() time.Time { return time.Now() }
+func (realClock) Sleep(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // Deps are what both executors need.
@@ -84,20 +99,28 @@ type Deps struct {
 	Store     runcode.Store
 	Workspace runcode.WorkspaceDeps
 	Clock     Clock // nil means real time
+	// PollEvery is how often a leg waiting for its approval looks for a
+	// cancel; default 5s.
+	PollEvery time.Duration
 }
 
 // NewPlan returns the "terragrunt-plan" executor.
-func NewPlan(d Deps) runner.Executor { return &executor{d: d, apply: false} }
+func NewPlan(d Deps) runner.Executor { return &executor{d: withDefaults(d), apply: false} }
 
 // NewApply returns the "terragrunt-apply" executor.
-func NewApply(d Deps) runner.Executor { return &executor{d: d, apply: true} }
+func NewApply(d Deps) runner.Executor { return &executor{d: withDefaults(d), apply: true} }
+
+func withDefaults(d Deps) Deps {
+	if d.Clock == nil {
+		d.Clock = realClock{}
+	}
+	if d.PollEvery <= 0 {
+		d.PollEvery = 5 * time.Second
+	}
+	return d
+}
 
 type executor struct {
 	d     Deps
 	apply bool
-}
-
-// Execute runs the step for one service.
-func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claimed) queue.Outcome {
-	panic("terragrunt: Execute not implemented yet")
 }
