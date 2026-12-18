@@ -5,9 +5,9 @@ import { useApiGet } from '../../api/hooks'
 
 /** The Snyk regions the API offers, with the host each one talks to. */
 export const snykRegions = [
-  { value: 'US', label: 'US (api.snyk.io)' },
-  { value: 'EU', label: 'EU (api.eu.snyk.io)' },
-  { value: 'AU', label: 'AU (api.au.snyk.io)' },
+  { value: 'us', label: 'US (api.snyk.io)' },
+  { value: 'eu', label: 'EU (api.eu.snyk.io)' },
+  { value: 'au', label: 'AU (api.au.snyk.io)' },
 ] as const
 
 /** GET /api/v1/admin/snyk-connection: there is at most one. The token is never sent back, only its last characters. */

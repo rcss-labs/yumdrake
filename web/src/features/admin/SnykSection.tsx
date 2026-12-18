@@ -11,7 +11,7 @@ type Configured = Extract<SnykConnection, { configured: true }>
 
 function SnykForm({ connection }: { connection: Configured | null }) {
   const save = useSaveSnykConnection()
-  const [region, setRegion] = useState(connection?.region ?? 'US')
+  const [region, setRegion] = useState(connection?.region ?? 'us')
   const [orgId, setOrgId] = useState(connection?.org_id ?? '')
   const [token, setToken] = useState('')
   const [error, setError] = useState<ApiError | null>(null)

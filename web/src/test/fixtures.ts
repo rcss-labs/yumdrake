@@ -627,7 +627,7 @@ export const githubConnectionsFixture: GithubConnection[] = [
 /** A Snyk connection as the API shows a configured one; the mock starts without one. */
 export const snykConnectionFixture: Extract<SnykConnection, { configured: true }> = {
   configured: true,
-  region: 'EU',
+  region: 'eu',
   org_id: '0f8a5c1e-2b7d-4c3a-9e11-5d6a7b8c9d00',
   token_hint: 'k3Zq',
   version: 1,

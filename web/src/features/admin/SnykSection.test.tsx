@@ -48,7 +48,7 @@ describe('the Snyk section', () => {
     expect(token).toHaveAttribute('autocomplete', 'off')
     await userEvent.type(token, newToken)
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
-    await waitFor(() => expect(lastRequest('PUT')?.body).toEqual({ version: 0, region: 'US', org_id: 'org-123', token: newToken }))
+    await waitFor(() => expect(lastRequest('PUT')?.body).toEqual({ version: 0, region: 'us', org_id: 'org-123', token: newToken }))
     expect(await screen.findByText(`…${newToken.slice(-4)}`)).toBeInTheDocument()
     expect(screen.getByLabelText('API token')).toHaveValue('')
     expect(document.body.textContent).not.toContain(newToken)
@@ -58,7 +58,7 @@ describe('the Snyk section', () => {
   it('shows the stored region and organization, and only the hint of the token', async () => {
     await openSection(true)
     expect(screen.getByLabelText('Organization ID')).toHaveValue(snykConnectionFixture.org_id)
-    expect(selectedValue(screen.getByLabelText('Region'))).toBe('EU')
+    expect(selectedValue(screen.getByLabelText('Region'))).toBe('eu')
     const token = screen.getByLabelText('API token')
     expect(token).toHaveValue('')
     expect(token).toHaveAttribute('placeholder', 'Leave empty to keep the stored token')
@@ -70,12 +70,12 @@ describe('the Snyk section', () => {
     await userEvent.clear(screen.getByLabelText('Organization ID'))
     await userEvent.type(screen.getByLabelText('Organization ID'), 'org-new')
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
-    await waitFor(() => expect(lastRequest('PUT')?.body).toEqual({ version: 1, region: 'EU', org_id: 'org-new', token: '' }))
+    await waitFor(() => expect(lastRequest('PUT')?.body).toEqual({ version: 1, region: 'eu', org_id: 'org-new', token: '' }))
   })
 
   it('shows the server message when the region changes without the token', async () => {
     await openSection(true)
-    await chooseOption(userEvent, screen.getByLabelText('Region'), 'AU')
+    await chooseOption(userEvent, screen.getByLabelText('Region'), 'au')
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('changing the region needs the token again')
   })

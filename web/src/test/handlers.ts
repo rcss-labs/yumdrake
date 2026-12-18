@@ -1394,7 +1394,7 @@ export const handlers: HttpHandler[] = [
     const token = text(request.token)
     const version = whole(request.version)
     const current = state.snykConnection
-    if (!['US', 'EU', 'AU'].includes(region)) {
+    if (!['us', 'eu', 'au'].includes(region)) {
       return invalid('region must be US, EU or AU')
     }
     if (orgId === '') {
@@ -1456,7 +1456,7 @@ export const handlers: HttpHandler[] = [
       return notFound('Snyk connection')
     }
     if (current.org_id.startsWith('bad')) {
-      return json({ ok: false, error_code: 'Unauthorized', message: 'Snyk refused the token.', org_name: '' })
+      return json({ ok: false, error_code: 'unauthorized', message: 'Snyk refused the token.', org_name: '' })
     }
     return json({ ok: true, error_code: '', message: '', org_name: 'Example Org' })
   }),
