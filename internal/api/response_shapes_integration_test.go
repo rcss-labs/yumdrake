@@ -163,6 +163,10 @@ func TestNoRouteReturnsNullForAList(t *testing.T) {
 		list("GET /api/v1/me", "/api/v1/me", reflect.TypeFor[principalResponse]()),
 		list("GET /api/v1/inventory", "/api/v1/inventory", reflect.TypeFor[inventoryResponse]()),
 		list("GET /api/v1/settings/terragrunt", "/api/v1/settings/terragrunt", reflect.TypeFor[store.TerragruntSettings]()),
+		list("GET /api/v1/settings/helm", "/api/v1/settings/helm", reflect.TypeFor[store.HelmSettings]()),
+		list("GET /api/v1/admin/helm-repositories", "/api/v1/admin/helm-repositories", reflect.TypeFor[struct {
+			Repositories []store.HelmRepository `json:"repositories"`
+		}]()),
 		list("GET /api/v1/admin/digests", "/api/v1/admin/digests", reflect.TypeFor[digestsResponse]()),
 		list("GET /api/v1/folders", "/api/v1/folders", reflect.TypeFor[struct {
 			Folders []folderResponse `json:"folders"`
@@ -257,6 +261,7 @@ func TestNoRouteReturnsNullForAList(t *testing.T) {
 	created := h.registerJob()
 	jobID := itoa(int64(created["id"].(float64)))
 	h.mustDo("POST", "/api/v1/admin/github-connections", map[string]any{"owner": "acme", "method": "token", "token": "ghp_x"}, http.StatusCreated)
+	h.mustDo("POST", "/api/v1/admin/helm-repositories", map[string]any{"name": "private", "url": "https://charts.example.com", "username": "u", "password": "hp_shape0123"}, http.StatusCreated)
 	h.mustDo("POST", "/api/v1/admin/terraducktel-connections", map[string]any{"name": "tdt", "url": "https://tdt.example.com", "key": "tdt_shape0123"}, http.StatusCreated)
 	h.mustDo("PUT", "/api/v1/admin/snyk-connection", map[string]any{"version": 0, "region": "us", "org_id": "0a1b2c3d-0a1b-0a1b-0a1b-0a1b2c3d4e5f", "token": "snyk-shape-token-0123"}, http.StatusOK)
 	h.mustDo("POST", "/api/v1/admin/aws-accounts", awsRoleBody("empty-env", "999999999999"), http.StatusCreated)

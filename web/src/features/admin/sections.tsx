@@ -9,6 +9,7 @@ import { GeneralSection } from './GeneralSection'
 import { GitHubSection } from './GitHubSection'
 import { GroupsSection } from './GroupsSection'
 import { HealthPage } from '../health/HealthPage'
+import { HelmSection } from './HelmSection'
 import { SlackSection } from './SlackSection'
 import { SnykSection } from './SnykSection'
 import { SourcesSection } from './SourcesSection'
@@ -49,6 +50,7 @@ export const adminSections: readonly AdminSection[] = [
   { slug: 'snyk', label: 'Snyk', action: 'manage_connections', component: SnykSection },
   { slug: 'sources', label: 'Git sources', action: 'manage_connections', component: SourcesSection },
   { slug: 'terragrunt', label: 'Terragrunt', action: 'manage_connections', component: TerragruntSection },
+  { slug: 'helm', label: 'Helm', action: 'manage_connections', component: HelmSection },
   { slug: 'slack', label: 'Slack', action: 'manage_connections', component: SlackSection },
   { slug: 'digests', label: 'Weekly digests', action: 'manage_connections', component: DigestsSection },
   { slug: 'health', label: 'System health', action: 'manage_connections', component: HealthPage },

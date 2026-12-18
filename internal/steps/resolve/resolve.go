@@ -126,6 +126,12 @@ type Deps struct {
 	// TerragruntSettings reads Admin, Terragrunt (store.LoadTerragruntSettings);
 	// nil means Terragrunt is not configured and every terragrunt step fails its plan.
 	TerragruntSettings func(ctx context.Context) (store.TerragruntSettings, error)
+	// HelmSettings reads Admin, Helm (store.LoadHelmSettings); nil means Helm
+	// is not configured and every helm step fails its plan.
+	HelmSettings func(ctx context.Context) (store.HelmSettings, error)
+	// HelmRepositories lists the private chart repositories of Admin, Helm
+	// (store.ListHelmRepositories); nil means there are none.
+	HelmRepositories func(ctx context.Context) ([]store.HelmRepository, error)
 	// SecretByName reads one secret reference (store.SecretByName); nil means
 	// no secret is known. SecretsAccount (YUMDRAKE_SECRETS_ACCOUNT) and
 	// SecretsPrefix (YUMDRAKE_SECRETS_PREFIX) are what a pinned ARN must match.
@@ -498,7 +504,7 @@ func genericSteps(job spec.Job, group string, runs func(spec.Step) bool) []spec.
 			continue
 		}
 		switch step.Use {
-		case "s3-action", "git-checkout", "ecr-promote", spec.UseSnykCheck, "run-code", "s3-publish", "cf-invalidation", "cf-origin", "route53-record", "ec2-action", "ssm-command", "asg-action", "rds-action", "lambda-deploy", "lambda-invoke", "events-rule", "ecs-scale", "ecs-run-task", "log-check", "github-workflow", "slack-message", "http-request", spec.ActionTerragruntPlan, spec.ActionTerragruntApply, spec.UseTerraDuckTelApply, spec.UseTerraDuckTelPlan, spec.UseTerraDuckTelDrift:
+		case "s3-action", "git-checkout", "ecr-promote", spec.UseSnykCheck, "run-code", "s3-publish", "cf-invalidation", "cf-origin", "route53-record", "ec2-action", "ssm-command", "asg-action", "rds-action", "lambda-deploy", "lambda-invoke", "events-rule", "ecs-scale", "ecs-run-task", "log-check", "github-workflow", "slack-message", "http-request", spec.ActionTerragruntPlan, spec.ActionTerragruntApply, spec.ActionHelmDiff, spec.ActionHelmUpgrade, spec.ActionHelmRollback, spec.ActionHelmUninstall, spec.UseTerraDuckTelApply, spec.UseTerraDuckTelPlan, spec.UseTerraDuckTelDrift:
 			steps = append(steps, step)
 		case "verify":
 			if step.URL != "" || step.Health {
@@ -560,6 +566,8 @@ type resolution struct {
 
 	// terragrunt is Admin, Terragrunt, read once per run.
 	terragrunt terragruntSettings
+	// helm is Admin, Helm (settings and repositories), read once per run.
+	helm helmAdmin
 
 	mu      sync.Mutex
 	clients map[string]*clientsEntry // by account and region

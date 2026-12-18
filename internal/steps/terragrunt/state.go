@@ -2,7 +2,6 @@ package terragrunt
 
 import (
 	"encoding/json"
-	"sync"
 
 	"github.com/rcss-labs/yumdrake/internal/steps/runcode"
 )
@@ -45,21 +44,3 @@ type pendingRef struct {
 type decisionRef struct {
 	ApprovedBy []string `json:"approved_by,omitempty"`
 }
-
-// sharedState is the leg's state, shared with the phase wrappers.
-type sharedState struct {
-	mu sync.Mutex
-	s  legState
-}
-
-// update changes the state and returns a copy to checkpoint.
-func (s *sharedState) update(change func(*legState)) legState {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if change != nil {
-		change(&s.s)
-	}
-	return s.s
-}
-
-func (s *sharedState) get() legState { return s.update(nil) }

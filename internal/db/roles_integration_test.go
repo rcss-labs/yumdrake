@@ -212,6 +212,10 @@ var expectedPrivileges = map[string]struct{ orchestrator, runner string }{
 	"system_events":       {"SELECT INSERT UPDATE DELETE", "INSERT"},
 	"team_digest_sends":   {"SELECT INSERT UPDATE DELETE", ""},
 	"team_digests":        {"SELECT INSERT UPDATE DELETE", ""},
+	// The runner plans helm steps from Admin, Helm and decrypts a repository's password for the task.
+	"helm_settings":       {"SELECT INSERT UPDATE DELETE", "SELECT"},
+	"helm_clusters":       {"SELECT INSERT UPDATE DELETE", "SELECT"},
+	"helm_repositories":   {"SELECT INSERT UPDATE DELETE", "SELECT"},
 	"terragrunt_settings": {"SELECT INSERT UPDATE DELETE", "SELECT"}, // the plan reads Admin, Terragrunt
 	// The runner reads the connection and its encrypted key to call TerraDuckTel.
 	"terraducktel_connections": {"SELECT INSERT UPDATE DELETE", "SELECT"},

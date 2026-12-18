@@ -358,6 +358,7 @@ func BuildWithInputs(job spec.Job, inv spec.Inventory, envName string, sel Selec
 	// max_parallel says.
 	type workspaceUse struct{ step, lock string }
 	workspaceServices := map[workspaceUse][]string{}
+	helmServices := map[workspaceUse][]string{} // the services that change one helm release in a step
 	// The steps that apply each workspace lock, and the services they apply it for.
 	lockSteps := map[string]map[string]map[string]bool{}
 	built.Accounts = map[string]string{}
@@ -475,6 +476,11 @@ func BuildWithInputs(job spec.Job, inv spec.Inventory, envName string, sel Selec
 					use := recordUse{step.Name, lock}
 					recordServices[use] = append(recordServices[use], c.service)
 				}
+				if lock := expanded.HelmLock(environment.AWSAccount); lock != "" {
+					take(step.Name, lock)
+					use := workspaceUse{step.Name, lock}
+					helmServices[use] = append(helmServices[use], c.service)
+				}
 				if lock := expanded.TerraDuckTelLock(); lock != "" {
 					take(step.Name, lock)
 					use := workspaceUse{step.Name, lock}
@@ -527,6 +533,18 @@ func BuildWithInputs(job spec.Job, inv spec.Inventory, envName string, sel Selec
 			quoted[i] = fmt.Sprintf("%q", name)
 		}
 		add("services %s and %s apply the same workspace in step %q: one workspace takes one apply at a time",
+			strings.Join(quoted[:len(quoted)-1], ", "), quoted[len(quoted)-1], use.step)
+	}
+	for use, services := range helmServices {
+		if len(services) < 2 {
+			continue
+		}
+		sort.Strings(services)
+		quoted := make([]string, len(services))
+		for i, name := range services {
+			quoted[i] = fmt.Sprintf("%q", name)
+		}
+		add("services %s and %s change the same release in step %q: one release takes one change at a time",
 			strings.Join(quoted[:len(quoted)-1], ", "), quoted[len(quoted)-1], use.step)
 	}
 	for _, lock := range sortedKeys(lockSteps) {

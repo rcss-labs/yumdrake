@@ -191,6 +191,10 @@ func deploySteps(r Registrar, f *fakes) {
 		{"run-code", "running the build in a pretend one-off task", "the code exited with status 0"},
 		{"terragrunt-plan", "pretending to plan the Terragrunt units", "the pretend plan is made"},
 		{"terragrunt-apply", "pretending to plan and apply the Terragrunt units", "the pretend plan is applied"},
+		{"helm-diff", "pretending to diff the Helm release", "the pretend diff is made"},
+		{"helm-upgrade", "pretending to diff and upgrade the Helm release", "the pretend release is upgraded"},
+		{"helm-rollback", "pretending to roll the Helm release back", "the pretend release is rolled back"},
+		{"helm-uninstall", "pretending to uninstall the Helm release", "the pretend release is uninstalled"},
 		{"s3-publish", "publishing the folder to the pretend site bucket", "the site is published"},
 		{"restore-publish", "putting the previous site back in the pretend site bucket", "the previous site is back"},
 		{"cf-invalidation", "asking the pretend distribution to invalidate its paths", "the invalidation is complete"},
@@ -232,6 +236,7 @@ var fakeOutputs = map[string]string{
 	"run_url": "https://example.invalid/pretend/actions/runs/1", "conclusion": "success",
 	"run_id": "pretend-run-1", "workspace_id": "pretend-workspace-1", "add": "0", "change": "0", "destroy": "0",
 	"digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000", "verdict": "pass",
+	"revision": "1", "changed": "false",
 	"drifted": "false", "detected_at": "2026-01-01T00:00:00Z",
 }
 

@@ -459,6 +459,54 @@ function terraDuckTelWords(step: PlanStep): Pick<StepDescription, "headline" | "
   return { headline, details };
 }
 
+const helmVerbs: Record<string, string> = {
+  "helm-diff": "Diff",
+  "helm-upgrade": "Upgrade",
+  "helm-rollback": "Roll back",
+  "helm-uninstall": "Uninstall",
+};
+
+/** The rows an approver reads for a helm-* step. Only the names of --set keys are shown, never their values or a manifest. */
+function helmWords(step: PlanStep): Pick<StepDescription, "headline" | "details"> {
+  const pinned = step.helm;
+  if (!pinned) return { headline: "The plan pinned no settings for this step", details: [] };
+  const release = `release "${pinned.release}" in namespace "${pinned.namespace}" on cluster "${pinned.cluster}"`;
+  const details: string[] = [];
+  if (pinned.chart_kind === "local") {
+    details.push(`Chart: ${pinned.chart ?? ""} in the folder ${pinned.from ?? ""}`);
+  } else if (pinned.chart) {
+    details.push(`Chart: ${pinned.chart}${pinned.version ? ` version ${pinned.version}` : ""}`);
+  }
+  if (pinned.repo) details.push(`Chart repository: ${pinned.repo}`);
+  if (pinned.repository) details.push(`Private repository: ${pinned.repository}`);
+  if (pinned.from) {
+    details.push(
+      `Folder: ${pinned.from}${pinned.from_repo ? ` from ${pinned.from_repo}` : ""}${pinned.commit ? ` at ${pinned.commit.slice(0, 12)}` : ""}`,
+    );
+  }
+  if (pinned.values && pinned.values.length > 0) details.push(`Values: ${pinned.values.join(", ")}`);
+  const setKeys = Object.keys(pinned.set ?? {});
+  if (setKeys.length > 0) details.push(`Sets: ${setKeys.join(", ")}`);
+  if (step.use === "helm-rollback") {
+    details.push(pinned.revision ? `Rolls back to revision ${pinned.revision}` : "Rolls back to the previous revision");
+  }
+  if (step.use === "helm-uninstall") {
+    details.push("A release that is not installed succeeds with nothing asked.");
+  }
+  if (step.use === "helm-diff" && pinned.expect === "no-changes") {
+    details.push("The step fails if there are any changes.");
+  }
+  details.push(`Run location: ${pinned.run_in}${pinned.region ? `, region ${pinned.region}` : ""}`);
+  details.push(`Image: ${pinned.image}`);
+  details.push(`Helm ${pinned.helm_version}, helm-diff ${pinned.diff_version}`);
+  const timeouts = [`inspect ${formatDuration(pinned.inspect_timeout)}`];
+  if (pinned.helm_timeout) timeouts.push(`Helm ${formatDuration(pinned.helm_timeout)}`);
+  details.push(`Timeouts: ${timeouts.join(", ")}`);
+  if (pinned.approval_timeout) details.push(`Approval timeout: ${formatDuration(pinned.approval_timeout)}`);
+  details.push("Values and rendered manifests are never shown.");
+  return { headline: `${helmVerbs[step.use] ?? "Use"} ${release}`, details };
+}
+
 function eventsWords(step: PlanStep): Pick<StepDescription, "headline" | "details"> {
   const rules = step.rules ?? [];
   const verb = { disable: "Disable", enable: "Enable" }[step.do ?? ""] ?? "Act on";
@@ -757,6 +805,11 @@ function describeAction(step: PlanStep): StepDescription {
       return { ...base, ...terragruntWords(step, false), unreadable };
     case "terragrunt-apply":
       return { ...base, ...terragruntWords(step, true), unreadable };
+    case "helm-diff":
+    case "helm-upgrade":
+    case "helm-rollback":
+    case "helm-uninstall":
+      return { ...base, ...helmWords(step), unreadable };
     case "s3-publish": {
       const lastFiles = step.last && step.last.length > 0 ? `; uploaded last: ${step.last.join(", ")}` : "";
       const details = (step.cache_control ?? []).map((rule) => `Cache-Control for ${rule.match}: ${rule.value}`);

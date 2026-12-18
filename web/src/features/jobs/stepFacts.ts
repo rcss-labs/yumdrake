@@ -56,6 +56,17 @@ function actionFacts(step: JobStep): string[] {
   if (step.max_objects) facts.push(`At most ${step.max_objects} objects`);
   if (step.image) facts.push(`Image: ${step.image}`);
   if (step.path) facts.push(`Path: ${step.path}`);
+  if (step.helm) {
+    const helm = step.helm;
+    facts.push(`Cluster: ${helm.cluster}`, `Namespace: ${helm.namespace}`, `Release: ${helm.release}`);
+    if (helm.chart) facts.push(`Chart: ${helm.chart}`);
+    if (helm.repo) facts.push(`Chart repository: ${helm.repo}`);
+    if (helm.version) facts.push(`Version: ${helm.version}`);
+    if (helm.values && helm.values.length > 0) facts.push(`Values: ${list(helm.values)}`);
+    const setKeys = Object.keys(helm.set ?? {});
+    if (setKeys.length > 0) facts.push(`Sets: ${list(setKeys)}`);
+    if (helm.revision) facts.push(`Revision: ${helm.revision}`);
+  }
   if (step.all) facts.push("Every unit under the path");
   if (step.run_in) facts.push(`Run location: ${step.run_in}`);
   if (step.expect) facts.push(`Expect: ${step.expect}`);

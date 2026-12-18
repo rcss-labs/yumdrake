@@ -59,3 +59,41 @@ describe("stepFacts for the terragrunt steps", () => {
     ]);
   });
 });
+
+describe("stepFacts for the helm steps", () => {
+  const helmStep = (over: Partial<JobStep>): JobStep =>
+    ({ name: "release", use: "helm-upgrade", max_parallel: 0, timeout: 0, run_in: "fargate", ...over }) as JobStep;
+
+  it("names the cluster, namespace, release, chart and version, and the keys of the set values only", () => {
+    expect(
+      stepFacts(
+        helmStep({
+          helm: {
+            cluster: "prod-cluster",
+            namespace: "shop",
+            release: "web",
+            chart: "oci://registry.example.com/charts/web",
+            version: "1.4.2",
+            set: { "image.tag": "{tag}" },
+          },
+        }),
+      ),
+    ).toEqual([
+      "Cluster: prod-cluster",
+      "Namespace: shop",
+      "Release: web",
+      "Chart: oci://registry.example.com/charts/web",
+      "Version: 1.4.2",
+      "Sets: image.tag",
+      "Run location: fargate",
+    ]);
+  });
+
+  it("names the chart repository of a repo chart and the revision a rollback goes back to", () => {
+    expect(
+      stepFacts(
+        helmStep({ use: "helm-rollback", helm: { cluster: "c", namespace: "n", release: "r", chart: "web", repo: "https://charts.example.com", revision: 3 } }),
+      ),
+    ).toEqual(["Cluster: c", "Namespace: n", "Release: r", "Chart: web", "Chart repository: https://charts.example.com", "Revision: 3", "Run location: fargate"]);
+  });
+});

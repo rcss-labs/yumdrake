@@ -34,6 +34,8 @@ import type {
   SecretsResponse,
   SlackSettings,
   SsoSettings,
+  HelmRepository,
+  HelmSettings,
   TeamDigests,
   TerragruntSettings,
 } from '../api/types'
@@ -893,6 +895,19 @@ export const terragruntFixture: TerragruntSettings = {
   plan_retention: 'run',
 }
 
+/** Helm settings never saved: no image yet, no clusters, the defaults of the server. */
+export const helmFixture: HelmSettings = {
+  image: '',
+  helm_version: '',
+  diff_version: '',
+  clusters: [],
+  diff_timeout_seconds: 900,
+  approval_timeout_seconds: 86400,
+  helm_timeout_seconds: 600,
+}
+
+export const helmRepositoriesFixture: HelmRepository[] = []
+
 /** What the mock says about the assistant by default: not configured, so no screen draws it. */
 export const assistantStatusFixture: AssistantStatus = {
   available: false,
@@ -1153,6 +1168,8 @@ export interface MockState {
   slack: SlackSettings
   general: GeneralSettings
   terragrunt: TerragruntSettings
+  helm: HelmSettings
+  helmRepositories: HelmRepository[]
   /** The answer of GET /api/v1/assistant/status; a test sets it to turn the assistant on. */
   assistantStatus: AssistantStatus
   secrets: SecretRef[]
@@ -1195,6 +1212,8 @@ export function createMockState(): MockState {
     slack: slackFixture,
     general: generalFixture,
     terragrunt: structuredClone(terragruntFixture),
+    helm: structuredClone(helmFixture),
+    helmRepositories: structuredClone(helmRepositoriesFixture),
     assistantStatus: assistantStatusFixture,
     secrets: secretsFixture,
     secretsSettings: { account: secretsAccountFixture, prefix: 'yumdrake-jobs/' },

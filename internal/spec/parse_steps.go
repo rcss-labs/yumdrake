@@ -81,6 +81,9 @@ func (p *parser) step(n *yaml.Node) Step {
 	if node := fields["timeout"]; node != nil && IsTerragrunt(step.Use) && step.Timeout > maxRunCodeTimeout {
 		p.add(node.Line, "timeout %s is more than 6h on a %s step: the task's presigned links are signed with the runner's role session, which lasts a few hours at most", node.Value, step.Use)
 	}
+	if node := fields["timeout"]; node != nil && IsHelm(step.Use) && step.Timeout > maxRunCodeTimeout {
+		p.add(node.Line, "timeout %s is more than 6h on a %s step", node.Value, step.Use)
+	}
 	needItems := p.optionalSequence(fields["needs"], "needs")
 	p.limitEntries(fields["needs"], len(needItems), "needs", maxNeedsPerStep)
 	for _, item := range needItems {
@@ -162,6 +165,8 @@ func (p *parser) step(n *yaml.Node) Step {
 		p.httpRequestStep(n, fields, &step)
 	case ActionTerragruntPlan, ActionTerragruntApply:
 		p.terragruntStep(n, fields, &step)
+	case ActionHelmDiff, ActionHelmUpgrade, ActionHelmRollback, ActionHelmUninstall:
+		p.helmStep(n, fields, &step)
 	case "ssm-command":
 		p.ssmCommandStep(n, fields, &step)
 	case UseSnykCheck:
@@ -175,6 +180,10 @@ func (p *parser) step(n *yaml.Node) Step {
 		if node := fields["approve"]; node == nil {
 			p.add(n.Line, "step %q uses %s, which needs approve: name the groups or users who approve its change", step.Name, step.Use)
 		} else {
+			step.Approvers = p.approvers(node, "approve")
+		}
+	} else if contains(OptionalApproveSteps, step.Use) {
+		if node := fields["approve"]; node != nil {
 			step.Approvers = p.approvers(node, "approve")
 		}
 	}
@@ -216,7 +225,7 @@ func (p *parser) approvalStep(n *yaml.Node, fields map[string]*yaml.Node, step *
 // allowFailureRefused lists the actions that change what runs in production: a
 // failed one must fail the run, so it cannot be allowed to. An approval is
 // refused too: it is a gate, and a failure in front of it must fail the run.
-var allowFailureRefused = []string{"copy-config", "ecs-deploy", "lambda-deploy", "s3-publish", "ecr-promote", "cf-origin", "route53-record", "run-job", "approval", ActionTerragruntApply, UseTerraDuckTelApply}
+var allowFailureRefused = []string{"copy-config", "ecs-deploy", "lambda-deploy", "s3-publish", "ecr-promote", "cf-origin", "route53-record", "run-job", "approval", ActionTerragruntApply, UseTerraDuckTelApply, ActionHelmUpgrade, ActionHelmRollback, ActionHelmUninstall}
 
 // allowFailure reads allow_failure: a literal true or false (a quoted or
 // templated value is not a boolean, so a param can never give it), refused

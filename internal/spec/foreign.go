@@ -40,8 +40,8 @@ const (
 	// ChangesOwnAccountOnly: only the environment's own account (config copy, ECS).
 	ChangesOwnAccountOnly ChangeClass = "own-account"
 	// ChangesNoAccount: changes no AWS account through Yumdrake's deployment
-	// roles (verify, run-code, terragrunt-plan and terragrunt-apply, which run in
-	// a task of a run location under its own roles).
+	// roles (verify, run-code, terragrunt-plan and terragrunt-apply and the helm-*
+	// steps, which run in a task of a run location under its own roles).
 	ChangesNoAccount ChangeClass = "no-account"
 	// ReadsOnly: reads, never writes (s3-action get).
 	ReadsOnly ChangeClass = "reads-only"
@@ -55,7 +55,7 @@ func (s Step) ChangeClass() (ChangeClass, error) {
 	switch s.Use {
 	case "copy-config", "ecr-promote", "ecs-deploy", "ecs-restart", "ecs-shutdown", "ecs-resume", "ec2-action", "ssm-command", "asg-action", "rds-action", "lambda-deploy", "lambda-invoke", "restore-lambda", "events-rule", "ecs-scale", "ecs-run-task", "github-workflow", "http-request", "terraducktel-apply", "terraducktel-plan", "terraducktel-drift":
 		return ChangesOwnAccountOnly, nil
-	case "verify", "run-code", "git-checkout", "slack-message", "log-check", "approval", "run-job", ActionTerragruntPlan, ActionTerragruntApply:
+	case "verify", "run-code", "git-checkout", "slack-message", "log-check", "approval", "run-job", ActionTerragruntPlan, ActionTerragruntApply, ActionHelmDiff, ActionHelmUpgrade, ActionHelmRollback, ActionHelmUninstall:
 		return ChangesNoAccount, nil
 	case "s3-publish", "restore-publish", "cf-invalidation", "cf-origin", "restore-cf-origin", "route53-record", "restore-route53-record":
 		return MayChangeNamedAccount, nil

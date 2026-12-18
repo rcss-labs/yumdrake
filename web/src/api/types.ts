@@ -327,6 +327,8 @@ export interface JobStep {
   cache?: string;
   /** run-code: the names of the values the code writes to $YUMDRAKE_OUTPUTS for later steps. */
   outputs?: string[];
+  /** helm-* steps: the fields of the step (cluster, namespace, release, chart, repo, version, values, set, revision). */
+  helm?: JobHelmStep;
   /** terragrunt-plan and terragrunt-apply (path, from, image, cpu, memory and outputs are shared with run-code). */
   run_in?: string;
   all?: boolean;
@@ -1047,6 +1049,8 @@ export interface RunLeg {
   ecs_rollout?: ECSRollout;
   /** Only for a leg of a terragrunt-plan or terragrunt-apply step: its phase and, once planned, the plan's summary. */
   terragrunt?: TerragruntView;
+  /** Only for a leg of a helm-* step: its phase and, once inspected, what the change does. */
+  helm?: HelmView;
 }
 
 /** What a run waited for. approval, lock, freeze and capacity are run-level (step_id null, batch 0); wave is the pause before wave `batch` of step `step_id`. */
@@ -1648,6 +1652,8 @@ export interface PlanStep {
   count?: number;
   /** terragrunt-plan and terragrunt-apply: what the plan pinned. */
   terragrunt?: PlannedTerragrunt;
+  /** helm-diff, helm-upgrade, helm-rollback and helm-uninstall: what the plan pinned. */
+  helm?: PlannedHelm;
   /** lambda-deploy and lambda-invoke: the function and what the plan saw of it. */
   lambda?: PlanLambda;
   /** lambda-invoke: the JSON sent, placeholders filled in, and the alias or version called. */
@@ -2243,6 +2249,125 @@ export interface TerragruntSettings {
   /** Set by a save; absent when the settings were never saved. */
   updated_at?: string;
   updated_by?: string;
+}
+
+/** One EKS cluster helm-* steps running in run_location may name. */
+export interface HelmCluster {
+  run_location: string;
+  cluster: string;
+}
+
+/** Admin, Helm: the image and versions helm-* steps run with, the clusters they may use and their timeouts. Holds no credentials. GET and PUT /api/v1/settings/helm. */
+export interface HelmSettings {
+  /** Helm, the helm-diff plugin and the AWS CLI, pinned by digest; "" means Helm is not configured. */
+  image: string;
+  /** The exact versions the task checks the image has, for example 3.16.2 and 3.9.11. */
+  helm_version: string;
+  diff_version: string;
+  clusters: HelmCluster[];
+  diff_timeout_seconds: number;
+  approval_timeout_seconds: number;
+  helm_timeout_seconds: number;
+  /** Set by a save; absent when the settings were never saved. */
+  updated_at?: string;
+  updated_by?: string;
+}
+
+/** A private chart repository of Admin, Helm, without its password: only the last four characters of it. */
+export interface HelmRepository {
+  id: number;
+  name: string;
+  /** https://... for a classic repository, oci://host[/path] for a registry. */
+  url: string;
+  username: string;
+  password_hint: string;
+  version: number;
+  created_at: string;
+  updated_at: string;
+}
+
+/** GET /api/v1/admin/helm-repositories. */
+export interface HelmRepositoriesResponse {
+  repositories: HelmRepository[];
+}
+
+/** The resolved form of a helm-* step as the plan pinned it (manifest.PlannedHelm). Durations are nanoseconds. */
+export interface PlannedHelm {
+  run_in: string;
+  region: string;
+  cluster: string;
+  namespace: string;
+  release: string;
+  chart?: string;
+  /** spec.HelmChartOCI ("oci"), HelmChartRepo ("repo") or HelmChartLocal ("local"); absent for helm-rollback and helm-uninstall. */
+  chart_kind?: string;
+  repo?: string;
+  version?: string;
+  /** The Admin, Helm repository whose credentials the task logs in with; absent when none. */
+  repository?: string;
+  from?: string;
+  from_repo?: string;
+  commit?: string;
+  values?: string[];
+  /** --set keys and values as the plan filled them in. The values are visible in the plan API, so never put a secret in set; the web app shows the keys only. */
+  set?: Record<string, string>;
+  revision?: number;
+  image: string;
+  helm_version: string;
+  diff_version: string;
+  cpu: number;
+  memory: number;
+  inspect_timeout: number;
+  helm_timeout?: number;
+  approval_timeout?: number;
+  /** "no-changes" or absent (helm-diff only). */
+  expect?: string;
+}
+
+/** One resource a helm change touches: what helm-diff's report says of it. change is "add", "change" or "remove". */
+export interface HelmResource {
+  change: string;
+  api?: string;
+  kind: string;
+  namespace?: string;
+  name: string;
+}
+
+/** What a helm change does: exact counts and, up to a fixed number, the resources. */
+export interface HelmSummary {
+  add: number;
+  change: number;
+  remove: number;
+  resources?: HelmResource[] | null;
+  truncated?: boolean;
+}
+
+/** What a helm-* leg shows: no value, manifest or credential. */
+export interface HelmView {
+  phase: string;
+  summary?: HelmSummary;
+  cluster: string;
+  namespace: string;
+  release: string;
+  chart?: string;
+  version?: string;
+  commit?: string;
+  from_revision?: number;
+  revision?: number;
+  approved_by?: string[];
+}
+
+/** The fields of a helm-* step in the job definition (spec.HelmStep). Set and values hold placeholders, not filled-in values. */
+export interface JobHelmStep {
+  cluster: string;
+  namespace: string;
+  release: string;
+  chart?: string;
+  repo?: string;
+  version?: string;
+  values?: string[];
+  set?: Record<string, string>;
+  revision?: number;
 }
 
 // ---- Secret references ---------------------------------------------------------------

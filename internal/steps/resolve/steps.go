@@ -170,6 +170,8 @@ func (s *serviceRun) planSteps(ctx context.Context) {
 			s.planRunTask(expanded, &plan)
 		case spec.IsTerragrunt(step.Use):
 			s.planTerragrunt(ctx, expanded, &plan)
+		case spec.IsHelm(step.Use):
+			s.planHelm(ctx, expanded, &plan)
 		case step.Use == "log-check":
 			s.planLogCheck(&plan)
 		case step.Use == spec.ActionHTTPRequest:

@@ -98,7 +98,7 @@ func TestTerragruntRefusals(t *testing.T) {
 		{"path with an empty segment", terragruntStep(plan, `path: "live//x"`), `path "live//x" is invalid`},
 		{"path too long", terragruntStep(plan, `path: "`+strings.Repeat("a", MaxWorkspacePath+1)+`"`), "is longer than"},
 		{"expect value", terragruntStep(plan, "expect: changes"), `expect "changes" is invalid: the only value is no-changes`},
-		{"expect on apply", terragruntStep(apply, "expect: no-changes"), `expect is only allowed on terragrunt-plan and terraducktel-plan steps, but step "tg" uses "terragrunt-apply"`},
+		{"expect on apply", terragruntStep(apply, "expect: no-changes"), `expect is only allowed on terragrunt-plan and terraducktel-plan and helm-diff steps, but step "tg" uses "terragrunt-apply"`},
 		{"allow_destroy on plan", terragruntStep(plan, "allow_destroy: true"), `allow_destroy is only allowed on terragrunt-apply and terraducktel-apply steps, but step "tg" uses "terragrunt-plan"`},
 		{"outputs on plan", terragruntStep(plan, "outputs: [a]"), `outputs is only allowed on run-code and terragrunt-apply steps, but step "tg" uses "terragrunt-plan"`},
 		{"outputs with all", terragruntStep(apply, "outputs: [a]", "all: true"), "outputs cannot be used together with all: true"},
