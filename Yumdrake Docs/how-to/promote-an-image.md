@@ -87,6 +87,7 @@ If the step ends **unknown**, use **Check again**: the step reads the destinatio
 - The leg reads the findings again before copying. The gate runs even when the image is already in the destination.
 - The time spent waiting for a scan or an approval does not count against the step's `timeout`.
 - The source account's deployment role needs `ecr:DescribeImageScanFindings` on the source repositories. See [Access for ecr-promote](connect-an-aws-account.md#access-for-ecr-promote).
+- `sources` (default `[ecr]`, so existing jobs are unchanged) also reads the Snyk findings of the image when it lists `snyk`: `scan: {sources: [ecr, snyk], fail_on: critical}`. Findings of every source go through the same gate, and the worst one decides. It needs a Snyk connection. See [Check images with Snyk](check-images-with-snyk.md).
 
 ## Require ECR's signing record
 
