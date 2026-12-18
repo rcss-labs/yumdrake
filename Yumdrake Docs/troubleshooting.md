@@ -173,7 +173,7 @@ A `helm-diff` step with `expect: no-changes` fails with `the diff changes N reso
 
 ## Kubernetes steps
 
-The task of a k8s step ends with one of these exit statuses (10 to 20). The run page words each failure, and the status is in the step's log. Nothing in the log or on the run page shows a Secret or ConfigMap value, an environment value or a rendered manifest; only a failed Job's last 50 log lines are printed. Error lines are shown with every "…", '…' and `…` span redacted.
+The task of a k8s step ends with one of these exit statuses (10 to 20). The run page words each failure, and the status is in the step's log. Nothing in the log or on the run page shows a Secret or ConfigMap value, an environment value or a rendered manifest; only a failed Job's last 50 log lines are printed. Error lines are shown with every "…", '…' and `…` span redacted (an unterminated quote hides the rest of the line).
 
 | Status | Meaning | What to do |
 | --- | --- | --- |

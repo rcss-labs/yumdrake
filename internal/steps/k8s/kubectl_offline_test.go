@@ -155,3 +155,20 @@ func TestKubectlOfflineApplyRender(t *testing.T) {
 		}
 	})
 }
+
+// An object name the identity list cannot carry safely ("|" splits the line,
+// a space breaks the later word split) is a render error, not a skewed list.
+func TestKubectlOfflineApplyRefusesUnsafeNames(t *testing.T) {
+	kubectl := realKubectl(t)
+	for name, objName := range map[string]string{"pipe": `"a|b"`, "space": `"a b"`} {
+		t.Run(name, func(t *testing.T) {
+			e := applyEnvWith(t, kubectl)
+			e.file("ns-res", nsResources)
+			e.workspace("src/deploy/a.yaml", "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: "+objName+"\n")
+			code, out := e.run(mustScript(t, applyInspectScript, applyInput(nil)), applyOut)
+			if code != ExitRender {
+				t.Fatalf("exit %d, want %d: %s", code, ExitRender, out)
+			}
+		})
+	}
+}

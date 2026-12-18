@@ -116,7 +116,7 @@ function emit() { if (id != "") print (add ? "add" : "change"), kind, name; id =
 END { emit() }' "$yd_tmp/diff.out" > "$yd_tmp/ids.raw"
   yd_rc=$(cat "$yd_tmp/rc")
   case $yd_rc in 0|1) ;; *) yd_errs; yd_fail @KUBECTL@ 'kubectl diff failed' ;; esac
-  yd_diff_hash=$(awk '/^diff / { h = 1; next } /^@@/ { h = 0 } h && /^(---|\+\+\+) / { next } { print }' "$yd_tmp/diff.out" | sha256sum | awk '{ print $1 }')
+  yd_diff_hash=$(awk '/^diff / { h = 1; skip = 0; next } /^@@ -0,0 / { h = 0; skip = 1; next } skip { next } /^@@/ { h = 0 } h && /^(---|\+\+\+) / { next } /^[-+ ]  (uid|creationTimestamp|resourceVersion|generation):/ { next } { print }' "$yd_tmp/diff.out" | sha256sum | awk '{ print $1 }')
   rm -f "$yd_tmp/diff.out"
   case $yd_diff_hash in *[!0-9a-f]*) yd_diff_hash= ;; esac
   [ "${#yd_diff_hash}" -eq 64 ] || yd_fail @KUBECTL@ 'could not hash the diff'

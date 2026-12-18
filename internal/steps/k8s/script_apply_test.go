@@ -532,15 +532,22 @@ func TestApplyScriptRefusesBadValues(t *testing.T) {
 	}
 }
 
+// volatileKey matches the metadata lines a server-side dry run fills afresh.
+var volatileKey = regexp.MustCompile(`^[-+ ]  (uid|creationTimestamp|resourceVersion|generation):`)
+
 // stripDiffHeaders is the diff body the scripts hash: every line but the
 // file headers of each object (diff, ---, +++), which carry temp paths and times.
 func stripDiffHeaders(diff string) string {
 	var out strings.Builder
-	header := false
+	header, added := false, false
 	for _, l := range strings.SplitAfter(diff, "\n") {
 		switch {
 		case strings.HasPrefix(l, "diff "):
-			header = true
+			header, added = true, false
+		case strings.HasPrefix(l, "@@ -0,0 "):
+			header, added = false, true
+		case added:
+		case volatileKey.MatchString(l):
 		case strings.HasPrefix(l, "@@"):
 			header = false
 			out.WriteString(l)
@@ -550,6 +557,44 @@ func stripDiffHeaders(diff string) string {
 		}
 	}
 	return out.String()
+}
+
+// A server-side dry-run create fills a fresh uid, creationTimestamp and
+// clusterIP on every call, so an added object's body must not make act stale.
+func TestApplyActIgnoresWhatADryRunFillsAfresh(t *testing.T) {
+	addDiff := func(uid, ts, ip string) string {
+		return diffOut + "diff -u -N /tmp/LIVE-1/v1.Service.shop.api /tmp/MERGED-1/v1.Service.shop.api\n" +
+			"--- /tmp/LIVE-1/v1.Service.shop.api\t1970-01-01 00:00:00\n+++ /tmp/MERGED-1/v1.Service.shop.api\t2024-01-01 00:00:00\n" +
+			"@@ -0,0 +1,9 @@\n+metadata:\n+  creationTimestamp: \"" + ts + "\"\n+  name: api\n+  uid: " + uid + "\n+spec:\n+  clusterIP: " + ip + "\n+  clusterIPs:\n+  - " + ip + "\n+  type: ClusterIP\n"
+	}
+	changeUID := func(d, uid, rv string) string {
+		return strings.Replace(d, "-  note: MANIFEST-BODY", "   uid: "+uid+"\n   resourceVersion: \""+rv+"\"\n-  note: MANIFEST-BODY", 1)
+	}
+	run := func(t *testing.T, first, second string) (int, string) {
+		e := pruneEnv(t)
+		in := applyInput(func(in *ScriptInput) { in.Plan.AllowPrune = true })
+		e.file("diff-out", first)
+		ins := inspect(t, e, in)
+		e.file("diff-out", second)
+		in.Out, in.Inspected = applyAct, ins
+		return e.run(mustScript(t, applyScript, in), applyAct)
+	}
+	t.Run("an added object with another uid, timestamp and clusterIP is not stale", func(t *testing.T) {
+		if code, out := run(t, addDiff("aaa", "2024-01-01T00:00:00Z", "10.0.0.1"), addDiff("bbb", "2025-02-02T00:00:00Z", "10.0.0.9")); code != 0 {
+			t.Fatalf("exit %d: %s", code, out)
+		}
+	})
+	t.Run("a changed object's uid and resourceVersion lines are not stale", func(t *testing.T) {
+		if code, out := run(t, changeUID(diffOut, "u1", "1"), changeUID(diffOut, "u1", "2")); code != 0 {
+			t.Fatalf("exit %d: %s", code, out)
+		}
+	})
+	t.Run("a changed body of an existing object is stale", func(t *testing.T) {
+		first := addDiff("aaa", "t", "10.0.0.1")
+		if code, out := run(t, first, strings.Replace(first, "+  note: SECRET-VALUE", "+  note: ANOTHER", 1)); code != ExitStale {
+			t.Fatalf("exit %d: %s", code, out)
+		}
+	})
 }
 
 func TestApplyInspectKeepsTheDiffBodyHash(t *testing.T) {
