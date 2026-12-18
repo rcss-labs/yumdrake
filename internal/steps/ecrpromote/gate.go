@@ -22,6 +22,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/snykscan"
 	"github.com/rcss-labs/yumdrake/internal/spec"
 	"github.com/rcss-labs/yumdrake/internal/steps/resolve"
+	"github.com/rcss-labs/yumdrake/internal/store"
 )
 
 const (
@@ -198,7 +199,10 @@ func (g *gates) judge(ctx context.Context, image ecrimage.Image) (manifest.ScanP
 		}
 		snykAPI, err := g.x.d.Snyk(ctx)
 		if err != nil {
-			return manifest.ScanPlan{}, g.fail(noSnykConnection, err.Error())
+			if errors.Is(err, store.ErrNotFound) {
+				return manifest.ScanPlan{}, g.fail(noSnykConnection, err.Error())
+			}
+			return manifest.ScanPlan{}, g.fail("could not load the Snyk connection", err.Error())
 		}
 		readers.Snyk = func(ctx context.Context, image ecrimage.Image) (manifest.ScanPlan, error) {
 			seen, err := snykscan.Read(ctx, snykAPI, image)

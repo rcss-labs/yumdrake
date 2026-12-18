@@ -182,3 +182,33 @@ func TestReadReturnsAuthError(t *testing.T) {
 		t.Fatalf("got %v, want the 401 back", err)
 	}
 }
+
+func TestReadSkipsRefsWithoutTarget(t *testing.T) {
+	s := newStub()
+	s.images[cfg] = true
+	s.refs[cfg] = []snyk.ImageTargetRef{{TargetID: "", TargetReference: "1.0"}}
+	// Projects("", "") would list the whole org; its projects must not count.
+	s.projects[""] = []snyk.Project{{ID: "other", Status: "active"}}
+	s.snapshots["other"] = []snyk.Snapshot{{ID: "s-other", ImageID: cfg, Created: time.Unix(100, 0)}}
+	s.issues["s-other"] = []snyk.Issue{vuln("SNYK-1", "CVE-1", "critical")}
+	plan, err := Read(context.Background(), s, single(cfg))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Status != manifest.ScanPending || len(plan.Findings) != 0 {
+		t.Fatalf("got %+v, want pending without findings", plan)
+	}
+}
+
+func TestReadIgnoresInactiveProject(t *testing.T) {
+	s := newStub()
+	s.known(cfg, "p1", "s1", vuln("SNYK-1", "CVE-1", "critical"))
+	s.projects["t-p1"] = []snyk.Project{{ID: "p1", Status: "inactive"}}
+	plan, err := Read(context.Background(), s, single(cfg))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Status != manifest.ScanPending || len(plan.Findings) != 0 {
+		t.Fatalf("got %+v, want pending without findings", plan)
+	}
+}
