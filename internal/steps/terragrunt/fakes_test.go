@@ -200,6 +200,8 @@ type harness struct {
 	pollEvery time.Duration
 	try       int
 	seenKey   string
+	// checkpointErr, when set, is returned for a checkpoint of the state it says yes to.
+	checkpointErr func(legState) error
 }
 
 func newHarness(t *testing.T, apply bool) *harness {
@@ -277,7 +279,7 @@ func (h *harness) playTask(t runcode.Task) (runcode.TaskResult, *queue.Outcome) 
 			h.t.Fatal(err)
 		}
 		res.Kept = []runcode.KeptOutput{{Path: h.plansPath(), Kind: "folder", ETag: e.ETag, VersionID: e.VersionID, Size: e.Size}}
-	case taskApply:
+	case taskApply, taskOutput:
 		if len(t.Keep) > 0 {
 			h.s3.objects[h.ws().FileKey(h.outputsPath())] = sealGo(h.t, key, []byte(h.outputs))
 			e, err := h.ws().StatKind(context.Background(), h.outputsPath(), workspace.File)
@@ -320,7 +322,36 @@ func (h *harness) executeCtx(ctx context.Context) queue.Outcome {
 	} else {
 		ex = NewPlan(h.deps())
 	}
-	return ex.Execute(ctx, h.env, claimed)
+	var env runner.Env = h.env
+	if h.checkpointErr != nil {
+		env = failingCheckpointEnv{Env: h.env, fail: h.checkpointErr}
+	}
+	return ex.Execute(ctx, env, claimed)
+}
+
+// failingCheckpointEnv refuses the checkpoints fail returns an error for.
+type failingCheckpointEnv struct {
+	runner.Env
+	fail func(legState) error
+}
+
+func (e failingCheckpointEnv) Checkpoint(ctx context.Context, v any) error {
+	if state, ok := v.(legState); ok {
+		if err := e.fail(state); err != nil {
+			return err
+		}
+	}
+	return e.Env.Checkpoint(ctx, v)
+}
+
+// failingWaiter is an approval engine whose Wait fails.
+type failingWaiter struct {
+	approval.Waiter
+	err error
+}
+
+func (w failingWaiter) Wait(context.Context, approval.Pending) (approval.Decision, error) {
+	return approval.Decision{}, w.err
 }
 
 func (h *harness) lines() string {

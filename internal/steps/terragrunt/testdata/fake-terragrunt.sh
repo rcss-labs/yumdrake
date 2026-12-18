@@ -18,11 +18,12 @@ fi
 [ "${TG_NON_INTERACTIVE:-}" = true ] || { echo "fake terragrunt: TG_NON_INTERACTIVE is not set" >&2; exit 65; }
 shift
 
-all=0
+all=0 noauto=0
 while [ $# -gt 0 ]; do
 	case $1 in
 	--all) all=1; shift ;;
 	--non-interactive) shift ;;
+	--no-auto-approve) noauto=1; shift ;;
 	--parallelism) shift 2 ;;
 	--) shift; break ;;
 	*) break ;;
@@ -77,6 +78,8 @@ show)
 	printf '{"plan":"%s"}\n' "$(cat "$planfile")"
 	;;
 apply)
+	# run --all adds -auto-approve unless told not to; a unit without a saved plan would then apply unreviewed.
+	if [ "$all" = 1 ] && [ "$noauto" != 1 ]; then echo "fake terragrunt: run --all apply without --no-auto-approve" >&2; exit 67; fi
 	fail_if apply
 	stale
 	if [ "$all" = 1 ]; then

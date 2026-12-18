@@ -3,12 +3,14 @@ package terragrunt
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/rcss-labs/yumdrake/internal/approval"
 	"github.com/rcss-labs/yumdrake/internal/queue"
+	"github.com/rcss-labs/yumdrake/internal/spec"
 	"github.com/rcss-labs/yumdrake/internal/steps/runcode"
 )
 
@@ -476,5 +478,110 @@ func TestRetentionLegKeepsPlansWhenTheAttemptIsEnding(t *testing.T) {
 	wantState(t, h.executeCtx(ctx), "unknown")
 	if _, there := h.s3.objects[h.ws().FolderKey(h.plansPath())]; !there {
 		t.Error("the next attempt needs the plans, but they were deleted")
+	}
+}
+
+func TestRetentionLegKeepsPlansWhenTheApplyOutcomeIsUnknown(t *testing.T) {
+	h := newHarness(t, true)
+	h.tg.Retention = "leg"
+	h.tasks.onTask = lostFirstApply
+	wantState(t, h.execute(), "unknown")
+	if _, there := h.s3.objects[h.ws().FolderKey(h.plansPath())]; !there {
+		t.Fatal("an unknown apply outcome deleted the plans")
+	}
+	out := h.execute()
+	wantState(t, out, "succeeded")
+	if got := strings.Join(h.tasks.phases(), ","); got != "plan,apply,apply" {
+		t.Errorf("phases = %s", got)
+	}
+	if _, there := h.s3.objects[h.ws().FolderKey(h.plansPath())]; there {
+		t.Error("the plans were kept after the leg succeeded")
+	}
+}
+
+func TestTakeoverAfterApplyStartedDoesNotReadThePlans(t *testing.T) {
+	h := newHarness(t, true)
+	h.tasks.onTask = lostFirstApply
+	wantState(t, h.execute(), "unknown")
+	delete(h.s3.objects, h.ws().FolderKey(h.plansPath()))
+	wantState(t, h.execute(), "succeeded")
+}
+
+func TestNoChangesWithOutputsReadsThem(t *testing.T) {
+	h := newHarness(t, true)
+	h.tg.Outputs = []string{"vpc_id"}
+	h.units = map[string]string{".": showJSON(0, 0, 0)}
+	h.outputs = `{"vpc_id":{"value":"vpc-1","sensitive":false},"other":{"value":"x","sensitive":false}}`
+	out := h.execute()
+	wantState(t, out, "succeeded")
+	if out.Outputs["vpc_id"] != "vpc-1" || len(out.Outputs) != 1 {
+		t.Errorf("outputs = %v", out.Outputs)
+	}
+	if view, tasks := viewOf(t, out); view.Phase != PhaseNoChanges || tasks != 2 {
+		t.Errorf("view = %+v tasks %d", view, tasks)
+	}
+	if len(h.fake.Opened()) != 0 || strings.Join(h.tasks.phases(), ",") != "plan,output" {
+		t.Errorf("opened %d, phases %v", len(h.fake.Opened()), h.tasks.phases())
+	}
+	task := h.tasks.task("output")
+	if task.Retries != 2 || task.Timeout != h.tg.PlanTimeout || len(task.Keep) != 1 || task.Keep[0] != h.outputsPath() ||
+		len(task.Reads) != 1 || task.Reads[0] != "repo" || len(task.Own) != 0 || task.FinishOnCancel {
+		t.Errorf("output task = %+v", task)
+	}
+	h.checkKeyHidden(out)
+}
+
+func TestAppliedNotSavedStillReadsTheOutputs(t *testing.T) {
+	h := newHarness(t, true)
+	h.tg.Outputs = []string{"vpc_id"}
+	h.outputs = `{"vpc_id":{"value":"vpc-1","sensitive":false}}`
+	h.checkpointErr = func(s legState) error {
+		if s.Applied {
+			return errors.New("database unavailable")
+		}
+		return nil
+	}
+	out := h.execute()
+	wantState(t, out, "succeeded")
+	if out.Outputs["vpc_id"] != "vpc-1" || !strings.Contains(h.lines(), "warn: ") {
+		t.Errorf("outputs %v, log:\n%s", out.Outputs, h.lines())
+	}
+}
+
+func TestAppliedNotSavedBecauseTheLeaseWasLostIsUnknown(t *testing.T) {
+	h := newHarness(t, true)
+	h.checkpointErr = func(s legState) error {
+		if s.Applied {
+			return queue.ErrLeaseLost
+		}
+		return nil
+	}
+	wantState(t, h.execute(), "unknown")
+}
+
+func TestApprovalWaitErrorFailsWithTheDetail(t *testing.T) {
+	h := newHarness(t, true)
+	h.waiter.Waiter = failingWaiter{Waiter: h.fake, err: errors.New("database unavailable")}
+	out := h.execute()
+	wantState(t, out, "failed")
+	if out.FailureDetail != "database unavailable" || !strings.Contains(out.FailureShort, "approval") {
+		t.Errorf("failure %q / %q", out.FailureShort, out.FailureDetail)
+	}
+	if strings.Join(h.tasks.phases(), ",") != "plan" {
+		t.Errorf("phases = %v", h.tasks.phases())
+	}
+}
+
+func TestApplyWithoutApproversFailsBeforePlanning(t *testing.T) {
+	for name, approvers := range map[string]*spec.Approvers{"nil": nil, "empty": {}} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t, true)
+			h.step.Approvers = approvers
+			out := h.execute()
+			wantState(t, out, "failed")
+			if out.FailureShort != "terragrunt-apply needs approve:" || len(h.tasks.phases()) != 0 || len(h.fake.Opened()) != 0 {
+				t.Errorf("failure %q, phases %v", out.FailureShort, h.tasks.phases())
+			}
+		})
 	}
 }

@@ -49,7 +49,9 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 		return *out
 	}
 	out := l.run()
-	l.cleanup()
+	if out.State != "unknown" {
+		l.cleanup()
+	}
 	return l.finish(out)
 }
 
@@ -166,8 +168,19 @@ func (l *legRun) run() queue.Outcome {
 		l.env.Log("error", "There is no approval engine on this runner.")
 		return l.fail(PhaseFailed, "no approval engine on this runner", "terragrunt-apply cannot ask for an approval, so it does not plan")
 	}
+	if l.x.apply && l.step.Approvers.Empty() {
+		l.env.Log("error", "The step has no approvers.")
+		return l.fail(PhaseFailed, "terragrunt-apply needs approve:", "nothing was planned; name who may approve the apply")
+	}
 	if out := l.loadKey(); out != nil {
 		return *out
+	}
+	if started := l.st.get(); l.x.apply && started.ApplyStarted && started.Plan != nil {
+		// The apply may still be running: the plans were checked and approved
+		// by an earlier attempt, and the checkpoint holds the summary, so do
+		// not read them again.
+		l.env.Log("info", "Taking over the apply an earlier attempt started.")
+		return l.applyPhase()
 	}
 	plans, out := l.planPhase()
 	if out != nil {
@@ -381,7 +394,7 @@ func (l *legRun) applyLeg(plans []UnitPlan, summary Summary) queue.Outcome {
 		switch {
 		case summary.NoChanges():
 			l.setPhase(PhaseNoChanges)
-			return queue.Outcome{State: "succeeded"}
+			return l.noChangesOutputs()
 		case summary.Destroys() && !l.tg.AllowDestroy:
 			return l.fail(PhaseDestroyRefused, fmt.Sprintf("the plan destroys %d resources and allow_destroy is not set", summary.Destroy), "nothing was applied and no approval was asked")
 		}
@@ -390,6 +403,39 @@ func (l *legRun) applyLeg(plans []UnitPlan, summary Summary) queue.Outcome {
 		}
 	}
 	return l.applyPhase()
+}
+
+// noChangesOutputs gives the outputs of a plan that changes nothing: nothing is
+// applied, so the output task reads them from the state, which a later step
+// that uses them needs as much as after an apply.
+func (l *legRun) noChangesOutputs() queue.Outcome {
+	result := queue.Outcome{State: "succeeded"}
+	if len(l.tg.Outputs) == 0 {
+		return result
+	}
+	if l.st.get().Outputs == nil {
+		in := l.scriptInput(true)
+		code, err := OutputScript(in)
+		if err != nil {
+			return l.fail(PhaseFailed, "the output script could not be made: "+err.Error(), "")
+		}
+		l.env.Log("info", "The plan changes nothing; reading the outputs.")
+		t := l.task(taskOutput, code)
+		t.Keep, t.Retries, t.Timeout = []string{l.outputsPath}, maxPlanRetries, l.tg.PlanTimeout
+		res, out := l.x.d.Tasks.RunTask(l.ctx, phaseEnv{Env: l.env, st: l.st, phase: taskOutput}, l.claimed, t)
+		l.st.update(func(s *legState) { s.OutputTasks = res.Tasks })
+		if out != nil {
+			return *l.taskFailed(*out, res)
+		}
+		kept := keptAt(res.Kept, l.outputsPath)
+		if kept == nil {
+			return l.fail(PhaseFailed, "the output task left no outputs", "")
+		}
+		if o := l.save(func(s *legState) { s.Outputs = kept }); o != nil {
+			return *o
+		}
+	}
+	return l.readOutputs(result)
 }
 
 // approve asks for the approval and waits for it; nil means approved.
@@ -438,10 +484,13 @@ func (l *legRun) approve(summary Summary) *queue.Outcome {
 			out := end("cancelled", "cancelled while waiting for the approval", "the approval request was withdrawn")
 			return &out
 		}
-		out := end("unknown", "the leg ended while waiting for the approval", "the next attempt waits again")
 		if l.ctx.Err() == nil {
-			out = end("unknown", "the approval wait failed", err.Error())
+			// Nothing was applied; the request stays open and a retry re-attaches to it.
+			l.env.Log("error", "The wait for the approval failed: "+err.Error())
+			out := l.fail(PhaseFailed, "the approval wait failed", err.Error())
+			return &out
 		}
+		out := end("unknown", "the leg ended while waiting for the approval", "the next attempt waits again")
 		return &out
 	}
 	switch decision.Outcome {
@@ -518,7 +567,11 @@ func (l *legRun) applyPhase() queue.Outcome {
 		}
 		outputsKept := keptAt(res.Kept, l.outputsPath)
 		if o := l.save(func(s *legState) { s.Applied, s.Outputs = true, outputsKept }); o != nil {
-			return *o
+			if o.State == "unknown" {
+				return *o
+			}
+			// The state is held in memory; a takeover that finds no Applied adopts the finished task.
+			l.env.Log("warn", "The leg could not save that the plan was applied; carrying on.")
 		}
 	}
 	l.setPhase(PhaseApplied)
@@ -526,10 +579,15 @@ func (l *legRun) applyPhase() queue.Outcome {
 	if len(l.tg.Outputs) == 0 {
 		return result
 	}
-	kept := l.st.get().Outputs
-	if kept == nil {
+	if l.st.get().Outputs == nil {
 		return l.fail(PhaseFailed, "the apply task left no outputs", "the plan was applied")
 	}
+	return l.readOutputs(result)
+}
+
+// readOutputs reads the kept outputs file into the outcome.
+func (l *legRun) readOutputs(result queue.Outcome) queue.Outcome {
+	kept := l.st.get().Outputs
 	raw, err := ReadOutputs(l.ctx, l.ws, *kept, l.key)
 	if err != nil {
 		if l.ctx.Err() != nil {
@@ -546,7 +604,8 @@ func (l *legRun) applyPhase() queue.Outcome {
 }
 
 // cleanup removes the plan files at the end of a leg whose plans are kept
-// only for it. A leg whose context ended is not over: the next attempt needs them.
+// only for it. Execute calls it only when the outcome is final; an unknown
+// outcome, or a leg whose context ended, is not over: the next attempt needs them.
 func (l *legRun) cleanup() {
 	if l.tg.Retention != "leg" || l.ctx.Err() != nil {
 		return
@@ -576,7 +635,7 @@ func (l *legRun) finish(out queue.Outcome) queue.Outcome {
 	case "cancelled":
 		view.Phase = PhaseCancelled
 	}
-	result, err := json.Marshal(map[string]any{"terragrunt": view, "tasks": state.PlanTasks + state.ApplyTasks})
+	result, err := json.Marshal(map[string]any{"terragrunt": view, "tasks": state.PlanTasks + state.ApplyTasks + state.OutputTasks})
 	if err == nil {
 		out.Result = result
 	}
