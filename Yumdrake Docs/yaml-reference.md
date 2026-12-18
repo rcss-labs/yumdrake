@@ -585,7 +585,7 @@ These actions give outputs without declaring any: they are always there, `output
 | `ssm-command` | `command_id`, `instances` |
 | `ecs-deploy` | `task_definition`, `image_digest` |
 | `s3-publish` | `location` |
-| `ecr-promote` | `image_digest` |
+| `ecr-promote` | `image_digest`, `image_uri`, `image_uris` |
 | `git-checkout` | `commit` |
 | `github-workflow` | `run_url`, `conclusion` |
 | `run-job` | `run`, `result` |
@@ -600,7 +600,7 @@ These actions give outputs without declaring any: they are always there, `output
 - `ssm-command`: `command_id` is the id of the Systems Manager command, `instances` the number of instances that ran it, as text. The command's own output is never an output; it is in the run log.
 - `ecs-deploy`: `task_definition` is `family:revision` of the revision put on the service, `image_digest` the digest it runs.
 - `s3-publish`: `location` is the `s3://bucket/prefix/` published to, also when nothing needed uploading.
-- `ecr-promote`: `image_digest` is the digest of the image in the destination, also when it was there already.
+- `ecr-promote`: `image_digest` is the digest of the image in the destination, also when it was there already. `image_uri` is the service's repository URI with the digest (`<account>.dkr.ecr.<region>.amazonaws.com/<name>@sha256:...`), and `image_uris` a JSON object of the same for every region copied to (`to_regions` included), by region name.
 - `git-checkout`: `commit` is the full commit id checked out.
 - `github-workflow`: `run_url` is the address of the workflow run, `conclusion` its conclusion (`success`, as no other passes).
 - `rds-action`: `snapshot` is given only by a `do: snapshot` step, and only by a leg that succeeded: the snapshot identifier, `yumdrake-<run id>-<database identifier>`. With several databases the identifiers are joined by commas, in database-identifier order. A `stop`, `start` or `reboot` step gives no outputs, and a reader that names one fails the file: `step "stop-databases" (rds-action, do: stop) has no outputs; do: snapshot has: snapshot`.

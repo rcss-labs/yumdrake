@@ -57,7 +57,7 @@ var fixedOutputs = map[string][]string{
 	"ecs-run-task":    {"task_id", "exit_code"},
 	"ecs-deploy":      {"task_definition", "image_digest"},
 	"s3-publish":      {"location"},
-	"ecr-promote":     {"image_digest"},
+	"ecr-promote":     {"image_digest", "image_uri", "image_uris"},
 	"route53-record":  {"record", "previous", "current"},
 	"git-checkout":    {"commit"},
 	"github-workflow": {"run_url", "conclusion"},
