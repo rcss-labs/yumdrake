@@ -41,6 +41,14 @@ func TestBuilderHead(t *testing.T) {
 			}
 		})
 	}
+	t.Run("namespace forbidden goes on", func(t *testing.T) {
+		// A namespace-scoped access entry cannot get namespaces; only NotFound stops the task.
+		e := newScriptEnv(t)
+		e.file("namespace-forbidden", "")
+		if code, out := e.run(script, testOut); code != 0 {
+			t.Fatalf("exit %d: %s", code, out)
+		}
+	})
 	t.Run("default refused", func(t *testing.T) {
 		in := in
 		in.Plan.Namespace = "default"

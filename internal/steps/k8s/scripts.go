@@ -144,7 +144,8 @@ type builder struct {
 
 // newBuilder checks the values every script takes and writes the head: the
 // tool checks, kubectl's version check, the temporary folder, yd_errs, the
-// kubeconfig, a check that the namespace exists (ExitNotFound), and an empty
+// kubeconfig, a check that the namespace exists (ExitNotFound; a Forbidden
+// answer goes on), and an empty
 // Out folder. Callers then use kubectl with -n "$yd_ns" through yd_k (which
 // sends kubectl's stderr to $yd_tmp/err) and finish with keep.
 func newBuilder(in ScriptInput) (*builder, error) {
@@ -179,7 +180,11 @@ func newBuilder(in ScriptInput) (*builder, error) {
 	b.Kubeconfig(p.Cluster, p.Region, ExitCluster)
 	b.Line(`yd_ns=%s`, b.ns)
 	b.Line(`yd_k() { kubectl --request-timeout=60s -n "$yd_ns" "$@" 2>"$yd_tmp/err"; }`)
-	b.Line(`kubectl get namespace "$yd_ns" -o name >/dev/null 2>"$yd_tmp/err" || { yd_errs; yd_fail %d %s; }`, ExitNotFound, kubescript.Quote("namespace "+p.Namespace+" does not exist or cannot be read"))
+	// Only a NotFound answer stops the task: a role limited to the namespace
+	// (an EKS access policy scoped to it) may not get namespaces at all.
+	b.Line(`if ! kubectl --request-timeout=60s get namespace "$yd_ns" -o name >/dev/null 2>"$yd_tmp/err"; then`)
+	b.Line(`  grep -q NotFound "$yd_tmp/err" && { yd_errs; yd_fail %d %s; }`, ExitNotFound, kubescript.Quote("namespace "+p.Namespace+" does not exist"))
+	b.Line(`fi`)
 	b.Line(`rm -rf %s && mkdir -p %s || yd_fail %d 'could not make the output folder'`, b.out, b.out, ExitMissingTool)
 	return b, nil
 }
