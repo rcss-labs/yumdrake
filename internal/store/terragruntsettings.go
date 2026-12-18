@@ -1,6 +1,13 @@
 package store
 
-import "time"
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
 
 // Plan file retention values of TerragruntSettings.PlanRetention.
 const (
@@ -83,4 +90,55 @@ func (s TerragruntSettings) AllowsRunLocation(name string) bool {
 		}
 	}
 	return false
+}
+
+// LoadTerragruntSettings returns the stored settings, or the defaults when none
+// are stored. Nil lists read as empty ones, so the API answers [] and never null.
+func LoadTerragruntSettings(ctx context.Context, db DBTX) (TerragruntSettings, error) {
+	var s TerragruntSettings
+	err := db.QueryRow(ctx, `SELECT image, other_images, run_locations, plan_timeout_seconds,
+approval_timeout_seconds, apply_timeout_seconds, max_parallelism, plan_retention, updated_at, updated_by
+FROM terragrunt_settings WHERE id = 1`).Scan(&s.Image, &s.OtherImages, &s.RunLocations,
+		&s.PlanTimeoutSeconds, &s.ApprovalTimeoutSeconds, &s.ApplyTimeoutSeconds,
+		&s.MaxParallelism, &s.PlanRetention, &s.UpdatedAt, &s.UpdatedBy)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return DefaultTerragruntSettings(), nil
+	case err != nil:
+		return TerragruntSettings{}, fmt.Errorf("load terragrunt settings: %w", err)
+	}
+	if s.OtherImages == nil {
+		s.OtherImages = []string{}
+	}
+	if s.RunLocations == nil {
+		s.RunLocations = []string{}
+	}
+	return s, nil
+}
+
+// SaveTerragruntSettings stores or replaces the one settings row, recording by
+// as the user who changed it. Pass a transaction to write an audit entry
+// atomically with the change. It does not validate.
+func SaveTerragruntSettings(ctx context.Context, db DBTX, s TerragruntSettings, by string) error {
+	otherImages, runLocations := s.OtherImages, s.RunLocations
+	if otherImages == nil {
+		otherImages = []string{}
+	}
+	if runLocations == nil {
+		runLocations = []string{}
+	}
+	if _, err := db.Exec(ctx, `INSERT INTO terragrunt_settings (id, image, other_images, run_locations,
+plan_timeout_seconds, approval_timeout_seconds, apply_timeout_seconds, max_parallelism, plan_retention,
+updated_at, updated_by)
+VALUES (1, $1, $2, $3, $4, $5, $6, $7, $8, now(), $9)
+ON CONFLICT (id) DO UPDATE SET image = EXCLUDED.image, other_images = EXCLUDED.other_images,
+run_locations = EXCLUDED.run_locations, plan_timeout_seconds = EXCLUDED.plan_timeout_seconds,
+approval_timeout_seconds = EXCLUDED.approval_timeout_seconds, apply_timeout_seconds = EXCLUDED.apply_timeout_seconds,
+max_parallelism = EXCLUDED.max_parallelism, plan_retention = EXCLUDED.plan_retention,
+updated_at = now(), updated_by = EXCLUDED.updated_by`,
+		s.Image, otherImages, runLocations, s.PlanTimeoutSeconds, s.ApprovalTimeoutSeconds, s.ApplyTimeoutSeconds,
+		s.MaxParallelism, s.PlanRetention, by); err != nil {
+		return fmt.Errorf("save terragrunt settings: %w", err)
+	}
+	return nil
 }
