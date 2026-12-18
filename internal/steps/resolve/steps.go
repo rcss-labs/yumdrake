@@ -296,6 +296,13 @@ func (s *serviceRun) stepPlanOf(step spec.Step) manifest.StepPlan {
 		if ref, err := awsx.ParseECRRepository(s.t.env.ECRRepository, s.r.x.d.Options); err == nil && plan.FromRegion == "" {
 			plan.FromRegion = ref.Region
 		}
+		for _, region := range step.PromoteExtraRegions(s.t.env.ECRRepository) {
+			if uri, ok := spec.PromoteRegionURI(s.t.env.ECRRepository, region); ok {
+				plan.Regions = append(plan.Regions, manifest.PromoteRegion{Region: region, To: uri})
+			}
+		}
+		plan.Scan = scanPlanOf(step.Scan)
+		plan.Signing = signingPlanOf(step.SignedBy)
 	case "slack-message":
 		plan.Channel, plan.Text = step.Channel, step.Text
 	case "run-code":
