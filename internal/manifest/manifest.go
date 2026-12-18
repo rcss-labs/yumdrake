@@ -188,6 +188,10 @@ type StepPlan struct {
 	Workflow string            `json:"workflow,omitempty"`
 	Inputs   map[string]string `json:"inputs,omitempty"`
 
+	// TerraDuckTel is what the plan resolved for a terraducktel-* step; nil
+	// for every other step.
+	TerraDuckTel *TerraDuckTelPlan `json:"terraducktel,omitempty"`
+
 	// ecr-promote: From, FromAccount and (here) FromRegion say where the image
 	// comes from, To is the service's repository it goes to, Tag the extra tag
 	// and Digest the image the plan pinned: the run copies exactly it. Bytes,

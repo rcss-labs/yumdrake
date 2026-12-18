@@ -363,6 +363,9 @@ type Step struct {
 	Workflow string            `json:"workflow,omitempty"`
 	Inputs   map[string]string `json:"inputs,omitempty"`
 
+	// TerraDuckTel holds the fields of the terraducktel-* steps; nil otherwise.
+	TerraDuckTel *TerraDuckTelStep `json:"terraducktel,omitempty"`
+
 	// run-job: Job is the id of the job whose run it starts. Versions is "same"
 	// (each group of that job gets the version of the group of this job with
 	// the same id) or "" with GroupVersions, which maps each group of that job
