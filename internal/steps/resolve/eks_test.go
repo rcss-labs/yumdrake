@@ -138,15 +138,17 @@ func TestEKSNodegroupScalePinsTheTargets(t *testing.T) {
 }
 
 func TestEKSNodegroupScaleBreakingTheOrderOrMaxZeroIsRefused(t *testing.T) {
-	for name, tc := range map[string]struct{ min, max, desired, detail string }{
-		"min above the current desired": {"4", "", "", "min 4 is above desired 3"},
-		"desired above the current max": {"", "", "7", "desired 7 is above max 6"},
-		"max below the current desired": {"", "2", "", "desired 3 is above max 2"},
-		"max zero":                      {"0", "0", "0", "max must be at least 1"},
+	// A filled-in max of 0 is refused by the step's own field check
+	// (spec.CheckExpanded) before the plan reads the node group.
+	for name, tc := range map[string]struct{ min, max, desired, check, detail string }{
+		"min above the current desired": {"4", "", "", "node group sizes are valid up", "min 4 is above desired 3"},
+		"desired above the current max": {"", "", "7", "node group sizes are valid up", "desired 7 is above max 6"},
+		"max below the current desired": {"", "2", "", "node group sizes are valid up", "desired 3 is above max 2"},
+		"max zero":                      {"0", "0", "0", "placeholders up", "max must be at least 1"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m, state := eksHarness(t, nodegroupScaleStep(tc.min, tc.max, tc.desired), eksSettings(), healthyEKS())()
-			eksFailedCheck(t, m, "node group sizes are valid up", tc.detail)
+			eksFailedCheck(t, m, tc.check, tc.detail)
 			if state != "failed" || !eksPlanOf(t, m).Unreadable {
 				t.Errorf("state %q", state)
 			}
