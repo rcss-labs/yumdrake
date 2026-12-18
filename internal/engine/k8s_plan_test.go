@@ -72,3 +72,57 @@ func TestBuildRefusesTwoServicesChangingOneKubernetesObject(t *testing.T) {
 		}
 	}
 }
+
+func k8sNamespaceJob(first, second spec.Step, secondNeedsFirst bool) (spec.Job, spec.Inventory, Selection) {
+	job, inv, _ := k8sPlanFixture(first)
+	first.Name, first.Group, first.RunIn = "first", "fe", "ai-use1"
+	second.Name, second.Group, second.RunIn = "second", "fe", "ai-use1"
+	if secondNeedsFirst {
+		second.Needs = []spec.Need{{Step: "first", Scope: "step"}}
+	}
+	job.Steps = []spec.Step{first, second}
+	return job, inv, Selection{"fe": {Services: map[string]string{"site": ""}}}
+}
+
+func k8sNamespaceStep(use, namespace string) spec.Step {
+	return spec.Step{Use: use, K8s: &spec.K8sStep{Cluster: "prod-eks", Namespace: namespace, Workload: "deployment/api", Replicas: new(1)}}
+}
+
+func TestBuildRefusesUnorderedK8sShutdownAndScaleInOneNamespace(t *testing.T) {
+	job, inv, sel := k8sNamespaceJob(k8sNamespaceStep(spec.ActionK8sShutdown, "web"), k8sNamespaceStep(spec.ActionK8sScale, "web"), false)
+	_, problems := Build(job, inv, "dev", sel)
+	want := `steps "first" and "second" change the same Kubernetes namespace (k8s:` + testAccount + `:prod-eks:web/): one must need the other`
+	if !strings.Contains(problems.Error(), want) {
+		t.Errorf("problems = %v, want %q", problems, want)
+	}
+}
+
+func TestBuildRefusesUnorderedK8sShutdownAndResumeInOneNamespace(t *testing.T) {
+	job, inv, sel := k8sNamespaceJob(k8sNamespaceStep(spec.ActionK8sShutdown, "web"), k8sNamespaceStep(spec.ActionK8sResume, "web"), false)
+	_, problems := Build(job, inv, "dev", sel)
+	if !strings.Contains(problems.Error(), "change the same Kubernetes namespace") {
+		t.Errorf("problems = %v", problems)
+	}
+}
+
+func TestBuildAllowsOrderedK8sShutdownAndRestartInOneNamespace(t *testing.T) {
+	job, inv, sel := k8sNamespaceJob(k8sNamespaceStep(spec.ActionK8sShutdown, "web"), k8sNamespaceStep(spec.ActionK8sRestart, "web"), true)
+	if _, problems := Build(job, inv, "dev", sel); len(problems) > 0 {
+		t.Errorf("problems = %v", problems)
+	}
+}
+
+func TestBuildAllowsUnorderedK8sShutdownsInDifferentNamespaces(t *testing.T) {
+	job, inv, sel := k8sNamespaceJob(k8sNamespaceStep(spec.ActionK8sShutdown, "web"), k8sNamespaceStep(spec.ActionK8sScale, "jobs"), false)
+	if _, problems := Build(job, inv, "dev", sel); len(problems) > 0 {
+		t.Errorf("problems = %v", problems)
+	}
+}
+
+func TestBuildNeverRefusesAK8sWaitNextToAShutdown(t *testing.T) {
+	wait := spec.Step{Use: spec.ActionK8sWait, K8s: &spec.K8sStep{Cluster: "prod-eks", Namespace: "web", Workloads: []string{"deployment/api"}}}
+	job, inv, sel := k8sNamespaceJob(k8sNamespaceStep(spec.ActionK8sShutdown, "web"), wait, false)
+	if _, problems := Build(job, inv, "dev", sel); len(problems) > 0 {
+		t.Errorf("problems = %v", problems)
+	}
+}
