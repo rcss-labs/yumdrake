@@ -1,0 +1,1 @@
+{"__type":"ScanNotFoundException","message":"Image scan does not exist for the image with '{imageDigest:sha256:0000000000000000000000000000000000000000000000000000000000000001, imageTag:null}' in the repository with name 'apps/api' in the registry with id '111111111111'"}

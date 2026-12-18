@@ -55,8 +55,9 @@ type World struct {
 	// request number counts requests for the same layer. nil means serve it.
 	BlobHook func(digest string, request int) BlobFault
 	requests map[string]int
-	links    int            // links handed out
-	linkUses map[string]int // requests answered per link
+	scans    map[string]scanAnswer // by account/region/name/digest
+	links    int                   // links handed out
+	linkUses map[string]int        // requests answered per link
 }
 
 // BlobFault says how a layer download misbehaves.
@@ -92,6 +93,12 @@ type repository struct {
 	images                map[string]storedImage // by digest
 	tags                  map[string]string      // tag -> digest
 	uploads               map[string]*upload
+}
+
+// scanAnswer is what DescribeImageScanFindings answers for one image digest.
+type scanAnswer struct {
+	pages []*ecr.DescribeImageScanFindingsOutput
+	err   error
 }
 
 type storedImage struct {
@@ -723,4 +730,76 @@ func (w *World) BlobRequests(digest string) int {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.requests[digest]
+}
+
+func scanKey(account, region, name, digest string) string {
+	return key(account, region, name) + "@" + digest
+}
+
+// SetScan sets the pages DescribeImageScanFindings answers for an image digest
+// (page i is served for NextToken "page-i"; NextToken is set on all but the
+// last). It replaces any earlier answer, so a test can move a scan from
+// pending to complete between polls. With no pages the answer is cleared.
+func (w *World) SetScan(account, region, repo, digest string, pages ...*ecr.DescribeImageScanFindingsOutput) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.scans == nil {
+		w.scans = map[string]scanAnswer{}
+	}
+	if len(pages) == 0 {
+		delete(w.scans, scanKey(account, region, repo, digest))
+		return
+	}
+	w.scans[scanKey(account, region, repo, digest)] = scanAnswer{pages: pages}
+}
+
+// SetScanError makes DescribeImageScanFindings of the digest fail with err
+// (nil clears it), replacing any earlier answer.
+func (w *World) SetScanError(account, region, repo, digest string, err error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.scans == nil {
+		w.scans = map[string]scanAnswer{}
+	}
+	if err == nil {
+		delete(w.scans, scanKey(account, region, repo, digest))
+		return
+	}
+	w.scans[scanKey(account, region, repo, digest)] = scanAnswer{err: err}
+}
+
+// DescribeImageScanFindings answers what SetScan or SetScanError set for the
+// digest, and ScanNotFoundException when nothing was set.
+func (c *Client) DescribeImageScanFindings(_ context.Context, in *ecr.DescribeImageScanFindingsInput, _ ...func(*ecr.Options)) (*ecr.DescribeImageScanFindingsOutput, error) {
+	_, fault, err := c.begin("DescribeImageScanFindings", in.RegistryId, in.RepositoryName)
+	if err != nil {
+		return nil, err
+	}
+	c.w.mu.Lock()
+	defer c.w.mu.Unlock()
+	digest := ""
+	if in.ImageId != nil {
+		digest = aws.ToString(in.ImageId.ImageDigest)
+	}
+	answer, ok := c.w.scans[scanKey(c.account, c.region, aws.ToString(in.RepositoryName), digest)]
+	if !ok {
+		return nil, finish(fault, &ecrtypes.ScanNotFoundException{Message: aws.String("image scan does not exist for the image")})
+	}
+	if answer.err != nil {
+		return nil, finish(fault, answer.err)
+	}
+	index := 0
+	if token := aws.ToString(in.NextToken); token != "" {
+		n, convErr := strconv.Atoi(strings.TrimPrefix(token, "page-"))
+		if !strings.HasPrefix(token, "page-") || convErr != nil || n < 0 || n >= len(answer.pages) {
+			return nil, finish(fault, apiError("InvalidParameterException", "the next token is not valid"))
+		}
+		index = n
+	}
+	page := *answer.pages[index]
+	page.NextToken = nil
+	if index < len(answer.pages)-1 {
+		page.NextToken = aws.String("page-" + strconv.Itoa(index+1))
+	}
+	return &page, finish(fault, nil)
 }
