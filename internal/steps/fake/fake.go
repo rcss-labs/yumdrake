@@ -206,6 +206,8 @@ func deploySteps(r Registrar, f *fakes) {
 		{"rds-action", "stopping, starting, rebooting or taking a snapshot of the pretend databases", "the pretend databases are in the wanted state"},
 		{"ssm-command", "running the command on the pretend instances", "every pretend instance ran the command"},
 		{"asg-action", "stopping, starting, resizing or refreshing the pretend groups", "the pretend groups are in the wanted state"},
+		{"eks-nodegroup", "updating the version or sizes of the pretend node group", "the pretend node group is in the wanted state"},
+		{"eks-addon", "updating the pretend add-on", "the pretend add-on is at the wanted version"},
 		{"events-rule", "switching the pretend rules off or on", "the pretend rules are in the wanted state"},
 		{"ecs-scale", "setting the pretend service's size", "the pretend service has the wanted size"},
 		{"ecs-run-task", "running the pretend service's code once", "the pretend task exited with 0"},
@@ -227,7 +229,7 @@ func deploySteps(r Registrar, f *fakes) {
 // fakeOutputs are the values a pretend step gives for each fixed output of its
 // action, so that a job reading {steps.x.y} runs with the fake runner.
 var fakeOutputs = map[string]string{
-	"version": "1", "code_sha256": "ZmFrZS1jb2RlLXNoYTI1Ng==", "status": "200", "result": `{"ok":true}`,
+	"version": "1", "update_id": "pretend-update-1", "code_sha256": "ZmFrZS1jb2RlLXNoYTI1Ng==", "status": "200", "result": `{"ok":true}`,
 	"task_id": "0f4ke7a5k1d", "exit_code": "0", "task_definition": "pretend:1",
 	"image_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
 	"image_uri":    "000000000000.dkr.ecr.eu-west-1.amazonaws.com/pretend@sha256:0000000000000000000000000000000000000000000000000000000000000000",

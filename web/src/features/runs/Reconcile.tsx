@@ -47,6 +47,11 @@ export function intendedOperation(leg: RunLeg, use: string): string {
       return `Run a command on the EC2 instances of ${leg.service} (look up the command in Systems Manager Run Command history by its comment "yumdrake run … leg …"; it may have run on some instances, and Yumdrake never sends it again)`
     case 'asg-action':
       return `Stop, start, resize or refresh the Auto Scaling groups of ${leg.service} (check the groups' sizes and instance refreshes in the EC2 console)`
+    // The leg names only its service, not the node group or add-on, so the sentence names the service.
+    case 'eks-nodegroup':
+      return `Update the node group of ${leg.service} (check the node group's version, sizes and updates in the EKS console)`
+    case 'eks-addon':
+      return `Update the add-on of ${leg.service} (check the add-on's version and updates in the EKS console)`
     case 'ecr-promote':
       return `Copy the image of ${leg.service} into its repository (check the repository in the ECR console)`
     case 'events-rule':

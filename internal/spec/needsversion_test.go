@@ -37,6 +37,7 @@ func TestActionNeedsVersion(t *testing.T) {
 		"terragrunt-plan":  false,
 		"terragrunt-apply": false,
 		"helm-diff":        false, "helm-upgrade": false, "helm-rollback": false, "helm-uninstall": false,
+		"eks-nodegroup": false, "eks-addon": false,
 		"terraducktel-apply": false, "terraducktel-plan": false, "terraducktel-drift": false, "snyk-check": false,
 	}
 	for use, needs := range want {

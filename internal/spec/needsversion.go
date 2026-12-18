@@ -9,6 +9,7 @@ var Actions = []string{
 	"terraducktel-apply", "terraducktel-plan", "terraducktel-drift", UseSnykCheck,
 	"slack-message", "approval", "run-job", ActionTerragruntPlan, ActionTerragruntApply,
 	ActionHelmDiff, ActionHelmUpgrade, ActionHelmRollback, ActionHelmUninstall,
+	ActionEKSNodegroup, ActionEKSAddon,
 }
 
 // OrchestratorActions are the actions the orchestrator carries out itself while

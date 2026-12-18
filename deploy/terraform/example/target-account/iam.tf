@@ -38,6 +38,11 @@ locals {
   ec2_instance_arns = ["arn:${local.partition}:ec2:*:${local.account_id}:instance/*"]
   asg_group_arns    = ["arn:${local.partition}:autoscaling:*:${local.account_id}:autoScalingGroup:*:autoScalingGroupName/*"]
 
+  # eks-nodegroup and eks-addon name their cluster, node group and add-on, in any region of this account.
+  eks_cluster_arns   = ["arn:${local.partition}:eks:*:${local.account_id}:cluster/*"]
+  eks_nodegroup_arns = ["arn:${local.partition}:eks:*:${local.account_id}:nodegroup/*/*/*"]
+  eks_addon_arns     = ["arn:${local.partition}:eks:*:${local.account_id}:addon/*/*/*"]
+
   # lambda-deploy, lambda-invoke and restore-lambda act only on the functions the
   # operator names, in any region: the function itself and its alias and version
   # forms (function:name:qualifier).
@@ -423,6 +428,35 @@ data "aws_iam_policy_document" "deployment" {
       sid       = "ResizeTagAndRefreshAutoScalingGroupsOfThisAccount"
       actions   = ["autoscaling:UpdateAutoScalingGroup", "autoscaling:CreateOrUpdateTags", "autoscaling:DeleteTags", "autoscaling:StartInstanceRefresh"]
       resources = local.asg_group_arns
+    }
+  }
+
+  # eks-nodegroup and eks-addon. ListAddonVersions takes no resource; the reads and
+  # the two updates are limited to the clusters, node groups and add-ons of this account.
+  dynamic "statement" {
+    for_each = var.enable_eks_actions ? [1] : []
+    content {
+      sid       = "ListEKSAddOnVersions"
+      actions   = ["eks:DescribeAddonVersions"]
+      resources = ["*"]
+    }
+  }
+
+  dynamic "statement" {
+    for_each = var.enable_eks_actions ? [1] : []
+    content {
+      sid       = "ReadEKSClustersNodeGroupsAddOnsAndUpdatesOfThisAccount"
+      actions   = ["eks:DescribeCluster", "eks:DescribeNodegroup", "eks:DescribeAddon", "eks:ListUpdates", "eks:DescribeUpdate"]
+      resources = concat(local.eks_cluster_arns, local.eks_nodegroup_arns, local.eks_addon_arns)
+    }
+  }
+
+  dynamic "statement" {
+    for_each = var.enable_eks_actions ? [1] : []
+    content {
+      sid       = "UpdateEKSNodeGroupsAndAddOnsOfThisAccount"
+      actions   = ["eks:UpdateNodegroupVersion", "eks:UpdateNodegroupConfig", "eks:UpdateAddon"]
+      resources = concat(local.eks_nodegroup_arns, local.eks_addon_arns)
     }
   }
 

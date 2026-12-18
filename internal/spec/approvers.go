@@ -49,8 +49,9 @@ const (
 var ApproveSteps = []string{"terraducktel-apply", "terragrunt-apply", ActionHelmUninstall}
 
 // OptionalApproveSteps are the actions that pause for an approval only when
-// they carry an approve field: helm-upgrade and helm-rollback go ahead without.
-var OptionalApproveSteps = []string{ActionHelmUpgrade, ActionHelmRollback}
+// they carry an approve field: helm-upgrade, helm-rollback and the eks-* steps
+// go ahead without.
+var OptionalApproveSteps = []string{ActionHelmUpgrade, ActionHelmRollback, ActionEKSNodegroup, ActionEKSAddon}
 
 // NeedsApprove reports whether steps of the action must carry approve.
 func NeedsApprove(use string) bool { return contains(ApproveSteps, use) }

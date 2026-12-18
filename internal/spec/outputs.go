@@ -68,6 +68,8 @@ var fixedOutputs = map[string][]string{
 	ActionHelmDiff:       {"add", "change", "remove"},
 	ActionHelmUpgrade:    {"revision", "changed"},
 	ActionHelmRollback:   {"revision"},
+	ActionEKSNodegroup:   {"update_id", "status", "changed"},
+	ActionEKSAddon:       {"update_id", "version", "changed"},
 	UseTerraDuckTelApply: terraDuckTelRunOutputs,
 	UseTerraDuckTelPlan:  terraDuckTelRunOutputs,
 	UseTerraDuckTelDrift: {"workspace_id", "drifted", "detected_at"},
