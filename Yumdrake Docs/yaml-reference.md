@@ -427,16 +427,16 @@ The fields of the actions for files, builds and websites. Each is allowed only o
 | `steps[].health` | boolean | `verify` | `true` checks the service's `health` block (address, status and text) instead of the ECS service, and nothing else. The step runs only for services that have the block in the run's environment; a group none of whose services has it in any environment the job may run in is refused (`step "x" uses verify with health, but no service of group "g" has a health block in an environment the job may run in`). `false` is the same as leaving it out. Cannot come from a `{param.x}` of a steps file. |
 | `steps[].expect_status` | integer | `verify` | 100 to 599. Default 200. Needs `url` or `health`. With `health` a value here wins over the block's. |
 | `steps[].expect_text` | string | `verify` | At most 1024 bytes that the first 1 MiB of the answer must hold. Needs `url` or `health`. With `health` a value here wins over the block's. |
-| `steps[].connection` | string | `terraducktel-apply`, `terraducktel-plan`, `terraducktel-drift` | Required. The name of a TerraDuckTel connection (Admin, TerraDuckTel), written out: no placeholders. A letter or digit, then lower-case letters, digits or hyphens, at most 63 characters in all. |
-| `steps[].workspace` | text or mapping | The three TerraDuckTel steps | Required. The workspace's name, or a mapping with only `tags` (1 to 32 tags), such as `{tags: {team: payments, env: "{env}"}}`. Exactly one workspace the connection's key can see must match. Placeholders work in the name and in the tag values. A tag key is letters, digits, `.`, `_` and `-`, at most 64 characters, lower-cased; a tag value is at most 255 characters, and `""` matches any value. |
+| `steps[].connection` | string | `terraducktel-apply`, `terraducktel-plan`, `terraducktel-drift` | Required. The name of a TerraDuckTel connection (Admin, TerraDuckTel), written out: no placeholders. A lower-case letter or digit, then lower-case letters, digits or hyphens, at most 63 characters in all. |
+| `steps[].workspace` | text or mapping | The three TerraDuckTel steps | Required. The workspace's name, or a mapping with only `tags` (1 to 32 tags), such as `{tags: {team: payments, env: "{env}"}}`. Exactly one workspace the connection's key can see must match. Placeholders work in the name and in the tag values. A tag key is lower-cased (`Team` and `team` are one tag), matches `^[a-z0-9][a-z0-9._-]*[a-z0-9]$` (it starts and ends with a letter or digit, so a single character is refused) and is at most 64 characters; a tag value is at most 255 characters, and `""` matches any value. |
 | `steps[].branch` | string | `terraducktel-apply`, `terraducktel-plan` | Optional. The branch the TerraDuckTel run uses. Placeholders work. |
 | `steps[].variables` | mapping | `terraducktel-apply`, `terraducktel-plan` | Optional. Up to 50 Terraform variables that are not secret. A name is a letter or `_`, then letters, digits or `_`, at most 128 characters. A value is text of at most 4096 characters; placeholders work in it. A name may not also be in `secret_variables`. |
-| `steps[].secret_variables` | mapping | `terraducktel-apply`, `terraducktel-plan` | Optional. A Terraform variable name (the rules of `variables`) to the name of a secret defined under **Admin, Secrets**. Read from Secrets Manager when the run is created, sent to TerraDuckTel as a secret and never logged. See [Security](../security.md#terraducktel-connections). |
+| `steps[].secret_variables` | mapping | `terraducktel-apply`, `terraducktel-plan` | Optional. Up to 50 entries: a Terraform variable name (the rules of `variables`) to the name of a secret defined under **Admin, Secrets**, written out: no placeholders. A secret name is lower-case letters, digits and underscores, starting with a letter, at most 63 characters (`^[a-z][a-z0-9_]{0,62}$`). A name may not also be in `variables`. Read from Secrets Manager when the run is created, sent to TerraDuckTel as a secret and never logged. See [Security](../security.md#terraducktel-connections). |
 | `steps[].allow_destroy` | boolean | `terraducktel-apply` | Default `false`. `false`: a plan that would destroy anything is rejected in TerraDuckTel and the step fails. `true`: destroys are allowed. |
-| `steps[].approve` | mapping | `terraducktel-apply` | Required on `terraducktel-apply`, and refused on the other two. Who may approve between the plan and the apply: `groups` and `users`, as in `from` of the `approval` step, with at least one entry. The person who started the run never counts. |
+| `steps[].approve` | mapping | `terraducktel-apply` | Required on `terraducktel-apply`, and refused on the other two. Who may approve between the plan and the apply: `groups` (Yumdrake group names) and/or `users` (email addresses), at least one entry, no placeholders. It only narrows who may approve: an approver also needs the approve grant for the run's environment. The person who started the run never counts, administrators included. |
 | `steps[].expect` | text | `terraducktel-plan` | Optional. `no-changes`: the step fails on any change in the plan, which makes it a drift gate. Left out, any plan passes. |
 | `steps[].fail_on` | text | `terraducktel-drift` | Optional. `drifted`: the step fails when the latest drift report shows drift. Left out, the step succeeds whatever the report says. |
-| `steps[].max_age` | duration | `terraducktel-drift` | Optional. A duration, such as `24h`. The latest drift report must be no older than this, or the step fails. Left out, the age is not checked. |
+| `steps[].max_age` | duration | `terraducktel-drift` | Optional. A duration greater than zero, such as `24h`. The latest drift report must be no older than this, and must have a detection time, or the step fails. Left out, the age is not checked. |
 
 A bare name in `needs`, as in `needs: [config-backends]`, means `scope: step`.
 
@@ -609,7 +609,7 @@ These actions give outputs without declaring any: they are always there, `output
 - `git-checkout`: `commit` is the full commit id checked out.
 - `github-workflow`: `run_url` is the address of the workflow run, `conclusion` its conclusion (`success`, as no other passes).
 - `terraducktel-apply` and `terraducktel-plan`: `run_id` is the id of the TerraDuckTel run, `run_url` its address, `workspace_id` the workspace, and `add`, `change` and `destroy` the counts of the plan.
-- `terraducktel-drift`: `workspace_id` is the workspace, `drifted` is `true` or `false`, and `detected_at` the time of the latest drift report in RFC 3339 form, or empty when there is none.
+- `terraducktel-drift`: `workspace_id` is the workspace, `drifted` is `true` or `false`, and `detected_at` the time of the latest drift report in RFC 3339 form, or empty when the report has no detection time.
 - `rds-action`: `snapshot` is given only by a `do: snapshot` step, and only by a leg that succeeded: the snapshot identifier, `yumdrake-<run id>-<database identifier>`. With several databases the identifiers are joined by commas, in database-identifier order. A `stop`, `start` or `reboot` step gives no outputs, and a reader that names one fails the file: `step "stop-databases" (rds-action, do: stop) has no outputs; do: snapshot has: snapshot`.
 - `run-job`: `run` is the number of the run the step started, `result` how it ended (`succeeded`). The step has no group and makes one leg for the run, so its outputs are one value per run: any step of the same block that needs it, directly or through other steps, may read them whatever its group, and the value is the same for each of the reader's services. The started run's own steps' outputs cannot be read.
 
@@ -849,14 +849,14 @@ Runs a test suite or a build that already lives in GitHub Actions as one step of
   connection: main
   workspace: { tags: { team: payments, env: "{env}" } }
   variables: { image_tag: "{version}" }
-  secret_variables: { db_password: payments-db-password }
+  secret_variables: { db_password: payments_db_password }
   allow_destroy: false
   approve: { groups: [platform], users: [alice@example.com] }
 ```
 
 Applies a Terraform workspace that TerraDuckTel holds, after a person has approved its plan in Yumdrake.
 
-- **Plan.** At plan time the step resolves the workspace through the connection (Admin, TerraDuckTel), checks that the key can see it and that only one matches, and shows the drift status. An active TerraDuckTel run on the workspace is a warning in the plan. `secret_variables` are pinned to Secrets Manager ARNs, as in `run-code`.
+- **Plan.** At plan time the step resolves the workspace through the connection (Admin, TerraDuckTel), checks that the key can see it and that only one matches. The plan shows the workspace, the connection, the drift status and who may approve; a locked workspace state is a warning in it. `secret_variables` are pinned to Secrets Manager ARNs, as in `run-code`.
 - **Run.** The step creates an apply run and waits for the plan. It shows the add, change and destroy counts, the changed addresses, the policy and Checkov results, the cost estimate and a link to the TerraDuckTel run, on the run page.
 - **Destroy guard.** A plan that destroys anything with `allow_destroy: false` is rejected in TerraDuckTel and the step fails.
 - **No changes.** A plan that changes nothing ends the step as succeeded, with no approval. The TerraDuckTel run is rejected or cancelled.
@@ -864,7 +864,7 @@ Applies a Terraform workspace that TerraDuckTel holds, after a person has approv
 - **Apply.** After the approval the step has TerraDuckTel apply the plan, and waits until the run is `applied`. A failed apply fails the step, with the error output of TerraDuckTel in its log.
 - **Approved in TerraDuckTel.** If the TerraDuckTel run moves to `applying` without an approval in Yumdrake, the step records who approved it in TerraDuckTel, sends an alert and carries on. It does not fail.
 - **Cancel.** A cancel before the apply cancels the TerraDuckTel run. During the apply, the step waits for the outcome, because TerraDuckTel does not cancel an apply.
-- **Locks.** The step locks the connection and the workspace together, from the plan on, so two Yumdrake runs never queue applies on one workspace.
+- **Locks.** The step locks the connection and the workspace together when the run starts, and holds the lock through the approval wait, so two Yumdrake runs never queue applies on one workspace.
 - **Not restored.** Yumdrake does not undo the apply. A restore lists the step as not undone, with a link to the TerraDuckTel run.
 `timeout` is not allowed on the step: the waits (plan, approval, apply) come from the connection, set in **Admin, TerraDuckTel**. `allow_failure` is refused on this step.
 
@@ -898,7 +898,7 @@ Plans a TerraDuckTel workspace without applying it. The run ends `planned` in Te
 Reads the latest drift report of a workspace. It starts no run and changes nothing.
 
 - **Drift.** With `fail_on: drifted` the step fails when the report shows drift, and lists the counts and up to 20 addresses in its log. Left out, the step succeeds whatever the report says.
-- **Age.** With `max_age` the step fails when the report is older than it, or when there is none yet.
+- **Age.** With `max_age` the step fails when the report is older than it, or has no detection time. A missing report (404) fails the step whether or not `max_age` is set.
 - **Outputs.** `workspace_id`, `drifted` and `detected_at`.
 - **Timeouts.** Not allowed, as on `terraducktel-apply`.
 
