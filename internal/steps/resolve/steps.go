@@ -162,6 +162,12 @@ func (s *serviceRun) planSteps(ctx context.Context) {
 			s.planLambdaDeploy(ctx, expanded, &plan)
 		case step.Use == "lambda-invoke":
 			s.planLambdaInvoke(ctx, expanded, &plan)
+		case step.Use == spec.ActionLambdaAlias:
+			s.planLambdaAlias(ctx, expanded, &plan)
+		case step.Use == spec.ActionLambdaShift:
+			s.planLambdaShift(ctx, expanded, &plan)
+		case step.Use == spec.ActionLambdaCheck:
+			s.planLambdaCheck(ctx, expanded, &plan)
 		case step.Use == "events-rule":
 			s.planRules(ctx, expanded, &plan)
 		case step.Use == "ecs-scale":
@@ -363,10 +369,14 @@ func (s *serviceRun) stepPlanOf(step spec.Step) manifest.StepPlan {
 		plan.Set = &manifest.GroupSizes{Min: sizeOf(step.Min), Max: sizeOf(step.Max), Desired: sizeOf(step.Desired)}
 	case "lambda-deploy":
 		plan.From = step.From
-		plan.Lambda = s.plannedLambda(step.Alias)
+		plan.Lambda, plan.Lambdas = s.plannedLambdaDeploy(step.Alias)
 	case "lambda-invoke":
 		plan.Payload, plan.Qualifier, plan.ExpectText = step.EffectivePayload(), step.Qualifier, step.ExpectText
-		plan.Lambda = s.plannedLambda("")
+		plan.Lambda = s.plannedLambdaInvoke(step)
+	case spec.ActionLambdaAlias, spec.ActionLambdaShift:
+		// the functions, and the alias each is pinned at, are filled by the plan of the step
+	case spec.ActionLambdaCheck:
+		plan.Qualifier = step.Qualifier
 	case spec.ActionHTTPRequest:
 		plan.Method, plan.URL, plan.Headers, plan.Body = step.Method, step.URL, step.Headers, step.Body
 		plan.ExpectStatus, plan.ExpectText = step.EffectiveExpectStatus(), step.ExpectText

@@ -1318,6 +1318,55 @@ With `alias` the step publishes a version and points the alias at it, and it can
 
 The call waits for the answer, for `timeout` (default 1 minute, at most 15). A function that fails answers with status 200 and a function error; that fails the step with the function's own error type and message, and the tail of its log. A call that got no answer ends unknown and is never repeated, because the function may have run. Restore does not cover it.
 
+### Action: lambda-alias
+
+`lambda-alias` points an existing alias of each function at an existing version: `to: {version: 41}`, or `to: {alias: staging}` for the version that alias points at when the plan is made.
+
+```yaml
+  - name: promote
+    use: lambda-alias
+    group: fns
+    alias: live
+    to: {alias: staging}
+    approve: {groups: [releasers]}
+```
+
+The alias moves only while it still points where the plan saw it. An alias that splits traffic is reset to the one version, which is how a stuck canary is rolled back. An alias already on the version alone is left as it is, and no approval is asked. The step can be restored. See [Shift Lambda traffic gradually](shift-lambda-traffic-gradually.md).
+
+### Action: lambda-shift
+
+`lambda-shift` moves an alias's traffic to a version step by step, checking the new version between the steps, and puts every alias back on the old version when a check fails.
+
+```yaml
+  - name: canary
+    use: lambda-shift
+    group: fns
+    needs: [ship]
+    alias: live
+    to: {step: ship}
+    steps: [10, 50, 100]
+    interval: 5m
+    check: {max_error_rate: 1, alarms: [orders-5xx]}
+```
+
+See [Shift Lambda traffic gradually](shift-lambda-traffic-gradually.md) for the whole recipe, what the check reads and what happens when a shift fails.
+
+### Action: lambda-check
+
+`lambda-check` reads the CloudWatch metrics and alarms of each function and fails when they are out of bounds. It changes nothing.
+
+```yaml
+  - name: healthy
+    use: lambda-check
+    group: fns
+    qualifier: live
+    window: 10m
+    max_error_rate: 0.5
+    max_p99_ms: 800
+```
+
+With `wait: true` it reads again every minute until the check passes or the step's `timeout` ends. See [Shift Lambda traffic gradually](shift-lambda-traffic-gradually.md#check-without-shifting).
+
 ### Action: github-workflow
 
 `github-workflow` starts a GitHub Actions workflow and waits for its run, so a test suite or a build that already lives in GitHub is one step of a run.

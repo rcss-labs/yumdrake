@@ -4,7 +4,7 @@ package spec
 var Actions = []string{
 	"copy-config", "ecr-promote", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume",
 	"s3-action", "git-checkout", "run-code", "s3-publish", "cf-invalidation", "cf-origin", "route53-record", "ec2-action", "asg-action", "rds-action", "events-rule",
-	"lambda-deploy", "lambda-invoke",
+	"lambda-deploy", "lambda-invoke", ActionLambdaAlias, ActionLambdaShift, ActionLambdaCheck,
 	"ecs-scale", "ecs-run-task", "log-check", "github-workflow", "http-request", "ssm-command",
 	"terraducktel-apply", "terraducktel-plan", "terraducktel-drift", UseSnykCheck,
 	"slack-message", "approval", "run-job", ActionTerragruntPlan, ActionTerragruntApply,

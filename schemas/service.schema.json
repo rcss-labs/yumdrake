@@ -169,13 +169,25 @@
             "lambda": {
               "type": "object",
               "additionalProperties": false,
-              "required": ["function", "region"],
-              "description": "The Lambda function of this service in this environment, in the environment's own account, for the lambda-deploy and lambda-invoke steps. ecr_repository may stand alone beside it: it is then the repository of the function's container image. A run locks the function; two services of one environment may not name the same function.",
+              "required": ["region"],
+              "oneOf": [
+                {"required": ["function"]},
+                {"required": ["functions"]}
+              ],
+              "description": "The Lambda function (function) or functions (functions) of this service in this environment, in the environment's own account, for the lambda-deploy, lambda-invoke, lambda-alias, lambda-shift and lambda-check steps. Exactly one of function and functions. ecr_repository may stand alone beside it: it is then the repository of the function's container image. A run locks each function; two services of one environment may not name the same function.",
               "properties": {
                 "function": {
                   "type": "string",
                   "pattern": "^[A-Za-z0-9_-]{1,64}$",
                   "description": "The function's name, not its ARN and without a qualifier."
+                },
+                "functions": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 20,
+                  "uniqueItems": true,
+                  "items": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$"},
+                  "description": "The names of several functions, up to 20, no name twice. lambda-deploy puts the same package on all of them and moves every alias, or none; the versions output then holds a JSON object of function name to version (its length, at most 1024 characters, limits how many and how long the names are)."
                 },
                 "region": {
                   "type": "string",

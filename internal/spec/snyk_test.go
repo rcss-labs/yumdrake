@@ -261,7 +261,7 @@ func TestSnykCheckFieldsAreOnlyForSnykCheck(t *testing.T) {
 			key := strings.Split(field, ":")[0]
 			want := key + " is only allowed on snyk-check steps"
 			if key == "wait" {
-				want = "wait is only allowed on snyk-check and k8s-cronjob steps"
+				want = "wait is only allowed on snyk-check and k8s-cronjob and lambda-check steps"
 			}
 			expectProblem(t, problems, want)
 		})

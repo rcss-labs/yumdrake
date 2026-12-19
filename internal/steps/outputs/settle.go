@@ -42,7 +42,10 @@ func Settle(use, do string, values map[string]string, secrets func() (func(strin
 		}
 	}
 	for _, name := range names {
-		raw := values[name]
+		raw, given := values[name]
+		if !given && spec.GivenOnlyOutput(use, name) {
+			continue
+		}
 		value, cut := spec.CleanOutputValue(raw)
 		if spec.OutsideOutput(use, name) && raw != "" {
 			if signedLinkParameter.MatchString(raw) {

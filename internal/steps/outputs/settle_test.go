@@ -34,8 +34,42 @@ func TestSettleKeepsExactlyTheOutputsOfTheAction(t *testing.T) {
 	if !reflect.DeepEqual(got, map[string]string{"version": "7", "code_sha256": ""}) {
 		t.Errorf("got %v", got)
 	}
+	// A single-function lambda-deploy gives no versions: its stored outputs stay what they were.
+	got, _ = Settle("lambda-deploy", "", map[string]string{"version": "7", "code_sha256": "abc="}, nil)
+	if !reflect.DeepEqual(got, map[string]string{"version": "7", "code_sha256": "abc="}) {
+		t.Errorf("single-function deploy: got %v", got)
+	}
+	got, _ = Settle("lambda-deploy", "", map[string]string{"code_sha256": "abc=", "versions": `{"a":"3"}`}, nil)
+	if !reflect.DeepEqual(got, map[string]string{"code_sha256": "abc=", "versions": `{"a":"3"}`}) {
+		t.Errorf("several-function deploy: got %v", got)
+	}
 	if got, _ := Settle("verify", "", map[string]string{"x": "y"}, nil); len(got) != 0 {
 		t.Errorf("an action without outputs stores none, got %v", got)
+	}
+}
+
+// An output a leg did not give is not stored, so a step that reads it fails
+// when its leg starts (see TestAReaderOfAnOutputALegDidNotGiveFails).
+func TestSettleStoresOnlyTheOutputsAFunctionStepGave(t *testing.T) {
+	cases := []struct {
+		name, use string
+		given     map[string]string
+		want      map[string]string
+	}{
+		{"single-function alias", "lambda-alias", map[string]string{"version": "9", "previous": "7"}, map[string]string{"version": "9", "previous": "7"}},
+		{"several-function alias", "lambda-alias", map[string]string{"versions": `{"a":"9"}`}, map[string]string{"versions": `{"a":"9"}`}},
+		{"single-function shift", "lambda-shift", map[string]string{"version": "9", "previous": "7"}, map[string]string{"version": "9", "previous": "7"}},
+		{"several-function shift", "lambda-shift", map[string]string{"versions": `{"a":"9"}`}, map[string]string{"versions": `{"a":"9"}`}},
+		{"check that measured only invocations", "lambda-check", map[string]string{"invocations": "5", "errors": "0", "throttles": "0"}, map[string]string{"invocations": "5", "errors": "0", "throttles": "0"}},
+		{"check that measured the error rate", "lambda-check", map[string]string{"invocations": "5", "errors": "1", "throttles": "0", "error_rate": "20"}, map[string]string{"invocations": "5", "errors": "1", "throttles": "0", "error_rate": "20"}},
+		{"several-function deploy gives no version", "lambda-deploy", map[string]string{"versions": `{"a":"3"}`, "code_sha256": "x"}, map[string]string{"versions": `{"a":"3"}`, "code_sha256": "x"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got, _ := Settle(tc.use, "", tc.given, nil); !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("got %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
 

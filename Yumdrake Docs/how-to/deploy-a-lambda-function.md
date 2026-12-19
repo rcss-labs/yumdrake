@@ -16,7 +16,9 @@ environments:
       region: eu-central-1
 ```
 
-Only services that have the block get a leg of `lambda-deploy` and `lambda-invoke`.
+Only services that have the block get a leg of `lambda-deploy` and `lambda-invoke`. Yumdrake never changes a function's configuration (environment variables, memory, timeout, layers, role, provisioned concurrency): Terraform owns it, and no step here touches it.
+
+A service with more than one function is in [Several functions](#several-functions) below.
 
 ## 1. A zip in S3
 
@@ -71,6 +73,31 @@ steps:
 
 With no `from`, the step deploys the image of the service's `ecr_repository` at the group's version, pinned by digest. The repository must be in the function's region, the function must be a container image function, and Lambda must be allowed to pull from the repository (see [Connect an AWS account](connect-an-aws-account.md)).
 
+## Several functions
+
+A service can name more than one function in its `lambda` block:
+
+```yaml
+environments:
+  prod-1:
+    lambda:
+      functions: [orders-api-prod, orders-worker-prod]
+      region: eu-central-1
+```
+
+The list has 1 to 20 names, each once, with the same rules as `function`. Write exactly one of `function` and `functions`.
+
+One `lambda-deploy` step puts the same package on every function of the list, in two passes:
+
+1. For each function in turn, its code is updated (unless it already holds the package) and a version is published. No alias moves in this pass.
+2. Then each alias is moved, in the order of the list.
+
+All functions must be the same kind, zip or container image; the plan refuses a mix.
+
+If one alias move fails (AWS refuses it, or the alias was changed since the plan), the moves already made are put back, each to the version it held before. The step then fails, naming the function whose move failed and the functions whose aliases were moved back. If putting one back fails too, the step ends unknown and says where each alias is, so you can fix it by hand.
+
+The step's outputs are `versions` rather than `version`: see [Outputs](../yaml-reference.md#outputs).
+
 ## Call the function
 
 ```yaml
@@ -83,6 +110,8 @@ With no `from`, the step deploys the image of the service's `ecr_repository` at 
     expect_text: '"ok":true'
 ```
 
+On a service with `functions`, `lambda-invoke` names the one function to call with `function:` (for example `function: orders-worker-prod`); without it the file is refused when it is read, with `step "s" uses lambda-invoke on service "orders", which has several functions in environment "dev-1": name one with function:`.
+
 A function error, a status other than 200 or an answer without `expect_text` fails the step. A call that got no answer ends unknown and is not repeated.
 
 ## What the plan shows
@@ -91,7 +120,9 @@ For `lambda-deploy`: the function, the code hash it holds now, the alias and the
 
 ## Restore
 
-Without `alias` the step still publishes a version, but moves no alias. A deploy with an `alias` can be restored: the alias is pointed back at the version it held, but only while it still points at the version the run set. See [Restore a previous version](restore-a-previous-version.md#restore-a-lambda-function). A deploy without `alias` cannot be restored.
+Without `alias` the step still publishes a version, but moves no alias. A deploy with an `alias` can be restored: the alias is pointed back at the version it held, but only while it still points at the version the run set. See [Restore a previous version](restore-a-previous-version.md#restore-a-lambda-function). A deploy without `alias` cannot be restored. A deploy of several functions is restored function by function: if an alias was moved before the restore is planned, the restore's plan fails and nothing is restored, as for one function; only an alias moved between the plan and the run is left as it is while the others are restored, and the restore then fails at the end naming it.
+
+To move traffic gradually to a new version, with CloudWatch checked at each step, see [Shift Lambda traffic gradually](shift-lambda-traffic-gradually.md).
 
 ## When a step fails
 

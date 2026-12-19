@@ -13,6 +13,7 @@ import (
 	aas "github.com/aws/aws-sdk-go-v2/service/applicationautoscaling"
 	"github.com/aws/aws-sdk-go-v2/service/autoscaling"
 	"github.com/aws/aws-sdk-go-v2/service/cloudfront"
+	"github.com/aws/aws-sdk-go-v2/service/cloudwatch"
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
 	"github.com/aws/aws-sdk-go-v2/service/ecr"
 	"github.com/aws/aws-sdk-go-v2/service/ecs"
@@ -27,6 +28,7 @@ import (
 	"github.com/aws/smithy-go"
 
 	"github.com/rcss-labs/yumdrake/internal/awsx"
+	"github.com/rcss-labs/yumdrake/internal/lambdametrics"
 )
 
 // ECSAPI is the part of the ECS client the resolve and revalidate steps use.
@@ -204,6 +206,8 @@ type Clients struct {
 	SSM SSMAPI
 	// EKS is only used for eks-nodegroup and eks-addon steps.
 	EKS EKSAPI
+	// CloudWatch is only used for lambda-check and lambda-shift steps (the alarms they name).
+	CloudWatch lambdametrics.CloudWatchAPI
 }
 
 // NewClients builds the SDK clients over cfg. S3 uses path-style addressing
@@ -228,6 +232,7 @@ func NewClients(cfg aws.Config, o awsx.Options) Clients {
 		RDS:         rds.NewFromConfig(cfg),
 		SSM:         ssm.NewFromConfig(cfg),
 		EKS:         eks.NewFromConfig(cfg),
+		CloudWatch:  cloudwatch.NewFromConfig(cfg),
 	}
 }
 

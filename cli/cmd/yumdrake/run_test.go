@@ -981,6 +981,8 @@ func TestDescribeStepSaysWhatTheLambdaStepsWillDo(t *testing.T) {
 			[]string{"at main with no inputs"}},
 		{"restore", apispec.StepPlan{Name: "restore-lambda-d", Use: "restore-lambda", RestoreLambda: &apispec.RestoreLambda{SourceRun: 7, Function: "orders-fn", Region: "eu-west-1", Alias: "live", BackTo: "7", SetVersion: "8"}},
 			[]string{"point alias live of function orders-fn in eu-west-1 back at version 7 (run #7 moved it to version 8)", "left as it is"}},
+		{"restore puts the split back", apispec.StepPlan{Name: "restore-lambda-s", Use: "restore-lambda", RestoreLambda: &apispec.RestoreLambda{SourceRun: 7, Function: "orders-fn", Region: "eu-west-1", Alias: "live", BackTo: "41", SetVersion: "42", BackToWeights: map[string]float64{"40": 0.1}}},
+			[]string{"back at version 41 with the split 40: 10% (run #7 moved it to version 42)"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -991,6 +993,66 @@ func TestDescribeStepSaysWhatTheLambdaStepsWillDo(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestDescribeStepSaysWhatTheLambdaAliasShiftAndCheckStepsWillDo(t *testing.T) {
+	moving := &apispec.PlannedLambda{Function: "orders-fn", Region: "eu-west-1", Alias: "live", AliasVersion: "41", TargetVersion: "42", Restorable: true}
+	cases := []struct {
+		name string
+		step apispec.StepPlan
+		want []string
+	}{
+		{"alias moves", apispec.StepPlan{Name: "a", Use: "lambda-alias", Lambda: moving},
+			[]string{"alias live of orders-fn: 41 -> 42", "Restore points it back"}},
+		{"alias already in place", apispec.StepPlan{Name: "a", Use: "lambda-alias", Lambda: &apispec.PlannedLambda{Function: "orders-fn", Region: "eu-west-1", Alias: "live", AliasVersion: "42", TargetVersion: "42", InPlace: true}},
+			[]string{"alias live of orders-fn already on 42; nothing to change", "no approval is asked"}},
+		{"alias moves and resets a split", apispec.StepPlan{Name: "a", Use: "lambda-alias", Lambda: &apispec.PlannedLambda{Function: "orders-fn", Region: "eu-west-1", Alias: "live", AliasVersion: "41", TargetVersion: "42", AliasWeights: map[string]float64{"8": 0.1}, Restorable: true}},
+			[]string{"alias live of orders-fn: 41 -> 42 and resets the split (8: 10%)", "Restore points it back"}},
+		{"shift moves", apispec.StepPlan{Name: "s", Use: "lambda-shift", Lambda: moving},
+			[]string{"alias live of orders-fn: 41 -> 42 in steps", "Restore points it back"}},
+		{"shift already in place", apispec.StepPlan{Name: "s", Use: "lambda-shift", Lambda: &apispec.PlannedLambda{Function: "orders-fn", Region: "eu-west-1", Alias: "live", AliasVersion: "42", TargetVersion: "42", InPlace: true}},
+			[]string{"alias live of orders-fn already on 42; nothing to change"}},
+		{"shift to a step's version", apispec.StepPlan{Name: "s", Use: "lambda-shift", Lambda: &apispec.PlannedLambda{Function: "orders-fn", Region: "eu-west-1", Alias: "live", AliasVersion: "41", TargetStep: "deploy-v2"}},
+			[]string{"alias live of orders-fn: 41 -> the version of step deploy-v2"}},
+		{"check of an alias", apispec.StepPlan{Name: "c", Use: "lambda-check", Lambda: &apispec.PlannedLambda{Function: "orders-fn", Region: "eu-west-1", Qualifier: "live"}},
+			[]string{"checks orders-fn:live", "changes nothing"}},
+		{"check of the whole function", apispec.StepPlan{Name: "c", Use: "lambda-check", Lambda: &apispec.PlannedLambda{Function: "orders-fn", Region: "eu-west-1"}},
+			[]string{"checks orders-fn (the whole function)"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := describeStep(tc.step)
+			for _, fragment := range tc.want {
+				if !strings.Contains(got, fragment) {
+					t.Errorf("describeStep = %q, want it to contain %q", got, fragment)
+				}
+			}
+		})
+	}
+}
+
+func TestDescribeStepSaysOneLineForEachFunctionOfASeveralFunctionStep(t *testing.T) {
+	deploy := apispec.StepPlan{Name: "d", Use: "lambda-deploy", From: "s3://builds/orders/1.zip", Lambdas: []apispec.PlannedLambda{
+		{Function: "orders-fn", Region: "eu-west-1", PackageType: "Zip", Alias: "live", AliasVersion: "7", Restorable: true},
+		{Function: "billing-fn", Region: "eu-west-1", PackageType: "Zip", Alias: "live", AliasVersion: "3", Restorable: true},
+	}}
+	got := describeStep(deploy)
+	for _, fragment := range []string{"to function orders-fn in eu-west-1", "to function billing-fn in eu-west-1", "\n      Deploy s3://builds/orders/1.zip"} {
+		if !strings.Contains(got, fragment) {
+			t.Errorf("describeStep = %q, want it to contain %q", got, fragment)
+		}
+	}
+
+	restore := apispec.StepPlan{Name: "restore-lambda-d", Use: "restore-lambda", RestoreLambdas: []apispec.RestoreLambda{
+		{SourceRun: 7, Function: "orders-fn", Region: "eu-west-1", Alias: "live", BackTo: "7", SetVersion: "8"},
+		{SourceRun: 7, Function: "billing-fn", Region: "eu-west-1", Alias: "live", BackTo: "3", SetVersion: "4"},
+	}}
+	got = describeStep(restore)
+	for _, fragment := range []string{"alias live of function orders-fn in eu-west-1 back at version 7", "alias live of function billing-fn in eu-west-1 back at version 3"} {
+		if !strings.Contains(got, fragment) {
+			t.Errorf("describeStep = %q, want it to contain %q", got, fragment)
+		}
 	}
 }
 

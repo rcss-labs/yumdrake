@@ -53,7 +53,7 @@ const (
 // error, so the rule fails closed when an action is added.
 func (s Step) ChangeClass() (ChangeClass, error) {
 	switch s.Use {
-	case "copy-config", "ecr-promote", "ecs-deploy", "ecs-restart", "ecs-shutdown", "ecs-resume", "ec2-action", "ssm-command", "asg-action", "rds-action", "lambda-deploy", "lambda-invoke", "restore-lambda", "events-rule", "ecs-scale", "ecs-run-task", "github-workflow", "http-request", "terraducktel-apply", "terraducktel-plan", "terraducktel-drift", ActionEKSNodegroup, ActionEKSAddon:
+	case "copy-config", "ecr-promote", "ecs-deploy", "ecs-restart", "ecs-shutdown", "ecs-resume", "ec2-action", "ssm-command", "asg-action", "rds-action", "lambda-deploy", "lambda-invoke", ActionLambdaAlias, ActionLambdaShift, "restore-lambda", "events-rule", "ecs-scale", "ecs-run-task", "github-workflow", "http-request", "terraducktel-apply", "terraducktel-plan", "terraducktel-drift", ActionEKSNodegroup, ActionEKSAddon:
 		return ChangesOwnAccountOnly, nil
 	case "verify", "run-code", "git-checkout", "slack-message", "log-check", "approval", "run-job", ActionTerragruntPlan, ActionTerragruntApply, ActionHelmDiff, ActionHelmUpgrade, ActionHelmRollback, ActionHelmUninstall,
 		ActionK8sJob, ActionK8sRestart, ActionK8sScale, ActionK8sShutdown, ActionK8sResume, ActionK8sWait, ActionK8sApply, ActionK8sCronJob:
@@ -62,6 +62,8 @@ func (s Step) ChangeClass() (ChangeClass, error) {
 		return MayChangeNamedAccount, nil
 	case UseSnykCheck:
 		return ReadsOnly, nil // reads Snyk and the image's manifest; changes nothing
+	case ActionLambdaCheck:
+		return ReadsOnly, nil // reads CloudWatch metrics and alarms of the environment's own account
 	case "s3-action":
 		switch s.Do {
 		case "get":

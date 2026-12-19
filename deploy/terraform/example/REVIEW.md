@@ -132,10 +132,11 @@ decrypt for the discovery, Slack or SAML purposes.
 | 75 | deployment | ListEKSAddOnVersions (only with `enable_eks_actions`) | `eks:DescribeAddonVersions` | `*` | resource `*`: the call accepts no resource. Read-only |
 | 76 | deployment | ReadEKSClustersNodeGroupsAddOnsAndUpdatesOfThisAccount (only with `enable_eks_actions`) | `eks:DescribeCluster`, `eks:DescribeNodegroup`, `eks:DescribeAddon`, `eks:ListUpdates`, `eks:DescribeUpdate` | `cluster/*`, `nodegroup/*/*/*` and `addon/*/*/*` of this account | `*` region and the cluster, node group and add-on names: as 68. Read-only |
 | 77 | deployment | UpdateEKSNodeGroupsAndAddOnsOfThisAccount (only with `enable_eks_actions`) | `eks:UpdateNodegroupVersion`, `eks:UpdateNodegroupConfig`, `eks:UpdateAddon` | `nodegroup/*/*/*` and `addon/*/*/*` of this account | `*` region and names: as 68. Can change the version and size of any node group, and the version of any add-on, of this account; the ARNs cannot narrow a change to one cluster beyond what the names give, so name only the clusters a job may change |
+| 78 | deployment | ReadLambdaMetricsAndAlarmStatesForChecks (only with `enable_lambda` and `lambda_function_names`) | `cloudwatch:GetMetricData`, `cloudwatch:DescribeAlarms` | `*` | resource `*`: GetMetricData takes no resource ARN, and DescribeAlarms is kept open so a check can name alarms in any region. Read-only: metrics and alarm states, nothing is changed |
 
-**Totals.** 94 statements (77 numbered, plus 13a to 13e and 11a to 11l). Statements 11a to 11l, 13c to 13e, 36 to 77 and the workspace bucket policy (20, repeated for the third bucket) exist only when the variable that
+**Totals.** 95 statements (78 numbered, plus 13a to 13e and 11a to 11l). Statements 11a to 11l, 13c to 13e, 36 to 78 and the workspace bucket policy (20, repeated for the third bucket) exist only when the variable that
 enables them is set. No statement has a `*` action except 14, 17 (the AWS
-default key statement) and 20 (a Deny). Resource `*` appears in 11e, 11h, 22, 26, 34, 35, 43, 45, 46, 48, 60, 63, 67 and 75 (AWS
+default key statement) and 20 (a Deny). Resource `*` appears in 11e, 11h, 22, 26, 34, 35, 43, 45, 46, 48, 60, 63, 67, 75 and 78 (AWS
 offers no resource-level control) and in the six key-policy statements, where it
 means "this key". Principal `*` appears only in three Deny statements (16, 19,
 20). The rest use named ARNs, or `/*`, `:*` suffixes inside a named parent.

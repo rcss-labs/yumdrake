@@ -50,11 +50,12 @@ var ApproveSteps = []string{"terraducktel-apply", "terragrunt-apply", ActionHelm
 
 // OptionalApproveSteps are the actions that pause for an approval only when
 // they carry an approve field: helm-upgrade, helm-rollback, every k8s-* step
-// but k8s-wait and the eks-* steps go ahead without.
+// but k8s-wait, the eks-* steps, lambda-alias and lambda-shift go ahead without.
 var OptionalApproveSteps = []string{
 	ActionHelmUpgrade, ActionHelmRollback,
 	ActionK8sJob, ActionK8sRestart, ActionK8sScale, ActionK8sShutdown, ActionK8sResume, ActionK8sApply, ActionK8sCronJob,
 	ActionEKSNodegroup, ActionEKSAddon,
+	ActionLambdaAlias, ActionLambdaShift,
 }
 
 // NeedsApprove reports whether steps of the action must carry approve.

@@ -52,8 +52,11 @@ var outputReadableFields = map[string]string{
 // it has none, and a name that is not in its row cannot be read: the reader
 // check, the executors and the reference all follow this table.
 var fixedOutputs = map[string][]string{
-	"lambda-deploy":      {"version", "code_sha256"},
+	"lambda-deploy":      {"version", "code_sha256", "versions"},
 	"lambda-invoke":      {"status", "result"},
+	ActionLambdaAlias:    {"version", "previous", "versions"},
+	ActionLambdaShift:    {"version", "previous", "versions"},
+	ActionLambdaCheck:    {"invocations", "errors", "error_rate", "throttles", "p99_ms", "iterator_age_ms"},
 	"ecs-run-task":       {"task_id", "exit_code"},
 	"ecs-deploy":         {"task_definition", "image_digest"},
 	"s3-publish":         {"location"},
@@ -95,6 +98,25 @@ var fixedOutputsDo = map[string]string{"rds-action": "snapshot", ActionK8sCronJo
 // the run and for signed links. (github-workflow's run_url and conclusion are
 // GitHub's, but they are fixed in shape and carry nothing a function chose.)
 var outsideOutputs = map[string][]string{"lambda-invoke": {"result"}, "http-request": {"result"}}
+
+// givenOnlyOutputs are the fixed outputs that are stored only when the leg
+// gives them, instead of as "" like every other. A step that reads one a leg
+// did not give fails when its own leg starts, rather than reading "": a
+// several-function leg gives versions and no single version, a single-function
+// one the opposite, and lambda-check gives only the measures it took.
+// lambda-deploy's code_sha256 is not in the list: every single-function deploy
+// gives it, so the stored outputs of a single-function service stay what they
+// always were.
+var givenOnlyOutputs = map[string][]string{
+	"lambda-deploy":   {"version", "versions"},
+	ActionLambdaAlias: {"version", "previous", "versions"},
+	ActionLambdaShift: {"version", "previous", "versions"},
+	ActionLambdaCheck: {"error_rate", "p99_ms", "iterator_age_ms"},
+}
+
+// GivenOnlyOutput says whether the named fixed output of the action is
+// stored only when the leg gives it (see givenOnlyOutputs).
+func GivenOnlyOutput(use, name string) bool { return contains(givenOnlyOutputs[use], name) }
 
 // OutsideOutput says whether the named fixed output of the action is a value
 // from outside Yumdrake (see outsideOutputs).
