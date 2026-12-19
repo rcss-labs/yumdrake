@@ -12,7 +12,6 @@ import (
 	cwtypes "github.com/aws/aws-sdk-go-v2/service/cloudwatch/types"
 	"github.com/aws/aws-sdk-go-v2/service/lambda"
 
-	"github.com/rcss-labs/yumdrake/internal/lambdametrics"
 	"github.com/rcss-labs/yumdrake/internal/manifest"
 	"github.com/rcss-labs/yumdrake/internal/spec"
 )
@@ -342,7 +341,7 @@ func (s *serviceRun) missingAlarms(ctx context.Context, region string, names []s
 	case clients.CloudWatch == nil:
 		return nil, "this runner has no CloudWatch client"
 	}
-	var api lambdametrics.CloudWatchAPI = clients.CloudWatch
+	api := clients.CloudWatch
 	found := map[string]bool{}
 	for batch := range slices.Chunk(names, describeAlarmsBatch) {
 		var token *string

@@ -623,10 +623,7 @@ func (s *serviceRun) restoreOneLambda(ctx context.Context, fn engine.LambdaSourc
 	s.add(&s.core, alias, "passed", fmt.Sprintf("alias %s still points at version %s, which run #%d set", fn.Alias, fn.To, run))
 
 	// The version the alias goes back to, and each version of its weights.
-	versions := []string{fn.From}
-	for _, version := range sortedVersions(fn.FromWeights) {
-		versions = append(versions, version)
-	}
+	versions := append([]string{fn.From}, sortedVersions(fn.FromWeights)...)
 	for _, version := range versions {
 		if _, err := s.getFunction(ctx, api, fn.Function, version); err != nil {
 			detail := LambdaErrorDetail("lambda:GetFunction", err)

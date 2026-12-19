@@ -106,7 +106,6 @@ type fixture struct {
 	cfg   spec.LambdaCheck
 	fns   []string
 	qual  string
-	step  spec.Step
 	// timeout is RunStep.Timeout.
 	timeout time.Duration
 }

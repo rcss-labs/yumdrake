@@ -46,6 +46,10 @@ type CloudWatchAPI interface {
 	DescribeAlarms(ctx context.Context, in *cloudwatch.DescribeAlarmsInput, opts ...func(*cloudwatch.Options)) (*cloudwatch.DescribeAlarmsOutput, error)
 }
 
+// maxPeriod is the longest window Metrics reads: a day, well beyond the hour
+// a lambda-check window or a lambda-shift interval may be.
+const maxPeriod = 24 * time.Hour
+
 // Metric names and the namespace read.
 const (
 	Namespace         = "AWS/Lambda"
@@ -181,7 +185,10 @@ func (e evaluator) Metrics(ctx context.Context, target Target, check spec.Lambda
 	period := max(time.Duration(math.Ceil(window.Minutes()))*time.Minute, time.Minute)
 	from := end.Add(-period).Truncate(time.Minute)
 	to := from.Add(period)
-	seconds := int32(period / time.Second)
+	if period > maxPeriod {
+		return MetricsVerdict{}, fmt.Errorf("lambdametrics: a window of %s is longer than the %s a check may read", window, maxPeriod)
+	}
+	seconds := int32(period / time.Second) //nolint:gosec // bounded by maxPeriod above
 
 	all := dimensions(target.Function, target.Qualifier, target.ExecutedVersion)
 	// A throttled request never runs on a version.
