@@ -373,6 +373,10 @@ func (s *serviceRun) stepPlanOf(step spec.Step) manifest.StepPlan {
 	case "lambda-invoke":
 		plan.Payload, plan.Qualifier, plan.ExpectText = step.EffectivePayload(), step.Qualifier, step.ExpectText
 		plan.Lambda = s.plannedLambda("")
+	case spec.ActionLambdaAlias, spec.ActionLambdaShift:
+		// the functions, and the alias each is pinned at, are filled by the plan of the step
+	case spec.ActionLambdaCheck:
+		plan.Qualifier = step.Qualifier
 	case spec.ActionHTTPRequest:
 		plan.Method, plan.URL, plan.Headers, plan.Body = step.Method, step.URL, step.Headers, step.Body
 		plan.ExpectStatus, plan.ExpectText = step.EffectiveExpectStatus(), step.ExpectText
