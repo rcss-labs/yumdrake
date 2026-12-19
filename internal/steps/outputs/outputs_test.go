@@ -301,3 +301,28 @@ func TestForLegLeavesAStepWithoutAMarkerAsItIsAndReadsNothing(t *testing.T) {
 		t.Errorf("a leg with no step: %v", err)
 	}
 }
+
+// A step that reads an output its producing leg did not give fails when its own
+// leg starts (outputs.Fill, run by ForLeg), instead of reading an empty string.
+func TestAReaderOfAnOutputALegDidNotGiveFails(t *testing.T) {
+	cases := []struct {
+		use, read string
+		given     map[string]string
+	}{
+		{"lambda-alias", "versions", map[string]string{"version": "9", "previous": "7"}},
+		{"lambda-alias", "previous", map[string]string{"versions": `{"a":"9"}`}},
+		{"lambda-shift", "version", map[string]string{"versions": `{"a":"9"}`}},
+		{"lambda-deploy", "version", map[string]string{"versions": `{"a":"3"}`, "code_sha256": "x"}},
+		{"lambda-check", "p99_ms", map[string]string{"invocations": "5", "errors": "0", "throttles": "0"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.use+" "+tc.read, func(t *testing.T) {
+			stored, _ := Settle(tc.use, "", tc.given, nil)
+			plan := planOf(t, spec.Step{Name: "tell", Use: "slack-message", Text: "got {steps.produce." + tc.read + "}"}, nil)
+			_, _, err := Fill(context.Background(), plan, values{"produce": stored}.source, nil)
+			if err == nil || !strings.Contains(err.Error(), `"produce"`) || !strings.Contains(err.Error(), `"`+tc.read+`"`) {
+				t.Errorf("err = %v, want it to name the step and %q", err, tc.read)
+			}
+		})
+	}
+}
