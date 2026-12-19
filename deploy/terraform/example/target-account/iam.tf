@@ -680,9 +680,10 @@ data "aws_iam_policy_document" "deployment" {
   }
 
   # lambda-check and lambda-shift read the AWS/Lambda metrics of the named functions
-  # and the states of the alarms a check names. Both calls only read. GetMetricData
-  # takes no resource ARN, and DescribeAlarms stays on "*" so a check can name alarms
-  # in any region without this policy listing them; the plan checks the names exist.
+  # and the states of the alarms a check names. Both calls only read, and this statement
+  # reads metrics and alarm states on "*": GetMetricData has no resource-level permissions,
+  # and DescribeAlarms stays on "*" so a check can name alarms in any region without this
+  # policy listing them; the plan checks the names exist.
   dynamic "statement" {
     for_each = local.has_lambda_functions ? [1] : []
     content {
