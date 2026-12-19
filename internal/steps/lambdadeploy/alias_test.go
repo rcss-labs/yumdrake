@@ -339,3 +339,78 @@ func TestAliasTakeoverAfterAnUnansweredUpdateThatDidNotHappenMovesIt(t *testing.
 		t.Errorf("alias = %s approvals = %d", f.fns.fns["fn-a"].aliases["live"], len(f.waiter.Opened()))
 	}
 }
+
+// presetAliasOp is an operation of the first attempt, as the store holds it.
+func presetAliasOp(id int, name, key, state, from, to string) store.Op {
+	intent, _ := json.Marshal(map[string]string{"alias": "live", "from": from, "to": to})
+	result, _ := json.Marshal(map[string]string{"version": to})
+	op := store.Op{ID: int64(id), Seq: id, Name: name, Key: key, Intent: intent, State: state, At: t0}
+	if state == "done" {
+		op.Result = result
+	}
+	return op
+}
+
+// F1: an earlier attempt moved fn-a and put it back (the revert is recorded),
+// then died. A takeover must never move forward again: fn-b stays where it is.
+func TestAliasTakeoverAfterACompensatingRevertDoesNotMoveForwardAgain(t *testing.T) {
+	f := newAliasFixture(t, "fn-a", "fn-b")
+	f.env.Attempt = 2
+	f.env.PresetOps = []store.Op{
+		presetAliasOp(1, OpUpdateAlias, "update-alias:901:fn-a", "done", "7", "9"),
+		presetAliasOp(2, OpRevertAlias, "revert-alias:901:fn-a", "done", "9", "7"),
+	}
+	out := f.run()
+	f.want(out, "failed")
+	if a, b := f.fns.fns["fn-a"].aliases["live"], f.fns.fns["fn-b"].aliases["live"]; a != "7" || b != "7" {
+		t.Errorf("fn-a = %s, fn-b = %s, want both on 7", a, b)
+	}
+	if f.updates() != 0 {
+		t.Errorf("an alias was moved: %v", f.fns.calls())
+	}
+}
+
+// F1: the earlier attempt died in the middle of putting fn-a back: the revert
+// is finished (only while the alias is on the target) and the step fails.
+func TestAliasTakeoverFinishesAnUnfinishedRevert(t *testing.T) {
+	f := newAliasFixture(t, "fn-a", "fn-b")
+	f.env.Attempt = 2
+	f.fns.fns["fn-a"].aliases["live"] = "9"
+	f.env.PresetOps = []store.Op{
+		presetAliasOp(1, OpUpdateAlias, "update-alias:901:fn-a", "done", "7", "9"),
+		presetAliasOp(2, OpRevertAlias, "revert-alias:901:fn-a", "intended", "9", "7"),
+	}
+	f.want(f.run(), "failed")
+	if a, b := f.fns.fns["fn-a"].aliases["live"], f.fns.fns["fn-b"].aliases["live"]; a != "7" || b != "7" {
+		t.Errorf("fn-a = %s, fn-b = %s, want both on 7", a, b)
+	}
+}
+
+// F1: a move recorded as made whose alias is not on the target is not counted as moved.
+func TestAliasMoveRecordedDoneButNotInPlaceIsNotCountedAsMoved(t *testing.T) {
+	f := newAliasFixture(t, "fn-a", "fn-b")
+	f.env.Attempt = 2
+	f.env.PresetOps = []store.Op{presetAliasOp(1, OpUpdateAlias, "update-alias:901:fn-a", "done", "7", "9")}
+	out := f.run()
+	f.want(out, "failed")
+	if !strings.Contains(out.FailureShort, "not where this run moved it") {
+		t.Errorf("short = %q", out.FailureShort)
+	}
+	if f.fns.fns["fn-b"].aliases["live"] != "7" {
+		t.Errorf("fn-b was moved")
+	}
+}
+
+// F3: fn-b's earlier move is unresolved (its alias cannot be read); fn-a's
+// settled move must not clear it, so the outcome is unknown.
+func TestAliasUnresolvedMoveOfASecondFunctionKeepsTheOutcomeUnknown(t *testing.T) {
+	f := newAliasFixture(t, "fn-a", "fn-b")
+	f.env.Attempt = 2
+	f.fns.fns["fn-a"].aliases["live"] = "9"
+	f.env.PresetOps = []store.Op{
+		presetAliasOp(1, OpUpdateAlias, "update-alias:901:fn-a", "done", "7", "9"),
+		presetAliasOp(2, OpUpdateAlias, "update-alias:901:fn-b", "intended", "7", "9"),
+	}
+	f.fns.fns["fn-b"].before["lambda:GetAlias"] = []error{refusal(403, "AccessDeniedException")}
+	f.want(f.run(), "unknown")
+}

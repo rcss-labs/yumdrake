@@ -319,6 +319,9 @@ func (f *fakeLambda) GetAlias(_ context.Context, in *lambda.GetAliasInput, _ ...
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if err := f.inject(f.before, "lambda:GetAlias"); err != nil {
+		return nil, err
+	}
 	version, ok := f.aliases[aws.ToString(in.Name)]
 	if !ok {
 		return nil, &lambdatypes.ResourceNotFoundException{Message: aws.String("secret detail")}
