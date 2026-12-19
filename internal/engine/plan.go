@@ -438,10 +438,15 @@ func BuildWithInputs(job spec.Job, inv spec.Inventory, envName string, sel Selec
 						take(step.Name, serviceEnv.RDS.LockResource("rds", environment.AWSAccount))
 					}
 				case "lambda":
-					// A deploy changes the function; an invoke changes nothing
-					// Yumdrake knows of, so it takes no lock.
-					if step.Use == "lambda-deploy" && serviceEnv.HasLambda() {
-						take(step.Name, serviceEnv.Lambda.LockResource(environment.AWSAccount))
+					// A deploy, an alias move and a shift change functions: each
+					// takes the lock of every function it acts on (all of the
+					// block's, or the step's subset). An invoke and a check
+					// change nothing Yumdrake knows of, so they take none.
+					if slices.Contains(spec.LambdaAliasActions, step.Use) && serviceEnv.HasLambda() {
+						functions, _ := step.LambdaTargets(*serviceEnv.Lambda) // a name the block lacks is refused by ValidateJob and the plan
+						for _, function := range functions {
+							take(step.Name, serviceEnv.Lambda.LockResourceOf(environment.AWSAccount, function))
+						}
 					}
 				case "events":
 					if serviceEnv.HasEvents() {
