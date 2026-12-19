@@ -127,6 +127,45 @@ type PlannedLambda struct {
 	Image string `json:"image,omitempty"`
 	// Restorable says a restore can undo the step: it has an alias.
 	Restorable bool `json:"restorable"`
+
+	// AliasWeights are the additional version weights of Alias the plan saw
+	// (lambda-alias, lambda-shift): nil for an alias on one version.
+	AliasWeights map[string]float64 `json:"alias_weights,omitempty"`
+	// TargetVersion is the version lambda-alias points Alias at, or the one
+	// lambda-shift shifts it to. "" for a lambda-shift to: step, whose version is
+	// read when the leg starts.
+	TargetVersion string `json:"target_version,omitempty"`
+	// TargetAlias is the alias to: alias named; TargetStep the lambda-deploy step to: step named.
+	TargetAlias string `json:"target_alias,omitempty"`
+	TargetStep  string `json:"target_step,omitempty"`
+	// InPlace says the alias already points at TargetVersion alone when the
+	// plan is made: the step changes nothing and asks no approval.
+	InPlace bool `json:"in_place,omitempty"`
+	// Qualifier is the alias or version lambda-check reads ("" for the whole function).
+	Qualifier string `json:"qualifier,omitempty"`
+}
+
+// LambdaTargets are the functions the step acts on: Lambdas, or the one Lambda.
+func (s StepPlan) LambdaTargets() []PlannedLambda {
+	if len(s.Lambdas) > 0 {
+		return s.Lambdas
+	}
+	if s.Lambda != nil {
+		return []PlannedLambda{*s.Lambda}
+	}
+	return nil
+}
+
+// RestoreLambdaTargets are the aliases a restore-lambda step points back:
+// RestoreLambdas, or the one RestoreLambda.
+func (s StepPlan) RestoreLambdaTargets() []RestoreLambda {
+	if len(s.RestoreLambdas) > 0 {
+		return s.RestoreLambdas
+	}
+	if s.RestoreLambda != nil {
+		return []RestoreLambda{*s.RestoreLambda}
+	}
+	return nil
 }
 
 // PlannedOrigin is what a cf-origin plan pinned: Behaviour is "default" or the
@@ -241,6 +280,9 @@ type RestoreLambda struct {
 	Alias      string `json:"alias"`
 	BackTo     string `json:"back_to"`
 	SetVersion string `json:"set_version"`
+	// BackToWeights are the additional version weights the alias had before the
+	// source step (a lambda-alias that reset a split): nil puts it back on BackTo alone.
+	BackToWeights map[string]float64 `json:"back_to_weights,omitempty"`
 }
 
 // RestorePublish is what a restore-publish step pins about the publish (or
@@ -423,14 +465,22 @@ type StepPlan struct {
 	// with nothing recorded.
 	Count int `json:"count,omitempty"`
 
-	// lambda-deploy and lambda-invoke: the function and what the plan saw of it.
-	Lambda *PlannedLambda `json:"lambda,omitempty"`
+	// lambda-deploy, lambda-invoke, lambda-alias, lambda-shift and lambda-check:
+	// the function and what the plan saw of it, for a service whose lambda block
+	// names one function. Lambdas is the same for a service with functions:
+	// one entry per function, in the order of the block (Lambda is then nil,
+	// except on lambda-invoke). See LambdaTargets.
+	Lambda  *PlannedLambda  `json:"lambda,omitempty"`
+	Lambdas []PlannedLambda `json:"lambdas,omitempty"`
 	// lambda-invoke: the JSON sent, placeholders filled in, and the alias or
 	// version called ("" is the unpublished code).
 	Payload   string `json:"payload,omitempty"`
 	Qualifier string `json:"qualifier,omitempty"`
-	// RestoreLambda is set for a restore-lambda step: the alias it points back.
-	RestoreLambda *RestoreLambda `json:"restore_lambda,omitempty"`
+	// RestoreLambda is set for a restore-lambda step: the alias it points back,
+	// when the source step moved the alias of one function. RestoreLambdas is set
+	// instead when it moved several: one entry per function, in the order of the block.
+	RestoreLambda  *RestoreLambda  `json:"restore_lambda,omitempty"`
+	RestoreLambdas []RestoreLambda `json:"restore_lambdas,omitempty"`
 	// cf-origin (Distribution above is the ARN): the behaviour, the origin it
 	// uses now and the one it is switched to, pinned with the version of the
 	// distribution's configuration the plan read.

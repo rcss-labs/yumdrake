@@ -510,17 +510,27 @@ func describeAction(step apispec.StepPlan) string {
 		return describeEKSAddon(step) + "\n      " + notRestored
 	case "lambda-deploy":
 		return describeLambdaDeploy(step)
+	case "lambda-alias":
+		return describeEachLambda(step, "move the alias of the function", describeLambdaAlias)
+	case "lambda-shift":
+		return describeEachLambda(step, "shift the alias of the function", describeLambdaShift)
+	case "lambda-check":
+		return describeEachLambda(step, "check the function", describeLambdaCheck)
 	case "lambda-invoke":
 		return describeLambdaInvoke(step)
 	case "http-request":
 		return describeHTTPRequest(step)
 	case "restore-lambda":
-		if step.RestoreLambda == nil {
+		pins := step.RestoreLambdaTargets()
+		if len(pins) == 0 {
 			return "point the alias of the function back"
 		}
-		pin := step.RestoreLambda
-		return fmt.Sprintf("point alias %s of function %s in %s back at version %s (run #%d moved it to version %s); if somebody moved the alias since, it is left as it is",
-			pin.Alias, pin.Function, pin.Region, pin.BackTo, pin.SourceRun, pin.SetVersion)
+		lines := make([]string, 0, len(pins))
+		for _, pin := range pins {
+			lines = append(lines, fmt.Sprintf("point alias %s of function %s in %s back at version %s (run #%d moved it to version %s); if somebody moved the alias since, it is left as it is",
+				pin.Alias, pin.Function, pin.Region, pin.BackTo, pin.SourceRun, pin.SetVersion))
+		}
+		return strings.Join(lines, lambdaLineIndent)
 	case "events-rule":
 		return describeRules(step)
 	case "ecs-scale":
@@ -560,10 +570,22 @@ func describeAction(step apispec.StepPlan) string {
 // describeLambdaDeploy says where the package comes from, which function it
 // goes to and what Restore can do about it.
 func describeLambdaDeploy(step apispec.StepPlan) string {
-	if step.Lambda == nil {
+	targets := step.LambdaTargets()
+	if len(targets) == 0 {
 		return "deploy a Lambda function"
 	}
-	fn := step.Lambda
+	lines := make([]string, 0, len(targets))
+	for _, fn := range targets {
+		lines = append(lines, describeLambdaDeployOf(step, fn))
+	}
+	return strings.Join(lines, lambdaLineIndent)
+}
+
+// lambdaLineIndent starts each further line of a step that acts on several functions.
+const lambdaLineIndent = "\n      "
+
+// describeLambdaDeployOf is describeLambdaDeploy for one function of the step.
+func describeLambdaDeployOf(step apispec.StepPlan, fn apispec.PlannedLambda) string {
 	var source string
 	switch {
 	case step.From == "":
@@ -585,6 +607,58 @@ func describeLambdaDeploy(step apispec.StepPlan) string {
 		return text + ". The new code replaces the function's current code and a version is published, but no alias is moved. Not covered by Restore."
 	}
 	return text + fmt.Sprintf(". A version is published and alias %s is moved from version %s to it; Restore points the alias back.", fn.Alias, orDash(fn.AliasVersion))
+}
+
+// describeEachLambda gives one line per function the step acts on, or the
+// fallback when the plan pinned none.
+func describeEachLambda(step apispec.StepPlan, fallback string, describe func(apispec.PlannedLambda) string) string {
+	targets := step.LambdaTargets()
+	if len(targets) == 0 {
+		return fallback
+	}
+	lines := make([]string, 0, len(targets))
+	for _, fn := range targets {
+		lines = append(lines, describe(fn))
+	}
+	return strings.Join(lines, lambdaLineIndent)
+}
+
+// describeLambdaAlias says which version the alias moves from and to.
+func describeLambdaAlias(fn apispec.PlannedLambda) string {
+	text := fmt.Sprintf("alias %s of %s: %s -> %s", fn.Alias, fn.Function, orDash(fn.AliasVersion), targetVersionText(fn))
+	if fn.InPlace {
+		return text + " in place: the alias already points there, so the step changes nothing and asks no approval"
+	}
+	return text + "; Restore points it back"
+}
+
+// describeLambdaShift says the alias is moved in steps, the version it moves to, and how Restore undoes it.
+func describeLambdaShift(fn apispec.PlannedLambda) string {
+	text := fmt.Sprintf("alias %s of %s: %s -> %s in steps", fn.Alias, fn.Function, orDash(fn.AliasVersion), targetVersionText(fn))
+	if fn.InPlace {
+		return text + " in place: the alias already points there, so the step changes nothing and asks no approval"
+	}
+	return text + "; the new version is checked at each step, and Restore points it back"
+}
+
+// describeLambdaCheck says which alias or version the check reads.
+func describeLambdaCheck(fn apispec.PlannedLambda) string {
+	target := fn.Function + " (the whole function)"
+	if fn.Qualifier != "" {
+		target = fn.Function + ":" + fn.Qualifier
+	}
+	return fmt.Sprintf("checks %s in %s; reads CloudWatch only, changes nothing", target, fn.Region)
+}
+
+// targetVersionText is the version an alias move ends on: pinned, or the version of the step it follows.
+func targetVersionText(fn apispec.PlannedLambda) string {
+	if fn.TargetVersion != "" {
+		return fn.TargetVersion
+	}
+	if fn.TargetStep != "" {
+		return "the version of step " + fn.TargetStep
+	}
+	return "-"
 }
 
 // describeLambdaInvoke says which function is called, with what, and what counts as an answer.
