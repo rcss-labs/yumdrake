@@ -62,6 +62,7 @@ export const guides: GuideEntry[] = [
   { file: 'find-anything-with-the-keyboard.md', group: 'start', summary: 'Cmd+K or Ctrl+K: jump to a page, job, service, run or environment, or fill a run form from plain words.', added: '2026-12-12' },
   { file: 'deploy-a-frontend.md', group: 'deploy', summary: 'Build, publish to S3 and clear or switch the CDN.', added: '2026-12-01' },
   { file: 'deploy-a-lambda-function.md', group: 'deploy', summary: 'Publish a version, move the alias, call it.', added: '2026-12-03' },
+  { file: 'shift-lambda-traffic-gradually.md', group: 'deploy', summary: 'Canary: move an alias to a new version in steps, checked by CloudWatch, back to the old one on a failure.', added: '2026-12-19' },
   { file: 'promote-an-image.md', group: 'deploy', summary: 'Copy an image between repositories, then deploy.', added: '2026-12-03' },
   { file: 'check-images-with-snyk.md', group: 'deploy', summary: 'Gate a promote, or a step of its own, on the Snyk findings of an image.', added: '2026-12-18' },
   { file: 'run-terragrunt-from-a-job.md', group: 'deploy', summary: 'Plan Terragrunt units in a run location, get an approval, apply the saved plan and read its outputs.', added: '2026-12-18' },
