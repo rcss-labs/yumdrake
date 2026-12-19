@@ -443,7 +443,7 @@ function lambdaShiftWords(step: PlanStep): Pick<StepDescription, "headline" | "d
     const alias = fn?.alias ?? "";
     if (fn?.in_place) return `Alias ${alias} of ${name} already points at version ${fn.target_version ?? ""}; nothing to change`;
     const to = fn?.target_version ? `version ${fn.target_version}` : `the version of step ${fn?.target_step ?? ""}`;
-    return `Shifts alias ${alias} of ${name} from ${fn?.alias_version ?? ""} to ${to}`;
+    return `Shifts alias ${alias} of ${name} from version ${fn?.alias_version ?? ""} to ${to}`;
   });
   return { headline: lines[0] ?? "Shift an alias to a version", details: lines.slice(1) };
 }
@@ -466,7 +466,7 @@ function restoreLambdaWords(step: PlanStep): Pick<StepDescription, "headline" | 
       details: [
         ...restores.map(
           (restore) =>
-            `${restore.function}: alias ${restore.alias} back at version ${restore.back_to}; run #${restore.source_run} moved it to version ${restore.set_version}.`,
+            `${restore.function}: alias ${restore.alias} back at version ${restore.back_to}; run #${restore.source_run} moved it to version ${restore.set_version}.${restore.back_to_weights ? ` Puts the split back too: ${splitText(restore.back_to_weights)}.` : ""}`,
         ),
         "If somebody moved an alias since, it is left as it is.",
       ],
