@@ -43,6 +43,15 @@ const (
 	// DefaultLambdaMinInvocations is min_invocations when it is not written:
 	// a function with no traffic in the window fails the check.
 	DefaultLambdaMinInvocations = 1
+	// LambdaMetricsLag is how long lambda-shift waits after an interval before
+	// it judges the interval's metrics: CloudWatch publishes Lambda's metrics a
+	// minute or two after the invocations.
+	LambdaMetricsLag = 2 * time.Minute
+	// lambdaShiftTimeoutSlack is what the default timeout of a lambda-shift
+	// leaves beyond its intervals, for the approval-free moves and the reads.
+	lambdaShiftTimeoutSlack = 15 * time.Minute
+	// DefaultLambdaCheckTimeout bounds a lambda-check with wait: true and no timeout.
+	DefaultLambdaCheckTimeout = 15 * time.Minute
 )
 
 // LambdaStep holds the fields of the Lambda steps that are not shared with
@@ -141,6 +150,28 @@ func (s LambdaStep) EffectiveInterval() time.Duration {
 		return DefaultLambdaShiftInterval
 	}
 	return s.Interval
+}
+
+// ShiftIntervalsTime is how long a lambda-shift spends in its intervals and
+// their metric lag: every step but the last (100%) waits interval + LambdaMetricsLag.
+func (s LambdaStep) ShiftIntervalsTime() time.Duration {
+	if len(s.Steps) < 2 {
+		return 0
+	}
+	return time.Duration(len(s.Steps)-1) * (s.EffectiveInterval() + LambdaMetricsLag)
+}
+
+// EffectiveShiftTimeout is the step's timeout (Step.Timeout, when set) or the
+// default of a lambda-shift: its intervals and lags plus 15m. The timeout
+// counts from the first change, after any approval.
+func (s Step) EffectiveShiftTimeout() time.Duration {
+	if s.Timeout > 0 {
+		return s.Timeout
+	}
+	if s.Lambda == nil {
+		return lambdaShiftTimeoutSlack
+	}
+	return s.Lambda.ShiftIntervalsTime() + lambdaShiftTimeoutSlack
 }
 
 // Names are the functions the block names: Functions, or the one Function.
