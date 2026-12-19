@@ -127,7 +127,9 @@ func (p *parser) step(n *yaml.Node) Step {
 	case "lambda-deploy":
 		p.lambdaDeployStep(fields, &step)
 	case "lambda-invoke":
-		p.lambdaInvokeStep(fields, &step)
+		p.lambdaInvokeStep(n, fields, &step)
+	case ActionLambdaAlias, ActionLambdaShift, ActionLambdaCheck:
+		p.lambdaStep(n, fields, &step)
 	case "asg-action":
 		p.asgActionStep(n, fields, &step)
 	case "ecs-scale":
@@ -232,7 +234,7 @@ func (p *parser) approvalStep(n *yaml.Node, fields map[string]*yaml.Node, step *
 // allowFailureRefused lists the actions that change what runs in production: a
 // failed one must fail the run, so it cannot be allowed to. An approval is
 // refused too: it is a gate, and a failure in front of it must fail the run.
-var allowFailureRefused = []string{"copy-config", "ecs-deploy", "lambda-deploy", "s3-publish", "ecr-promote", "cf-origin", "route53-record", "run-job", "approval", ActionTerragruntApply, UseTerraDuckTelApply, ActionHelmUpgrade, ActionHelmRollback, ActionHelmUninstall, ActionK8sApply}
+var allowFailureRefused = []string{"copy-config", "ecs-deploy", "lambda-deploy", ActionLambdaAlias, ActionLambdaShift, "s3-publish", "ecr-promote", "cf-origin", "route53-record", "run-job", "approval", ActionTerragruntApply, UseTerraDuckTelApply, ActionHelmUpgrade, ActionHelmRollback, ActionHelmUninstall, ActionK8sApply}
 
 // allowFailure reads allow_failure: a literal true or false (a quoted or
 // templated value is not a boolean, so a param can never give it), refused
@@ -574,8 +576,9 @@ func (p *parser) lambdaDeployStep(fields map[string]*yaml.Node, step *Step) {
 	}
 }
 
-// lambdaInvokeStep reads payload, qualifier and expect_text.
-func (p *parser) lambdaInvokeStep(fields map[string]*yaml.Node, step *Step) {
+// lambdaInvokeStep reads function, payload, qualifier and expect_text.
+func (p *parser) lambdaInvokeStep(n *yaml.Node, fields map[string]*yaml.Node, step *Step) {
+	p.lambdaSelector(n, fields, step)
 	if node := fields["payload"]; node != nil {
 		step.Payload = p.text(node, "payload")
 		if len(JSONTemplateNames(step.Payload)) == 0 {

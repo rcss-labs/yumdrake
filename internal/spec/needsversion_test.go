@@ -25,6 +25,9 @@ func TestActionNeedsVersion(t *testing.T) {
 		"ssm-command":      false,
 		"lambda-deploy":    false, // only the image form does, by Step.NeedsVersion
 		"lambda-invoke":    false,
+		"lambda-alias":     false,
+		"lambda-shift":     false,
+		"lambda-check":     false,
 		"events-rule":      false,
 		"ecs-scale":        false,
 		"ecs-run-task":     false,

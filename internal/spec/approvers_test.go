@@ -78,7 +78,7 @@ func TestApproveRefusals(t *testing.T) {
 
 func TestApproveIsRefusedOnOtherSteps(t *testing.T) {
 	_, problems := parseProblems(t, "  - {name: check, use: verify, group: site, url: \"https://example.org\", approve: {groups: [sre]}}\n")
-	if !strings.Contains(problems, "approve is only allowed on terraducktel-apply and terragrunt-apply and helm-uninstall and helm-upgrade and helm-rollback and k8s-job and k8s-restart and k8s-scale and k8s-shutdown and k8s-resume and k8s-apply and k8s-cronjob and eks-nodegroup and eks-addon and snyk-check steps") {
+	if !strings.Contains(problems, "approve is only allowed on terraducktel-apply and terragrunt-apply and helm-uninstall and helm-upgrade and helm-rollback and k8s-job and k8s-restart and k8s-scale and k8s-shutdown and k8s-resume and k8s-apply and k8s-cronjob and eks-nodegroup and eks-addon and lambda-alias and lambda-shift and snyk-check steps") {
 		t.Fatalf("problems = %q", problems)
 	}
 }

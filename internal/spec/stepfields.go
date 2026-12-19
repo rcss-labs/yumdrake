@@ -40,10 +40,23 @@ var stepFieldUses = map[string][]string{
 	"from":                    {"s3-action", "s3-publish", "ecr-promote", "lambda-deploy", "approval", ActionTerragruntPlan, ActionTerragruntApply, ActionHelmDiff, ActionHelmUpgrade, ActionK8sJob, ActionK8sApply},
 	"required":                {"approval", UseSnykCheck},
 	"expires":                 {"approval"},
-	"alias":                   {"lambda-deploy"},
+	"alias":                   {"lambda-deploy", ActionLambdaAlias, ActionLambdaShift},
 	"payload":                 {"lambda-invoke"},
-	"qualifier":               {"lambda-invoke"},
-	"to":                      {"s3-action", "s3-publish", "git-checkout"},
+	"qualifier":               {"lambda-invoke", ActionLambdaCheck},
+	"function":                {"lambda-invoke", ActionLambdaAlias, ActionLambdaShift, ActionLambdaCheck},
+	"functions":               {ActionLambdaAlias, ActionLambdaShift, ActionLambdaCheck},
+	"steps":                   {ActionLambdaShift},
+	"interval":                {ActionLambdaShift},
+	"check":                   {ActionLambdaShift},
+	"window":                  {ActionLambdaCheck},
+	"max_error_rate":          {ActionLambdaCheck},
+	"max_throttles":           {ActionLambdaCheck},
+	"max_p99_ms":              {ActionLambdaCheck},
+	"max_iterator_age_ms":     {ActionLambdaCheck},
+	"alarms":                  {ActionLambdaCheck},
+	"allow_insufficient_data": {ActionLambdaCheck},
+	"min_invocations":         {ActionLambdaCheck},
+	"to":                      {"s3-action", "s3-publish", "git-checkout", ActionLambdaAlias, ActionLambdaShift},
 	"repo":                    {"git-checkout", "github-workflow", ActionHelmDiff, ActionHelmUpgrade},
 	"ref":                     {"git-checkout", "github-workflow"},
 	"fallback_ref":            {"git-checkout"},
@@ -106,7 +119,7 @@ var stepFieldUses = map[string][]string{
 	"secret_variables":        {UseTerraDuckTelApply, UseTerraDuckTelPlan},
 	"fail_on":                 {UseTerraDuckTelDrift, UseSnykCheck},
 	"approve_on":              {UseSnykCheck},
-	"wait":                    {UseSnykCheck, ActionK8sCronJob},
+	"wait":                    {UseSnykCheck, ActionK8sCronJob, ActionLambdaCheck},
 	"allow_unscanned":         {UseSnykCheck},
 	"max_age":                 {UseTerraDuckTelDrift},
 	"cluster":                 slices.Concat(HelmActions, K8sActions, EKSActions),
@@ -222,7 +235,7 @@ func (s Step) SelectorKind() string {
 		return "asg"
 	case "rds-action":
 		return "rds"
-	case "lambda-deploy", "lambda-invoke":
+	case "lambda-deploy", "lambda-invoke", ActionLambdaAlias, ActionLambdaShift, ActionLambdaCheck:
 		return "lambda"
 	case "events-rule":
 		return "events"
@@ -237,7 +250,7 @@ func (s Step) SelectorKind() string {
 }
 
 // AppliesTo says whether the step runs for a service with the environment
-// block env. ec2-action, asg-action, rds-action, events-rule and the two Lambda actions need the
+// block env. ec2-action, asg-action, rds-action, events-rule and the Lambda actions need the
 // matching block; every other action applies to every service.
 func (s Step) AppliesTo(env ServiceEnv) bool {
 	switch s.SelectorKind() {
