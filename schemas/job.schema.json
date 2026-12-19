@@ -550,7 +550,7 @@
         },
         "use": {
           "description": "Step type.",
-          "enum": ["copy-config", "ecr-promote", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume", "s3-action", "git-checkout", "run-code", "s3-publish", "cf-invalidation", "cf-origin", "route53-record", "ec2-action", "asg-action", "rds-action", "lambda-deploy", "lambda-invoke", "events-rule", "ecs-scale", "ecs-run-task", "log-check", "github-workflow", "http-request", "ssm-command", "slack-message", "approval", "run-job", "terragrunt-plan", "terragrunt-apply", "helm-diff", "helm-upgrade", "helm-rollback", "helm-uninstall", "k8s-job", "k8s-restart", "k8s-scale", "k8s-shutdown", "k8s-resume", "k8s-wait", "k8s-apply", "k8s-cronjob", "eks-nodegroup", "eks-addon", "terraducktel-apply", "terraducktel-plan", "terraducktel-drift", "snyk-check"]
+          "enum": ["copy-config", "ecr-promote", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume", "s3-action", "git-checkout", "run-code", "s3-publish", "cf-invalidation", "cf-origin", "route53-record", "ec2-action", "asg-action", "rds-action", "lambda-deploy", "lambda-invoke", "lambda-alias", "lambda-shift", "lambda-check", "events-rule", "ecs-scale", "ecs-run-task", "log-check", "github-workflow", "http-request", "ssm-command", "slack-message", "approval", "run-job", "terragrunt-plan", "terragrunt-apply", "helm-diff", "helm-upgrade", "helm-rollback", "helm-uninstall", "k8s-job", "k8s-restart", "k8s-scale", "k8s-shutdown", "k8s-resume", "k8s-wait", "k8s-apply", "k8s-cronjob", "eks-nodegroup", "eks-addon", "terraducktel-apply", "terraducktel-plan", "terraducktel-drift", "snyk-check"]
         },
         "group": {
           "type": "string",
@@ -568,7 +568,7 @@
         },
         "timeout": {
           "type": "string",
-          "description": "Go duration such as 15m. Valid for every action except copy-config; the Go validator enforces that. A cf-origin step takes at most 1h (default 20m); a route53-record step at most 30m (default 5m). An http-request step takes at most 5m (default 30s). An ssm-command step takes 30s to 1h per instance (default 10m). A terragrunt-plan or terragrunt-apply step takes at most 6h; a helm-* or k8s-* step takes at most 6h (Helm's --timeout; for k8s-* how long the step waits for the Job, the rollout or the readiness). An eks-nodegroup step waits at most its timeout for the update (default 1h) and an eks-addon step too (default 20m); at most 6h. Not allowed on terraducktel-* steps: their waits come from the TerraDuckTel connection in Admin.",
+          "description": "Go duration such as 15m. Valid for every action except copy-config; the Go validator enforces that. A cf-origin step takes at most 1h (default 20m); a route53-record step at most 30m (default 5m). An http-request step takes at most 5m (default 30s). An ssm-command step takes 30s to 1h per instance (default 10m). A terragrunt-plan or terragrunt-apply step takes at most 6h; a helm-* or k8s-* step takes at most 6h (Helm's --timeout; for k8s-* how long the step waits for the Job, the rollout or the readiness). A lambda-check step with wait: true gives up when its timeout ends (default 15m); without wait a timeout is refused. A lambda-shift step must finish within its timeout, counted from its first change: at least (steps - 1) x (interval + 2m) + 1m, default (steps - 1) x (interval + 2m) + 15m. An eks-nodegroup step waits at most its timeout for the update (default 1h) and an eks-addon step too (default 20m); at most 6h. Not allowed on terraducktel-* steps: their waits come from the TerraDuckTel connection in Admin.",
           "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h))+$"
         },
         "stable_for": {
@@ -743,8 +743,33 @@
           "pattern": "^([A-Za-z0-9_][A-Za-z0-9_.-]{0,127}|.*\\{[a-z][a-z0-9_]*\\}.*)$"
         },
         "to": {
-          "type": "string",
-          "description": "s3-action get and git-checkout: a workspace path (git-checkout: the folder the repository's files land in). s3-action put and s3-publish: an s3:// location (s3-publish: a key prefix ending in /, never the bucket root). Placeholders {name} are allowed in an s3:// location."
+          "description": "s3-action get and git-checkout: a workspace path (git-checkout: the folder the repository's files land in). s3-action put and s3-publish: an s3:// location (s3-publish: a key prefix ending in /, never the bucket root). Placeholders {name} are allowed in an s3:// location. lambda-alias and lambda-shift (required): a mapping with exactly one of version, alias, step, giving where the alias goes; no placeholders.",
+          "oneOf": [
+            {"type": "string"},
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "version": {
+                  "description": "A published version number, a whole number of 1 or more (as a number or as text).",
+                  "oneOf": [
+                    {"type": "integer", "minimum": 1},
+                    {"type": "string", "pattern": "^[1-9][0-9]{0,9}$"}
+                  ]
+                },
+                "alias": {
+                  "type": "string",
+                  "pattern": "^(?![0-9]+$)[A-Za-z0-9_-]{1,128}$",
+                  "description": "Another alias of the same function: the version it points at when the plan is made (it must point at one version only), kept. Not the alias being moved."
+                },
+                "step": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+                  "description": "lambda-shift only: a lambda-deploy step of the same group that the shift lists in needs. The shift goes to the version that step published for each function in this run. The deploy step must not move the same alias."
+                }
+              }
+            }
+          ]
         },
         "to_account": {
           "type": "string",
@@ -1040,7 +1065,7 @@
         "alias": {
           "type": "string",
           "pattern": "^(?![0-9]+$)[A-Za-z0-9_-]{1,128}$",
-          "description": "lambda-deploy only: the alias of the function to point at the new version. It must exist. With an alias the run can be restored; without one it cannot. No placeholders."
+          "description": "lambda-deploy: the alias of the function to point at the new version. It must exist. With an alias the run can be restored; without one it cannot. lambda-alias and lambda-shift (required): the alias to move. No placeholders. One step of a job may move a given alias of a function."
         },
         "payload": {
           "type": "string",
@@ -1050,8 +1075,73 @@
         "qualifier": {
           "type": "string",
           "pattern": "^[A-Za-z0-9_-]{1,128}$",
-          "description": "lambda-invoke only: the alias or version number to call. Default: the unpublished code."
+          "description": "lambda-invoke: the alias or version number to call. Default: the unpublished code. lambda-check: the alias or version number whose metrics are read. Default: the whole function."
         },
+        "function": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,64}$",
+          "description": "lambda-invoke, lambda-alias, lambda-shift and lambda-check: one function of the service's lambda block to act on. lambda-invoke needs it when the service has several functions. Not together with functions. No placeholders."
+        },
+        "functions": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 20,
+          "uniqueItems": true,
+          "items": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$"},
+          "description": "lambda-alias, lambda-shift and lambda-check: the functions of the service's lambda block to act on. Left out means every function of the service. Not together with function. No placeholders."
+        },
+        "steps": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 10,
+          "items": {"type": "integer", "minimum": 1, "maximum": 100},
+          "description": "lambda-shift, required: the percentages of traffic on the new version, strictly ascending, the last 100, such as [10, 50, 100]."
+        },
+        "interval": {
+          "type": "string",
+          "pattern": "^([0-9]+h)?([0-9]+m)?$",
+          "description": "lambda-shift: how long the shift stays at each percentage before the next, whole minutes from 1m to 1h. Default 5m. After each interval the shift waits 2m for CloudWatch before it judges the interval."
+        },
+        "check": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "lambda-shift: conditions on the new version's metrics and alarms, judged after each interval. A failed condition, an alarm that is not OK, a cancel or the timeout moves the alias back to 100% of the old version, and the leg fails (a cancel ends cancelled). At least one of max_error_rate, max_throttles, max_p99_ms, max_iterator_age_ms or alarms. No window or wait: each interval is the window.",
+          "properties": {
+            "max_error_rate": {"type": "number", "minimum": 0, "maximum": 100, "description": "The most errors as a percentage of invocations."},
+            "max_throttles": {"type": "integer", "minimum": 0, "description": "The most throttled requests."},
+            "max_p99_ms": {"type": "integer", "minimum": 1, "description": "The most the 99th percentile of Duration may be, in milliseconds."},
+            "max_iterator_age_ms": {"type": "integer", "minimum": 1, "description": "The most the IteratorAge maximum may be, in milliseconds."},
+            "alarms": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 10,
+              "uniqueItems": true,
+              "items": {"type": "string", "minLength": 1, "maxLength": 255},
+              "description": "CloudWatch alarm names, in the function's region, that must be OK. Written out: no placeholders."
+            },
+            "allow_insufficient_data": {"type": "boolean", "description": "An alarm in INSUFFICIENT_DATA counts as OK. Default false."},
+            "min_invocations": {"type": "integer", "minimum": 0, "description": "The fewest invocations an interval must have. Default 1, so a function with no traffic never passes by accident; 0 lets it pass."}
+          }
+        },
+        "window": {
+          "type": "string",
+          "pattern": "^([0-9]+h)?([0-9]+m)?$",
+          "description": "lambda-check only: the time the metrics are read over, ending when the step evaluates; whole minutes from 1m to 1h. Default 5m."
+        },
+        "max_error_rate": {"type": "number", "minimum": 0, "maximum": 100, "description": "lambda-check only: the most errors as a percentage of invocations in the window."},
+        "max_throttles": {"type": "integer", "minimum": 0, "description": "lambda-check only: the most throttled requests in the window."},
+        "max_p99_ms": {"type": "integer", "minimum": 1, "description": "lambda-check only: the most the 99th percentile of Duration may be, in milliseconds."},
+        "max_iterator_age_ms": {"type": "integer", "minimum": 1, "description": "lambda-check only: the most the IteratorAge maximum may be, in milliseconds."},
+        "alarms": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 10,
+          "uniqueItems": true,
+          "items": {"type": "string", "minLength": 1, "maxLength": 255},
+          "description": "lambda-check only: CloudWatch alarm names, in the function's region, that must be OK. Written out: no placeholders."
+        },
+        "allow_insufficient_data": {"type": "boolean", "description": "lambda-check only: an alarm in INSUFFICIENT_DATA counts as OK. Default false."},
+        "min_invocations": {"type": "integer", "minimum": 0, "description": "lambda-check only: the fewest invocations the window must have. Default 1, so a function with no traffic never passes by accident; 0 lets it pass."},
         "method": {
           "type": "string",
           "enum": ["POST", "PUT", "PATCH", "DELETE"],
@@ -1178,7 +1268,7 @@
           "description": "snyk-check only: a finding of this severity or worse, below fail_on, asks for an approval. Needs approve."
         },
         "wait": {
-          "description": "snyk-check: how long the step waits for a Snyk scan that has not finished, 1s to 2h (a duration such as 10m; default 10m). k8s-cronjob with do: trigger: true waits for the Job to end (a boolean).",
+          "description": "lambda-check: true keeps evaluating, every minute, until the check passes or the timeout ends (a boolean; default false, evaluate once). snyk-check: how long the step waits for a Snyk scan that has not finished, 1s to 2h (a duration such as 10m; default 10m). k8s-cronjob with do: trigger: true waits for the Job to end (a boolean).",
           "oneOf": [
             {"type": "string", "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h))+$"},
             {"type": "boolean"}
@@ -1207,7 +1297,7 @@
         "approve": {
           "type": "object",
           "additionalProperties": false,
-          "description": "terraducktel-apply and terragrunt-apply, and required there: who approves the change between the plan and the apply. helm-uninstall: required, who approves the uninstall. helm-upgrade, helm-rollback, every k8s-* step but k8s-wait, eks-nodegroup and eks-addon: optional, when given the step waits for an approval first (k8s-wait refuses it). snyk-check: who may approve a finding at approve_on (the step itself does not pause for an approval; use it with approve_on). Name groups, users or both. It only narrows who may approve: an approver also needs the approve grant for the environment, and the person who started the run never counts.",
+          "description": "terraducktel-apply and terragrunt-apply, and required there: who approves the change between the plan and the apply. helm-uninstall: required, who approves the uninstall. helm-upgrade, helm-rollback, every k8s-* step but k8s-wait, eks-nodegroup, eks-addon, lambda-alias and lambda-shift: optional, when given the step waits for an approval first (k8s-wait refuses it). snyk-check: who may approve a finding at approve_on (the step itself does not pause for an approval; use it with approve_on). Name groups, users or both. It only narrows who may approve: an approver also needs the approve grant for the environment, and the person who started the run never counts.",
           "properties": {
             "groups": {
               "type": "array",
@@ -1347,7 +1437,7 @@
         },
         "allow_failure": {
           "type": "boolean",
-          "description": "true: when a service's leg of this step fails (after its retry tries), the run goes on and does not fail because of it; the run can still end succeeded, shown as succeeded with warnings. An unknown outcome or a cancel is never allowed. Not on copy-config, ecs-deploy, lambda-deploy, s3-publish, ecr-promote, cf-origin, terraducktel-apply, helm-upgrade, helm-rollback, helm-uninstall or k8s-apply steps, and a later step cannot read what the step writes (workspace files or outputs). Written as true or false, never from a param."
+          "description": "true: when a service's leg of this step fails (after its retry tries), the run goes on and does not fail because of it; the run can still end succeeded, shown as succeeded with warnings. An unknown outcome or a cancel is never allowed. Not on copy-config, ecs-deploy, lambda-deploy, lambda-alias, lambda-shift, s3-publish, ecr-promote, cf-origin, terraducktel-apply, helm-upgrade, helm-rollback, helm-uninstall or k8s-apply steps, and a later step cannot read what the step writes (workspace files or outputs). Written as true or false, never from a param."
         },
         "needs": { "$ref": "#/$defs/needs" }
       }

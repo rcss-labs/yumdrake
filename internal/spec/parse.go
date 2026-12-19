@@ -48,7 +48,7 @@ var (
 	versionsFields    = []string{"pattern", "sort", "limit", "from", "account"}
 	serviceEnvFields  = []string{"ecs_service", "ecr_repository", "vars", "ec2", "asg", "rds", "events", "lambda", "health", "logs", "cloudwatch_dashboards", "env_files", "tomls"}
 	tagSelectorFields = []string{"region", "tags"}
-	lambdaFields      = []string{"function", "region"}
+	lambdaFields      = []string{"function", "functions", "region"}
 	healthFields      = []string{"url", "expect_status", "expect_text"}
 	logsFields        = []string{"group", "region"}
 	// eventsSelectorFields is the events block: a tag selector plus the bus.
@@ -91,6 +91,8 @@ var (
 		"approve_on", "wait", "allow_unscanned",
 		"manifest", "from_cronjob", "workload", "workloads", "replicas", "condition", "selector", "manifests", "kustomize", "allow_prune", "cronjob",
 		"nodegroup", "kubernetes_version", "release_version", "addon", "resolve_conflicts", "allow_overwrite",
+		"function", "functions", "steps", "interval", "check", "window", "max_error_rate", "max_throttles", "max_p99_ms", "max_iterator_age_ms",
+		"alarms", "allow_insufficient_data", "min_invocations",
 	}
 	inputFields        = []string{"type", "title", "help", "default", "required", "min", "max", "max_length", "pattern", "options"}
 	retryFields        = []string{"attempts", "wait"}
@@ -1240,7 +1242,8 @@ func (p *parser) serviceEnv(n *yaml.Node) ServiceEnv {
 	return env
 }
 
-// lambdaBlock reads a lambda block: the function's name and region. It returns
+// lambdaBlock reads a lambda block: the function's name (function) or the
+// names of several (functions), and the region. It returns
 // nil when the block is absent.
 func (p *parser) lambdaBlock(n *yaml.Node) *LambdaBlock {
 	if n == nil {
@@ -1251,8 +1254,17 @@ func (p *parser) lambdaBlock(n *yaml.Node) *LambdaBlock {
 	if fields == nil {
 		return block
 	}
-	block.Function = p.matching(p.require(fields, n, "function"), "lambda.function", functionNamePattern,
-		"a function name (letters, digits, - and _, at most 64 characters), not an ARN and without a qualifier")
+	switch listNode := fields["functions"]; {
+	case listNode != nil && fields["function"] != nil:
+		p.add(n.Line, "lambda takes function or functions, not both")
+	case listNode != nil:
+		block.Functions = p.lambdaFunctionNames(listNode, "lambda.functions")
+		if length := LambdaVersionsOutputLength(block.Functions); length > MaxLambdaVersionsOutput {
+			p.add(listNode.Line, "lambda.functions names functions whose versions output could be %d characters, at most %d are allowed: use fewer or shorter names", length, MaxLambdaVersionsOutput)
+		}
+	default:
+		block.Function = p.matching(p.require(fields, n, "function"), "lambda.function", functionNamePattern, lambdaFunctionNameRule)
+	}
 	block.Region = p.matching(p.require(fields, n, "region"), "lambda.region", awsRegionPattern, "a region such as eu-central-1")
 	return block
 }

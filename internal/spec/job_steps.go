@@ -125,6 +125,11 @@ func validateStepsAgainstInventory(job Job, inv Inventory, add addProblem) {
 					continue // the step runs only for services with its block, and where its when holds
 				}
 				runs++
+				if block.Lambda != nil && step.SelectorKind() == "lambda" {
+					for _, problem := range step.lambdaFunctionProblems(*block.Lambda, name, environment.Name) {
+						report(step.Line, "%s", problem)
+					}
+				}
 				if step.RunIn != "" {
 					if _, found := inv.RunLocation(environment.AWSAccount, step.RunIn); !found {
 						report(step.Line, "step %q runs in %q, but account %s (environment %q) has no run location %q", step.Name, step.RunIn, environment.AWSAccount, environment.Name, step.RunIn)

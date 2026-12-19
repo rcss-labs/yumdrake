@@ -73,7 +73,7 @@ func TestHTTPRequestFieldsBelongToTheActionsThatTakeThem(t *testing.T) {
 		{"expect_text on slack", `{name: a, use: slack-message, group: site, channel: "#a", text: x, expect_text: x}`, "expect_text is only allowed on verify and lambda-invoke and http-request steps"},
 		{"secrets on verify", `{name: a, use: verify, group: site, url: "https://x", secrets: {A: b}}`, "secrets is only allowed on run-code and http-request steps"},
 		{"payload on http-request", `{name: a, use: http-request, group: site, method: POST, url: "https://x.example.com", payload: '{}'}`, "payload is only allowed on lambda-invoke steps"},
-		{"qualifier on http-request", `{name: a, use: http-request, group: site, method: POST, url: "https://x.example.com", qualifier: live}`, "qualifier is only allowed on lambda-invoke steps"},
+		{"qualifier on http-request", `{name: a, use: http-request, group: site, method: POST, url: "https://x.example.com", qualifier: live}`, "qualifier is only allowed on lambda-invoke and lambda-check steps"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, problems := ParseJob("jobs/frontend.yaml", []byte(jobYAML(siteGroup, "  - "+tc.step+"\n")))
