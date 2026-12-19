@@ -201,8 +201,8 @@ export interface ServiceEnvironment {
   rds?: TagSelector;
   /** The EventBridge rules the environment selects, for events-rule. */
   events?: TagSelector;
-  /** The Lambda function, for lambda-deploy and lambda-invoke. */
-  lambda?: { function: string; region: string; line?: number };
+  /** The Lambda functions, for the lambda steps: function (one name) or functions (several, in order); region is shared. */
+  lambda?: { function?: string; functions?: string[]; region: string; line?: number };
   /** The address a verify step with health: true asks. */
   health?: { url: string; expect_status?: number; expect_text?: string; line?: number };
   env_files: EnvFile[];
@@ -267,6 +267,44 @@ export interface JobRetry {
 export interface CacheControlRule {
   match: string;
   value: string;
+}
+
+/** A lambda-alias's target, or a lambda-shift's: exactly one of the three is set (spec.LambdaTarget). */
+export interface JobLambdaTarget {
+  /** A published version number, as text. */
+  version?: string;
+  /** Another alias of the same function; the version it points at when the plan is made is used. */
+  alias?: string;
+  /** A lambda-deploy step of the same job (lambda-shift only) whose published version is used. */
+  step?: string;
+}
+
+/** lambda-check's conditions, or a lambda-shift's check on each interval (spec.LambdaCheck). Nanoseconds for window. */
+export interface JobLambdaCheck {
+  window?: number;
+  max_error_rate?: number;
+  max_throttles?: number;
+  max_p99_ms?: number;
+  max_iterator_age_ms?: number;
+  alarms?: string[];
+  allow_insufficient_data?: boolean;
+  min_invocations?: number;
+  /** lambda-check only: evaluate every minute until the check passes or the timeout ends. */
+  wait?: boolean;
+}
+
+/** The fields of lambda-alias, lambda-shift and lambda-check, and the function selector of a lambda step (spec.LambdaStep). */
+export interface JobLambdaStep {
+  /** The functions the step acts on, when it names a subset of the service's lambda block. */
+  functions?: string[];
+  /** lambda-alias: where the alias points. lambda-shift: what its traffic shifts to. */
+  to?: JobLambdaTarget;
+  /** lambda-shift: the percentages of traffic on the new version, ascending, ending at 100. */
+  steps?: number[];
+  /** lambda-shift: nanoseconds waited at each percentage before the next. 0 or absent means the default. */
+  interval?: number;
+  /** lambda-check: what is measured; lambda-shift: what is checked on each interval. */
+  check?: JobLambdaCheck;
 }
 
 export interface JobStep {
@@ -370,6 +408,8 @@ export interface JobStep {
   /** lambda-invoke: the JSON sent and the alias or version called. */
   payload?: string;
   qualifier?: string;
+  /** lambda-alias, lambda-shift and lambda-check fields, and the function selector of lambda-invoke (spec.LambdaStep). */
+  lambda?: JobLambdaStep;
   /** http-request: the verb, the plain headers and the JSON body, placeholders not filled in (secrets above maps header name to secret name). */
   method?: string;
   headers?: Record<string, string>;
@@ -1664,8 +1704,10 @@ export interface PlanStep {
   k8s?: PlannedK8s;
   /** eks-nodegroup and eks-addon: what the plan pinned. */
   eks?: PlannedEKS;
-  /** lambda-deploy and lambda-invoke: the function and what the plan saw of it. */
+  /** lambda-deploy, lambda-invoke, lambda-alias, lambda-shift and lambda-check: the function and what the plan saw of it (the only one unless lambdas is set). */
   lambda?: PlanLambda;
+  /** The same, one entry per function acted on in the order of the lambda block, for a service whose block names several functions. */
+  lambdas?: PlanLambda[];
   /** lambda-invoke: the JSON sent, placeholders filled in, and the alias or version called. */
   payload?: string;
   qualifier?: string;
@@ -1673,8 +1715,10 @@ export interface PlanStep {
   method?: string;
   headers?: Record<string, string>;
   body?: string;
-  /** Only for a restore-lambda step: the alias it points back. */
+  /** Only for a restore-lambda step: the alias it points back, when the source step moved the alias of one function. */
   restore_lambda?: PlanRestoreLambda;
+  /** Instead, when the source step moved the aliases of several functions: one entry per function, in the order of the lambda block. */
+  restore_lambdas?: PlanRestoreLambda[];
   /** cf-origin: the behaviour, the origin it uses now, the new one and what the plan pinned. */
   cf_origin?: PlanCFOrigin;
   /** Only for a restore-cf-origin step: the behaviour it points back. */
@@ -1719,6 +1763,18 @@ export interface PlanLambda {
   alias_version?: string;
   image?: string;
   restorable: boolean;
+  /** The additional version weights (0 to 1) the alias had when the plan was made (lambda-alias, lambda-shift); a split alias only. */
+  alias_weights?: Record<string, number>;
+  /** The version lambda-alias points the alias at, or lambda-shift shifts it to. "" for a lambda-shift to: step, whose version is read when the leg starts. */
+  target_version?: string;
+  /** The alias to: alias names (informational; target_version is what is pinned). */
+  target_alias?: string;
+  /** The lambda-deploy step a to: step names. */
+  target_step?: string;
+  /** The alias already points at target_version alone: the step changes nothing and asks no approval. */
+  in_place?: boolean;
+  /** The alias or version lambda-check reads; "" for the whole function. */
+  qualifier?: string;
 }
 
 /** What a restore of a function's alias does (manifest.RestoreLambda). */
@@ -1731,6 +1787,8 @@ export interface PlanRestoreLambda {
   back_to: string;
   set_version: string;
   alias_now?: string;
+  /** The additional version weights (0 to 1) the alias had before the source step reset its split; the restore puts them back. Absent puts the alias on back_to alone. */
+  back_to_weights?: Record<string, number>;
 }
 
 /** What a cf-origin step found in the distribution (manifest.PlannedOrigin). */

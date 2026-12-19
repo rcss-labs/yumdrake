@@ -4,6 +4,7 @@ import type {
   ConfigItem,
   Plan,
   PlanDatabase,
+  PlanLambda,
   PlanLogGroup,
   PlanService,
   PlanStep,
@@ -365,14 +366,30 @@ function asgWords(step: PlanStep): Pick<StepDescription, "headline" | "details">
   return { headline: lines[0] ?? "Act on Auto Scaling groups", details: [...lines.slice(1), NOT_RESTORED] };
 }
 
+/** The functions a Lambda step acts on: its lambdas, or its one lambda (undefined when the plan has neither). */
+function lambdaTargets(step: PlanStep): (PlanLambda | undefined)[] {
+  return step.lambdas && step.lambdas.length > 0 ? step.lambdas : [step.lambda];
+}
+
+/** "version 40 at 10%, version 39 at 25%" for an alias's additional version weights. */
+function splitText(weights: Record<string, number>): string {
+  return Object.entries(weights)
+    .map(([version, weight]) => `version ${version} at ${Math.round(weight * 100)}%`)
+    .join(", ");
+}
+
 /** Plain words for a lambda-deploy: where the package comes from and what Restore can do. */
 function lambdaDeployWords(step: PlanStep): Pick<StepDescription, "headline" | "details"> {
-  const fn = step.lambda;
-  const target = `function ${fn?.function ?? ""} in ${fn?.region ?? ""}`;
+  const fns = lambdaTargets(step);
+  const first = fns[0];
+  const several = fns.length > 1;
+  const names = fns.map((fn) => fn?.function ?? "").join(", ");
+  const region = first?.region ?? "";
+  const target = several ? `functions ${names} in ${region}` : `function ${first?.function ?? ""} in ${region}`;
   const details: string[] = [];
   let headline: string;
   if (!step.from) {
-    headline = `Deploy container image ${fn?.image ?? ""} to ${target}`;
+    headline = several ? `Deploy container images to ${target}` : `Deploy container image ${first?.image ?? ""} to ${target}`;
   } else if (step.from.startsWith("s3://")) {
     headline = `Deploy ${step.from} to ${target}`;
     const object = step.source?.objects?.[0];
@@ -381,13 +398,88 @@ function lambdaDeployWords(step: PlanStep): Pick<StepDescription, "headline" | "
     headline = `Deploy workspace "${step.from}" to ${target}`;
     details.push("The folder is zipped when the step runs; a package sent directly may be at most 50 MB.");
   }
-  if (fn?.code_sha256) details.push(`The function holds code hash ${fn.code_sha256} now.`);
-  details.push(
-    fn?.alias
-      ? `A version is published and alias ${fn.alias} is moved from version ${fn.alias_version ?? ""} to it. Restore points the alias back.`
-      : "No alias: a version is published but no alias is moved, and the step cannot be restored.",
-  );
+  for (const fn of fns) {
+    const name = fn?.function ?? "";
+    if (several && !step.from) details.push(`${name}: image ${fn?.image ?? ""}.`);
+    if (fn?.code_sha256)
+      details.push(several ? `${name} holds code hash ${fn.code_sha256} now.` : `The function holds code hash ${fn.code_sha256} now.`);
+    if (!fn?.alias) {
+      details.push(
+        several
+          ? `${name}: no alias: a version is published but no alias is moved, and the step cannot be restored.`
+          : "No alias: a version is published but no alias is moved, and the step cannot be restored.",
+      );
+    } else if (several) {
+      details.push(`${name}: publishes a version and moves alias ${fn.alias} from ${fn.alias_version ?? ""} to it. Restore points it back.`);
+    } else {
+      details.push(`A version is published and alias ${fn.alias} is moved from version ${fn.alias_version ?? ""} to it. Restore points the alias back.`);
+    }
+  }
   return { headline, details };
+}
+
+/** Plain words for a lambda-alias: the version each alias is pointed at, what it was on and any split it resets. */
+function lambdaAliasWords(step: PlanStep): Pick<StepDescription, "headline" | "details"> {
+  const lines = lambdaTargets(step).flatMap((fn) => {
+    const name = fn?.function ?? "";
+    const alias = fn?.alias ?? "";
+    const target = fn?.target_version ?? "";
+    if (fn?.in_place) return [`Alias ${alias} of ${name} already points at version ${target}; nothing to change`];
+    const now = fn?.alias_version ? ` (now ${fn.alias_version})` : "";
+    const words = [`Points alias ${alias} of ${name} at version ${target}${now}`];
+    if (fn?.alias_weights)
+      words.push(
+        `The split (${splitText(fn.alias_weights)}) is reset, and all traffic goes to version ${target}. Restore puts the split back.`,
+      );
+    return words;
+  });
+  return { headline: lines[0] ?? "Point an alias at a version", details: lines.slice(1) };
+}
+
+/** Plain words for a lambda-shift: the version each alias moves from and to, and that it is done in steps. */
+function lambdaShiftWords(step: PlanStep): Pick<StepDescription, "headline" | "details"> {
+  const lines = lambdaTargets(step).map((fn) => {
+    const name = fn?.function ?? "";
+    const alias = fn?.alias ?? "";
+    if (fn?.in_place) return `Alias ${alias} of ${name} already points at version ${fn.target_version ?? ""}; nothing to change`;
+    const to = fn?.target_version ? `version ${fn.target_version}` : `the version of step ${fn?.target_step ?? ""}`;
+    return `Shifts alias ${alias} of ${name} from ${fn?.alias_version ?? ""} to ${to}`;
+  });
+  return { headline: lines[0] ?? "Shift an alias to a version", details: lines.slice(1) };
+}
+
+/** Plain words for a lambda-check: which function or alias is read; nothing is changed. */
+function lambdaCheckWords(step: PlanStep): Pick<StepDescription, "headline" | "details"> {
+  const lines = lambdaTargets(step).map((fn) => `Checks ${fn?.function ?? ""}${fn?.qualifier ? `:${fn.qualifier}` : ""} in ${fn?.region ?? ""}`);
+  return {
+    headline: lines[0] ?? "Check the metrics of a function",
+    details: [...lines.slice(1), "Reads the metrics and alarms only; nothing is changed."],
+  };
+}
+
+/** Plain words for a restore-lambda: which alias goes back to which version, and the split it puts back. */
+function restoreLambdaWords(step: PlanStep): Pick<StepDescription, "headline" | "details"> {
+  if (step.restore_lambdas && step.restore_lambdas.length > 1) {
+    const restores = step.restore_lambdas;
+    return {
+      headline: `Point the aliases of functions ${restores.map((restore) => restore.function).join(", ")} back`,
+      details: [
+        ...restores.map(
+          (restore) =>
+            `${restore.function}: alias ${restore.alias} back at version ${restore.back_to}; run #${restore.source_run} moved it to version ${restore.set_version}.`,
+        ),
+        "If somebody moved an alias since, it is left as it is.",
+      ],
+    };
+  }
+  const restore = step.restore_lambdas?.[0] ?? step.restore_lambda;
+  const details = [`Run #${restore?.source_run ?? ""} moved it to version ${restore?.set_version ?? ""}.`];
+  if (restore?.back_to_weights) details.push(`Puts the split back too: ${splitText(restore.back_to_weights)}.`);
+  details.push("If somebody moved the alias since, it is left as it is.");
+  return {
+    headline: `Point alias ${restore?.alias ?? ""} of ${restore?.function ?? ""} back at version ${restore?.back_to ?? ""}`,
+    details,
+  };
 }
 
 /** Plain words for a lambda-invoke: what is sent, what must come back and that it is never repeated. */
@@ -998,18 +1090,14 @@ function describeAction(step: PlanStep): StepDescription {
       return { ...base, ...githubWorkflowWords(step), unreadable };
     case "http-request":
       return { ...base, ...httpRequestWords(step), unreadable };
-    case "restore-lambda": {
-      const restore = step.restore_lambda;
-      return {
-        ...base,
-        headline: `Point alias ${restore?.alias ?? ""} of ${restore?.function ?? ""} back at version ${restore?.back_to ?? ""}`,
-        details: [
-          `Run #${restore?.source_run ?? ""} moved it to version ${restore?.set_version ?? ""}.`,
-          "If somebody moved the alias since, it is left as it is.",
-        ],
-        unreadable,
-      };
-    }
+    case "lambda-alias":
+      return { ...base, ...lambdaAliasWords(step), unreadable };
+    case "lambda-shift":
+      return { ...base, ...lambdaShiftWords(step), unreadable };
+    case "lambda-check":
+      return { ...base, ...lambdaCheckWords(step), unreadable };
+    case "restore-lambda":
+      return { ...base, ...restoreLambdaWords(step), unreadable };
     case "events-rule":
       return { ...base, ...eventsWords(step), unreadable };
     case "ecs-scale":

@@ -5,9 +5,10 @@ import { servicePath } from '../service/servicePath'
 import './inventory.css'
 
 /** One line saying what a tag selector finds, e.g. "EC2 instances with tags Role=jumphost in eu-central-1". */
-/** One line naming the Lambda function an environment block has, e.g. "Lambda function orders in eu-west-1". */
-export function lambdaText(lambda: { function: string; region: string }): string {
-  return `Lambda function ${lambda.function} in ${lambda.region}`
+/** One line naming the Lambda function (or, with functions:, the functions) an environment block has, e.g. "Lambda function orders in eu-west-1". */
+export function lambdaText(lambda: { function?: string; functions?: string[]; region: string }): string {
+  const functions = lambda.functions && lambda.functions.length > 0 ? lambda.functions : [lambda.function ?? '']
+  return `Lambda ${functions.length > 1 ? 'functions' : 'function'} ${functions.join(', ')} in ${lambda.region}`
 }
 
 /** One line saying what a service's health block asks, e.g. 'Health address https://x/health must answer 200 and contain "ok"'. */

@@ -1,4 +1,10 @@
-import type { JobNeed, JobStep } from "../../api/types";
+import type {
+  JobLambdaCheck,
+  JobLambdaStep,
+  JobLambdaTarget,
+  JobNeed,
+  JobStep,
+} from "../../api/types";
 import { formatDuration } from "./jobFormat";
 
 function needText(need: JobNeed) {
@@ -8,6 +14,54 @@ function needText(need: JobNeed) {
 }
 
 const list = (items: string[] | undefined) => (items ?? []).join(", ");
+
+function lambdaTargetText(to: JobLambdaTarget): string {
+  if (to.version) return `version ${to.version}`;
+  if (to.alias) return `alias ${to.alias}`;
+  return `the version of step ${to.step ?? ""}`;
+}
+
+function lambdaCheckFacts(check: JobLambdaCheck): string[] {
+  const facts: string[] = [];
+  if (check.window) facts.push(`Window: ${formatDuration(check.window)}`);
+  const conditions: string[] = [];
+  if (check.max_error_rate !== undefined)
+    conditions.push(`error rate at most ${check.max_error_rate}%`);
+  if (check.max_throttles !== undefined)
+    conditions.push(`throttles at most ${check.max_throttles}`);
+  if (check.max_p99_ms !== undefined)
+    conditions.push(`p99 at most ${check.max_p99_ms} ms`);
+  if (check.max_iterator_age_ms !== undefined)
+    conditions.push(`iterator age at most ${check.max_iterator_age_ms} ms`);
+  if (check.alarms && check.alarms.length > 0)
+    conditions.push(
+      `alarms ${list(check.alarms)}${check.allow_insufficient_data ? " (insufficient data allowed)" : ""}`,
+    );
+  if (check.min_invocations !== undefined)
+    conditions.push(
+      check.min_invocations > 0
+        ? `at least ${check.min_invocations} ${check.min_invocations === 1 ? "invocation" : "invocations"}`
+        : "no traffic needed",
+    );
+  if (conditions.length > 0)
+    facts.push(`Conditions: ${conditions.join(", ")}`);
+  if (check.wait) facts.push("Waits until the check passes");
+  return facts;
+}
+
+/** The function selector and the fields of lambda-alias, lambda-shift and lambda-check. */
+function lambdaFacts(lambda: JobLambdaStep): string[] {
+  const facts: string[] = [];
+  const functions = lambda.functions ?? [];
+  if (functions.length === 1) facts.push(`Function: ${functions[0]}`);
+  else if (functions.length > 1) facts.push(`Functions: ${list(functions)}`);
+  if (lambda.to) facts.push(`To: ${lambdaTargetText(lambda.to)}`);
+  if (lambda.steps && lambda.steps.length > 0)
+    facts.push(`Steps: ${lambda.steps.map((percent) => `${percent}%`).join(" → ")}`);
+  if (lambda.interval) facts.push(`Interval: ${formatDuration(lambda.interval)}`);
+  if (lambda.check) facts.push(...lambdaCheckFacts(lambda.check));
+  return facts;
+}
 
 /** What the step does, field by field. Code is never printed; only its length. */
 function actionFacts(step: JobStep): string[] {
@@ -96,6 +150,7 @@ function actionFacts(step: JobStep): string[] {
     if (eks.version) facts.push(`Version: ${eks.version}`);
     if (eks.resolve_conflicts) facts.push(`Resolve conflicts: ${eks.resolve_conflicts}`);
   }
+  if (step.lambda) facts.push(...lambdaFacts(step.lambda));
   if (step.all) facts.push("Every unit under the path");
   if (step.run_in) facts.push(`Run location: ${step.run_in}`);
   if (step.expect) facts.push(`Expect: ${step.expect}`);

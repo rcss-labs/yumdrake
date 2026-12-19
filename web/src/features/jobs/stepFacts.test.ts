@@ -173,3 +173,79 @@ describe("stepFacts for the k8s steps", () => {
     );
   });
 });
+
+describe("stepFacts for the lambda steps", () => {
+  const lambdaStep = (over: Partial<JobStep>): JobStep =>
+    ({ name: "fn", use: "lambda-alias", max_parallel: 0, timeout: 0, ...over }) as JobStep;
+
+  it("names the alias and the version lambda-alias points it at", () => {
+    expect(stepFacts(lambdaStep({ alias: "live", lambda: { to: { version: "42" } } }))).toEqual([
+      "Alias: live",
+      "To: version 42",
+    ]);
+  });
+
+  it("names the alias or the deploy step a lambda-alias or lambda-shift takes its version from", () => {
+    expect(stepFacts(lambdaStep({ alias: "live", lambda: { to: { alias: "green" } } }))).toContain("To: alias green");
+    expect(stepFacts(lambdaStep({ use: "lambda-shift", alias: "live", lambda: { to: { step: "deploy" } } }))).toContain(
+      "To: the version of step deploy",
+    );
+  });
+
+  it("words a lambda-shift's steps, interval and check", () => {
+    expect(
+      stepFacts(
+        lambdaStep({
+          use: "lambda-shift",
+          alias: "live",
+          lambda: {
+            to: { step: "deploy" },
+            steps: [10, 50, 100],
+            interval: 300_000_000_000,
+            check: { max_error_rate: 1, max_p99_ms: 500 },
+          },
+        }),
+      ),
+    ).toEqual([
+      "Alias: live",
+      "To: the version of step deploy",
+      "Steps: 10% → 50% → 100%",
+      "Interval: 5 minutes",
+      "Conditions: error rate at most 1%, p99 at most 500 ms",
+    ]);
+  });
+
+  it("words lambda-check's qualifier, window and conditions, including zero bounds and waiting", () => {
+    expect(
+      stepFacts(
+        lambdaStep({
+          use: "lambda-check",
+          qualifier: "live",
+          lambda: {
+            check: {
+              window: 300_000_000_000,
+              max_throttles: 0,
+              alarms: ["orders-5xx"],
+              allow_insufficient_data: true,
+              min_invocations: 0,
+              wait: true,
+            },
+          },
+        }),
+      ),
+    ).toEqual([
+      "Qualifier: live",
+      "Window: 5 minutes",
+      "Conditions: throttles at most 0, alarms orders-5xx (insufficient data allowed), no traffic needed",
+      "Waits until the check passes",
+    ]);
+  });
+
+  it("names the one function or the several functions a lambda step acts on", () => {
+    expect(stepFacts(lambdaStep({ use: "lambda-invoke", lambda: { functions: ["orders-fn"] } }))).toEqual(["Function: orders-fn"]);
+    expect(stepFacts(lambdaStep({ use: "lambda-alias", lambda: { functions: ["a", "b"], to: { version: "7" } } }))).toEqual([
+      "Functions: a, b",
+      "To: version 7",
+    ]);
+  });
+});
