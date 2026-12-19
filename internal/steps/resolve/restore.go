@@ -141,9 +141,7 @@ func (s *serviceRun) restore(ctx context.Context) {
 	for _, site := range s.t.restore.scope.Publishes {
 		s.restorePublish(ctx, site)
 	}
-	for _, fn := range s.t.restore.scope.Lambdas {
-		s.restoreLambda(ctx, fn)
-	}
+	s.restoreLambdas(ctx, s.t.restore.scope.Lambdas)
 	for _, origin := range s.t.restore.scope.Origins {
 		s.restoreOrigin(ctx, origin)
 	}

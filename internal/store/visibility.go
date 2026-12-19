@@ -181,8 +181,8 @@ type RestoreSource struct {
 // service that changed the site (a done publish-objects or prune-objects
 // operation, or an intended one whose leg saved an archive: a publish that
 // stopped part-way, offered once its run has ended in any final state a publish
-// can leave), or a lambda-deploy (or restore-lambda) leg of it that moved an
-// alias (a done update-alias operation, or an intended one on a leg that succeeded: a takeover confirmed the move by reading the alias), or a cf-origin (or restore-cf-origin) leg of it that switched a behaviour (an update-origin operation, on the same terms), or a route53-record (or restore-route53-record) leg of it that changed a record (a done change-record operation, or an intended one on a leg that succeeded, whether or not the leg went on to succeed after the change). These are the same runs engine.CreateRestore accepts for the service.
+// can leave), or a lambda-deploy, lambda-alias, lambda-shift (or restore-lambda) leg of it that moved an
+// alias and did not move it back itself (a done update-alias operation, or an intended one on a leg that succeeded: a takeover confirmed the move by reading the alias; not one followed by a done revert-alias of the same function and alias on the same leg), or a cf-origin (or restore-cf-origin) leg of it that switched a behaviour (an update-origin operation, on the same terms), or a route53-record (or restore-route53-record) leg of it that changed a record (a done change-record operation, or an intended one on a leg that succeeded, whether or not the leg went on to succeed after the change). These are the same runs engine.CreateRestore accepts for the service.
 func RestoreSources(ctx context.Context, db DBTX, service string) (map[string]RestoreSource, error) {
 	rows, err := db.Query(ctx, `
 		SELECT DISTINCT ON (r.environment) r.environment, r.id, r.folder_id
@@ -199,9 +199,11 @@ func RestoreSources(ctx context.Context, db DBTX, service string) (map[string]Re
 			  AND (o.state = 'done' OR (o.state = 'intended' AND `+LegSavedArchiveSQL+`))
 			WHERE l.run_id = r.id AND l.kind = 'step' AND l.service = $1))
 		   OR (r.state IN ('succeeded', 'partially_succeeded', 'failed', 'cancelled') AND EXISTS (
-			SELECT 1 FROM legs l JOIN run_steps st ON st.id = l.step_id AND st.use IN ('lambda-deploy', 'restore-lambda')
+			SELECT 1 FROM legs l JOIN run_steps st ON st.id = l.step_id AND st.use IN ('lambda-deploy', 'lambda-alias', 'lambda-shift', 'restore-lambda')
 			JOIN operations o ON o.leg_id = l.id AND o.name = 'update-alias'
 			  AND (o.state = 'done' OR (o.state = 'intended' AND l.state = 'succeeded'))
+			  AND NOT EXISTS (SELECT 1 FROM operations rv WHERE rv.leg_id = o.leg_id AND rv.name = 'revert-alias' AND rv.state = 'done'
+			    AND rv.seq > o.seq AND rv.intent ->> 'function' = o.intent ->> 'function' AND rv.intent ->> 'alias' = o.intent ->> 'alias')
 			WHERE l.run_id = r.id AND l.kind = 'step' AND l.service = $1))
 		   OR (r.state IN ('succeeded', 'partially_succeeded', 'failed', 'cancelled') AND EXISTS (
 			SELECT 1 FROM legs l JOIN run_steps st ON st.id = l.step_id AND st.use IN ('cf-origin', 'restore-cf-origin')

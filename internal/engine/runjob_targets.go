@@ -9,7 +9,8 @@ import (
 
 // The targets other than a service's task definition and config files whose
 // state a started job's plan records as the state it expects to find and
-// replace: a Lambda alias (lambda-deploy) and the version and origin of a
+// replace: a Lambda alias (lambda-deploy, lambda-alias, lambda-shift, for each
+// function of the step) and the version and origin of a
 // CloudFront distribution (cf-origin). For each, rebaseOnTree takes the state
 // from the last done operation of the tree on that target, but only from an
 // operation that recorded the resulting state itself; one that did not leaves
@@ -21,7 +22,7 @@ import (
 // what an earlier job wrote to S3 is refused, or uses the version it planned.
 
 // treeTargetOperations are the operation names these targets are changed by.
-var treeTargetOperations = []string{"update-alias", "update-origin"}
+var treeTargetOperations = []string{"update-alias", "revert-alias", "update-origin"}
 
 // targetState is what the tree's done operations left, in the order they were done.
 type targetState struct {
@@ -34,7 +35,7 @@ func newTargetState(ops []store.TreeOperation) targetState {
 	state := targetState{alias: map[string]string{}, version: map[string]string{}, origin: map[string]string{}}
 	for _, op := range ops {
 		switch op.Name {
-		case "update-alias":
+		case "update-alias", "revert-alias": // a revert leaves the alias at the version it was moved back to
 			var moved struct{ Function, Region, Alias, To string }
 			if json.Unmarshal(op.Intent, &moved) == nil && moved.Function != "" && moved.Alias != "" && moved.To != "" {
 				state.alias[moved.Function+"\x00"+moved.Region+"\x00"+moved.Alias] = moved.To
@@ -69,7 +70,7 @@ func (s targetState) rebase(steps []manifest.StepPlan) []manifest.StepPlan {
 	for i := range out {
 		step := &out[i]
 		switch {
-		case step.Use == "lambda-deploy" && step.Lambda != nil:
+		case isAliasMovingLambdaStep(step.Use) && (step.Lambda != nil || len(step.Lambdas) > 0):
 			s.rebaseAlias(step)
 		case step.Use == "cf-origin" && step.CFOrigin != nil:
 			s.rebaseOrigin(step)
@@ -78,12 +79,39 @@ func (s targetState) rebase(steps []manifest.StepPlan) []manifest.StepPlan {
 	return out
 }
 
+// isAliasMovingLambdaStep says the step's plan pins the alias it moves.
+func isAliasMovingLambdaStep(use string) bool {
+	return use == "lambda-deploy" || use == "lambda-alias" || use == "lambda-shift"
+}
+
+// rebaseAlias takes, for each function of the step, the version its alias
+// points at from what the tree left there, and with it that the alias is no
+// longer split. For lambda-alias and lambda-shift it says again whether the
+// alias is already where the step points it.
 func (s targetState) rebaseAlias(step *manifest.StepPlan) {
-	lambda := *step.Lambda
-	if to, ok := s.alias[lambda.Function+"\x00"+lambda.Region+"\x00"+lambda.Alias]; ok && lambda.Alias != "" {
-		lambda.AliasVersion = to
+	if step.Lambda != nil {
+		lambda := s.rebasedLambda(step.Use, *step.Lambda)
 		step.Lambda = &lambda
 	}
+	if len(step.Lambdas) > 0 {
+		lambdas := make([]manifest.PlannedLambda, len(step.Lambdas))
+		for i, lambda := range step.Lambdas {
+			lambdas[i] = s.rebasedLambda(step.Use, lambda)
+		}
+		step.Lambdas = lambdas
+	}
+}
+
+func (s targetState) rebasedLambda(use string, lambda manifest.PlannedLambda) manifest.PlannedLambda {
+	to, ok := s.alias[lambda.Function+"\x00"+lambda.Region+"\x00"+lambda.Alias]
+	if !ok || lambda.Alias == "" {
+		return lambda
+	}
+	lambda.AliasVersion, lambda.AliasWeights = to, nil
+	if use != "lambda-deploy" && lambda.TargetVersion != "" {
+		lambda.InPlace = lambda.AliasVersion == lambda.TargetVersion
+	}
+	return lambda
 }
 
 // rebaseOrigin takes the configuration version the tree's last update of the

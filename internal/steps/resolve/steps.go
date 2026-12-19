@@ -369,10 +369,10 @@ func (s *serviceRun) stepPlanOf(step spec.Step) manifest.StepPlan {
 		plan.Set = &manifest.GroupSizes{Min: sizeOf(step.Min), Max: sizeOf(step.Max), Desired: sizeOf(step.Desired)}
 	case "lambda-deploy":
 		plan.From = step.From
-		plan.Lambda = s.plannedLambda(step.Alias)
+		plan.Lambda, plan.Lambdas = s.plannedLambdaDeploy(step.Alias)
 	case "lambda-invoke":
 		plan.Payload, plan.Qualifier, plan.ExpectText = step.EffectivePayload(), step.Qualifier, step.ExpectText
-		plan.Lambda = s.plannedLambda("")
+		plan.Lambda = s.plannedLambdaInvoke(step)
 	case spec.ActionLambdaAlias, spec.ActionLambdaShift:
 		// the functions, and the alias each is pinned at, are filled by the plan of the step
 	case spec.ActionLambdaCheck:

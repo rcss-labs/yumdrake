@@ -47,9 +47,15 @@ func SourceStepName(restoreStep string) (string, bool) {
 }
 
 // LambdaOperations are the operation names that point a function's alias at a
-// version (a lambda-deploy, or a restore-lambda). A service with one done has an
-// alias to point back. A lambda-deploy without an alias records none.
+// version (a lambda-deploy, lambda-alias, lambda-shift, or a restore-lambda). A
+// service with one done has an alias to point back. A lambda-deploy without an
+// alias records none.
 var LambdaOperations = []string{"update-alias"}
+
+// LambdaRevertOperation is the operation that moves an alias back after a step
+// moved it and a later move of the same leg failed (or a shift's check did): a
+// move the same leg reverted afterwards is not something to restore.
+const LambdaRevertOperation = "revert-alias"
 
 // RestoreLambdaUse is the internal action of a step that points an alias back.
 const RestoreLambdaUse = "restore-lambda"
@@ -293,31 +299,51 @@ func LoadRestoreScopes(ctx context.Context, db store.DBTX, runID int64) (Restore
 		}
 		scopes[op.Service].Publishes = append(scopes[op.Service].Publishes, source)
 	}
-	intents, err := store.AppliedStepIntents(ctx, db, runID, LambdaOperations...)
+	intents, err := store.AppliedStepIntents(ctx, db, runID, append(slices.Clone(LambdaOperations), LambdaRevertOperation)...)
 	if err != nil {
 		return nil, err
 	}
-	seen = map[string]bool{}
-	for _, op := range intents { // one source per service and step, as for publishes
-		if op.Use != "lambda-deploy" && op.Use != RestoreLambdaUse {
+	// A move the same leg moved back afterwards (a revert-alias of the same
+	// function and alias recorded after it) is not a source of a restore.
+	type aliasOf struct {
+		leg             int64
+		function, alias string
+	}
+	revertedAt := map[aliasOf]int{}
+	for _, op := range intents {
+		if op.Operation != LambdaRevertOperation {
 			continue
 		}
-		if key := op.Service + "\x00" + op.Step; seen[key] {
+		var reverted struct{ Function, Alias string }
+		if json.Unmarshal(op.Intent, &reverted) == nil {
+			revertedAt[aliasOf{op.LegID, reverted.Function, reverted.Alias}] = max(revertedAt[aliasOf{op.LegID, reverted.Function, reverted.Alias}], op.Seq)
+		}
+	}
+	seen = map[string]bool{}
+	for _, op := range intents { // one source per service, step and function
+		if op.Operation != LambdaOperations[0] || (op.Use != "lambda-deploy" && op.Use != "lambda-alias" && op.Use != "lambda-shift" && op.Use != RestoreLambdaUse) {
 			continue
-		} else {
-			seen[key] = true
 		}
 		var moved struct {
 			Function, Region, Alias, From, To string
+			FromWeights                       map[string]float64 `json:"from_weights"`
 		}
 		if json.Unmarshal(op.Intent, &moved) != nil || moved.Function == "" || moved.Alias == "" || moved.To == "" || moved.From == "" {
 			continue // an operation that does not say what it moved cannot be undone
+		}
+		if revertedSeq := revertedAt[aliasOf{op.LegID, moved.Function, moved.Alias}]; revertedSeq > op.Seq {
+			continue
+		}
+		if key := op.Service + "\x00" + op.Step + "\x00" + moved.Function; seen[key] {
+			continue
+		} else {
+			seen[key] = true
 		}
 		if scopes[op.Service] == nil {
 			scopes[op.Service] = &RestoreScope{}
 		}
 		scopes[op.Service].Lambdas = append(scopes[op.Service].Lambdas, LambdaSource{
-			Step: op.Step, Use: op.Use, Function: moved.Function, Region: moved.Region, Alias: moved.Alias, From: moved.From, To: moved.To,
+			Step: op.Step, Use: op.Use, Function: moved.Function, Region: moved.Region, Alias: moved.Alias, From: moved.From, To: moved.To, FromWeights: moved.FromWeights,
 		})
 	}
 	origins, err := store.AppliedStepIntents(ctx, db, runID, OriginOperations...)
