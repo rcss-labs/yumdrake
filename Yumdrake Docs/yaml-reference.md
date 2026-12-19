@@ -663,7 +663,10 @@ These actions give outputs without declaring any: they are always there, `output
 
 | Action | Outputs |
 |---|---|
-| `lambda-deploy` | `version`, `code_sha256` |
+| `lambda-deploy` | `version`, `code_sha256`, `versions` |
+| `lambda-alias` | `version`, `previous`, `versions` |
+| `lambda-shift` | `version`, `previous`, `versions` |
+| `lambda-check` | `invocations`, `errors`, `error_rate`, `throttles`, `p99_ms`, `iterator_age_ms` |
 | `lambda-invoke` | `status`, `result` |
 | `http-request` | `status`, `result` |
 | `ecs-run-task` | `task_id`, `exit_code` |

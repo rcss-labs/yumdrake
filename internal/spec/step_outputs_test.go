@@ -24,8 +24,8 @@ func TestFixedOutputsKnowTheDoOfTheStep(t *testing.T) {
 		{"rds-action", "stop", nil},
 		{"rds-action", "start", nil},
 		{"rds-action", "reboot", nil},
-		{"lambda-deploy", "", []string{"version", "code_sha256"}},
-		{"lambda-deploy", "anything", []string{"version", "code_sha256"}},
+		{"lambda-deploy", "", []string{"version", "code_sha256", "versions"}},
+		{"lambda-deploy", "anything", []string{"version", "code_sha256", "versions"}},
 		{"ec2-action", "stop", nil},
 	}
 	for _, tc := range cases {

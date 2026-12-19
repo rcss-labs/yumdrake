@@ -70,6 +70,10 @@ type LambdaSource struct {
 	Alias     string
 	// From is the version the alias pointed at before; To the one it was moved to.
 	From, To string
+	// FromWeights are the additional version weights the alias had before (a
+	// lambda-alias that reset a split alias records them as from_weights);
+	// nil for an alias that was on one version.
+	FromWeights map[string]float64
 }
 
 // OriginOperations are the operation names that point a behaviour of a

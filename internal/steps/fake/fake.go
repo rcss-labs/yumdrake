@@ -229,6 +229,9 @@ func deploySteps(r Registrar, f *fakes) {
 		{"terraducktel-drift", "pretending to read the drift report of the workspace", "the pretend workspace has not drifted"},
 		{"snyk-check", "pretending to read Snyk's findings of the image", "the pretend image passed the Snyk gate"},
 		{"restore-lambda", "pointing the pretend function's alias back", "the pretend alias is back"},
+		{"lambda-alias", "pointing the pretend function's alias at a version", "the pretend alias points at the version"},
+		{"lambda-shift", "shifting the pretend alias's traffic step by step", "the pretend alias sends all traffic to the new version"},
+		{"lambda-check", "reading the pretend function's metrics", "the pretend function's metrics are within bounds"},
 	} {
 		r.Register(action.use, withFakeOutputs(action.use, executorFunc(f.versionless(action.use, action.doing, action.done))))
 	}
@@ -248,6 +251,8 @@ var fakeOutputs = map[string]string{
 	"digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000", "verdict": "pass",
 	"revision": "1", "changed": "false",
 	"drifted": "false", "detected_at": "2026-01-01T00:00:00Z",
+	"versions": `{"pretend-function":"1"}`, "previous": "0",
+	"invocations": "1", "errors": "0", "error_rate": "0", "throttles": "0", "p99_ms": "1", "iterator_age_ms": "0",
 }
 
 // withFakeOutputs gives a succeeded pretend step the outputs of its action.

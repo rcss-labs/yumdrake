@@ -62,7 +62,7 @@ func (r *restoreExecutor) Execute(ctx context.Context, env runner.Env, task queu
 	l.cl = x.d.Clients(cfg)
 
 	res := Result{Function: pin.Function, Region: pin.Region, Alias: pin.Alias, Version: pin.BackTo, PreviousVersion: pin.SetVersion, Package: fmt.Sprintf("restore of run #%d", pin.SourceRun)}
-	aliasNow, err := l.readAlias()
+	aliasNow, err := l.readAlias(pin.Function, pin.Alias)
 	if err != nil {
 		return *l.readFailed("alias "+pin.Alias, "lambda:GetAlias", err)
 	}
@@ -82,7 +82,7 @@ func (r *restoreExecutor) Execute(ctx context.Context, env runner.Env, task queu
 	}
 
 	needed := func() (bool, error) {
-		now, err := l.readAlias()
+		now, err := l.readAlias(pin.Function, pin.Alias)
 		switch {
 		case err != nil:
 			return false, err

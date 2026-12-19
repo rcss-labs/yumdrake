@@ -52,8 +52,11 @@ var outputReadableFields = map[string]string{
 // it has none, and a name that is not in its row cannot be read: the reader
 // check, the executors and the reference all follow this table.
 var fixedOutputs = map[string][]string{
-	"lambda-deploy":      {"version", "code_sha256"},
+	"lambda-deploy":      {"version", "code_sha256", "versions"},
 	"lambda-invoke":      {"status", "result"},
+	ActionLambdaAlias:    {"version", "previous", "versions"},
+	ActionLambdaShift:    {"version", "previous", "versions"},
+	ActionLambdaCheck:    {"invocations", "errors", "error_rate", "throttles", "p99_ms", "iterator_age_ms"},
 	"ecs-run-task":       {"task_id", "exit_code"},
 	"ecs-deploy":         {"task_definition", "image_digest"},
 	"s3-publish":         {"location"},

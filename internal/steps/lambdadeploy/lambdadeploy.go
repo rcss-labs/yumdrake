@@ -35,6 +35,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptrace"
@@ -50,7 +51,9 @@ import (
 	lambdatypes "github.com/aws/aws-sdk-go-v2/service/lambda/types"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 
+	"github.com/rcss-labs/yumdrake/internal/approval"
 	"github.com/rcss-labs/yumdrake/internal/awsx"
+	"github.com/rcss-labs/yumdrake/internal/lambdametrics"
 	"github.com/rcss-labs/yumdrake/internal/manifest"
 	"github.com/rcss-labs/yumdrake/internal/queue"
 	"github.com/rcss-labs/yumdrake/internal/runner"
@@ -60,11 +63,19 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/workspace"
 )
 
-// Operation names. A restore finds what to undo from the done "update-alias".
+// Operation names. A restore finds what to undo from the done "update-alias":
+// every step that leaves an alias somewhere new (lambda-deploy, lambda-alias,
+// the last step of a lambda-shift, restore-lambda) records that move as one,
+// with the intent {function, region, alias, from, to} (and from_weights when
+// the alias was split before). A lambda-shift's moves of the weights in
+// between are "shift-alias", and its move back after a failed check
+// "revert-alias": neither is a source of a restore.
 const (
 	OpUpdateCode     = "update-code"
 	OpPublishVersion = "publish-version"
 	OpUpdateAlias    = "update-alias"
+	OpShiftAlias     = "shift-alias"
+	OpRevertAlias    = "revert-alias"
 )
 
 const (
@@ -125,9 +136,18 @@ type Deps struct {
 	PollEvery       time.Duration // default 3s
 	DefaultTimeout  time.Duration // default 10m
 	Clock           Clock         // nil means real time
+	// Approvals decides the lambda-alias and lambda-shift steps that name
+	// approve; nil fails such a step before it changes anything.
+	Approvals approval.Waiter
+	// Evaluator builds the check evaluator of a lambda-shift over the
+	// CloudWatch client; nil means lambdametrics.New.
+	Evaluator func(api lambdametrics.CloudWatchAPI) lambdametrics.Evaluator
 }
 
 // Result is the leg's result. A restore reads Alias, Version and PreviousVersion.
+// For a service with several functions, Function, Version, PreviousVersion
+// and CodeSHA256 are empty and Functions holds one entry per function, in the
+// order of the block; lambda-shift's to: step reads the versions from it.
 type Result struct {
 	Function        string `json:"function"`
 	Region          string `json:"region"`
@@ -138,6 +158,43 @@ type Result struct {
 	Package         string `json:"package"`
 	// Unchanged says the function already held the package, so no update was made.
 	Unchanged bool `json:"unchanged,omitempty"`
+	// Functions are the per-function results of a service with several functions.
+	Functions []FunctionResult `json:"functions,omitempty"`
+}
+
+// FunctionResult is one function's part of a several-function leg.
+type FunctionResult struct {
+	Function        string `json:"function"`
+	Alias           string `json:"alias,omitempty"`
+	Version         string `json:"version,omitempty"`
+	PreviousVersion string `json:"previous_version,omitempty"`
+	CodeSHA256      string `json:"code_sha256,omitempty"`
+	Unchanged       bool   `json:"unchanged,omitempty"`
+	// State is what became of the function: "succeeded", or for a leg that
+	// failed "moved back" (its alias was put back after another function's
+	// move failed), "not moved", "failed" or "unknown".
+	State string `json:"state,omitempty"`
+	// Detail says why, for a State other than succeeded.
+	Detail string `json:"detail,omitempty"`
+}
+
+// PublishedVersions reads a lambda-deploy leg's Result: the version it
+// published for each function. A single-function result gives one entry.
+func PublishedVersions(result []byte) (map[string]string, error) {
+	var res Result
+	if err := json.Unmarshal(result, &res); err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	for _, fn := range res.Functions {
+		if fn.Version != "" {
+			out[fn.Function] = fn.Version
+		}
+	}
+	if len(res.Functions) == 0 && res.Function != "" && res.Version != "" {
+		out[res.Function] = res.Version
+	}
+	return out, nil
 }
 
 type executor struct{ d Deps }
@@ -170,6 +227,9 @@ func New(d Deps) runner.Executor {
 	}
 	if d.Clock == nil {
 		d.Clock = realClock{}
+	}
+	if d.Evaluator == nil {
+		d.Evaluator = lambdametrics.New
 	}
 	return &executor{d: d}
 }
@@ -231,6 +291,11 @@ type leg struct {
 	codeUpdated bool
 	// alias is what the last read of the alias found.
 	alias aliasState
+	// keySuffix tells apart the operation keys of the changes of one leg that
+	// share a name: "" on a single-function leg (its keys are what they always
+	// were), ":<function>" (and more, such as a lambda-shift's step) when a leg
+	// changes several functions. change and nextTry append it to name:leg.
+	keySuffix string
 	// objectClient and objectETag check an unversioned S3 package right before the update.
 	objectClient workspace.S3
 	objectETag   string
@@ -247,6 +312,8 @@ type aliasState struct {
 	revision string
 	// split says the alias sends part of its traffic to a second version.
 	split bool
+	// weights are the additional version weights when split (nil otherwise).
+	weights map[string]float64
 }
 
 // Execute runs the step for one service.
@@ -478,7 +545,7 @@ func (l *leg) deploy() queue.Outcome {
 	if len(l.ops) == 0 && alias != "" {
 		// Another deployment moved the alias since planning: the version a
 		// restore would go back to is no longer the one this run found.
-		live, err := l.readAlias()
+		live, err := l.readAlias(function, alias)
 		switch {
 		case err != nil:
 			return *l.readFailed("alias "+alias, "lambda:GetAlias", err)
@@ -673,11 +740,11 @@ func (l *leg) saveSettled() {
 
 // nextTry is the try number after the last key an earlier attempt used for name.
 func (l *leg) nextTry(name string) int {
-	base := name + ":" + strconv.FormatInt(l.task.Leg.ID, 10)
+	base := l.keyBase(name)
 	next := 1
 	for _, op := range l.ops {
-		if op.Name != name {
-			continue
+		if op.Name != name || (op.Key != base && !strings.HasPrefix(op.Key, base+":t")) {
+			continue // another function's (or another shift step's) change of the same name
 		}
 		try := 1
 		if rest, found := strings.CutPrefix(op.Key, base+":t"); found {
@@ -688,6 +755,11 @@ func (l *leg) nextTry(name string) int {
 		next = max(next, try+1)
 	}
 	return next
+}
+
+// keyBase is the key of the first try of the change called name.
+func (l *leg) keyBase(name string) string {
+	return name + ":" + strconv.FormatInt(l.task.Leg.ID, 10) + l.keySuffix
 }
 
 func (l *leg) hasOp(name string) bool {
@@ -931,19 +1003,22 @@ func (l *leg) findPublished() (string, error) {
 	}
 }
 
-// readAlias reads the alias and keeps what it found: its version, its revision
-// and whether it splits traffic.
-func (l *leg) readAlias() (aliasState, error) {
+// readAlias reads the alias of function and keeps what it found: its version,
+// its revision and whether (and how) it splits traffic.
+func (l *leg) readAlias(function, alias string) (aliasState, error) {
 	var state aliasState
 	err := resolve.Retry(l.ctx, 4, time.Second, func(ctx context.Context) error {
 		callCtx, cancel := context.WithTimeout(ctx, resolve.CallTimeout)
 		defer cancel()
 		out, err := l.cl.Lambda.GetAlias(callCtx, &lambda.GetAliasInput{
-			FunctionName: aws.String(l.plan.Lambda.Function), Name: aws.String(l.plan.Lambda.Alias),
+			FunctionName: aws.String(function), Name: aws.String(alias),
 		})
 		if err == nil {
 			state = aliasState{version: aws.ToString(out.FunctionVersion), revision: aws.ToString(out.RevisionId)}
-			state.split = out.RoutingConfig != nil && len(out.RoutingConfig.AdditionalVersionWeights) > 0
+			if out.RoutingConfig != nil && len(out.RoutingConfig.AdditionalVersionWeights) > 0 {
+				state.split = true
+				state.weights = maps.Clone(out.RoutingConfig.AdditionalVersionWeights)
+			}
 		}
 		return err
 	})
@@ -973,7 +1048,7 @@ var errAliasMoved = errors.New("the alias points at another version")
 func (l *leg) moveAlias() *queue.Outcome {
 	function, alias := l.plan.Lambda.Function, l.plan.Lambda.Alias
 	needed := func() (bool, error) {
-		live, err := l.readAlias()
+		live, err := l.readAlias(function, alias)
 		if err != nil {
 			return false, err
 		}
@@ -1008,6 +1083,18 @@ func (l *leg) aliasInput(function, alias, version string) *lambda.UpdateAliasInp
 	if l.alias.revision != "" {
 		input.RevisionId = aws.String(l.alias.revision)
 	}
+	return input
+}
+
+// routingInput points the alias at primary with the additional version
+// weights (nil or empty: primary alone, any split cleared), only if its
+// revision is still the one the last read found. lambda-alias, lambda-shift
+// and a restore of a split use it; lambda-deploy's move keeps aliasInput.
+func (l *leg) routingInput(function, alias, primary string, weights map[string]float64) *lambda.UpdateAliasInput {
+	input := l.aliasInput(function, alias, primary)
+	routing := map[string]float64{}
+	maps.Copy(routing, weights)
+	input.RoutingConfig = &lambdatypes.AliasRoutingConfiguration{AdditionalVersionWeights: routing}
 	return input
 }
 
@@ -1246,7 +1333,7 @@ func (l *leg) callContext() (context.Context, context.CancelFunc) {
 // is empty when the live state already had the change. first is the try whose
 // key is asked first (1 for the change's own key).
 func (l *leg) change(first int, name, label, api string, intent any, needed func() (bool, error), call func(ctx context.Context) (any, error)) (store.Op, *queue.Outcome) {
-	base := name + ":" + strconv.FormatInt(l.task.Leg.ID, 10)
+	base := l.keyBase(name)
 	todo, err := needed()
 	if out := l.readOutcome(label, api, err); out != nil {
 		return store.Op{}, out

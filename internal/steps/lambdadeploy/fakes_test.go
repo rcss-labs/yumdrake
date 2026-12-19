@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"sync"
 	"time"
@@ -360,7 +361,16 @@ func (f *fakeLambda) UpdateAlias(_ context.Context, in *lambda.UpdateAliasInput,
 		return nil, refusal(412, "PreconditionFailedException") // the alias changed since it was read
 	}
 	f.aliasRevision[name]++
-	f.aliases[aws.ToString(in.Name)] = aws.ToString(in.FunctionVersion)
+	if in.FunctionVersion != nil {
+		f.aliases[name] = aws.ToString(in.FunctionVersion)
+	}
+	if in.RoutingConfig != nil { // an empty map clears the split, as in AWS
+		if len(in.RoutingConfig.AdditionalVersionWeights) == 0 {
+			delete(f.routing, name)
+		} else {
+			f.routing[name] = maps.Clone(in.RoutingConfig.AdditionalVersionWeights)
+		}
+	}
 	if err := f.inject(f.after, "lambda:UpdateAlias"); err != nil {
 		return nil, err
 	}

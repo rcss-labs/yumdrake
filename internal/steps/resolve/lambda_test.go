@@ -2,6 +2,7 @@ package resolve_test
 
 import (
 	"context"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -211,7 +212,7 @@ func TestLambdaDeployPlanPinsTheFunctionTheAliasAndTheS3Object(t *testing.T) {
 	}
 	plan := lambdaPlanOf(t, m)
 	wantLambda := manifest.PlannedLambda{Function: fnName, Region: region, PackageType: "Zip", CodeSHA256: "oldhash=", Alias: "live", AliasVersion: "7", Restorable: true}
-	if plan.Use != "lambda-deploy" || plan.From != "s3://builds/orders/1.2.3.zip" || plan.Lambda == nil || *plan.Lambda != wantLambda {
+	if plan.Use != "lambda-deploy" || plan.From != "s3://builds/orders/1.2.3.zip" || plan.Lambda == nil || !reflect.DeepEqual(*plan.Lambda, wantLambda) {
 		t.Errorf("plan = %+v lambda %+v", plan, plan.Lambda)
 	}
 	if plan.Source == nil || len(plan.Source.Objects) != 1 || plan.Source.Objects[0].Key != "orders/1.2.3.zip" || plan.Source.Objects[0].VersionID != "ver-1" || plan.Source.Objects[0].ETag == "" {
@@ -565,7 +566,7 @@ func TestARestoreOfAFunctionPinsTheVersionToPointBackToAndTheOneItMustStillHold(
 		t.Fatalf("steps = %+v", orders.Steps)
 	}
 	want := manifest.RestoreLambda{SourceRun: sourceRunID, SourceStep: "deploy-fn", Function: fnName, Region: region, Alias: "live", BackTo: "7", SetVersion: "8", AliasNow: "8"}
-	if got := orders.Steps[0].RestoreLambda; got == nil || *got != want {
+	if got := orders.Steps[0].RestoreLambda; got == nil || !reflect.DeepEqual(*got, want) {
 		t.Errorf("restore pin = %+v, want %+v", got, want)
 	}
 	for _, name := range []string{"alias unchanged deploy-fn", "previous version exists deploy-fn"} {

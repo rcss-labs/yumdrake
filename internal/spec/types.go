@@ -221,18 +221,22 @@ func (s TagSelector) LockResource(kind, account string) string {
 	return kind + ":" + account + ":" + s.Region + ":" + strings.Join(pairs, ",")
 }
 
-// LambdaBlock names the one Lambda function of a service in an environment, in
-// the environment's own account.
+// LambdaBlock names the Lambda functions of a service in an environment, in
+// the environment's own account: one with function, or several with functions
+// (exactly one of the two is set; see Names and Multi).
 type LambdaBlock struct {
-	Function string `json:"function"`
-	Region   string `json:"region"`
-	Line     int    `json:"line,omitempty"`
+	Function string `json:"function,omitempty"`
+	// Functions are the names of a service with several functions, in the
+	// order written; nil for a block with function.
+	Functions []string `json:"functions,omitempty"`
+	Region    string   `json:"region"`
+	Line      int      `json:"line,omitempty"`
 }
 
-// LockResource is the name a run locks for the function: account, region and
-// function name.
+// LockResource is the name a run locks for the one function of a block with
+// function: account, region and function name. See LockResourceOf.
 func (b LambdaBlock) LockResource(account string) string {
-	return "lambda:" + account + ":" + b.Region + ":" + b.Function
+	return b.LockResourceOf(account, b.Function)
 }
 
 // LogsBlock names a CloudWatch log group and its region, in the environment's
@@ -331,9 +335,13 @@ type Step struct {
 	// From is the s3:// object or workspace path (shared with s3-action).
 	Alias string `json:"alias,omitempty"`
 	// lambda-invoke: the JSON text sent ("" means {}), and the alias or
-	// version number called ("" means the unpublished code).
+	// version number called ("" means the unpublished code). lambda-check
+	// reads the metrics of Qualifier ("" means the whole function).
 	Payload   string `json:"payload,omitempty"`
 	Qualifier string `json:"qualifier,omitempty"`
+	// Lambda holds the fields of lambda-alias, lambda-shift and lambda-check,
+	// and the function selector of lambda-invoke; see LambdaStep.
+	Lambda *LambdaStep `json:"lambda,omitempty"`
 
 	// asg-action with do: set: a whole number written out, or text with
 	// placeholders that must fill in to one; "" means not set.

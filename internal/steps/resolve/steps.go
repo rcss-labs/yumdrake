@@ -162,6 +162,12 @@ func (s *serviceRun) planSteps(ctx context.Context) {
 			s.planLambdaDeploy(ctx, expanded, &plan)
 		case step.Use == "lambda-invoke":
 			s.planLambdaInvoke(ctx, expanded, &plan)
+		case step.Use == spec.ActionLambdaAlias:
+			s.planLambdaAlias(ctx, expanded, &plan)
+		case step.Use == spec.ActionLambdaShift:
+			s.planLambdaShift(ctx, expanded, &plan)
+		case step.Use == spec.ActionLambdaCheck:
+			s.planLambdaCheck(ctx, expanded, &plan)
 		case step.Use == "events-rule":
 			s.planRules(ctx, expanded, &plan)
 		case step.Use == "ecs-scale":
