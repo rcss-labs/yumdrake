@@ -99,6 +99,16 @@ var fixedOutputsDo = map[string]string{"rds-action": "snapshot", ActionK8sCronJo
 // GitHub's, but they are fixed in shape and carry nothing a function chose.)
 var outsideOutputs = map[string][]string{"lambda-invoke": {"result"}, "http-request": {"result"}}
 
+// givenOnlyOutputs are the fixed outputs that are stored only when the leg
+// gives them, instead of as "" like every other: lambda-deploy's versions,
+// which only a service with several functions gives, so that the stored
+// outputs of a single-function service stay what they always were.
+var givenOnlyOutputs = map[string][]string{"lambda-deploy": {"versions"}}
+
+// GivenOnlyOutput says whether the named fixed output of the action is
+// stored only when the leg gives it (see givenOnlyOutputs).
+func GivenOnlyOutput(use, name string) bool { return contains(givenOnlyOutputs[use], name) }
+
 // OutsideOutput says whether the named fixed output of the action is a value
 // from outside Yumdrake (see outsideOutputs).
 func OutsideOutput(use, name string) bool { return contains(outsideOutputs[use], name) }

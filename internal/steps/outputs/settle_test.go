@@ -34,6 +34,15 @@ func TestSettleKeepsExactlyTheOutputsOfTheAction(t *testing.T) {
 	if !reflect.DeepEqual(got, map[string]string{"version": "7", "code_sha256": ""}) {
 		t.Errorf("got %v", got)
 	}
+	// A single-function lambda-deploy gives no versions: its stored outputs stay what they were.
+	got, _ = Settle("lambda-deploy", "", map[string]string{"version": "7", "code_sha256": "abc="}, nil)
+	if !reflect.DeepEqual(got, map[string]string{"version": "7", "code_sha256": "abc="}) {
+		t.Errorf("single-function deploy: got %v", got)
+	}
+	got, _ = Settle("lambda-deploy", "", map[string]string{"code_sha256": "abc=", "versions": `{"a":"3"}`}, nil)
+	if !reflect.DeepEqual(got, map[string]string{"version": "", "code_sha256": "abc=", "versions": `{"a":"3"}`}) {
+		t.Errorf("several-function deploy: got %v", got)
+	}
 	if got, _ := Settle("verify", "", map[string]string{"x": "y"}, nil); len(got) != 0 {
 		t.Errorf("an action without outputs stores none, got %v", got)
 	}
