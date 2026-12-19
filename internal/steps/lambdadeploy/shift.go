@@ -603,6 +603,12 @@ func (s *shiftLeg) revert(state, reason, detail string) queue.Outcome {
 		s.env.Log("error", short+".")
 		return s.end("unknown", short, firstFailure.FailureDetail)
 	}
+	if len(kept) == 0 {
+		// Every alias is confirmed back on the old version: an earlier attempt's
+		// unanswered move is settled, so the leg ends failed, not unknown.
+		delete(s.pending, OpShiftAlias)
+		delete(s.pending, OpUpdateAlias)
+	}
 	short := reason
 	switch {
 	case len(back) > 0 && !s.multi:
