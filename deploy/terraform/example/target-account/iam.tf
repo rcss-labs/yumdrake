@@ -43,8 +43,9 @@ locals {
   eks_nodegroup_arns = ["arn:${local.partition}:eks:*:${local.account_id}:nodegroup/*/*/*"]
   eks_addon_arns     = ["arn:${local.partition}:eks:*:${local.account_id}:addon/*/*/*"]
 
-  # lambda-deploy, lambda-invoke and restore-lambda act only on the functions the
-  # operator names, in any region: the function itself and its alias and version
+  # lambda-deploy, lambda-alias, lambda-shift, lambda-check, lambda-invoke and
+  # restore-lambda act only on the functions the operator names (one or several
+  # per service), in any region: the function itself and its alias and version
   # forms (function:name:qualifier).
   lambda_function_arns = flatten([
     for name in var.lambda_function_names : [
@@ -656,9 +657,10 @@ data "aws_iam_policy_document" "deployment" {
     }
   }
 
-  # lambda-deploy, lambda-invoke and restore-lambda. Reading a function, its
-  # versions and its aliases is separate from changing or calling one, so the
-  # plan checks hold no permission to change anything.
+  # lambda-deploy, lambda-alias, lambda-shift, lambda-check, lambda-invoke and
+  # restore-lambda. Reading a function, its versions and its aliases is separate
+  # from changing or calling one, so the plan checks hold no permission to change
+  # anything.
   dynamic "statement" {
     for_each = local.has_lambda_functions ? [1] : []
     content {
@@ -674,6 +676,19 @@ data "aws_iam_policy_document" "deployment" {
       sid       = "UpdatePublishPointAndCallNamedFunctions"
       actions   = ["lambda:UpdateFunctionCode", "lambda:PublishVersion", "lambda:UpdateAlias", "lambda:InvokeFunction"]
       resources = local.lambda_function_arns
+    }
+  }
+
+  # lambda-check and lambda-shift read the AWS/Lambda metrics of the named functions
+  # and the states of the alarms a check names. Both calls only read. GetMetricData
+  # takes no resource ARN, and DescribeAlarms stays on "*" so a check can name alarms
+  # in any region without this policy listing them; the plan checks the names exist.
+  dynamic "statement" {
+    for_each = local.has_lambda_functions ? [1] : []
+    content {
+      sid       = "ReadLambdaMetricsAndAlarmStatesForChecks"
+      actions   = ["cloudwatch:GetMetricData", "cloudwatch:DescribeAlarms"]
+      resources = ["*"]
     }
   }
 

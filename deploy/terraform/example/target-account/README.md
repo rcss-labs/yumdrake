@@ -72,9 +72,12 @@ account Yumdrake itself runs in).
   task definition uses `ecs:DescribeServices` and `ecs:DescribeTaskDefinition`, which it has.
   With `enable_lambda` (default false) and the function names in `lambda_function_names` it reads the
   named functions, their versions and aliases, and updates the code of, publishes a version of, points an alias of and calls
-  those functions (`lambda-deploy`, `lambda-invoke`), in any region of this account, and no other function. It also reads object
+  those functions (`lambda-deploy`, `lambda-alias`, `lambda-shift`, `lambda-invoke`; `lambda-check` only reads them),
+  in any region of this account, and no other function. It also reads object
   versions in `build_bucket_names` and the layers of images in the named ECR repositories,
   which Lambda reads with the caller's permissions when it takes a package.
+  `lambda-check` and `lambda-shift` read CloudWatch metrics (`cloudwatch:GetMetricData`) and alarm states
+  (`cloudwatch:DescribeAlarms`) with resource `*`, since the calls take no finer resource for metrics.
   The discovery role may also list `build_bucket_names` and read the head of
   their objects, to offer the folders of a build bucket as versions.
 
