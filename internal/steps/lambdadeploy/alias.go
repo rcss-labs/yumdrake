@@ -16,6 +16,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/spec"
 	"github.com/rcss-labs/yumdrake/internal/steps/resolve"
 	"github.com/rcss-labs/yumdrake/internal/steps/taskleg"
+	"github.com/rcss-labs/yumdrake/internal/store"
 )
 
 // aliasExecutor is the "lambda-alias" executor: it points an existing alias of
@@ -64,6 +65,9 @@ type aliasRun struct {
 	targets []manifest.PlannedLambda
 	several bool
 	clients map[string]Clients // by region
+	// pend is, per function, what an earlier attempt left intended and this one
+	// has not settled; l.pending points at the entry of the function at hand.
+	pend []map[string]bool
 }
 
 // at points the leg at function i: its plan entry, clients and operation keys.
@@ -71,6 +75,9 @@ func (r *aliasRun) at(i int) manifest.PlannedLambda {
 	t := r.targets[i]
 	r.l.plan.Lambda = &r.targets[i]
 	r.l.cl = r.clients[t.Region]
+	if i < len(r.pend) {
+		r.l.pending = r.pend[i]
+	}
 	r.l.keySuffix = ""
 	if r.several {
 		r.l.keySuffix = ":" + t.Function
@@ -132,11 +139,15 @@ func (a *aliasExecutor) Execute(ctx context.Context, env runner.Env, task queue.
 		return l.end("unknown", "could not read the leg's earlier operations", resolve.ErrorDetail("reading operations", err))
 	}
 	l.ops = ops
-	for _, op := range ops {
-		if op.State == "intended" {
-			l.pending[op.Name] = true
+	for i, t := range targets {
+		r.pend = append(r.pend, map[string]bool{})
+		for _, op := range r.opsOf(i, t) {
+			if op.State == "intended" {
+				r.pend[i][op.Name] = true
+			}
 		}
 	}
+	l.pending = r.pend[0]
 	l.started = x.d.Clock.Now()
 	if len(ops) > 0 {
 		l.started = ops[0].At
@@ -223,25 +234,96 @@ func (r *aliasRun) title() string {
 	return fmt.Sprintf("Point the aliases of %d functions at new versions", len(r.targets))
 }
 
+// opsOf are the operations of the leg that belong to function i.
+func (r *aliasRun) opsOf(i int, t manifest.PlannedLambda) []store.Op {
+	if !r.several {
+		return r.l.ops
+	}
+	return opsOfFunction(r.l.ops, r.l.task.Leg.ID, t.Function)
+}
+
+// revertBegun says an earlier attempt began to put an alias back.
+func (r *aliasRun) revertBegun() bool {
+	return r.l.hasOp(OpRevertAlias)
+}
+
+// finishRevert completes what an earlier attempt began: every alias it moved is
+// put back (only while it is still on the target) and the step fails. It never
+// moves an alias forward again.
+func (r *aliasRun) finishRevert() queue.Outcome {
+	cancelled := r.l.env.CancelRequested(r.l.ctx)
+	r.l.env = aliasNoCancel{r.l.env}
+	results := make([]FunctionResult, len(r.targets))
+	var notes []string
+	for j, t := range r.targets {
+		results[j] = FunctionResult{Function: t.Function, Alias: t.Alias, State: "not moved"}
+		touched := false
+		for _, op := range r.opsOf(j, t) {
+			touched = touched || op.Name == OpUpdateAlias
+		}
+		if !touched {
+			continue
+		}
+		state, detail := r.revert(j)
+		results[j].State, results[j].Detail = state, detail
+		if state != "moved back" {
+			notes = append(notes, t.Function+": "+detail)
+		}
+	}
+	state := "failed"
+	if cancelled {
+		state = "cancelled"
+	}
+	short := "an earlier attempt moved the aliases back"
+	if len(notes) > 0 {
+		state = "unknown"
+		short += "; " + strings.Join(notes, "; ")
+	}
+	out := r.settled(queue.Outcome{State: state, FailureShort: short})
+	out.Result, _ = json.Marshal(Result{Region: r.targets[0].Region, Functions: results})
+	r.l.env.Log("error", short+".")
+	return out
+}
+
+// settled makes a failure unknown while any function still has a change of an
+// earlier attempt unresolved.
+func (r *aliasRun) settled(out queue.Outcome) queue.Outcome {
+	if out.State == "failed" {
+		for _, pending := range r.pend {
+			if len(pending) > 0 {
+				out.State = "unknown"
+			}
+		}
+	}
+	return out
+}
+
 // moveAll moves the aliases one after the other.
 func (r *aliasRun) moveAll() queue.Outcome {
 	l := r.l
+	if r.revertBegun() {
+		return r.finishRevert()
+	}
 	moved := make([]bool, len(r.targets))
 	for i := range r.targets {
 		t := r.at(i)
+		var todoSeen, called bool
 		needed := func() (bool, error) {
 			st, err := l.readAlias(t.Function, t.Alias)
+			todoSeen = false
 			switch {
 			case err != nil:
 				return false, err
 			case aliasJudge(t, st) == aliasInPlace:
 				return false, nil
 			case aliasJudge(t, st) == aliasToMove:
+				todoSeen = true
 				return true, nil
 			}
 			return false, errAliasMoved
 		}
 		call := func(ctx context.Context) (any, error) {
+			called = true
 			_, err := l.cl.Lambda.UpdateAlias(ctx, l.routingInput(t.Function, t.Alias, t.TargetVersion, nil), singleAttempt)
 			return map[string]string{"version": t.TargetVersion}, err
 		}
@@ -250,8 +332,14 @@ func (r *aliasRun) moveAll() queue.Outcome {
 		if out != nil {
 			return r.fail(i, moved, *out)
 		}
-		moved[i] = op.Key != "" || r.earlierMove(i)
 		delete(l.pending, OpUpdateAlias)
+		if todoSeen && !called {
+			// The move is recorded as made, yet the alias is not where it left it.
+			short := fmt.Sprintf("alias %q of %s is not where this run moved it", t.Alias, t.Function)
+			l.env.Log("error", short+".")
+			return r.fail(i, moved, *l.stopped("failed", short, ""))
+		}
+		moved[i] = op.Key != "" || r.earlierMove(i)
 		if moved[i] {
 			l.env.Log("ok", fmt.Sprintf("Alias %s of %s points at version %s.", t.Alias, t.Function, t.TargetVersion))
 		}
@@ -346,7 +434,7 @@ func (r *aliasRun) fail(i int, moved []bool, out queue.Outcome) queue.Outcome {
 		}
 	}
 	out.Result, _ = json.Marshal(Result{Region: r.targets[0].Region, Functions: results})
-	return out
+	return r.settled(out)
 }
 
 // revert puts function j's alias back where the plan saw it, unless somebody
@@ -374,6 +462,9 @@ func (r *aliasRun) revert(j int) (state, detail string) {
 	if _, out := l.change(1, OpRevertAlias, "move of the alias back", "lambda:UpdateAlias", intent, needed, call); out != nil {
 		return "failed to move back", out.FailureShort
 	}
+	// The alias is back (or was never moved): no move of this function is unresolved.
+	delete(l.pending, OpRevertAlias)
+	delete(l.pending, OpUpdateAlias)
 	l.env.Log("warn", fmt.Sprintf("Alias %s of %s was put back on version %s.", t.Alias, t.Function, t.AliasVersion))
 	return "moved back", ""
 }

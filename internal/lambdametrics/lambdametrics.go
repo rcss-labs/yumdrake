@@ -183,6 +183,14 @@ func (e evaluator) Metrics(ctx context.Context, target Target, check spec.Lambda
 	// One period covers the window; CloudWatch aligns periods of a minute or
 	// more to whole minutes.
 	period := max(time.Duration(math.Ceil(window.Minutes()))*time.Minute, time.Minute)
+	// The window is aligned to whole minutes (the start is cut down), so it may
+	// start up to 59s before the asked start and end up to 59s before the asked
+	// end. For a shift that means the window can begin up to 59s before the
+	// step's move and stop up to 59s early. That is harmless: the shift reads
+	// the window only after the interval and the metric lag have passed, so the
+	// seconds before the move hold no traffic on the new version (the leg also
+	// filters on the executed version), and a few seconds fewer at the end
+	// change a rate or a percentile by no more than the lag already allows.
 	from := end.Add(-period).Truncate(time.Minute)
 	to := from.Add(period)
 	if period > maxPeriod {

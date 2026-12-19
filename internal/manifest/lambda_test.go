@@ -53,3 +53,27 @@ func TestWhereAliasPointsNowIsNotPartOfTheIdentityOfARestore(t *testing.T) {
 		t.Error("the version to go back to did not change the identity")
 	}
 }
+
+// T5: with several functions, what each function holds now is shown, not
+// approved; the alias of a function is.
+func TestWhatEachOfSeveralFunctionsHoldsNowIsNotPartOfTheIdentity(t *testing.T) {
+	several := func(mutate func(*StepPlan)) Manifest {
+		return lambdaManifest(func(s *StepPlan) {
+			s.Lambda = nil
+			s.Lambdas = []PlannedLambda{
+				{Function: "fn-a", Region: "eu-west-1", PackageType: "Zip", CodeSHA256: "a=", Alias: "live", AliasVersion: "7", Restorable: true},
+				{Function: "fn-b", Region: "eu-west-1", PackageType: "Zip", CodeSHA256: "b=", Alias: "live", AliasVersion: "7", Restorable: true},
+			}
+			mutate(s)
+		})
+	}
+	base := Identity(several(func(*StepPlan) {}))
+	for i := range 2 {
+		if got := Identity(several(func(s *StepPlan) { s.Lambdas[i].CodeSHA256 = "someone-else=" })); got != base {
+			t.Errorf("the code hash function %d holds now changed the identity", i)
+		}
+		if got := Identity(several(func(s *StepPlan) { s.Lambdas[i].AliasVersion = "8" })); got == base {
+			t.Errorf("the alias version of function %d did not change the identity", i)
+		}
+	}
+}

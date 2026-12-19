@@ -711,3 +711,80 @@ func TestShiftReportsUnknownWhenTheRevertIsRefused(t *testing.T) {
 		t.Errorf("alias %s, failure %q", f.alias("orders-fn"), out.FailureShort)
 	}
 }
+
+// shiftOp is an operation of an earlier attempt of the shift, as the store holds it.
+func shiftOp(id int, name, key, state string) store.Op {
+	return store.Op{ID: int64(id), Seq: id, Name: name, Key: key, Intent: []byte(`{}`), Result: []byte(`{}`), State: state, At: t0}
+}
+
+// F2: the takeover inherits an intended move whose answer it cannot read; the
+// revert is confirmed (the alias is on the old version), so the leg ends failed.
+func TestShiftConfirmedRevertEndsFailedEvenWithAnUnansweredEarlierMove(t *testing.T) {
+	f := newShiftFix(t, "orders-fn")
+	f.env.Attempt = 2
+	f.env.PresetOps = []store.Op{shiftOp(1, OpShiftAlias, "shift-alias:901:s1", "intended")}
+	f.lam.fns["orders-fn"].before["lambda:GetAlias"] = []error{refusal(403, "AccessDeniedException")}
+	f.want(f.run(), "failed")
+	if f.alias("orders-fn") != "7" {
+		t.Errorf("alias = %s", f.alias("orders-fn"))
+	}
+}
+
+// T1: a revert operation is recorded but the checkpoint never said "reverting"
+// (it could not be saved): the takeover still finishes the revert, never moves on.
+func TestShiftARecordedRevertWithoutACheckpointIsFinishedNotAbandoned(t *testing.T) {
+	f := newShiftFix(t, "orders-fn")
+	f.env.Attempt = 2
+	f.env.PresetOps = []store.Op{
+		shiftOp(1, OpShiftAlias, "shift-alias:901:s1", "done"),
+		shiftOp(2, OpRevertAlias, "revert-alias:901:revert", "done"),
+	}
+	out := f.run()
+	f.want(out, "failed")
+	if !strings.Contains(out.FailureShort, "an earlier attempt was putting the aliases back") || len(f.moves("orders-fn")) != 0 {
+		t.Errorf("short %q, moves %v", out.FailureShort, f.moves("orders-fn"))
+	}
+}
+
+// T2: a move recorded as made while the alias is not where it left it ends the
+// leg instead of carrying on to the next step.
+func TestShiftMoveRecordedDoneButNotInPlaceEndsTheLeg(t *testing.T) {
+	f := newShiftFix(t, "orders-fn")
+	f.env.Attempt = 2
+	f.env.PresetOps = []store.Op{shiftOp(1, OpShiftAlias, "shift-alias:901:s1", "done")}
+	out := f.run()
+	f.want(out, "failed")
+	if !strings.Contains(out.FailureShort, "not where this run moved it") || len(f.moves("orders-fn")) != 0 {
+		t.Errorf("short %q, moves %v", out.FailureShort, f.moves("orders-fn"))
+	}
+}
+
+// T3: the operations are ahead of the checkpoint: the takeover resumes at the
+// step the operations show, with no revert and no move repeated.
+func TestShiftTakeoverResumesAtTheStepTheOperationsShowWhenTheCheckpointIsBehind(t *testing.T) {
+	f := newShiftFix(t, "orders-fn")
+	f.step.Lambda.Check = nil
+	f.env.Attempt = 2
+	f.env.PresetOps = []store.Op{
+		shiftOp(1, OpShiftAlias, "shift-alias:901:s1", "done"),
+		shiftOp(2, OpShiftAlias, "shift-alias:901:s2", "done"),
+	}
+	lam := f.lam.fns["orders-fn"]
+	lam.routing["live"] = map[string]float64{"8": 0.5}
+	f.env.Resumed, _ = json.Marshal(shiftCheckpoint{Started: t0, Versions: map[string]string{"orders-fn": "8"}, Step: 1, StepStarted: t0})
+	f.want(f.run(), "succeeded")
+	if got := f.moves("orders-fn"); !sameStrings(got, []string{"8"}) {
+		t.Errorf("moves = %v, want only the last move", got)
+	}
+}
+
+// T4: some aliases on the new version and others on the old one: nothing is changed.
+func TestShiftFailsWithoutChangesWhenOnlySomeAliasesAreOnTheNewVersion(t *testing.T) {
+	f := newShiftFix(t, "fn-a", "fn-b")
+	f.lam.fns["fn-a"].aliases["live"] = "8"
+	out := f.run()
+	f.want(out, "failed")
+	if !strings.Contains(out.FailureShort, "some aliases are on the new version already") || len(f.moves("fn-a"))+len(f.moves("fn-b")) != 0 || len(f.env.OpsSnapshot()) != 0 {
+		t.Errorf("short %q", out.FailureShort)
+	}
+}

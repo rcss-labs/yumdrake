@@ -100,10 +100,19 @@ var fixedOutputsDo = map[string]string{"rds-action": "snapshot", ActionK8sCronJo
 var outsideOutputs = map[string][]string{"lambda-invoke": {"result"}, "http-request": {"result"}}
 
 // givenOnlyOutputs are the fixed outputs that are stored only when the leg
-// gives them, instead of as "" like every other: lambda-deploy's versions,
-// which only a service with several functions gives, so that the stored
-// outputs of a single-function service stay what they always were.
-var givenOnlyOutputs = map[string][]string{"lambda-deploy": {"versions"}}
+// gives them, instead of as "" like every other. A step that reads one a leg
+// did not give fails when its own leg starts, rather than reading "": a
+// several-function leg gives versions and no single version, a single-function
+// one the opposite, and lambda-check gives only the measures it took.
+// lambda-deploy's code_sha256 is not in the list: every single-function deploy
+// gives it, so the stored outputs of a single-function service stay what they
+// always were.
+var givenOnlyOutputs = map[string][]string{
+	"lambda-deploy":   {"version", "versions"},
+	ActionLambdaAlias: {"version", "previous", "versions"},
+	ActionLambdaShift: {"version", "previous", "versions"},
+	ActionLambdaCheck: {"error_rate", "p99_ms", "iterator_age_ms"},
+}
 
 // GivenOnlyOutput says whether the named fixed output of the action is
 // stored only when the leg gives it (see givenOnlyOutputs).
