@@ -27,9 +27,14 @@ package lambdametrics
 import (
 	"context"
 	"errors"
+	"fmt"
+	"math"
+	"strconv"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/cloudwatch"
+	cwtypes "github.com/aws/aws-sdk-go-v2/service/cloudwatch/types"
 
 	"github.com/rcss-labs/yumdrake/internal/spec"
 )
@@ -126,7 +131,9 @@ type Evaluator interface {
 	Alarms(ctx context.Context, check spec.LambdaCheck) (AlarmsVerdict, error)
 }
 
-// ErrNotBuilt is returned by the placeholder evaluator until the package is built.
+// ErrNotBuilt was returned by the placeholder evaluator before the package was
+// built; nothing returns it now. It is kept so code written against the
+// contract still compiles.
 var ErrNotBuilt = errors.New("lambdametrics: the evaluator is not built yet")
 
 // New returns the evaluator over api.
@@ -134,10 +141,184 @@ func New(api CloudWatchAPI) Evaluator { return evaluator{api: api} }
 
 type evaluator struct{ api CloudWatchAPI }
 
-func (evaluator) Metrics(context.Context, Target, spec.LambdaCheck, time.Time, time.Time) (MetricsVerdict, error) {
-	return MetricsVerdict{}, ErrNotBuilt
+const (
+	queryInvocations = "invocations"
+	queryErrors      = "errors"
+	queryThrottles   = "throttles"
+	queryDuration    = "duration"
+	queryIteratorAge = "iteratorage"
+	// alarmNamesPerCall is the most names DescribeAlarms takes in one call.
+	alarmNamesPerCall = 100
+)
+
+func dimensions(function, resource, executed string) []cwtypes.Dimension {
+	dims := []cwtypes.Dimension{{Name: aws.String(DimensionFunction), Value: aws.String(function)}}
+	if resource != "" {
+		dims = append(dims, cwtypes.Dimension{Name: aws.String(DimensionResource), Value: aws.String(function + ":" + resource)})
+	}
+	if executed != "" {
+		dims = append(dims, cwtypes.Dimension{Name: aws.String(DimensionExecuted), Value: aws.String(executed)})
+	}
+	return dims
 }
 
-func (evaluator) Alarms(context.Context, spec.LambdaCheck) (AlarmsVerdict, error) {
-	return AlarmsVerdict{}, ErrNotBuilt
+func query(id, metric, stat string, period int32, dims []cwtypes.Dimension) cwtypes.MetricDataQuery {
+	return cwtypes.MetricDataQuery{
+		Id:         aws.String(id),
+		ReturnData: aws.Bool(true),
+		MetricStat: &cwtypes.MetricStat{
+			Metric: &cwtypes.Metric{Namespace: aws.String(Namespace), MetricName: aws.String(metric), Dimensions: dims},
+			Period: aws.Int32(period),
+			Stat:   aws.String(stat),
+		},
+	}
+}
+
+func (e evaluator) Metrics(ctx context.Context, target Target, check spec.LambdaCheck, start, end time.Time) (MetricsVerdict, error) {
+	window := end.Sub(start)
+	// One period covers the window; CloudWatch aligns periods of a minute or
+	// more to whole minutes.
+	period := max(time.Duration(math.Ceil(window.Minutes()))*time.Minute, time.Minute)
+	from := end.Add(-period).Truncate(time.Minute)
+	to := from.Add(period)
+	seconds := int32(period / time.Second)
+
+	all := dimensions(target.Function, target.Qualifier, target.ExecutedVersion)
+	// A throttled request never runs on a version.
+	whole := dimensions(target.Function, target.Qualifier, "")
+	queries := []cwtypes.MetricDataQuery{
+		query(queryInvocations, MetricInvocations, "Sum", seconds, all),
+		query(queryErrors, MetricErrors, "Sum", seconds, all),
+		query(queryThrottles, MetricThrottles, "Sum", seconds, whole),
+	}
+	if check.MaxP99Ms != nil {
+		queries = append(queries, query(queryDuration, MetricDuration, "p99", seconds, all))
+	}
+	if check.MaxIteratorAgeMs != nil {
+		queries = append(queries, query(queryIteratorAge, MetricIteratorAge, "Maximum", seconds, all))
+	}
+
+	sums := map[string]float64{}
+	seen := map[string]bool{}
+	var token *string
+	for {
+		out, err := e.api.GetMetricData(ctx, &cloudwatch.GetMetricDataInput{
+			StartTime: aws.Time(from), EndTime: aws.Time(to), MetricDataQueries: queries, NextToken: token,
+		})
+		if err != nil {
+			return MetricsVerdict{}, fmt.Errorf("lambdametrics: GetMetricData: %w", err)
+		}
+		for _, r := range out.MetricDataResults {
+			id := aws.ToString(r.Id)
+			for _, v := range r.Values {
+				if id == queryDuration || id == queryIteratorAge {
+					sums[id] = max(sums[id], v)
+				} else {
+					sums[id] += v
+				}
+				seen[id] = true
+			}
+		}
+		if out.NextToken == nil {
+			break
+		}
+		token = out.NextToken
+	}
+
+	m := Measured{Invocations: sums[queryInvocations], Errors: sums[queryErrors], Throttles: sums[queryThrottles]}
+	if m.Invocations > 0 {
+		rate := m.Errors * 100 / m.Invocations
+		m.ErrorRate = &rate
+	}
+	if seen[queryDuration] {
+		v := sums[queryDuration]
+		m.P99Ms = &v
+	}
+	if seen[queryIteratorAge] {
+		v := sums[queryIteratorAge]
+		m.IteratorAgeMs = &v
+	}
+
+	verdict := MetricsVerdict{Target: target, Start: from, End: to, Measured: m}
+	if needed := check.EffectiveMinInvocations(); m.Invocations < float64(needed) {
+		verdict.Failures = append(verdict.Failures, fmt.Sprintf("%s invocations in %s, at least %d are needed", number(m.Invocations), shortDuration(window), needed))
+	}
+	if check.MaxErrorRate != nil && m.ErrorRate != nil && *m.ErrorRate > *check.MaxErrorRate {
+		verdict.Failures = append(verdict.Failures, fmt.Sprintf("error rate %.1f%% is above the %s%% allowed", *m.ErrorRate, strconv.FormatFloat(*check.MaxErrorRate, 'f', -1, 64)))
+	}
+	if check.MaxThrottles != nil && m.Throttles > float64(*check.MaxThrottles) {
+		verdict.Failures = append(verdict.Failures, fmt.Sprintf("%s throttles, at most %d are allowed", number(m.Throttles), *check.MaxThrottles))
+	}
+	if check.MaxP99Ms != nil && m.P99Ms != nil && *m.P99Ms > float64(*check.MaxP99Ms) {
+		verdict.Failures = append(verdict.Failures, fmt.Sprintf("p99 duration %.0fms is above %dms", *m.P99Ms, *check.MaxP99Ms))
+	}
+	if check.MaxIteratorAgeMs != nil && m.IteratorAgeMs != nil && *m.IteratorAgeMs > float64(*check.MaxIteratorAgeMs) {
+		verdict.Failures = append(verdict.Failures, fmt.Sprintf("iterator age %.0fms is above %dms", *m.IteratorAgeMs, *check.MaxIteratorAgeMs))
+	}
+	return verdict, nil
+}
+
+// number prints a count without decimals.
+func number(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
+
+// shortDuration prints whole minutes and hours the short way: "5m", "1h".
+func shortDuration(d time.Duration) string {
+	switch {
+	case d >= time.Hour && d%time.Hour == 0:
+		return fmt.Sprintf("%dh", d/time.Hour)
+	case d >= time.Minute && d%time.Minute == 0:
+		return fmt.Sprintf("%dm", d/time.Minute)
+	}
+	return d.String()
+}
+
+func (e evaluator) Alarms(ctx context.Context, check spec.LambdaCheck) (AlarmsVerdict, error) {
+	var verdict AlarmsVerdict
+	if len(check.Alarms) == 0 {
+		return verdict, nil
+	}
+	states := map[string]string{}
+	for i := 0; i < len(check.Alarms); i += alarmNamesPerCall {
+		names := check.Alarms[i:min(i+alarmNamesPerCall, len(check.Alarms))]
+		var token *string
+		for {
+			out, err := e.api.DescribeAlarms(ctx, &cloudwatch.DescribeAlarmsInput{
+				AlarmNames: names,
+				AlarmTypes: []cwtypes.AlarmType{cwtypes.AlarmTypeMetricAlarm, cwtypes.AlarmTypeCompositeAlarm},
+				NextToken:  token,
+			})
+			if err != nil {
+				return AlarmsVerdict{}, fmt.Errorf("lambdametrics: DescribeAlarms: %w", err)
+			}
+			for _, a := range out.MetricAlarms {
+				states[aws.ToString(a.AlarmName)] = string(a.StateValue)
+			}
+			for _, a := range out.CompositeAlarms {
+				states[aws.ToString(a.AlarmName)] = string(a.StateValue)
+			}
+			if out.NextToken == nil {
+				break
+			}
+			token = out.NextToken
+		}
+	}
+	for _, name := range check.Alarms {
+		state, found := states[name]
+		if !found {
+			state = AlarmStateNotFound
+		}
+		verdict.Alarms = append(verdict.Alarms, AlarmState{Name: name, State: state})
+		switch state {
+		case AlarmStateOK:
+		case AlarmStateNoData:
+			if !check.AllowInsufficientData {
+				verdict.Failures = append(verdict.Failures, fmt.Sprintf("alarm %s is in the %s state", name, state))
+			}
+		case AlarmStateNotFound:
+			verdict.Failures = append(verdict.Failures, fmt.Sprintf("alarm %s was not found", name))
+		default:
+			verdict.Failures = append(verdict.Failures, fmt.Sprintf("alarm %s is in the %s state", name, state))
+		}
+	}
+	return verdict, nil
 }
