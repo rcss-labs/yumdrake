@@ -527,8 +527,12 @@ func describeAction(step apispec.StepPlan) string {
 		}
 		lines := make([]string, 0, len(pins))
 		for _, pin := range pins {
-			lines = append(lines, fmt.Sprintf("point alias %s of function %s in %s back at version %s (run #%d moved it to version %s); if somebody moved the alias since, it is left as it is",
-				pin.Alias, pin.Function, pin.Region, pin.BackTo, pin.SourceRun, pin.SetVersion))
+			back := fmt.Sprintf("point alias %s of function %s in %s back at version %s", pin.Alias, pin.Function, pin.Region, pin.BackTo)
+			if len(pin.BackToWeights) > 0 {
+				back += " with the split " + splitWeightsText(pin.BackToWeights)
+			}
+			lines = append(lines, fmt.Sprintf("%s (run #%d moved it to version %s); if somebody moved the alias since, it is left as it is",
+				back, pin.SourceRun, pin.SetVersion))
 		}
 		return strings.Join(lines, lambdaLineIndent)
 	case "events-rule":
@@ -623,22 +627,44 @@ func describeEachLambda(step apispec.StepPlan, fallback string, describe func(ap
 	return strings.Join(lines, lambdaLineIndent)
 }
 
-// describeLambdaAlias says which version the alias moves from and to.
+// describeLambdaAlias says which version the alias moves from and to, and the split a move resets.
 func describeLambdaAlias(fn apispec.PlannedLambda) string {
-	text := fmt.Sprintf("alias %s of %s: %s -> %s", fn.Alias, fn.Function, orDash(fn.AliasVersion), targetVersionText(fn))
 	if fn.InPlace {
-		return text + " in place: the alias already points there, so the step changes nothing and asks no approval"
+		return describeLambdaInPlace(fn)
+	}
+	text := fmt.Sprintf("alias %s of %s: %s -> %s", fn.Alias, fn.Function, orDash(fn.AliasVersion), targetVersionText(fn))
+	if len(fn.AliasWeights) > 0 {
+		text += fmt.Sprintf(" and resets the split (%s)", splitWeightsText(fn.AliasWeights))
 	}
 	return text + "; Restore points it back"
 }
 
 // describeLambdaShift says the alias is moved in steps, the version it moves to, and how Restore undoes it.
 func describeLambdaShift(fn apispec.PlannedLambda) string {
-	text := fmt.Sprintf("alias %s of %s: %s -> %s in steps", fn.Alias, fn.Function, orDash(fn.AliasVersion), targetVersionText(fn))
 	if fn.InPlace {
-		return text + " in place: the alias already points there, so the step changes nothing and asks no approval"
+		return describeLambdaInPlace(fn)
 	}
+	text := fmt.Sprintf("alias %s of %s: %s -> %s in steps", fn.Alias, fn.Function, orDash(fn.AliasVersion), targetVersionText(fn))
 	return text + "; the new version is checked at each step, and Restore points it back"
+}
+
+// describeLambdaInPlace says the alias already points at the target alone, so the step changes nothing.
+func describeLambdaInPlace(fn apispec.PlannedLambda) string {
+	return fmt.Sprintf("alias %s of %s already on %s; nothing to change and no approval is asked", fn.Alias, fn.Function, targetVersionText(fn))
+}
+
+// splitWeightsText lists the traffic weights of a split by version, as "8: 10%, 9: 5%".
+func splitWeightsText(weights map[string]float64) string {
+	versions := make([]string, 0, len(weights))
+	for version := range weights {
+		versions = append(versions, version)
+	}
+	sort.Strings(versions)
+	parts := make([]string, 0, len(versions))
+	for _, version := range versions {
+		parts = append(parts, fmt.Sprintf("%s: %.0f%%", version, weights[version]*100))
+	}
+	return strings.Join(parts, ", ")
 }
 
 // describeLambdaCheck says which alias or version the check reads.

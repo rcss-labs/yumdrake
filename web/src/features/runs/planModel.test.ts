@@ -1114,10 +1114,10 @@ describe("describeStep for the lambda steps", () => {
   it("words a lambda-shift from the version it has to the one it shifts to, and to the deploy step's version when it has none yet", () => {
     expect(
       describeStep(step({ use: "lambda-shift", lambda: { ...lambda, alias: "live", alias_version: "41", target_version: "42" } })).headline,
-    ).toBe("Shifts alias live of orders-fn from 41 to version 42");
+    ).toBe("Shifts alias live of orders-fn from version 41 to version 42");
     expect(
       describeStep(step({ use: "lambda-shift", lambda: { ...lambda, alias: "live", alias_version: "41", target_version: "", target_step: "deploy" } })).headline,
-    ).toBe("Shifts alias live of orders-fn from 41 to the version of step deploy");
+    ).toBe("Shifts alias live of orders-fn from version 41 to the version of step deploy");
   });
 
   it("says a lambda-check reads the function or its qualifier and changes nothing", () => {
@@ -1155,6 +1155,23 @@ describe("describeStep for the lambda steps", () => {
       "orders-fn holds code hash abc= now.",
       "orders-fn: publishes a version and moves alias live from 7 to it. Restore points it back.",
       "billing-fn: publishes a version and moves alias live from 3 to it. Restore points it back.",
+    ]);
+  });
+
+  it("says a several-function restore puts back the split of a function whose alias had one", () => {
+    const words = describeStep(
+      step({
+        use: "restore-lambda",
+        restore_lambdas: [
+          { source_run: 7, source_step: "shift", function: "orders-fn", region: "eu-west-1", alias: "live", back_to: "41", set_version: "42", back_to_weights: { "40": 0.1 } },
+          { source_run: 7, source_step: "shift", function: "billing-fn", region: "eu-west-1", alias: "live", back_to: "3", set_version: "4" },
+        ],
+      }),
+    );
+    expect(words.details).toEqual([
+      "orders-fn: alias live back at version 41; run #7 moved it to version 42. Puts the split back too: version 40 at 10%.",
+      "billing-fn: alias live back at version 3; run #7 moved it to version 4.",
+      "If somebody moved an alias since, it is left as it is.",
     ]);
   });
 

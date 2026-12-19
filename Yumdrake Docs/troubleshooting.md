@@ -212,7 +212,7 @@ A `k8s-apply` step with `expect: no-changes` fails when the diff finds anything 
 | A check fails with `N invocations in 5m, at least 10 are needed` | The window had too little traffic to judge the error rate. Give it a longer `window` or a longer `interval`, or lower `min_invocations`. `min_invocations: 0` lets a function with no traffic pass. |
 | A check fails because an alarm is `INSUFFICIENT_DATA` | The alarm has no data yet: it is new, or its metric has no dimensions that match the function. Check the alarm and its metric in CloudWatch. Set `allow_insufficient_data: true` only if an alarm with no data should count as fine. |
 | `AccessDenied` in the plan or the run page, naming a `lambda:`, `cloudwatch:` action | The deployment role lacks the permission. See [Shift Lambda traffic gradually](how-to/shift-lambda-traffic-gradually.md#iam-actions). |
-| A shift ended with the alias back on the old version and the step failed | A check, an alarm, a cancel or the timeout stopped it. The new version is still published; the run page names which. Nothing is left split. |
+| A shift ended with the alias back on the old version and the step failed | A check, an alarm, a cancel or the timeout stopped it. The new version is still published; the run page names which. The shift puts every alias back on the old version before it ends. If it could not confirm a move back, the step ends `unknown` and keeps its locks until a person settles it. An alias somebody else moved to a third version is left as it is, and the step names it. |
 
 ## Data and encryption
 

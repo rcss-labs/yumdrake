@@ -110,7 +110,7 @@ The step's outputs are `versions` rather than `version`: see [Outputs](../yaml-r
     expect_text: '"ok":true'
 ```
 
-On a service with `functions`, `lambda-invoke` names the one function to call with `function:` (for example `function: orders-worker-prod`); without it the plan fails with `this service has several functions: name one with function:`.
+On a service with `functions`, `lambda-invoke` names the one function to call with `function:` (for example `function: orders-worker-prod`); without it the file is refused when it is read, with `step "s" uses lambda-invoke on service "orders", which has several functions in environment "dev-1": name one with function:`.
 
 A function error, a status other than 200 or an answer without `expect_text` fails the step. A call that got no answer ends unknown and is not repeated.
 
@@ -120,7 +120,7 @@ For `lambda-deploy`: the function, the code hash it holds now, the alias and the
 
 ## Restore
 
-Without `alias` the step still publishes a version, but moves no alias. A deploy with an `alias` can be restored: the alias is pointed back at the version it held, but only while it still points at the version the run set. See [Restore a previous version](restore-a-previous-version.md#restore-a-lambda-function). A deploy without `alias` cannot be restored. A deploy of several functions is restored function by function: a function whose alias somebody moved since is left as it is, and the others are restored.
+Without `alias` the step still publishes a version, but moves no alias. A deploy with an `alias` can be restored: the alias is pointed back at the version it held, but only while it still points at the version the run set. See [Restore a previous version](restore-a-previous-version.md#restore-a-lambda-function). A deploy without `alias` cannot be restored. A deploy of several functions is restored function by function: if an alias was moved before the restore is planned, the restore's plan fails and nothing is restored, as for one function; only an alias moved between the plan and the run is left as it is while the others are restored, and the restore then fails at the end naming it.
 
 To move traffic gradually to a new version, with CloudWatch checked at each step, see [Shift Lambda traffic gradually](shift-lambda-traffic-gradually.md).
 

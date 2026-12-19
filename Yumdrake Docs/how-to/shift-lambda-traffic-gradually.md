@@ -48,7 +48,7 @@ steps:
 1. It checks that the alias is on one version alone. Otherwise it fails and changes nothing.
 2. For 10%, it moves the alias so that 10% of the traffic goes to the new version and 90% stays on the old one.
 3. It watches the check and the alarms for the whole interval. An alarm in `ALARM` fails the shift early.
-4. At the end of the interval it waits two more minutes, so CloudWatch has published the metrics, and then judges the interval.
+4. At the end of the interval, when the check has a metric condition (`max_error_rate`, `max_throttles`, `max_p99_ms` or `max_iterator_age_ms`, with the `min_invocations` that comes with them), it waits two more minutes, so CloudWatch has published the metrics, and then judges the interval. A check with only `alarms`, or no check, skips the wait.
 5. If the interval passes, it moves on to the next percentage. At 100% the alias points at the new version alone, and the step succeeds.
 
 The timeout counts the intervals and the two-minute waits. Its default is (number of steps minus 1) times (interval plus 2 minutes), plus 15 minutes. With `[10, 50, 100]` and a 10-minute interval the default is 39 minutes. The timeout counts from the first change, after any approval. A `timeout` shorter than the intervals and waits needs is refused when the file is read.
@@ -63,16 +63,17 @@ Each alarm must be `OK`. An alarm in `INSUFFICIENT_DATA` fails the check unless 
 
 ## When a shift fails
 
-On a failed check, an alarm in `ALARM`, a cancel or a timeout, every function's alias goes back to 100% on the old version. Then the step fails and names the function and the failure. The new version stays published; nothing is deleted.
+On a failed check, an alarm in `ALARM`, a cancel or a timeout, the shift puts every function's alias back on the old version before it ends. Then the step fails and names the function and the failure. The new version stays published; nothing is deleted.
 
-- A cancel ends the step `cancelled`, after the alias is back on the old version.
-- Nothing is left split when the step ends.
+- A cancel ends the step `cancelled`, once the aliases are back on the old version.
+- If a move back cannot be confirmed, the step ends `unknown` and keeps its locks until a person settles it.
+- An alias that somebody else moved to a third version is left as it is, and the step names it.
 
 Set `allow_failure` on a shift and the file is refused: a failed shift must fail the run.
 
 ## If the runner dies
 
-The shift records each move and the step it is on. If the runner dies, the next attempt reads those records and each function's alias from AWS. It resumes the interval that was running from where it started (it does not restart the interval), finishes a revert it had begun, and never returns with the alias split.
+The shift records each move and the step it is on. If the runner dies, the next attempt reads those records and each function's alias from AWS. It resumes the interval that was running from where it started (it does not restart the interval), finishes a revert it had begun, and puts the aliases back on the old version before it ends.
 
 ## Roll back a stuck canary
 
@@ -145,4 +146,6 @@ The deployment role of the target account needs, for the functions the steps act
 - `cloudwatch:GetMetricData` for `lambda-check` and `lambda-shift` checks.
 - `cloudwatch:DescribeAlarms` for `alarms`.
 
-The Terraform of the target account grants the CloudWatch actions when `enable_lambda` is `true`. A missing permission is named in the plan, for example `the deployment role needs cloudwatch:GetMetricData`.
+The Terraform of the target account grants the CloudWatch actions when `enable_lambda` is `true` and `lambda_function_names` is not empty, so every function of a `functions` list must be in `lambda_function_names`. A missing permission is named in the plan, for example `the deployment role needs cloudwatch:GetMetricData`.
+
+During a shift, throttles are counted for the whole alias, both versions, since a throttled request never runs on a version.
