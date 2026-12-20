@@ -335,19 +335,19 @@ func (s *stream) consumePart(part *genai.Part) {
 	}
 }
 
-// convertError keeps the status and nothing else: the SDK's errors carry the response body text.
+// convertError keeps the status in the error text and the provider's masked reason in Detail.
 func (s *stream) convertError(err error) error {
 	if ctxErr := s.ctx.Err(); ctxErr != nil {
 		return &provider.Error{Provider: providerName, Err: ctxErr}
 	}
 	var apiErr genai.APIError
 	var apiErrPtr *genai.APIError
-	status := 0
+	status, message := 0, ""
 	switch {
 	case errors.As(err, &apiErr):
-		status = apiErr.Code
+		status, message = apiErr.Code, apiErr.Message
 	case errors.As(err, &apiErrPtr) && apiErrPtr != nil:
-		status = apiErrPtr.Code
+		status, message = apiErrPtr.Code, apiErrPtr.Message
 	}
 	if status != 0 {
 		return &provider.Error{
@@ -355,6 +355,7 @@ func (s *stream) convertError(err error) error {
 			Status:    status,
 			Retryable: status == http.StatusTooManyRequests || status == http.StatusRequestTimeout || status >= 500,
 			Err:       fmt.Errorf("the API answered %d %s", status, http.StatusText(status)),
+			Detail:    provider.ErrorDetail(message),
 		}
 	}
 	return &provider.Error{Provider: providerName, Retryable: true, Err: errors.New("the request or stream failed")}

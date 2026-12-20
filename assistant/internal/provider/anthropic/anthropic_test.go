@@ -278,6 +278,9 @@ func TestErrorHasNoBody(t *testing.T) {
 		}
 		unwrapped = errors.Unwrap(unwrapped)
 	}
+	if !strings.Contains(perr.Detail, "bad key") || strings.Contains(perr.Detail, "sk-leak") {
+		t.Errorf("Detail = %q, want the reason without the secret", perr.Detail)
+	}
 }
 
 func TestRequestShape(t *testing.T) {

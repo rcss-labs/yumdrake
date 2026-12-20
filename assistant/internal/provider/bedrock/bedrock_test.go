@@ -240,8 +240,10 @@ func TestRequestShape(t *testing.T) {
 	}
 }
 
-// Bedrock documents strict tool use as available on InvokeModel for current models, so the flag is sent unchanged.
-func TestStrictToolsAreSent(t *testing.T) {
+// Tools are not marked strict: Bedrock refuses more than 20 strict tools in one request ("Too many strict tools
+// (22)") and strict schemas reject number and length limits. The agent loop validates every call against the full
+// schema and hands a bad call back to the model, so strict mode guaranteed nothing the loop needs.
+func TestToolsAreNotMarkedStrict(t *testing.T) {
 	s := newServer(t, "text.sse")
 	if _, err := run(t, newTestProvider(t, s), request()); err != nil {
 		t.Fatal(err)
@@ -252,8 +254,8 @@ func TestStrictToolsAreSent(t *testing.T) {
 	if err := json.Unmarshal(s.bodies[0], &body); err != nil || len(body.Tools) != 1 {
 		t.Fatalf("tools = %v (%v)", body.Tools, err)
 	}
-	if body.Tools[0]["strict"] != true {
-		t.Errorf("tool strict = %v, want true", body.Tools[0]["strict"])
+	if strict, present := body.Tools[0]["strict"]; present && strict != false {
+		t.Errorf("tool strict = %v, want it left out", strict)
 	}
 }
 
@@ -336,6 +338,9 @@ func TestTextToolUsageRefusalError(t *testing.T) {
 			if strings.Contains(e.Error(), "sk-leak") || strings.Contains(e.Error(), "123456789012") {
 				t.Errorf("error leaks the body: %v", e)
 			}
+		}
+		if !strings.Contains(perr.Detail, "is not authorized") || strings.Contains(perr.Detail, "sk-leak") {
+			t.Errorf("Detail = %q, want the reason without the secret", perr.Detail)
 		}
 	})
 	t.Run("exception frame mid-stream", func(t *testing.T) {

@@ -69,8 +69,8 @@ func TestParamsRules(t *testing.T) {
 		t.Errorf("tools are not in the order given: %v", tools)
 	}
 	first := tools[0].(map[string]any)
-	if first["strict"] != true {
-		t.Errorf("strict = %v, want true", first["strict"])
+	if _, present := first["strict"]; present {
+		t.Errorf("strict = %v, want it left out (Bedrock allows at most 20 strict tools)", first["strict"])
 	}
 	schema := first["input_schema"].(map[string]any)
 	if schema["additionalProperties"] != false {

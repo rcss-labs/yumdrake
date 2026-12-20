@@ -398,6 +398,9 @@ func TestErrorHasNoBody(t *testing.T) {
 	if pe.Status != 400 || pe.Retryable || pe.Provider != "gemini" {
 		t.Fatalf("error = %+v", pe)
 	}
+	if !strings.Contains(pe.Detail, "bad key") || strings.Contains(pe.Detail, "sk-leak") {
+		t.Errorf("Detail = %q, want the reason without the secret", pe.Detail)
+	}
 }
 
 func Test429IsRetryable(t *testing.T) {

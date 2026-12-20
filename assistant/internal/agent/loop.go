@@ -210,11 +210,22 @@ func (t *turn) providerFailed(err error) {
 	if t.interrupted() {
 		return
 	}
+	detail := ""
+	var perr *provider.Error
+	if errors.As(err, &perr) {
+		detail = perr.Detail
+	}
 	if log := t.loop.Log; log != nil {
 		log.Error("provider call failed", "request_id", t.loop.RequestID, "provider", t.loop.ProviderName,
-			"model", t.loop.Model, "error", err.Error())
+			"model", t.loop.Model, "error", err.Error(), "detail", detail)
 	}
-	t.fail(errorCodeProvider, upperFirst(providerWord(t.loop.ProviderName))+" could not answer. Try again.")
+	message := upperFirst(providerWord(t.loop.ProviderName)) + " could not answer"
+	if detail != "" {
+		message += ": " + strings.TrimRight(detail, ". ") + "."
+	} else {
+		message += "."
+	}
+	t.fail(errorCodeProvider, message+" Try again.")
 	t.finish(wire.DoneError)
 }
 
