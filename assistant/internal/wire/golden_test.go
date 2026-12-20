@@ -134,3 +134,26 @@ func TestGoldenPricesResultSurvivesARoundTrip(t *testing.T) {
 		t.Fatalf("the PricesResult changed on a round trip:\n got: %s\nwant: %s", again, golden)
 	}
 }
+
+// The golden conversation is what GET /v1/conversations/{id} returns and the web reads; the file is byte-identical to
+// the orchestrator side's copy (test/e2e checks that). It holds an answer stored before the redesign and one after.
+func TestGoldenConversationSurvivesARoundTrip(t *testing.T) {
+	golden, err := os.ReadFile("testdata/conversation.golden.json")
+	if err != nil {
+		t.Fatalf("read the golden conversation: %v", err)
+	}
+	decoder := json.NewDecoder(bytes.NewReader(golden))
+	decoder.DisallowUnknownFields()
+	var conversation Conversation
+	if err := decoder.Decode(&conversation); err != nil {
+		t.Fatalf("the golden conversation has a field the assistant does not know: %v", err)
+	}
+	again, err := json.MarshalIndent(conversation, "", "  ")
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	again = append(again, '\n')
+	if !bytes.Equal(again, golden) {
+		t.Fatalf("the conversation changed on a round trip:\n got: %s\nwant: %s", again, golden)
+	}
+}

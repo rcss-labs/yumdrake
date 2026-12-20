@@ -1,5 +1,5 @@
 import { useState, type KeyboardEvent, type Ref } from 'react'
-import { Button } from '../../ui'
+import { AssistantIcon } from './icons'
 import { S } from './strings'
 
 export const MAX_MESSAGE_LENGTH = 4000
@@ -7,12 +7,13 @@ export const MAX_MESSAGE_LENGTH = 4000
 export interface ComposerProps {
   busy: boolean
   disabled: boolean
+  placeholder: string
   inputRef: Ref<HTMLTextAreaElement>
   onSend(message: string): void
   onStop(): void
 }
 
-export function Composer({ busy, disabled, inputRef, onSend, onStop }: ComposerProps) {
+export function Composer({ busy, disabled, placeholder, inputRef, onSend, onStop }: ComposerProps) {
   const [text, setText] = useState('')
   const canSend = !disabled && !busy && text.trim() !== ''
 
@@ -32,6 +33,7 @@ export function Composer({ busy, disabled, inputRef, onSend, onStop }: ComposerP
   return (
     <form
       className="assistant-composer"
+      data-disabled={disabled}
       onSubmit={(event) => {
         event.preventDefault()
         submit()
@@ -40,6 +42,7 @@ export function Composer({ busy, disabled, inputRef, onSend, onStop }: ComposerP
       <textarea
         ref={inputRef}
         aria-label={S.inputLabel}
+        placeholder={placeholder}
         value={text}
         maxLength={MAX_MESSAGE_LENGTH}
         rows={2}
@@ -47,16 +50,16 @@ export function Composer({ busy, disabled, inputRef, onSend, onStop }: ComposerP
         onChange={(event) => setText(event.target.value)}
         onKeyDown={onKeyDown}
       />
-      <div className="assistant-composer-actions">
-        {busy && (
-          <Button type="button" onClick={onStop}>
-            {S.stop}
-          </Button>
-        )}
-        <Button type="submit" variant="primary" disabled={!canSend}>
-          {S.send}
-        </Button>
-      </div>
+      {busy ? (
+        <button type="button" className="assistant-stop" onClick={onStop}>
+          <span className="assistant-stop-mark" aria-hidden="true" />
+          {S.stop}
+        </button>
+      ) : (
+        <button type="submit" className="assistant-send" aria-label={S.send} disabled={!canSend}>
+          <AssistantIcon name="send" size={16} strokeWidth={2.2} />
+        </button>
+      )}
     </form>
   )
 }

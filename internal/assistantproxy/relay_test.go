@@ -225,3 +225,19 @@ func TestRelayDeadline(t *testing.T) {
 		t.Fatalf("frames %q", all)
 	}
 }
+
+// The web rates an answer by its request id, which only the orchestrator is sure of; the meta event carries it.
+func TestRelayPutsTheRequestIDOnTheMetaEvent(t *testing.T) {
+	s := &sink{}
+	Relay(context.Background(), frames(
+		ev("meta", `{"conversation_id":"c1","provider":"fake","model":"m"}`),
+		ev("done", `{"reason":"complete"}`),
+	), s.send, time.Second, Hooks{RequestID: "9d7c1f0e-8d4a-4c3b-9a2e-1f0e8d4a4c3b"})
+	frames := s.all()
+	if len(frames) == 0 || !strings.Contains(frames[0], `"request_id":"9d7c1f0e-8d4a-4c3b-9a2e-1f0e8d4a4c3b"`) {
+		t.Fatalf("the meta frame = %q, want it to carry the request id", frames)
+	}
+	if !strings.Contains(frames[0], `"conversation_id":"c1"`) {
+		t.Errorf("the meta frame = %q lost the conversation id", frames[0])
+	}
+}

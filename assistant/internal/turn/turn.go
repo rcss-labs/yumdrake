@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"strings"
 	"time"
 
@@ -78,6 +79,7 @@ func (s *Service) Run(ctx context.Context, e wire.Envelope, emit agent.Emit) err
 		return nil
 	}
 	labels := tools.NewLabelLookup(api)
+	started := s.now()
 
 	var (
 		conv    convo.Conversation
@@ -134,10 +136,10 @@ func (s *Service) Run(ctx context.Context, e wire.Envelope, emit agent.Emit) err
 	}
 
 	out := &ownerStream{emit: emit, rd: rd, restorer: NewRestorer(rd)}
-	out.send(wire.EventMeta, wire.Meta{ConversationID: conv.ID, Provider: e.Provider, Model: e.Model})
+	out.send(wire.EventMeta, wire.Meta{RequestID: e.RequestID, ConversationID: conv.ID, Provider: e.Provider, Model: e.Model})
 
 	outcome := s.runLoop(ctx, e, plan, guard, api, labels, buildHistory(stored), pageLine(page)+message, out)
-	s.persist(ctx, e, conv.ID, rd, message, seen.Labels(), outcome, out)
+	s.persist(ctx, e, conv.ID, rd, message, seen.Labels(), outcome, out, started)
 	out.finish(outcome.Done)
 	s.log().Info("turn finished", "request_id", e.RequestID, "user_id", e.User.ID, "task", e.Task,
 		"provider", e.Provider, "done", outcome.Done)
@@ -202,10 +204,14 @@ func (s *Service) runLoop(ctx context.Context, e wire.Envelope, plan agent.TaskP
 
 // persist stores the turn in one Append: the redacted message, the assistant message with placeholders and the map.
 func (s *Service) persist(ctx context.Context, e wire.Envelope, id string, rd redact.Redactor, message string,
-	labels []string, outcome agent.Outcome, out *ownerStream) {
+	labels []string, outcome agent.Outcome, out *ownerStream, started time.Time) {
 	now := s.now()
 	userRow, _ := json.Marshal(storedUser{Text: message})
-	assistantRow, _ := json.Marshal(storedAnswer(rd, outcome))
+	answer := storedAnswer(rd, outcome)
+	answer.RequestID, answer.Model = e.RequestID, e.Model
+	answer.Units = outcome.Usage.In + outcome.Usage.Out
+	answer.Seconds = int(math.Round(now.Sub(started).Seconds()))
+	assistantRow, _ := json.Marshal(answer)
 	msgs := []convo.Message{
 		{Role: "user", Content: userRow, CreatedAt: now},
 		{Role: "assistant", Content: assistantRow, CreatedAt: now},
@@ -265,7 +271,7 @@ func (s *Service) replayPlanSummary(ctx context.Context, e wire.Envelope, manife
 	}
 	rd := redact.New(entries)
 	send := func(name string, data any) { emit(wire.Event{Name: name, Data: data}) }
-	send(wire.EventMeta, wire.Meta{ConversationID: id, Provider: e.Provider, Model: e.Model})
+	send(wire.EventMeta, wire.Meta{RequestID: e.RequestID, ConversationID: id, Provider: e.Provider, Model: e.Model})
 	if answer.Risk != nil {
 		send(wire.EventRisk, wire.Risk{Level: answer.Risk.Level, Note: rd.Restore(answer.Risk.Note)})
 	}

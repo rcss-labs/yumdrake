@@ -14,8 +14,8 @@ export interface AssistantApi {
   visible: boolean
   /** Opens the panel for a task from the page the person is on. */
   open(request: AssistantOpenRequest): void
-  /** Tells the panel which page the person is on. */
-  setPage(context: AssistantPageContext): void
+  /** Tells the panel which page the person is on; label is what the context chip adds after the page, kept in the browser. */
+  setPage(context: AssistantPageContext, label?: string): void
   /** The citation a page should show (a log line, a config key), or null. */
   focus: AssistantCitation | null
   setFocus(citation: AssistantCitation | null): void
@@ -37,12 +37,34 @@ export function useAssistant(): AssistantApi {
   return useContext(AssistantContext)
 }
 
-/** Tells the panel which page this is for as long as the caller is mounted. */
-export function useAssistantPage(context: AssistantPageContext): void {
+/** Tells the panel which page this is for as long as the caller is mounted. The label (a job's name, say) is for the context chip only and never goes to the server. */
+export function useAssistantPage(context: AssistantPageContext, label?: string): void {
   const { setPage } = useAssistant()
   const { page, run_id: runId, job_id: jobId, environment } = context
   useEffect(() => {
-    setPage({ page, run_id: runId, job_id: jobId, environment })
+    const target = { page, run_id: runId, job_id: jobId, environment }
+    if (label === undefined) setPage(target)
+    else setPage(target, label)
     return () => setPage({ page: 'other' })
-  }, [setPage, page, runId, jobId, environment])
+  }, [setPage, page, runId, jobId, environment, label])
+}
+
+/** What the page is, in the words of the context chip and the history: "Run #4821", "Inventory". */
+export function describePage(context: AssistantPageContext): string {
+  switch (context.page) {
+    case 'run':
+      return context.run_id === undefined ? 'Run' : `Run #${context.run_id}`
+    case 'job':
+      return context.job_id === undefined ? 'Job' : `Job #${context.job_id}`
+    case 'approval':
+      return context.run_id === undefined ? 'Approvals' : `Approval #${context.run_id}`
+    case 'inventory':
+      return 'Inventory'
+    case 'overview':
+      return 'Overview'
+    case 'queue':
+      return 'Queue'
+    case 'other':
+      return 'Yumdrake'
+  }
 }

@@ -938,6 +938,8 @@ export const assistantStatusFixture: AssistantStatus = {
   day_used: 0,
   day_cap: 0,
   month_exhausted: false,
+  day_resets_at: '',
+  month_resets_at: '',
 }
 
 /** The palette's default answer: one reading, deploy-web in qa, ready to fill the run form. */

@@ -394,7 +394,8 @@ describe('the run page and the assistant', () => {
     const run = storedRun(runIds.partiallySucceeded)
     renderWith(assistant({ setPage }), run.id)
     await screen.findByRole('heading', { level: 1, name: /Run #105/ })
-    await waitFor(() => expect(setPage).toHaveBeenCalledWith({ page: 'run', run_id: run.id, job_id: undefined, environment: run.environment }))
+    // The job's name goes with it for the panel's context chip; it stays in the browser.
+    await waitFor(() => expect(setPage).toHaveBeenCalledWith({ page: 'run', run_id: run.id, job_id: undefined, environment: run.environment }, run.job_name))
   })
 
   it('a log citation switches the scope to its leg and marks the line', async () => {

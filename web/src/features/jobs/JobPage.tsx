@@ -54,7 +54,7 @@ export function JobPage() {
   const assistant = useAssistant()
   const me = useMe()
   const canAskAssistant = assistant.visible && canSomewhere(me, 'use_assistant')
-  useAssistantPage({ page: 'job', job_id: query.data?.id })
+  useAssistantPage({ page: 'job', job_id: query.data?.id }, query.data?.title || undefined)
 
   if (query.isPending) return <Loading />
   const notFound = (

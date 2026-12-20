@@ -84,6 +84,8 @@ type Event struct {
 
 // Meta opens a stream.
 type Meta struct {
+	// RequestID is the ledger row of the turn, the one the person rates the answer by.
+	RequestID      string `json:"request_id,omitempty"`
 	ConversationID string `json:"conversation_id"`
 	Provider       string `json:"provider"`
 	Model          string `json:"model"`
@@ -158,6 +160,8 @@ type ConversationSummary struct {
 	Task      string `json:"task"`
 	Title     string `json:"title"`
 	UpdatedAt string `json:"updated_at"`
+	// Context is where the first question was asked; the history names it ("Run #4812").
+	Context PageContext `json:"context"`
 }
 
 // Conversation is a stored conversation with its messages.
@@ -182,6 +186,11 @@ type StoredMessage struct {
 	Citations []Cite           `json:"citations"`
 	Cards     []Card           `json:"cards"`
 	Risk      *Risk            `json:"risk,omitempty"`
+	// The four fields below belong to an assistant message stored since the panel redesign; older ones have none.
+	RequestID string `json:"request_id,omitempty"`
+	Model     string `json:"model,omitempty"`
+	Units     int64  `json:"units,omitempty"`
+	Seconds   int    `json:"seconds,omitempty"`
 }
 
 // TestRequest is the body of POST /v1/test.

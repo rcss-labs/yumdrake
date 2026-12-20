@@ -29,6 +29,25 @@ func monthStart(now time.Time, zone string) (time.Time, error) {
 	return time.Date(local.Year(), local.Month(), 1, 0, 0, 0, 0, location), nil
 }
 
+// nextDayStart returns 00:00 of the day after now in the given time zone: when a day's allowance resets.
+func nextDayStart(now time.Time, zone string) (time.Time, error) {
+	start, err := dayStart(now, zone)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return time.Date(start.Year(), start.Month(), start.Day()+1, 0, 0, 0, 0, start.Location()), nil
+}
+
+// nextMonthStart returns 00:00 of the first day of the month after now's in the given time zone: when the month's
+// budget resets.
+func nextMonthStart(now time.Time, zone string) (time.Time, error) {
+	start, err := monthStart(now, zone)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return time.Date(start.Year(), start.Month()+1, 1, 0, 0, 0, 0, start.Location()), nil
+}
+
 // allowance is how many units a person may still spend on one answer, and
 // why no more may be spent when Refusal is set.
 type allowance struct {

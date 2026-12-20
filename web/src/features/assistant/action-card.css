@@ -1,24 +1,121 @@
 .action-card {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 12px;
   border: 1px solid var(--line2);
   border-radius: var(--r-lg);
+  overflow: hidden;
   background: var(--surface);
+  line-height: 20px;
+}
+.action-card-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--line);
+}
+.action-card-icon {
+  display: inline-flex;
+  color: var(--ink2);
 }
 .action-card-title {
+  flex: 1;
   margin: 0;
   font-size: 14px;
-  font-weight: 600;
+  font-weight: 500;
+}
+.action-card-risk {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  background: var(--raised);
+  color: var(--ink2);
+}
+.action-card-risk[data-level='low'] {
+  background: var(--ok-b);
+  color: var(--ok-t);
+}
+.action-card-risk[data-level='medium'] {
+  background: var(--wait-b);
+  color: var(--wait-t);
+}
+.action-card-risk[data-level='high'] {
+  background: var(--bad-b);
+  color: var(--bad-t);
 }
 .action-card-reason {
   margin: 0;
+  padding: 12px 14px 0;
+  font-size: 13px;
   color: var(--ink2);
 }
-.action-card-actions {
+.action-card-details {
+  padding: 12px 14px;
+}
+.action-card-details dl {
+  margin: 0;
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+}
+.action-card-detail {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 12px;
+}
+.action-card-detail dt {
+  color: var(--ink3);
+}
+.action-card-detail dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+@keyframes action-card-shimmer {
+  50% {
+    opacity: 0.5;
+  }
+}
+.action-card-skeleton {
+  height: 56px;
+  margin: 12px 14px;
+  border-radius: var(--r);
+  background: var(--raised);
+  animation: action-card-shimmer 1.4s ease-in-out infinite;
+}
+.action-card-foot {
+  display: flex;
   align-items: center;
-  gap: 8px;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--line);
+  background: var(--bg);
+}
+.action-card-as-you {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--ink3);
+}
+.action-card-started {
+  border-top: 0;
+  background: var(--ok-b);
+  color: var(--ok-t);
+  font-size: 13px;
+}
+.action-card-started .action-card-as-you,
+.action-card-started a {
+  color: var(--ok-t);
+}
+.action-card-started a {
+  font-weight: 500;
+}
+.action-card > .ui-note,
+.action-card > [role='note'] {
+  margin: 0 14px 12px;
 }

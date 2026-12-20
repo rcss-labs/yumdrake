@@ -746,3 +746,36 @@ func TestDoneComesAfterThePersist(t *testing.T) {
 		t.Fatalf("err %v, stored messages when done was sent: %d", err, seenAtDone)
 	}
 }
+
+// The panel shows who answered, what it cost and how long it took, and rates the answer by its request id; all four
+// are kept with the stored assistant message.
+func TestStoredAnswerKeepsRequestModelUnitsAndSeconds(t *testing.T) {
+	h := newHarness(say("All fine."))
+	var tick time.Duration
+	start := time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)
+	h.svc.Now = func() time.Time {
+		tick += 3 * time.Second
+		return start.Add(tick)
+	}
+	h.run(t, baseEnvelope("Why is the deploy slow?"))
+
+	_, msgs, _ := h.store.onlyConversation(t)
+	row := assistantRow(t, msgs[1])
+	if row.RequestID != "req-1" || row.Model != "test-model" {
+		t.Errorf("request id and model = %q, %q; want req-1, test-model", row.RequestID, row.Model)
+	}
+	if row.Units != 15 {
+		t.Errorf("units = %d, want the 10 in and 5 out tokens of the turn", row.Units)
+	}
+	if row.Seconds <= 0 {
+		t.Errorf("seconds = %d, want the time the turn took", row.Seconds)
+	}
+}
+
+func TestMetaCarriesTheRequestID(t *testing.T) {
+	h := newHarness(say("All fine."))
+	out := h.run(t, baseEnvelope("Why is the deploy slow?"))
+	if meta := out.list[0].Data.(wire.Meta); meta.RequestID != "req-1" {
+		t.Fatalf("meta request id = %q, want req-1", meta.RequestID)
+	}
+}

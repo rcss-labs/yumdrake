@@ -443,6 +443,8 @@ func TestEveryRouteEnforcesItsAction(t *testing.T) {
 		"GET /api/v1/assistant/conversations":                   auth.View,
 		"GET /api/v1/assistant/conversations/{id}":              auth.View,
 		"DELETE /api/v1/assistant/conversations/{id}":           auth.View,
+		"PUT /api/v1/assistant/requests/{id}/feedback":          auth.View,
+		"POST /api/v1/assistant/cards/{id}/opened":              auth.View,
 		"GET /api/v1/admin/assistant":                           auth.ManageConnections,
 		"PUT /api/v1/admin/assistant":                           auth.ManageConnections,
 		"POST /api/v1/admin/assistant/test":                     auth.ManageConnections,

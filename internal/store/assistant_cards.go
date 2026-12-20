@@ -43,6 +43,23 @@ WHERE id = $2 AND user_id = $3 AND kind = $4 AND used_at IS NULL AND created_at 
 	return tag.RowsAffected() == 1, nil
 }
 
+// MarkAssistantCardOpened records that the card's owner opened it to review it. The first opening wins; later ones
+// change nothing. A card that does not exist or is another person's is ErrNotFound.
+func MarkAssistantCardOpened(ctx context.Context, db DBTX, id string, userID int64, now time.Time) error {
+	if !assistantCardIDPattern.MatchString(id) {
+		return ErrNotFound
+	}
+	tag, err := db.Exec(ctx, `UPDATE assistant_cards SET opened_at = COALESCE(opened_at, $3) WHERE id = $1 AND user_id = $2`,
+		id, userID, dbTime(now))
+	if err != nil {
+		return fmt.Errorf("mark assistant card opened: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 // ReleaseAssistantCard undoes ClaimAssistantCard made at claimedAt, so a person
 // whose action failed can confirm the same card again.
 func ReleaseAssistantCard(ctx context.Context, db DBTX, id string, claimedAt time.Time) error {

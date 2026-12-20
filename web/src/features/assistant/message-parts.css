@@ -1,17 +1,107 @@
-.msg-tool {
+.msg-trace {
   display: flex;
+  flex-direction: column;
   gap: 8px;
-  align-items: baseline;
+  line-height: 18px;
+}
+.msg-trace-toggle {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px 4px 8px;
+  border: 1px solid var(--line2);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink2);
+  font-size: 12px;
+  cursor: pointer;
+}
+.msg-trace-toggle:hover {
+  background: var(--bg);
+}
+.msg-trace-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.msg-trace-toggle > svg:first-child {
+  color: var(--ok);
+}
+@keyframes msg-pulse {
+  50% {
+    opacity: 0.3;
+  }
+}
+.msg-trace-pulse {
+  width: 8px;
+  height: 8px;
+  margin: 3px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: msg-pulse 1s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .msg-trace-pulse {
+    animation: none;
+  }
+}
+.msg-trace-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 0 0 8px;
+  padding: 10px 12px;
+  list-style: none;
+  border-left: 2px solid var(--raised);
+  font-size: 13px;
+}
+.msg-trace-step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink);
+}
+.msg-trace-step[data-status]:not([data-status='ok']) {
+  color: var(--ink3);
+}
+.msg-trace-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ok);
+}
+.msg-trace-step[data-status]:not([data-status='ok']) .msg-trace-dot {
+  background: var(--mute);
+}
+.msg-trace-label {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.msg-trace-note {
+  flex: none;
   font-size: 12px;
   color: var(--ink3);
 }
-.msg-tool-call {
-  font: 12px/18px 'IBM Plex Mono', ui-monospace, monospace;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+
+.msg-feedback {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--ink3);
 }
-.msg-tool-status {
-  color: var(--bad-t);
+.msg-icon-btn[aria-pressed='true'] {
+  background: var(--run-b);
+  color: var(--run-t);
+}
+.msg-feedback-copied {
+  margin-left: 6px;
+  font-size: 12px;
+}
+.msg-feedback-detail {
+  margin-left: auto;
+  font-size: 12px;
 }
 
 .msg-chip {

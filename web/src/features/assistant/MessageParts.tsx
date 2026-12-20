@@ -1,8 +1,10 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import type { AssistantCitation, AssistantToolStatus } from '../../api/types'
 import { Note } from '../../ui/Note'
 import { cx } from '../../ui/classnames'
+import { AssistantIcon } from './icons'
 import { S } from './strings'
+import { traceStepLabel, traceSummary } from './traceLabels'
 import './message-parts.css'
 
 const statusWords: Record<Exclude<AssistantToolStatus, 'ok'>, string> = {
@@ -11,11 +13,42 @@ const statusWords: Record<Exclude<AssistantToolStatus, 'ok'>, string> = {
   error: S.toolError,
 }
 
-export function ToolLine({ name, args, status }: { name: string; args: string; status: AssistantToolStatus }) {
+function stepTime(ms: number): string {
+  return `${(ms / 1000).toFixed(1)} s`
+}
+
+export interface TraceProps {
+  tools: { name: string; args: string; status: AssistantToolStatus; ms?: number }[]
+  streaming: boolean
+}
+
+/** "What it read": one line saying how much was read, which opens to every step. Draws nothing for an answer that read nothing. */
+export function Trace({ tools, streaming }: TraceProps) {
+  const [open, setOpen] = useState(false)
+  const listId = useId()
+  if (tools.length === 0 && !streaming) return null
   return (
-    <div className="msg-tool">
-      <span className="msg-tool-call">{`${name} ${args}`}</span>
-      {status !== 'ok' && <span className="msg-tool-status">{statusWords[status]}</span>}
+    <div className="msg-trace">
+      <button type="button" className="msg-trace-toggle" aria-expanded={open} aria-controls={listId} onClick={() => setOpen((was) => !was)}>
+        {streaming ? <span className="msg-trace-pulse" aria-hidden="true" /> : <AssistantIcon name="check" size={14} strokeWidth={2.4} />}
+        <span>{traceSummary(tools, streaming)}</span>
+        {tools.length > 0 && <AssistantIcon name={open ? 'chevronUp' : 'chevronDown'} size={12} />}
+      </button>
+      {open && tools.length > 0 && (
+        <ul id={listId} className="msg-trace-steps">
+          {tools.map((tool, index) => (
+            <li key={index} className="msg-trace-step" data-status={tool.status}>
+              <span className="msg-trace-dot" aria-hidden="true" />
+              <span className="msg-trace-label">{traceStepLabel(tool)}</span>
+              {tool.status !== 'ok' ? (
+                <span className="msg-trace-note msg-trace-status">{statusWords[tool.status]}</span>
+              ) : (
+                tool.ms !== undefined && <span className="msg-trace-note">{stepTime(tool.ms)}</span>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   )
 }

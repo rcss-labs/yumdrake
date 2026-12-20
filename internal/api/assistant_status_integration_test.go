@@ -94,6 +94,7 @@ func TestStatusWhenNotConfigured(t *testing.T) {
 		"available": false, "enabled": false, "may_use": false, "level": "",
 		"provider": "", "models": map[string]any{"fast": "", "deep": ""},
 		"day_used": float64(0), "day_cap": float64(0), "month_exhausted": false,
+		"day_resets_at": "", "month_resets_at": "",
 	}
 	if !reflect.DeepEqual(body, want) {
 		t.Fatalf("status = %v, want %v", body, want)
@@ -189,4 +190,38 @@ func TestAssistantRoutesAre404WhenNotConfigured(t *testing.T) {
 		}
 	}
 	h.mustDo(http.MethodGet, statusPath, nil, http.StatusOK)
+}
+
+// The reset times are the next local midnight and the first of next month in the installation's zone, with the
+// zone's offset, so the web never has to guess a zone.
+func TestStatusResetTimesAreInTheInstallationZone(t *testing.T) {
+	h := newHarness(t)
+	h.withAssistant()
+	h.saveAssistant(func(*store.AssistantSettings) {})
+	general := store.DefaultGeneralSettings()
+	general.DefaultTimezone = "Asia/Tokyo"
+	if err := store.SaveGeneralSettings(context.Background(), h.pool, general); err != nil {
+		t.Fatalf("SaveGeneralSettings: %v", err)
+	}
+	alice := h.newUser("alice")
+	h.grantOnLabel(alice.ID, "use_assistant", "dev")
+
+	body := h.statusBySession(h.newSession(alice.ID))
+	tokyo, _ := time.LoadLocation("Asia/Tokyo")
+	local := time.Now().In(tokyo)
+	wantDay := time.Date(local.Year(), local.Month(), local.Day()+1, 0, 0, 0, 0, tokyo)
+	wantMonth := time.Date(local.Year(), local.Month()+1, 1, 0, 0, 0, 0, tokyo)
+	for field, want := range map[string]time.Time{"day_resets_at": wantDay, "month_resets_at": wantMonth} {
+		raw, _ := body[field].(string)
+		got, err := time.Parse(time.RFC3339, raw)
+		if err != nil {
+			t.Fatalf("%s = %q, want an RFC 3339 time: %v", field, raw, err)
+		}
+		if !got.Equal(want) {
+			t.Errorf("%s = %s, want %s", field, got, want)
+		}
+		if _, offset := got.Zone(); offset != 9*3600 {
+			t.Errorf("%s = %q carries offset %d, want +09:00", field, raw, offset)
+		}
+	}
 }

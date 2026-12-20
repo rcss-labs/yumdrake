@@ -160,7 +160,7 @@ function RunView({ id }: { id: number }) {
   const opening = !chosen && run ? defaultStep(run) : undefined
   const scope: ConsoleScope = opening ? { kind: 'step', step: opening } : addressScope
   // The run carries its job's name, not the numeric id the context asks for; the server finds the job from the run.
-  useAssistantPage({ page: 'run', run_id: id, environment: run?.environment })
+  useAssistantPage({ page: 'run', run_id: id, environment: run?.environment }, run?.job_name || undefined)
   const focusLine = useLogFocus(id, run, setScope)
 
   if (live.error && !run) {
