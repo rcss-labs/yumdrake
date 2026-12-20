@@ -57,9 +57,21 @@ type assistantTaskRow struct {
 	CostUSD float64 `json:"cost_usd"`
 }
 
+// assistantModelRow is the use of one model slot's model: fast or deep, with
+// the digest and palette counted as fast.
+type assistantModelRow struct {
+	Slot     string  `json:"slot"`
+	Model    string  `json:"model"`
+	Answers  int64   `json:"answers"`
+	CostUSD  float64 `json:"cost_usd"`
+	UnitsIn  int64   `json:"units_in"`
+	UnitsOut int64   `json:"units_out"`
+}
+
 type assistantCardRow struct {
 	Kind      string `json:"kind"`
 	Suggested int64  `json:"suggested"`
+	Opened    int64  `json:"opened"`
 	Used      int64  `json:"used"`
 }
 
@@ -119,6 +131,7 @@ type assistantUsageView struct {
 	Outcomes     map[string]int64         `json:"outcomes"`
 	Days         []assistantUsageDay      `json:"days"`
 	Tasks        []assistantTaskRow       `json:"tasks"`
+	Models       []assistantModelRow      `json:"models"`
 	Cards        []assistantCardRow       `json:"cards"`
 	Reads        assistantReadsView       `json:"reads"`
 	People       []assistantPersonRow     `json:"people"`

@@ -1,6 +1,6 @@
 import { Button, Note } from '../../ui'
 import type { AssistantAlert } from '../../api/types'
-import { dayLabels, money } from './assistantFormat'
+import { dayLabels, modelName, money } from './assistantFormat'
 import type { AlertsProps } from './assistantTabs'
 import { U } from './assistantUsageStrings'
 
@@ -29,6 +29,10 @@ export function AssistantAlerts({ usage, onOpenActivity, onOpenSettings }: Alert
           action: U.alerts.changeLimits,
           run: onOpenSettings,
         }
+      case 'price_missing':
+        return { text: U.alertsExtra.priceMissing(modelName(alert.model ?? '')), action: U.alertsExtra.openSettings, run: onOpenSettings }
+      case 'price_stale':
+        return { text: U.alertsExtra.priceStale(modelName(alert.model ?? '')), action: U.alertsExtra.openSettings, run: onOpenSettings }
     }
   }
 
@@ -38,7 +42,7 @@ export function AssistantAlerts({ usage, onOpenActivity, onOpenSettings }: Alert
         const { text, action, run } = row(alert)
         return (
           <Note
-            key={`${alert.kind}-${alert.user_id ?? alert.day ?? ''}`}
+            key={`${alert.kind}-${alert.user_id ?? alert.day ?? alert.slot ?? ''}`}
             tone={alert.severity}
             className="assistant-alert"
           >

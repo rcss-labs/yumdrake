@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { http, HttpResponse } from 'msw'
+import { delay, http, HttpResponse } from 'msw'
 import { describe, expect, it, vi } from 'vitest'
 import type { AssistantActivityItem, AssistantActivityView } from '../../api/types'
 import { activityFixture, assistantUsageFixture } from '../../test/assistantUsageFixtures'
@@ -52,6 +52,7 @@ function renderTab(overrides: Partial<ActivityTabProps> = {}) {
   const props: ActivityTabProps = {
     period: 'this_month',
     people: assistantUsageFixture.people,
+    outcomes: assistantUsageFixture.outcomes,
     outcome: '',
     userId: 0,
     onFilterChange,
@@ -67,7 +68,7 @@ describe('the assistant activity tab', () => {
     renderTab()
     const table = await screen.findByRole('table', { name: 'Assistant activity' })
     const headers = within(table).getAllByRole('columnheader').map((header) => header.textContent)
-    expect(headers).toEqual(['Started', 'Person', 'Asked about', 'Reads', 'Units', 'Cost', 'Time', 'Ended', 'Action used'])
+    expect(headers).toEqual(['Started', 'Person', 'Asked about', 'Model', 'Reads', 'Units', 'Cost', 'Time', 'Ended', 'Action used'])
 
     const dana = within(table).getByText('Dana Levi').closest('tr')!
     expect(within(dana).getByText('Explain a failed run')).toBeInTheDocument()
@@ -81,10 +82,65 @@ describe('the assistant activity tab', () => {
     const maya = within(table).getByText('Maya Cohen').closest('tr')!
     expect(within(maya).getByText('Question')).toBeInTheDocument()
     expect(within(maya).getByText('Still answering')).toBeInTheDocument()
-    expect(within(maya).getByText('—', { selector: 'td:nth-child(7)' })).toBeInTheDocument()
-    expect(within(maya).getByText('—', { selector: 'td:nth-child(9)' })).toBeInTheDocument()
+    expect(within(maya).getByText('—', { selector: 'td:nth-child(8)' })).toBeInTheDocument()
+    expect(within(maya).getByText('—', { selector: 'td:nth-child(10)' })).toBeInTheDocument()
 
     expect(screen.getByText(U.activity.privacyNote)).toBeInTheDocument()
+  })
+
+  it('names the model of each answer: Fast or Deep by its task, with the model beneath', async () => {
+    serveActivity()
+    renderTab()
+    const table = await screen.findByRole('table', { name: 'Assistant activity' })
+    const dana = within(table).getByText('Dana Levi').closest('tr')!
+    expect(within(dana).getByText('Deep')).toBeInTheDocument()
+    expect(within(dana).getByText('claude-sonnet-5-5')).toBeInTheDocument()
+    const maya = within(table).getByText('Maya Cohen').closest('tr')!
+    expect(within(maya).getByText('Fast')).toBeInTheDocument()
+    expect(within(maya).getByText('claude-haiku-5-5')).toBeInTheDocument()
+  })
+
+  it('offers a chip per ending with the period counts, the chosen one pressed', async () => {
+    serveActivity()
+    renderTab({ outcome: 'error' })
+    await screen.findByRole('table', { name: 'Assistant activity' })
+    const chips = screen.getByRole('group', { name: 'Ended' })
+    expect(within(chips).getByRole('button', { name: /^Error\s*38$/ })).toHaveAttribute('aria-pressed', 'true')
+    expect(within(chips).getByRole('button', { name: /^Finished\s*1,171$/ })).toHaveAttribute('aria-pressed', 'false')
+    expect(within(chips).getByRole('button', { name: /^All\s*1,268$/ })).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  it('changes the ending with a chip and keeps the person', async () => {
+    serveActivity()
+    const { onFilterChange } = renderTab({ userId: 12 })
+    await screen.findByRole('table', { name: 'Assistant activity' })
+    await userEvent.click(screen.getByRole('button', { name: /^Error/ }))
+    expect(onFilterChange).toHaveBeenLastCalledWith({ outcome: 'error', userId: 12 })
+    await userEvent.click(screen.getByRole('button', { name: /^All/ }))
+    expect(onFilterChange).toHaveBeenLastCalledWith({ outcome: '', userId: 12 })
+  })
+
+  it('hides the counts under a person filter, since they are for everyone', async () => {
+    serveActivity()
+    renderTab({ userId: 12 })
+    await screen.findByRole('table', { name: 'Assistant activity' })
+    const chips = screen.getByRole('group', { name: 'Ended' })
+    expect(within(chips).getByRole('button', { name: 'Error' })).toBeInTheDocument()
+    expect(chips).not.toHaveTextContent('1,171')
+  })
+
+  it('holds the place of the list while the first page is loading', async () => {
+    server.use(
+      http.get(activityPath, async () => {
+        await delay(150)
+        return HttpResponse.json(activityFixture)
+      }),
+    )
+    renderTab()
+    await screen.findByText('Loading answers')
+    const busy = document.querySelector('[aria-busy="true"]')
+    expect(busy).not.toBeNull()
+    expect(busy!.querySelectorAll('.ap-skeleton').length).toBeGreaterThan(3)
   })
 
   it('links an answer about a job to the job page', async () => {
@@ -94,14 +150,6 @@ describe('the assistant activity tab', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Show more' }))
     const omerRow = (await within(table).findByText('Omer Katz')).closest('tr')!
     expect(within(omerRow).getByRole('link', { name: 'Job #77' })).toHaveAttribute('href', '/jobs/77')
-  })
-
-  it('reports a change of the ended filter and keeps the person', async () => {
-    serveActivity()
-    const { onFilterChange } = renderTab({ userId: 12 })
-    await screen.findByRole('table', { name: 'Assistant activity' })
-    await chooseOption(userEvent, screen.getByLabelText('Ended'), 'Error')
-    expect(onFilterChange).toHaveBeenLastCalledWith({ outcome: 'error', userId: 12 })
   })
 
   it('reports a change of the person and keeps the ended filter', async () => {
@@ -139,7 +187,7 @@ describe('the assistant activity tab', () => {
     expect(first.searchParams.get('user')).toBe('12')
     expect(first.searchParams.get('limit')).toBe('50')
     expect(first.searchParams.has('before')).toBe(false)
-    expect(selectedValue(screen.getByLabelText('Ended'))).toBe('error')
+    expect(screen.getByRole('button', { name: /^Error/ })).toHaveAttribute('aria-pressed', 'true')
     expect(selectedValue(screen.getByLabelText('Person'))).toBe('12')
   })
 

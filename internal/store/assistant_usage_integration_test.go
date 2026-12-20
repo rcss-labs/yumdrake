@@ -22,6 +22,7 @@ type usageRow struct {
 	took    time.Duration
 	outcome string
 	task    string
+	model   string
 	in, out int64
 	cost    int64
 }
@@ -50,9 +51,13 @@ func insertUsageRows(t *testing.T, pool *pgxpool.Pool, rows ...usageRow) {
 		if task == "" {
 			task = "ask"
 		}
+		model := row.model
+		if model == "" {
+			model = "fast"
+		}
 		r := AssistantRequest{
 			ID: usageID(row.id), UserID: row.userID, StartedAt: row.started, Task: task,
-			Provider: ProviderFake, Model: "fast", UnitsIn: row.in, UnitsOut: row.out,
+			Provider: ProviderFake, Model: model, UnitsIn: row.in, UnitsOut: row.out,
 			CostMicros: row.cost, Outcome: row.outcome,
 		}
 		if row.took > 0 {
@@ -282,6 +287,32 @@ func TestAssistantUsageByTask(t *testing.T) {
 	}
 }
 
+func TestAssistantUsageByModel(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := newPool(t)
+	insertUsageRows(t, pool,
+		usageRow{id: 1, userID: 9601, started: usageUTC(time.March, 2, 9, 0), outcome: OutcomeDone, task: "ask", model: "model-fast", in: 100, out: 10, cost: 100},
+		usageRow{id: 2, userID: 9601, started: usageUTC(time.March, 3, 9, 0), outcome: OutcomeDone, task: "plan_summary", model: "model-fast", in: 50, out: 5, cost: 50},
+		usageRow{id: 3, userID: 9601, started: usageUTC(time.March, 4, 9, 0), outcome: OutcomeDone, task: "explain_failure", model: "model-deep", in: 400, out: 40, cost: 900},
+		usageRow{id: 4, userID: 9601, started: usageUTC(time.April, 2, 9, 0), outcome: OutcomeDone, task: "ask", model: "model-fast", cost: 7},
+	)
+
+	got, err := AssistantUsageByModel(ctx, pool, usageMonth(time.March))
+	if err != nil {
+		t.Fatalf("AssistantUsageByModel: %v", err)
+	}
+	// Most cost first; one row per task and model, the slot is the caller's to work out.
+	want := []AssistantModelUsage{
+		{Task: "explain_failure", Model: "model-deep", Answers: 1, UnitsIn: 400, UnitsOut: 40, CostMicros: 900},
+		{Task: "ask", Model: "model-fast", Answers: 1, UnitsIn: 100, UnitsOut: 10, CostMicros: 100},
+		{Task: "plan_summary", Model: "model-fast", Answers: 1, UnitsIn: 50, UnitsOut: 5, CostMicros: 50},
+	}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("AssistantUsageByModel = %+v; want %+v", got, want)
+	}
+}
+
 func TestAssistantCardUsage(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -293,11 +324,12 @@ func TestAssistantCardUsage(t *testing.T) {
 		kind    string
 		created time.Time
 		used    bool
+		opened  bool
 	}{
-		{n: 1, kind: CardRun, created: usageUTC(time.March, 5, 9, 1), used: true},
-		{n: 2, kind: CardRun, created: usageUTC(time.March, 6, 9, 1)},
+		{n: 1, kind: CardRun, created: usageUTC(time.March, 5, 9, 1), used: true, opened: true},
+		{n: 2, kind: CardRun, created: usageUTC(time.March, 6, 9, 1), opened: true},
 		{n: 3, kind: CardCancel, created: usageUTC(time.March, 6, 9, 2), used: true},
-		{n: 4, kind: CardRun, created: usageUTC(time.April, 2, 9, 1)},
+		{n: 4, kind: CardRun, created: usageUTC(time.April, 2, 9, 1), opened: true},
 	}
 	for _, c := range cards {
 		card := AssistantCard{
@@ -312,6 +344,11 @@ func TestAssistantCardUsage(t *testing.T) {
 				t.Fatalf("mark card %d used: %v", c.n, err)
 			}
 		}
+		if c.opened {
+			if _, err := pool.Exec(ctx, `UPDATE assistant_cards SET opened_at = created_at WHERE id = $1`, card.ID); err != nil {
+				t.Fatalf("mark card %d opened: %v", c.n, err)
+			}
+		}
 	}
 
 	got, err := AssistantCardUsageFor(ctx, pool, usageMonth(time.March))
@@ -319,7 +356,7 @@ func TestAssistantCardUsage(t *testing.T) {
 		t.Fatalf("AssistantCardUsageFor: %v", err)
 	}
 	want := []AssistantCardUsage{
-		{Kind: CardRun, Suggested: 2, Used: 1},
+		{Kind: CardRun, Suggested: 2, Used: 1, Opened: 2},
 		{Kind: CardRerunFailed, Suggested: 0, Used: 0},
 		{Kind: CardCancel, Suggested: 1, Used: 1},
 	}

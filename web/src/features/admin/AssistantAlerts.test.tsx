@@ -46,6 +46,26 @@ describe('AssistantAlerts', () => {
     expect(onOpenSettings).toHaveBeenCalled()
   })
 
+  it('says which model has no price and sends the administrator to the settings', async () => {
+    const { onOpenSettings } = setup([{ kind: 'price_missing', severity: 'error', slot: 'deep', model: 'anthropic.claude-sonnet-5-5' }])
+    expect(screen.getByText('No price is known for claude-sonnet-5-5, so its answers are counted without a cost.')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Open settings' }))
+    expect(onOpenSettings).toHaveBeenCalledTimes(1)
+  })
+
+  it('warns about a price that was last checked long ago', () => {
+    setup([{ kind: 'price_stale', severity: 'warning', slot: 'fast', model: 'anthropic.claude-haiku-5-5' }])
+    expect(screen.getByText('The price of claude-haiku-5-5 was last checked more than 48 hours ago.')).toBeInTheDocument()
+  })
+
+  it('shows two price alerts of different models side by side', () => {
+    setup([
+      { kind: 'price_missing', severity: 'error', slot: 'fast', model: 'm-a' },
+      { kind: 'price_missing', severity: 'error', slot: 'deep', model: 'm-b' },
+    ])
+    expect(screen.getAllByRole('alert')).toHaveLength(2)
+  })
+
   it('marks errors as alerts for assistive technology and warnings as plain content', () => {
     setup([...assistantUsageFixture.alerts, overPace])
     expect(screen.getAllByRole('alert')).toHaveLength(1)

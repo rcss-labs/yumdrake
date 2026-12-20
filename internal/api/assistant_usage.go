@@ -8,11 +8,13 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/rcss-labs/yumdrake/internal/assistantprices"
+	"github.com/rcss-labs/yumdrake/internal/assistantproxy"
 	"github.com/rcss-labs/yumdrake/internal/store"
 )
 
@@ -81,6 +83,39 @@ func taskViews(tasks []store.AssistantTaskUsage) []assistantTaskRow {
 	return out
 }
 
+// modelViews adds up the task and model rows by slot and model, most cost
+// first. A task without a slot (the weekly digest, the palette) runs on the
+// fast model.
+func modelViews(models []store.AssistantModelUsage) []assistantModelRow {
+	type key struct{ slot, model string }
+	index := map[key]int{}
+	micros := map[key]int64{}
+	out := make([]assistantModelRow, 0, len(models))
+	for _, m := range models {
+		slot, ok := assistantproxy.SlotFor(m.Task)
+		if !ok {
+			slot = assistantproxy.SlotFast
+		}
+		k := key{slot, m.Model}
+		i, seen := index[k]
+		if !seen {
+			i = len(out)
+			index[k] = i
+			out = append(out, assistantModelRow{Slot: slot, Model: m.Model})
+		}
+		out[i].Answers += m.Answers
+		out[i].UnitsIn += m.UnitsIn
+		out[i].UnitsOut += m.UnitsOut
+		micros[k] += m.CostMicros
+	}
+	// Sum in micro-dollars and convert once, so the dollars carry no float drift.
+	for i := range out {
+		out[i].CostUSD = dollars(micros[key{out[i].Slot, out[i].Model}])
+	}
+	sort.SliceStable(out, func(a, b int) bool { return out[a].CostUSD > out[b].CostUSD })
+	return out
+}
+
 func personViews(people []store.AssistantPersonUsage) []assistantPersonRow {
 	out := make([]assistantPersonRow, 0, len(people))
 	for _, person := range people {
@@ -127,6 +162,10 @@ func (s *server) buildUsageView(ctx context.Context, scope usageScope) (assistan
 	if err != nil {
 		return assistantUsageView{}, err
 	}
+	models, err := store.AssistantUsageByModel(ctx, db, p)
+	if err != nil {
+		return assistantUsageView{}, err
+	}
 	cards, err := store.AssistantCardUsageFor(ctx, db, p)
 	if err != nil {
 		return assistantUsageView{}, err
@@ -161,6 +200,7 @@ func (s *server) buildUsageView(ctx context.Context, scope usageScope) (assistan
 		Outcomes: totals.Outcomes,
 		Days:     dayViews(days),
 		Tasks:    taskViews(tasks),
+		Models:   modelViews(models),
 		Cards:    make([]assistantCardRow, 0, len(cards)),
 		People:   personViews(people),
 		Groups:   make([]assistantGroupRow, 0, len(groups)),
@@ -170,7 +210,7 @@ func (s *server) buildUsageView(ctx context.Context, scope usageScope) (assistan
 		view.Totals.UnitsPerAnswer = (totals.UnitsIn + totals.UnitsOut) / totals.Answers
 	}
 	for _, card := range cards {
-		view.Cards = append(view.Cards, assistantCardRow{Kind: card.Kind, Suggested: card.Suggested, Used: card.Used})
+		view.Cards = append(view.Cards, assistantCardRow{Kind: card.Kind, Suggested: card.Suggested, Opened: card.Opened, Used: card.Used})
 	}
 	for _, group := range groups {
 		view.Groups = append(view.Groups, assistantGroupRow{
@@ -488,7 +528,7 @@ func (s *server) getAssistantActivity(w http.ResponseWriter, r *http.Request) {
 
 var activityCSVHeader = []string{
 	"started_at", "person", "email", "task", "run_id", "job_id", "reads", "units_in", "units_out",
-	"cost_usd", "seconds", "outcome", "card_used",
+	"cost_usd", "seconds", "outcome", "card_used", "model", "feedback",
 }
 
 // csvText keeps a spreadsheet from running a name or an email as a formula.
@@ -551,6 +591,17 @@ func writeActivityCSV(w io.Writer, each func(func(store.AssistantActivityRow) er
 	return err
 }
 
+// csvFeedback names the rating of an answer; "" when it was not rated.
+func csvFeedback(rating int) string {
+	switch {
+	case rating > 0:
+		return "helpful"
+	case rating < 0:
+		return "not_helpful"
+	}
+	return ""
+}
+
 func csvRecord(row store.AssistantActivityRow) []string {
 	runID, jobID := activityContextIDs(row.Context)
 	seconds := ""
@@ -561,5 +612,6 @@ func csvRecord(row store.AssistantActivityRow) []string {
 		row.StartedAt.UTC().Format(time.RFC3339), csvText(row.Name), csvText(row.Email), row.Task, csvID(runID), csvID(jobID),
 		strconv.FormatInt(row.Reads, 10), strconv.FormatInt(row.UnitsIn, 10), strconv.FormatInt(row.UnitsOut, 10),
 		strconv.FormatFloat(dollars(row.CostMicros), 'f', 6, 64), seconds, row.Outcome, row.CardUsed,
+		row.Model, csvFeedback(row.Feedback),
 	}
 }

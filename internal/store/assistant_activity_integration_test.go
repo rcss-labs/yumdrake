@@ -362,3 +362,39 @@ func TestEachAssistantActivityStreamsEveryRowAndStopsOnError(t *testing.T) {
 		t.Fatalf("err = %v after %d calls; want the callback's error after 3", err, calls)
 	}
 }
+
+func TestAssistantActivityCarriesFeedback(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := newPool(t)
+	user := activityTestUser(t, pool, "feedback@example.test", "Fee Dback")
+	at := time.Date(2031, time.May, 4, 9, 0, 0, 0, time.UTC)
+	const (
+		helpful = "5a000000-0000-4000-8000-0000000000e1"
+		unhelp  = "5a000000-0000-4000-8000-0000000000e2"
+		unrated = "5a000000-0000-4000-8000-0000000000e3"
+	)
+	insertActivityRequest(t, pool, activityRequest(helpful, user, at, OutcomeDone))
+	insertActivityRequest(t, pool, activityRequest(unhelp, user, at.Add(time.Hour), OutcomeDone))
+	insertActivityRequest(t, pool, activityRequest(unrated, user, at.Add(2*time.Hour), OutcomeDone))
+	for id, rating := range map[string]int{helpful: 1, unhelp: -1} {
+		if _, err := pool.Exec(ctx, `UPDATE assistant_requests SET feedback = $2 WHERE id = $1`, id, rating); err != nil {
+			t.Fatalf("rate %s: %v", id, err)
+		}
+	}
+
+	rows, err := ListAssistantActivity(ctx, pool, AssistantActivityFilter{
+		From: at.Add(-time.Hour), To: at.Add(24 * time.Hour), UserID: user, Limit: 10,
+	})
+	if err != nil {
+		t.Fatalf("ListAssistantActivity: %v", err)
+	}
+	got := map[string]int{}
+	for _, row := range rows {
+		got[row.RequestID] = row.Feedback
+	}
+	want := map[string]int{helpful: 1, unhelp: -1, unrated: 0}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("feedback by request = %v; want %v (0 means not rated)", got, want)
+	}
+}

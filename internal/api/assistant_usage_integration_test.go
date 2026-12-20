@@ -29,6 +29,7 @@ type usageSeed struct {
 	in, out int64
 	cost    int64
 	context string
+	model   string
 }
 
 func (h *harness) seedUsage(rows ...usageSeed) []string {
@@ -40,10 +41,13 @@ func (h *harness) seedUsage(rows ...usageSeed) []string {
 		if row.task == "" {
 			row.task = "ask"
 		}
+		if row.model == "" {
+			row.model = "test-model"
+		}
 		ended := row.at.Add(2 * time.Second)
 		request := store.AssistantRequest{
 			ID: id, UserID: row.userID, StartedAt: row.at, EndedAt: &ended, Task: row.task,
-			Provider: "bedrock", Model: "test-model", UnitsIn: row.in, UnitsOut: row.out,
+			Provider: "bedrock", Model: row.model, UnitsIn: row.in, UnitsOut: row.out,
 			CostMicros: row.cost, Outcome: row.outcome,
 		}
 		if row.context != "" {
@@ -195,6 +199,64 @@ func TestAssistantUsageView(t *testing.T) {
 	groupRow := usageRowFor(t, body, "groups", "group_id", group.ID)
 	if groupRow == nil || groupRow["members"] != float64(2) || groupRow["active"] != float64(2) || groupRow["answers"] != float64(4) {
 		t.Errorf("group row = %v, want 2 members, 2 active, 4 answers", groupRow)
+	}
+}
+
+func TestAssistantUsageModelsAndOpenedCards(t *testing.T) {
+	h := newHarness(t)
+	session := h.usageAdmin()
+	alice := h.newUser("alice")
+	now := time.Now()
+	ids := h.seedUsage(
+		usageSeed{userID: alice.ID, at: now, task: "ask", model: "m-fast-9", outcome: "done", in: 100, out: 20, cost: 300_000},
+		usageSeed{userID: alice.ID, at: now, task: "plan_summary", model: "m-fast-9", outcome: "done", in: 10, out: 5, cost: 100_000},
+		usageSeed{userID: alice.ID, at: now, task: "explain_failure", model: "m-deep-9", outcome: "done", in: 500, out: 50, cost: 1_000_000},
+		usageSeed{userID: 0, at: now, task: "weekly_digest", model: "m-fast-9", outcome: "done", in: 1, out: 1, cost: 10_000},
+	)
+	for i, kind := range []string{store.CardRun, store.CardRun, store.CardCancel} {
+		card := store.AssistantCard{
+			ID: newRequestID(t), RequestID: ids[0], UserID: alice.ID, Kind: kind,
+			Params: json.RawMessage(`{}`), CreatedAt: now,
+		}
+		if err := store.InsertAssistantCard(context.Background(), h.pool, card); err != nil {
+			t.Fatalf("InsertAssistantCard: %v", err)
+		}
+		if i < 2 {
+			if _, err := h.pool.Exec(context.Background(), `UPDATE assistant_cards SET opened_at = created_at WHERE id = $1`, card.ID); err != nil {
+				t.Fatalf("mark opened: %v", err)
+			}
+		}
+	}
+
+	rec, body := h.usageGet(session, "/usage")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET usage = %d %s, want 200", rec.Code, rec.Body.String())
+	}
+	models, _ := body["models"].([]any)
+	byModel := map[string]map[string]any{}
+	for _, m := range models {
+		row, _ := m.(map[string]any)
+		byModel[row["model"].(string)] = row
+	}
+	fast, deep := byModel["m-fast-9"], byModel["m-deep-9"]
+	if fast == nil || fast["slot"] != "fast" || fast["answers"] != float64(3) || fast["cost_usd"] != 0.41 ||
+		fast["units_in"] != float64(111) || fast["units_out"] != float64(26) {
+		t.Errorf("fast row = %v; want slot fast, 3 answers, $0.41, 111 in, 26 out (digests count as fast)", fast)
+	}
+	if deep == nil || deep["slot"] != "deep" || deep["answers"] != float64(1) || deep["cost_usd"] != 1.0 {
+		t.Errorf("deep row = %v; want slot deep, 1 answer, $1", deep)
+	}
+	cards, _ := body["cards"].([]any)
+	for _, c := range cards {
+		row, _ := c.(map[string]any)
+		suggested, _ := row["suggested"].(float64)
+		opened, ok := row["opened"].(float64)
+		if !ok || opened > suggested {
+			t.Errorf("card row %v: want an opened count no larger than suggested", row)
+		}
+		if row["kind"] == store.CardRun && opened < 2 {
+			t.Errorf("run card row %v: want at least 2 opened", row)
+		}
 	}
 }
 
@@ -435,7 +497,10 @@ func TestAssistantActivityCSV(t *testing.T) {
 		rows = append(rows, usageSeed{userID: alice.ID, at: at.Add(-time.Duration(i) * time.Millisecond), outcome: "done", in: 4, out: 6, cost: 1500,
 			context: `{"page":"run","run_id":5}`})
 	}
-	h.seedUsage(rows...)
+	ids := h.seedUsage(rows...)
+	if _, err := h.pool.Exec(context.Background(), `UPDATE assistant_requests SET feedback = -1 WHERE id = $1`, ids[0]); err != nil {
+		t.Fatalf("rate the newest request: %v", err)
+	}
 
 	rec, _ := h.usageGet(session, fmt.Sprintf("/activity.csv?user=%d", alice.ID))
 	if rec.Code != http.StatusOK {
@@ -452,7 +517,7 @@ func TestAssistantActivityCSV(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse csv: %v", err)
 	}
-	wantHeader := "started_at,person,email,task,run_id,job_id,reads,units_in,units_out,cost_usd,seconds,outcome,card_used"
+	wantHeader := "started_at,person,email,task,run_id,job_id,reads,units_in,units_out,cost_usd,seconds,outcome,card_used,model,feedback"
 	if strings.Join(records[0], ",") != wantHeader {
 		t.Fatalf("header = %v, want %s", records[0], wantHeader)
 	}
@@ -462,7 +527,8 @@ func TestAssistantActivityCSV(t *testing.T) {
 	first := records[1]
 	if first[1] != "'=alice" || first[2] != "'"+alice.Email || first[3] != "ask" || first[4] != "5" || first[5] != "" ||
 		first[6] != "0" || first[7] != "4" || first[8] != "6" || first[9] != "0.001500" || first[10] != "2.000" ||
-		first[11] != "done" || first[12] != "" {
+		first[11] != "done" || first[12] != "" || first[13] != "test-model" || first[14] != "not_helpful" ||
+		records[2][14] != "" {
 		t.Errorf("first row = %q", first)
 	}
 	if records[1][0] < records[503][0] {
@@ -479,7 +545,7 @@ func TestAssistantUsageListsAreNeverNull(t *testing.T) {
 		t.Fatalf("CreateGroup: %v", err)
 	}
 	for path, lists := range map[string][]string{
-		"/usage?period=30d":                        {"days", "tasks", "cards", "people", "groups", "alerts"},
+		"/usage?period=30d":                        {"days", "tasks", "models", "cards", "people", "groups", "alerts"},
 		fmt.Sprintf("/usage/people/%d", quiet.ID):  {"days", "tasks"},
 		fmt.Sprintf("/usage/groups/%d", group.ID):  {"days", "tasks"},
 		fmt.Sprintf("/activity?user=%d", quiet.ID): {"items"},

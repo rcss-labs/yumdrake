@@ -38,10 +38,14 @@ export const assistantUsageFixture: AssistantUsageView = {
     { task: 'explain_job', answers: 128, cost_usd: 4.3 },
     { task: 'plan_summary', answers: 84, cost_usd: 2.0 },
   ],
+  models: [
+    { slot: 'deep', model: 'anthropic.claude-sonnet-5-5', answers: 440, cost_usd: 35.5, units_in: 11_200_000, units_out: 1_100_000 },
+    { slot: 'fast', model: 'anthropic.claude-haiku-5-5', answers: 828, cost_usd: 6.3, units_in: 2_600_000, units_out: 300_000 },
+  ],
   cards: [
-    { kind: 'run', suggested: 96, used: 41 },
-    { kind: 'rerun_failed', suggested: 84, used: 38 },
-    { kind: 'cancel', suggested: 32, used: 8 },
+    { kind: 'run', suggested: 96, opened: 70, used: 41 },
+    { kind: 'rerun_failed', suggested: 84, opened: 60, used: 38 },
+    { kind: 'cancel', suggested: 32, opened: 15, used: 8 },
   ],
   reads: { total: 4912, logs: 2140, runs: 1806, definitions: 966, other: 0 },
   people: [
@@ -75,10 +79,11 @@ export const emptyUsageFixture: AssistantUsageView = {
   outcomes: { open: 0, done: 0, error: 0, cancelled: 0, budget: 0, timeout: 0 },
   days: [],
   tasks: [],
+  models: [],
   cards: [
-    { kind: 'run', suggested: 0, used: 0 },
-    { kind: 'rerun_failed', suggested: 0, used: 0 },
-    { kind: 'cancel', suggested: 0, used: 0 },
+    { kind: 'run', suggested: 0, opened: 0, used: 0 },
+    { kind: 'rerun_failed', suggested: 0, opened: 0, used: 0 },
+    { kind: 'cancel', suggested: 0, opened: 0, used: 0 },
   ],
   reads: { total: 0, logs: 0, runs: 0, definitions: 0, other: 0 },
   people: [],
