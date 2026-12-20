@@ -96,22 +96,28 @@ func TestAssistantTaskRoleAllowsOnlyBedrockInvokeAndItsSecrets(t *testing.T) {
 	text := readFile(t, assistantTerraform)
 	policy := assistantBlock(t, `data "aws_iam_policy_document" "assistant_task" {`).body
 
-	actions := regexp.MustCompile(`"((?:bedrock|secretsmanager)[^"]*)"`).FindAllStringSubmatch(policy, -1)
+	actions := regexp.MustCompile(`"((?:bedrock|secretsmanager|pricing)[^"]*)"`).FindAllStringSubmatch(policy, -1)
 	var got []string
 	for _, match := range actions {
 		got = append(got, match[1])
 	}
-	// The in-region models, the opt-in global profiles of the same models, and the secrets.
+	// The in-region models, the opt-in global profiles of the same models, the secrets, and the public price list.
 	want := []string{"bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream",
-		"bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream", "secretsmanager:GetSecretValue"}
+		"bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream", "secretsmanager:GetSecretValue", "pricing:GetProducts"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Errorf("the task role's actions = %v, want exactly %v", got, want)
 	}
-	if n := regexp.MustCompile(`(?m)^\s*(dynamic "statement"|statement) \{`).FindAllString(policy, -1); len(n) != 3 {
-		t.Errorf("the task role has %d statements, want 3", len(n))
+	if n := regexp.MustCompile(`(?m)^\s*(dynamic "statement"|statement) \{`).FindAllString(policy, -1); len(n) != 4 {
+		t.Errorf("the task role has %d statements, want 4", len(n))
 	}
-	if regexp.MustCompile(`"\*"`).MatchString(policy) {
-		t.Error(`the task role's policy has a "*" resource`)
+	// pricing:GetProducts has no resource-level permissions, so its statement is the one place "*" may appear.
+	if n := len(regexp.MustCompile(`"\*"`).FindAllString(policy, -1)); n != 1 {
+		t.Errorf(`the task role's policy has %d "*" resources, want exactly 1 (pricing:GetProducts)`, n)
+	}
+	pricing := regexp.MustCompile(`(?s)statement \{[^{}]*?"pricing:GetProducts"[^{}]*?\}`).FindString(policy)
+	if pricing == "" || !regexp.MustCompile(`actions\s*=\s*\["pricing:GetProducts"\]`).MatchString(pricing) ||
+		!regexp.MustCompile(`resources\s*=\s*\["\*"\]`).MatchString(pricing) {
+		t.Errorf("the one \"*\" must be the resource of a statement whose only action is pricing:GetProducts; found %q", pricing)
 	}
 	if !strings.Contains(policy, `arn:${local.partition}:bedrock:${var.region}::foundation-model/${id}`) {
 		t.Error("the Bedrock resource is not built from the deployment's region and ::foundation-model/<id>")

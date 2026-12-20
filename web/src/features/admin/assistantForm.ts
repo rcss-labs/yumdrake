@@ -34,22 +34,11 @@ export function formProblems(settings: AssistantSettings, view: AssistantAdminVi
     } else if (bedrock && !model.replace(/^global\./, '').startsWith('anthropic.')) {
       problems[`models-${slot}`] = S.admin.problems.bedrockModel
     }
-    for (const direction of ['in', 'out'] as const) {
-      const price = settings.prices[slot][direction]
-      if (!(price >= 0 && price <= 10000)) {
-        problems[`price-${slot}-${direction}`] = S.admin.problems.price
-      }
-    }
   }
 
   const { monthly_usd: monthly, daily_units: daily, turn_units: turn } = settings.budget
-  const pricesSet = (['fast', 'deep'] as const).every(
-    (slot) => settings.prices[slot].in > 0 && settings.prices[slot].out > 0,
-  )
   if (!(monthly >= 0 && monthly <= 1000)) {
     problems['monthly-cap'] = S.admin.problems.monthlyRange
-  } else if (monthly > 0 && !pricesSet) {
-    problems['monthly-cap'] = S.admin.problems.capNeedsPrices
   }
   if (!(daily >= 1000 && daily <= 1000000)) {
     problems['daily-units'] = S.admin.problems.dailyRange

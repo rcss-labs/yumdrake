@@ -93,7 +93,25 @@ export const S = {
     modelsPerTask: 'Models per task',
     summariesAndChat: 'Summaries and chat',
     rootCauseAndJobs: 'Root cause and jobs',
-    pricesPerMillion: 'Prices per million tokens',
+    pricesPerMillion: 'What the models cost',
+    priceLine: (price: { in: number; out: number }) => `$${price.in} in / $${price.out} out per million tokens`,
+    priceSource: (source: string, rate: string) => {
+      const name =
+        source === 'aws_price_list'
+          ? 'the AWS price list'
+          : source === 'openrouter'
+            ? 'the OpenRouter price list'
+            : source === 'manual'
+              ? 'a price typed in an older version'
+              : ''
+      const kind = rate === 'global' ? 'global rate' : rate === 'regional' ? 'regional rate' : ''
+      return [name, kind].filter((part) => part !== '').join(', ')
+    },
+    priceChecked: (when: string) => `looked up ${when}`,
+    priceStale: 'This price is more than 48 hours old; the last known price is used until a new one arrives',
+    priceMissing: 'No price is known yet, so answers are counted without a cost until one arrives',
+    priceFree: 'Nothing to pay for this provider',
+    pricesNote: 'Prices are looked up automatically from public price lists; there is nothing to type.',
     accessCeiling: 'Access ceiling',
     readAndExplain: 'Read and explain',
     suggestActions: 'Suggest actions',
@@ -123,16 +141,12 @@ export const S = {
     unitsAnAnswer: 'units an answer',
     testOk: 'The provider answered',
     testFailed: 'The provider did not answer',
-    priceInput: 'Input',
-    priceOutput: 'Output',
     saved: 'Settings saved',
     problems: {
       modelRequired: 'Give a model id',
       modelFormat: 'A model id has no spaces and is at most 200 characters',
       bedrockModel: 'On Bedrock use a model id that starts with anthropic. or global.anthropic., with no other prefix and no ARN',
-      price: 'A price is from 0 to 10000 dollars per million tokens',
       monthlyRange: 'The monthly cap is from 0 to 1000 dollars',
-      capNeedsPrices: 'Set all four prices before a monthly cap',
       dailyRange: 'Units a day are from 1000 to 1000000',
       turnRange: 'Units an answer are from 1000 to 200000',
       secretRequired: 'Give the secret name',

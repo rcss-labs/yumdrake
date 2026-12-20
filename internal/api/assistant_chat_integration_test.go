@@ -297,10 +297,71 @@ func TestChatHappyPath(t *testing.T) {
 	}
 	row := c.request(c.fake.envelope(0).RequestID)
 	deep := store.AssistantPrice{In: 3, Out: 15}
-	if row.Outcome != store.OutcomeDone || row.UnitsIn != 900 || row.UnitsOut != 100 || row.CostMicros != costMicros(900, 100, deep) {
+	if row.Outcome != store.OutcomeDone || row.UnitsIn != 900 || row.UnitsOut != 100 || row.CostMicros != store.AssistantCostMicros(900, 100, deep) {
 		t.Fatalf("row = %+v", row)
 	}
 	if row.Model != "deep-model" || row.Provider != store.ProviderBedrock || row.UserID != c.admin.ID || row.EndedAt == nil {
+		t.Fatalf("row = %+v", row)
+	}
+}
+
+// A turn with no price known (a fresh install, the price source unreachable) is answered all the same: units are
+// booked, the cost is 0 for now, and the row is marked unpriced so the price refresh can fill it in.
+func TestChatWithNoKnownPriceIsAnsweredAndBookedUnpriced(t *testing.T) {
+	c := newChatFixture(t, func(s *store.AssistantSettings) { s.Prices = store.AssistantPrices{} }, nil)
+	c.fake.script = func(context.Context, int, assistantproxy.Envelope) (io.ReadCloser, error) {
+		return scriptedStream(
+			frame2("meta", `{"conversation_id":"c1"}`),
+			frame2("text", `{"text":"It failed."}`),
+			frame2("usage", `{"in":900,"out":100}`),
+			frame2("done", `{"reason":"stop"}`),
+		), nil
+	}
+	status, events, _ := c.mustPost(c.adminSession(), c.runBody("explain_failure", c.devRun))
+	if status != http.StatusOK || strings.Join(chatNames(events), ",") != "meta,text,usage,done" {
+		t.Fatalf("status %d, events %v", status, chatNames(events))
+	}
+	row := c.request(c.fake.envelope(0).RequestID)
+	if row.Outcome != store.OutcomeDone || row.UnitsIn != 900 || row.UnitsOut != 100 || row.CostMicros != 0 || row.Priced {
+		t.Fatalf("row = %+v, want done, 1000 units, cost 0 and priced false", row)
+	}
+}
+
+// The monthly cap counts the cost booked; it never needed a price at the time of the check.
+func TestMonthlyCapIsEnforcedWithNoTypedPrices(t *testing.T) {
+	c := newChatFixture(t, func(s *store.AssistantSettings) {
+		s.Prices = store.AssistantPrices{}
+		s.Budget.MonthlyUSD = 2
+	}, nil)
+	c.ledger(c.admin.ID, 10, 0, 2_000_000, time.Now())
+	status, code, message, _ := c.refusal(c.adminSession(), c.runBody("explain_failure", c.devRun))
+	if status != http.StatusTooManyRequests || code != "assistant_budget" || !strings.HasPrefix(message, "The assistant's monthly budget ($2) is used up.") {
+		t.Fatalf("status %d code %q message %q", status, code, message)
+	}
+	if c.fake.calls() != 0 {
+		t.Fatal("the turn was forwarded")
+	}
+}
+
+// A price in the book (looked up) is what a turn is booked at, not whatever an older version let someone type.
+func TestChatBooksAtTheLookedUpPrice(t *testing.T) {
+	c := newChatFixture(t, func(s *store.AssistantSettings) { s.Prices = store.AssistantPrices{} }, nil)
+	settings := chatSettings()
+	now := time.Now()
+	book := store.AssistantPriceBook{CheckedAt: now, Entries: map[string]store.AssistantPriceEntry{
+		settings.SlotPriceKey(store.SlotDeep): {In: 2, Out: 10, Source: "aws_price_list", FetchedAt: now, CheckedAt: now},
+	}}
+	if err := store.SaveAssistantPriceBook(context.Background(), c.pool, book); err != nil {
+		t.Fatal(err)
+	}
+	c.fake.script = func(context.Context, int, assistantproxy.Envelope) (io.ReadCloser, error) {
+		return scriptedStream(frame2("usage", `{"in":900,"out":100}`), frame2("done", `{"reason":"stop"}`)), nil
+	}
+	if status, _, _ := c.mustPost(c.adminSession(), c.runBody("explain_failure", c.devRun)); status != http.StatusOK {
+		t.Fatalf("status %d", status)
+	}
+	row := c.request(c.fake.envelope(0).RequestID)
+	if row.CostMicros != store.AssistantCostMicros(900, 100, store.AssistantPrice{In: 2, Out: 10}) || !row.Priced {
 		t.Fatalf("row = %+v", row)
 	}
 }

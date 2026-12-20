@@ -90,20 +90,6 @@ func checkAssistantSettings(s store.AssistantSettings, info assistantproxy.Info,
 			return fmt.Sprintf("models.%s: on Bedrock use a model id that starts with anthropic. or global.anthropic. (no other inference profile, no ARN)", model.slot)
 		}
 	}
-	prices := []struct {
-		name  string
-		value float64
-	}{
-		{"fast.in", n.Prices.Fast.In},
-		{"fast.out", n.Prices.Fast.Out},
-		{"deep.in", n.Prices.Deep.In},
-		{"deep.out", n.Prices.Deep.Out},
-	}
-	for _, price := range prices {
-		if !(price.value >= 0 && price.value <= 10000) {
-			return fmt.Sprintf("prices.%s is out of range", price.name)
-		}
-	}
 	if n.Budget.DailyUnits < 1000 || n.Budget.DailyUnits > 1000000 {
 		return "budget.daily_units is out of range"
 	}
@@ -112,9 +98,6 @@ func checkAssistantSettings(s store.AssistantSettings, info assistantproxy.Info,
 	}
 	if !(n.Budget.MonthlyUSD >= 0 && n.Budget.MonthlyUSD <= 1000) {
 		return "budget.monthly_usd is out of range"
-	}
-	if n.Budget.MonthlyUSD > 0 && !pricesSet(n) {
-		return "set the four prices before a monthly cap"
 	}
 	return checkAssistantPolicy(s, n)
 }
@@ -155,11 +138,6 @@ func checkAssistantPolicy(s, n store.AssistantSettings) string {
 		}
 	}
 	return ""
-}
-
-// pricesSet reports whether all four slot prices are above zero.
-func pricesSet(s store.AssistantSettings) bool {
-	return s.Prices.Fast.In > 0 && s.Prices.Fast.Out > 0 && s.Prices.Deep.In > 0 && s.Prices.Deep.Out > 0
 }
 
 func providerAllowed(provider string, allowFake bool, info assistantproxy.Info) bool {

@@ -100,7 +100,7 @@ func (s *server) assistantPalette(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
-	allowed := budgetAllowance(settings.Budget, pricesSet(settings), usedToday, monthCost)
+	allowed := budgetAllowance(settings.Budget, usedToday, monthCost)
 	if allowed.Refusal != "" {
 		resetAt, err := resetTime(allowed.Refusal, now, general.DefaultTimezone)
 		if err != nil {
@@ -135,7 +135,13 @@ func (s *server) assistantPalette(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
-	model, price := settings.Models.Fast, settings.Prices.Fast
+	model := settings.Models.Fast
+	price, priced, err := s.assistantSlotPrice(ctx, settings, store.SlotFast)
+	if err != nil {
+		release()
+		s.internalError(w, r, err)
+		return
+	}
 	outcome := store.OutcomeError
 	booked := false
 	defer func() {
@@ -194,7 +200,7 @@ func (s *server) assistantPalette(w http.ResponseWriter, r *http.Request) {
 	// The call finished, so its units were spent whatever it said.
 	booking, cancelBooking := context.WithTimeout(context.WithoutCancel(ctx), assistantCleanupTimeout)
 	defer cancelBooking()
-	if err := store.AddAssistantUsage(booking, s.Pool, requestID, result.UnitsIn, result.UnitsOut, costMicros(result.UnitsIn, result.UnitsOut, price)); err != nil {
+	if err := store.AddAssistantUsage(booking, s.Pool, requestID, result.UnitsIn, result.UnitsOut, store.AssistantCostMicros(result.UnitsIn, result.UnitsOut, price), priced); err != nil {
 		s.Log.Error("book assistant usage failed", "request", requestID, "error", err.Error())
 	}
 

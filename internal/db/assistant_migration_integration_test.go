@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io/fs"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -212,5 +213,84 @@ func TestOrchestratorRoleUsesTheNewTables(t *testing.T) {
 	}
 	if tag, err := orchestrator.Exec(ctx, `DELETE FROM assistant_requests WHERE id = $1`, requestID); err != nil || tag.RowsAffected() != 1 {
 		t.Errorf("delete assistant request: rows = %d, %v; want 1", tag.RowsAffected(), err)
+	}
+}
+
+const (
+	beforeRedesign = 55 // the last migration before 00056_assistant_redesign.sql
+	redesignSchema = 56
+)
+
+func columnExists(t *testing.T, conn *pgx.Conn, table, column string) bool {
+	t.Helper()
+	var exists bool
+	err := conn.QueryRow(context.Background(), `SELECT EXISTS (SELECT 1 FROM information_schema.columns
+WHERE table_schema = 'public' AND table_name = $1 AND column_name = $2)`, table, column).Scan(&exists)
+	if err != nil {
+		t.Fatalf("look up %s.%s: %v", table, column, err)
+	}
+	return exists
+}
+
+// The redesign migration adds the priced flag, the feedback rating and the card's opened mark. Rows that exist before
+// it count as priced (their cost was booked from typed prices) with no rating and not opened; down removes the columns.
+func TestRedesignMigrationAddsPricedFeedbackAndOpenedAndRollsBack(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	dbURL := testdb.New(t)
+	provider := newMigrationProvider(t, dbURL)
+	if _, err := provider.UpTo(ctx, beforeRedesign); err != nil {
+		t.Fatalf("migrate to %d: %v", beforeRedesign, err)
+	}
+	conn := openOwnerConn(t, dbURL)
+	const requestID = "00000000-0000-4000-8000-000000000056"
+	if _, err := conn.Exec(ctx, `INSERT INTO assistant_requests (id, user_id, started_at, task, provider, model)
+VALUES ($1, 1, now(), 'ask', 'fake', 'fast')`, requestID); err != nil {
+		t.Fatalf("insert request: %v", err)
+	}
+	if _, err := conn.Exec(ctx, `INSERT INTO assistant_cards (id, request_id, user_id, kind, created_at)
+VALUES ('00000000-0000-4000-8000-0000000000c1', $1, 1, 'run', now())`, requestID); err != nil {
+		t.Fatalf("insert card: %v", err)
+	}
+	if columnExists(t, conn, "assistant_requests", "priced") {
+		t.Fatal("assistant_requests.priced exists before the migration")
+	}
+
+	if _, err := provider.UpTo(ctx, redesignSchema); err != nil {
+		t.Fatalf("migrate to %d: %v", redesignSchema, err)
+	}
+	var priced bool
+	var feedback *int16
+	var opened *time.Time
+	if err := conn.QueryRow(ctx, `SELECT r.priced, r.feedback, c.opened_at FROM assistant_requests r
+JOIN assistant_cards c ON c.request_id = r.id WHERE r.id = $1`, requestID).Scan(&priced, &feedback, &opened); err != nil {
+		t.Fatalf("read the new columns: %v", err)
+	}
+	if !priced || feedback != nil || opened != nil {
+		t.Errorf("an old row reads priced=%v feedback=%v opened=%v; want true, nil, nil", priced, feedback, opened)
+	}
+	for _, good := range []string{"1", "-1", "NULL"} {
+		if _, err := conn.Exec(ctx, `UPDATE assistant_requests SET feedback = `+good+` WHERE id = $1`, requestID); err != nil {
+			t.Errorf("feedback %s refused: %v", good, err)
+		}
+	}
+	_, err := conn.Exec(ctx, `UPDATE assistant_requests SET feedback = 2 WHERE id = $1`, requestID)
+	wantSQLState(t, err, checkViolation, "feedback 2")
+
+	orchestrator := connectAsRole(t, dbURL, "yumdrake_orchestrator")
+	if _, err := orchestrator.Exec(ctx, `UPDATE assistant_requests SET priced = false, feedback = 1 WHERE id = $1`, requestID); err != nil {
+		t.Errorf("the orchestrator role cannot write the new columns: %v", err)
+	}
+	if _, err := orchestrator.Exec(ctx, `UPDATE assistant_cards SET opened_at = now() WHERE request_id = $1`, requestID); err != nil {
+		t.Errorf("the orchestrator role cannot write opened_at: %v", err)
+	}
+
+	if _, err := provider.DownTo(ctx, beforeRedesign); err != nil {
+		t.Fatalf("down past %d: %v", redesignSchema, err)
+	}
+	for _, c := range [][2]string{{"assistant_requests", "priced"}, {"assistant_requests", "feedback"}, {"assistant_cards", "opened_at"}} {
+		if columnExists(t, conn, c[0], c[1]) {
+			t.Errorf("%s.%s still exists after down", c[0], c[1])
+		}
 	}
 }

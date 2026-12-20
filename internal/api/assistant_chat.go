@@ -204,7 +204,7 @@ func (s *server) assistantChat(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
-	allowed := budgetAllowance(settings.Budget, pricesSet(settings), usedToday, monthCost)
+	allowed := budgetAllowance(settings.Budget, usedToday, monthCost)
 	if allowed.Refusal != "" {
 		resetAt, err := resetTime(allowed.Refusal, now, general.DefaultTimezone)
 		if err != nil {
@@ -231,9 +231,12 @@ func (s *server) assistantChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	slot, _ := assistantproxy.SlotFor(req.Task)
-	model, price := settings.Models.Fast, settings.Prices.Fast
-	if slot == assistantproxy.SlotDeep {
-		model, price = settings.Models.Deep, settings.Prices.Deep
+	model := settings.SlotModel(slot)
+	price, priced, err := s.assistantSlotPrice(ctx, settings, slot)
+	if err != nil {
+		release()
+		s.internalError(w, r, err)
+		return
 	}
 	outcome := store.OutcomeError
 	booked := false // the request row and the token exist
@@ -337,7 +340,7 @@ func (s *server) assistantChat(w http.ResponseWriter, r *http.Request) {
 			totalUnits += u.In + u.Out
 			booking, cancel := context.WithTimeout(bookingCtx, assistantCleanupTimeout)
 			defer cancel()
-			if err := store.AddAssistantUsage(booking, s.Pool, requestID, u.In, u.Out, costMicros(u.In, u.Out, price)); err != nil {
+			if err := store.AddAssistantUsage(booking, s.Pool, requestID, u.In, u.Out, store.AssistantCostMicros(u.In, u.Out, price), priced); err != nil {
 				s.Log.Error("book assistant usage failed", "request", requestID, "error", err.Error())
 			}
 			return totalUnits >= allowed.MaxUnits

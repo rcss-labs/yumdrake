@@ -1,0 +1,10 @@
+{
+  "provider": "bedrock",
+  "models": [
+    "global.anthropic.claude-sonnet-5-5",
+    "anthropic.claude-haiku-5-5"
+  ],
+  "provider_config": {
+    "region": "eu-central-1"
+  }
+}

@@ -28,6 +28,29 @@ type fakeAssistantClient struct {
 	test      assistantproxy.TestResult
 	testErr   error
 	testCalls int
+
+	// priceRows answers a price lookup for the models asked about, by model; a model not in it is not found.
+	priceRows  map[string]assistantproxy.PriceRow
+	pricesErr  error
+	priceCalls []assistantproxy.PricesRequest
+}
+
+var _ assistantproxy.PriceLister = (*fakeAssistantClient)(nil)
+
+func (f *fakeAssistantClient) Prices(_ context.Context, req assistantproxy.PricesRequest) (assistantproxy.PricesResult, error) {
+	f.priceCalls = append(f.priceCalls, req)
+	if f.pricesErr != nil {
+		return assistantproxy.PricesResult{}, f.pricesErr
+	}
+	var res assistantproxy.PricesResult
+	for _, model := range req.Models {
+		row, ok := f.priceRows[model]
+		if !ok {
+			row = assistantproxy.PriceRow{Model: model, Source: assistantproxy.PriceSourceAWS, Error: "no price found for this model"}
+		}
+		res.Prices = append(res.Prices, row)
+	}
+	return res, nil
 }
 
 func (f *fakeAssistantClient) Chat(context.Context, assistantproxy.Envelope) (io.ReadCloser, error) {
@@ -118,6 +141,7 @@ func TestAdminAssistantNeedsAnAdministrator(t *testing.T) {
 		{http.MethodGet, "/api/v1/admin/assistant", nil},
 		{http.MethodPut, "/api/v1/admin/assistant", validAssistantSettings()},
 		{http.MethodPost, "/api/v1/admin/assistant/test", testRequest},
+		{http.MethodPost, "/api/v1/admin/assistant/prices/refresh", nil},
 	}
 	for _, route := range routes {
 		if code, _ := assistantAdminCall(h, route.method, route.path, "", operatorSession, route.body); code != http.StatusForbidden {
@@ -268,5 +292,181 @@ func TestAssistantTestRoute(t *testing.T) {
 	}
 	if fake.testCalls != before {
 		t.Errorf("the client was called for a refused model")
+	}
+}
+
+// bedrockPrices is what the fake assistant knows of the two models validAssistantSettings names.
+func bedrockPrices() map[string]assistantproxy.PriceRow {
+	return map[string]assistantproxy.PriceRow{
+		"anthropic.claude-haiku-5-5":  {Model: "anthropic.claude-haiku-5-5", In: 0.55, Out: 2.75, Source: assistantproxy.PriceSourceAWS, Rate: "regional", Found: true},
+		"anthropic.claude-sonnet-5-5": {Model: "anthropic.claude-sonnet-5-5", In: 2.2, Out: 11, Source: assistantproxy.PriceSourceAWS, Rate: "regional", Found: true},
+	}
+}
+
+type adminPricesBody struct {
+	Prices struct {
+		CheckedAt *time.Time `json:"checked_at"`
+		Fast      struct {
+			Model     string     `json:"model"`
+			In        float64    `json:"in"`
+			Out       float64    `json:"out"`
+			Source    string     `json:"source"`
+			Rate      string     `json:"rate"`
+			State     string     `json:"state"`
+			FetchedAt *time.Time `json:"fetched_at"`
+			Error     string     `json:"error"`
+		} `json:"fast"`
+		Deep struct {
+			Model string  `json:"model"`
+			In    float64 `json:"in"`
+			Out   float64 `json:"out"`
+			State string  `json:"state"`
+			Error string  `json:"error"`
+		} `json:"deep"`
+	} `json:"prices"`
+}
+
+func getAdminPrices(t *testing.T, h *harness) adminPricesBody {
+	t.Helper()
+	code, raw := assistantAdminCall(h, http.MethodGet, "/api/v1/admin/assistant", "", h.newSession(h.admin.ID), nil)
+	if code != http.StatusOK {
+		t.Fatalf("GET status %d: %s", code, raw)
+	}
+	var body adminPricesBody
+	if err := json.Unmarshal(raw, &body); err != nil {
+		t.Fatalf("decode %s: %v", raw, err)
+	}
+	return body
+}
+
+func TestGetAssistantSettingsHasAPricesBlockEvenBeforeAnyLookup(t *testing.T) {
+	h := newHarness(t)
+	h.rebuild(func(d *Deps) {
+		d.Assistant = &fakeAssistantClient{info: assistantproxy.Info{SecretsPrefix: "yumdrake/assistant/"}}
+	})
+	body := getAdminPrices(t, h)
+	if body.Prices.Fast.State != store.PriceStateMissing || body.Prices.Deep.State != store.PriceStateMissing || body.Prices.CheckedAt != nil {
+		t.Fatalf("fresh install prices = %+v, want both slots missing and never checked", body.Prices)
+	}
+}
+
+func TestRefreshPricesLooksTheCurrentModelsUpAndTheViewShowsThem(t *testing.T) {
+	h := newHarness(t)
+	fake := &fakeAssistantClient{info: assistantproxy.Info{SecretsPrefix: "yumdrake/assistant/"}, priceRows: bedrockPrices()}
+	h.rebuild(func(d *Deps) { d.Assistant = fake })
+	settings := validAssistantSettings()
+	settings.Prices = store.AssistantPrices{} // an administrator no longer types them
+	if err := store.SaveAssistantSettings(context.Background(), h.pool, settings); err != nil {
+		t.Fatal(err)
+	}
+
+	code, raw := assistantAdminCall(h, http.MethodPost, "/api/v1/admin/assistant/prices/refresh", "", h.newSession(h.admin.ID), nil)
+	if code != http.StatusOK {
+		t.Fatalf("refresh status %d: %s", code, raw)
+	}
+	var refreshed adminPricesBody
+	if err := json.Unmarshal([]byte(`{"prices":`+string(raw)+`}`), &refreshed); err != nil {
+		t.Fatalf("decode %s: %v", raw, err)
+	}
+	if refreshed.Prices.Fast.In != 0.55 || refreshed.Prices.Deep.Out != 11 {
+		t.Errorf("the refresh answered %s", raw)
+	}
+
+	body := getAdminPrices(t, h)
+	fast := body.Prices.Fast
+	if fast.Model != "anthropic.claude-haiku-5-5" || fast.In != 0.55 || fast.Out != 2.75 || fast.State != store.PriceStateLive ||
+		fast.Source != "aws_price_list" || fast.Rate != "regional" || fast.FetchedAt == nil || body.Prices.CheckedAt == nil {
+		t.Errorf("fast = %+v, checked %v", fast, body.Prices.CheckedAt)
+	}
+	if body.Prices.Deep.In != 2.2 || body.Prices.Deep.State != store.PriceStateLive {
+		t.Errorf("deep = %+v", body.Prices.Deep)
+	}
+	if len(fake.priceCalls) != 1 || fake.priceCalls[0].ProviderConfig["region"] != "eu-central-1" {
+		t.Errorf("lookups = %+v", fake.priceCalls)
+	}
+}
+
+func TestPutThatChangesAModelLooksItsPriceUp(t *testing.T) {
+	h := newHarness(t)
+	fake := &fakeAssistantClient{info: assistantproxy.Info{SecretsPrefix: "yumdrake/assistant/"}, priceRows: bedrockPrices()}
+	h.rebuild(func(d *Deps) { d.Assistant = fake })
+	settings := validAssistantSettings()
+	settings.Enabled = true
+	if code, raw := assistantAdminCall(h, http.MethodPut, "/api/v1/admin/assistant", "", h.newSession(h.admin.ID), settings); code != http.StatusOK {
+		t.Fatalf("PUT status %d: %s", code, raw)
+	}
+	if len(fake.priceCalls) != 1 {
+		t.Fatalf("a save that sets the models did %d lookups, want 1", len(fake.priceCalls))
+	}
+	if got := getAdminPrices(t, h); got.Prices.Fast.In != 0.55 || got.Prices.Fast.State != store.PriceStateLive {
+		t.Errorf("fast after the save = %+v", got.Prices.Fast)
+	}
+
+	// Changing only the budget does not look anything up again.
+	settings.Budget.MonthlyUSD = 200
+	if code, raw := assistantAdminCall(h, http.MethodPut, "/api/v1/admin/assistant", "", h.newSession(h.admin.ID), settings); code != http.StatusOK {
+		t.Fatalf("PUT status %d: %s", code, raw)
+	}
+	if len(fake.priceCalls) != 1 {
+		t.Errorf("a budget-only save did %d lookups in all, want still 1", len(fake.priceCalls))
+	}
+
+	// Changing a model does.
+	fake.priceRows["anthropic.claude-sonnet-5-5"] = assistantproxy.PriceRow{Model: "anthropic.claude-sonnet-5-5", In: 2.5, Out: 12, Source: assistantproxy.PriceSourceAWS, Rate: "regional", Found: true}
+	settings.Models.Deep = "anthropic.claude-sonnet-5-5"
+	settings.Models.Fast = "anthropic.claude-sonnet-5-5"
+	if code, raw := assistantAdminCall(h, http.MethodPut, "/api/v1/admin/assistant", "", h.newSession(h.admin.ID), settings); code != http.StatusOK {
+		t.Fatalf("PUT status %d: %s", code, raw)
+	}
+	if len(fake.priceCalls) != 2 {
+		t.Errorf("a model change did %d lookups in all, want 2", len(fake.priceCalls))
+	}
+	if got := getAdminPrices(t, h); got.Prices.Fast.In != 2.5 {
+		t.Errorf("fast after the model change = %+v, want the new model's price", got.Prices.Fast)
+	}
+}
+
+func TestPutStillSavesWhenThePriceLookupFails(t *testing.T) {
+	h := newHarness(t)
+	fake := &fakeAssistantClient{
+		info:      assistantproxy.Info{SecretsPrefix: "yumdrake/assistant/"},
+		pricesErr: fmt.Errorf("%w: down", assistantproxy.ErrUnavailable),
+	}
+	h.rebuild(func(d *Deps) { d.Assistant = fake })
+	settings := validAssistantSettings()
+	settings.Enabled = true
+	settings.Prices = store.AssistantPrices{}
+	settings.Budget.MonthlyUSD = 150 // a cap with no prices at all saves
+	if code, raw := assistantAdminCall(h, http.MethodPut, "/api/v1/admin/assistant", "", h.newSession(h.admin.ID), settings); code != http.StatusOK {
+		t.Fatalf("PUT status %d: %s", code, raw)
+	}
+	stored, err := store.LoadAssistantSettings(context.Background(), h.pool)
+	if err != nil || !stored.Enabled || stored.Budget.MonthlyUSD != 150 {
+		t.Fatalf("stored = %+v, %v", stored, err)
+	}
+	got := getAdminPrices(t, h)
+	if got.Prices.Fast.State != store.PriceStateMissing || got.Prices.Fast.Error == "" {
+		t.Errorf("fast = %+v, want missing with the reason", got.Prices.Fast)
+	}
+}
+
+func TestPutKeepsTheLegacyTypedPricesTheNewPageNoLongerSends(t *testing.T) {
+	h := newHarness(t)
+	fake := &fakeAssistantClient{info: assistantproxy.Info{SecretsPrefix: "yumdrake/assistant/"}, pricesErr: assistantproxy.ErrNotFound}
+	h.rebuild(func(d *Deps) { d.Assistant = fake })
+	old := validAssistantSettings() // carries typed prices, as an older version stored them
+	if err := store.SaveAssistantSettings(context.Background(), h.pool, old); err != nil {
+		t.Fatal(err)
+	}
+	next := validAssistantSettings()
+	next.Enabled = true
+	next.Prices = store.AssistantPrices{}
+	if code, raw := assistantAdminCall(h, http.MethodPut, "/api/v1/admin/assistant", "", h.newSession(h.admin.ID), next); code != http.StatusOK {
+		t.Fatalf("PUT status %d: %s", code, raw)
+	}
+	// The lookup failed (an old assistant), yet the typed price seeded the book, so cost keeps counting.
+	got := getAdminPrices(t, h)
+	if got.Prices.Fast.In != 1 || got.Prices.Fast.Source != assistantproxy.PriceSourceManual {
+		t.Errorf("fast = %+v, want the typed price seeded as manual", got.Prices.Fast)
 	}
 }

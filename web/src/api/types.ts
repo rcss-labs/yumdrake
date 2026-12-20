@@ -3174,7 +3174,10 @@ export interface AssistantSettings {
     gemini: { key_secret: string };
   };
   models: { fast: string; deep: string };
-  /** US dollars per million tokens. */
+  /**
+   * Legacy: prices an older version let an administrator type. They are no longer typed or used for anything but a
+   * one-time seed of the looked-up prices (AssistantAdminView.prices); the server accepts and keeps them as they are.
+   */
   prices: { fast: { in: number; out: number }; deep: { in: number; out: number } };
   policy: { default: AssistantLabelPolicy; labels: Record<string, AssistantLabelPolicy> };
   budget: { monthly_usd: number; daily_units: number; turn_units: number };
@@ -3187,12 +3190,39 @@ export interface AssistantTestRequest {
   config?: Record<string, string>;
 }
 
+/** How fresh the price of a model is: looked up within 48 hours, older, never looked up, or nothing to pay. */
+export type AssistantPriceState = "live" | "stale" | "missing" | "free";
+
+/** What one slot's model costs, in US dollars per million tokens, looked up from a public price list. */
+export interface AssistantPriceSlot {
+  model: string;
+  in: number;
+  out: number;
+  /** "aws_price_list", "openrouter", "manual" (typed in an older version), "none" (a free provider) or "". */
+  source: string;
+  /** Bedrock only: "global" or "regional". */
+  rate: string;
+  state: AssistantPriceState;
+  /** When the price was last looked up successfully; null when never. */
+  fetched_at: string | null;
+  /** Why the last lookup failed, in words; empty when it did not. */
+  error: string;
+}
+
+export interface AssistantPrices {
+  /** When prices were last looked up, successfully or not; null when never. */
+  checked_at: string | null;
+  fast: AssistantPriceSlot;
+  deep: AssistantPriceSlot;
+}
+
 export interface AssistantAdminView {
   settings: AssistantSettings;
   month_used_usd: number;
   env_keys: string[];
   secrets_prefix: string;
   labels: string[];
+  prices: AssistantPrices;
 }
 
 /** ?period= of the assistant usage screens. */

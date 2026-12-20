@@ -43,6 +43,11 @@ const adminView: AssistantAdminView = {
   env_keys: [],
   secrets_prefix: 'yumdrake/assistant',
   labels: [],
+  prices: {
+    checked_at: null,
+    fast: { model: 'fast-model', in: 0, out: 0, source: '', rate: '', state: 'missing', fetched_at: null, error: '' },
+    deep: { model: 'deep-model', in: 0, out: 0, source: '', rate: '', state: 'missing', fetched_at: null, error: '' },
+  },
 }
 
 describe('assistant status query', () => {

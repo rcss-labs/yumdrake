@@ -60,7 +60,7 @@ func (s *server) assistantStatus(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
-	allow := budgetAllowance(settings.Budget, pricesSet(settings), usedToday, monthCost)
+	allow := budgetAllowance(settings.Budget, usedToday, monthCost)
 	body := assistantStatusBody{
 		Available:      true,
 		Enabled:        settings.Enabled,

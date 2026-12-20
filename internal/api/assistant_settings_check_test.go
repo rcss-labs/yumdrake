@@ -61,10 +61,11 @@ func TestCheckAssistantSettings(t *testing.T) {
 			s.Models.Fast = "gpt-x"
 			s.Models.Deep = "gpt-x"
 		}, want: ""},
-		{name: "price out of range", change: func(s *store.AssistantSettings) { s.Prices.Deep.Out = 10001 },
-			want: "prices.deep.out is out of range"},
-		{name: "negative price", change: func(s *store.AssistantSettings) { s.Prices.Fast.In = -1 },
-			want: "prices.fast.in is out of range"},
+		// Prices are looked up, not typed. An older web page may still send them; they are accepted and ignored.
+		{name: "typed prices are ignored, whatever they hold", change: func(s *store.AssistantSettings) {
+			s.Prices.Deep.Out = 10001
+			s.Prices.Fast.In = -1
+		}, want: ""},
 		{name: "daily units out of range", change: func(s *store.AssistantSettings) { s.Budget.DailyUnits = 0 },
 			want: "budget.daily_units is out of range"},
 		{name: "turn units out of range", change: func(s *store.AssistantSettings) { s.Budget.TurnUnits = 999 },
@@ -80,9 +81,10 @@ func TestCheckAssistantSettings(t *testing.T) {
 		{name: "turn units above 200000", change: func(s *store.AssistantSettings) { s.Budget.TurnUnits = 200001 },
 			want: "budget.turn_units is out of range"},
 		{name: "turn units at their top", change: func(s *store.AssistantSettings) { s.Budget.TurnUnits = 200000 }, want: ""},
-		{name: "monthly cap needs prices", change: func(s *store.AssistantSettings) {
+		{name: "a monthly cap on a fresh install needs no prices", change: func(s *store.AssistantSettings) {
 			s.Prices = store.AssistantPrices{}
-		}, want: "set the four prices before a monthly cap"},
+			s.Budget.MonthlyUSD = 150
+		}, want: ""},
 		{name: "send value", change: func(s *store.AssistantSettings) { s.Policy.Default.Send = "everyone" },
 			want: "policy: send must be bedrock_only, any or none"},
 		{name: "label send value", change: func(s *store.AssistantSettings) {

@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, it } from 'vitest'
 import { App } from '../../App'
-import type { AssistantAdminView, AssistantSettings } from '../../api/types'
+import type { AssistantAdminView, AssistantPriceSlot, AssistantSettings } from '../../api/types'
 import { renderApp } from '../../test/render'
 import { adminMe, assistantStatusFixture, mockState, server } from '../../test/server'
 import { selectedValue } from '../../test/select'
@@ -32,6 +32,11 @@ const storedView: AssistantAdminView = {
   env_keys: [],
   secrets_prefix: 'yumdrake/assistant/',
   labels: ['prod', 'staging'],
+  prices: {
+    checked_at: '2026-12-20T08:00:00Z',
+    fast: { model: 'anthropic.claude-haiku-5-5', in: 1, out: 5, source: 'aws_price_list', rate: 'regional', state: 'live', fetched_at: '2026-12-20T08:00:00Z', error: '' },
+    deep: { model: 'anthropic.claude-sonnet-5-5', in: 3, out: 15, source: 'aws_price_list', rate: 'regional', state: 'live', fetched_at: '2026-12-20T08:00:00Z', error: '' },
+  },
 }
 
 const available = {
@@ -110,15 +115,31 @@ describe('the assistant admin section', () => {
     await waitFor(() => expect(saved).toEqual([{ ...storedSettings, enabled: false }]))
   })
 
-  it('a monthly cap without prices blocks Save and says why', async () => {
-    serve({ view: { ...storedView, settings: { ...storedSettings, prices: { fast: { in: 0, out: 0 }, deep: { in: 0, out: 0 } } } } })
+  it('shows what each model costs, looked up, with no price to type', async () => {
+    serve()
+    await openSection()
+    expect(screen.queryByRole('spinbutton', { name: /input|output/i })).not.toBeInTheDocument()
+    expect(screen.getByText(/\$1 in \/ \$5 out per million tokens/)).toBeInTheDocument()
+    expect(screen.getByText(/\$3 in \/ \$15 out per million tokens/)).toBeInTheDocument()
+  })
+
+  it('a missing price says why instead of showing numbers', async () => {
+    const missing: AssistantPriceSlot = { model: 'anthropic.claude-sonnet-5-5', in: 0, out: 0, source: '', rate: '', state: 'missing', fetched_at: null, error: 'the assistant service is too old to look up prices' }
+    serve({ view: { ...storedView, prices: { ...storedView.prices, deep: missing } } })
+    await openSection()
+    expect(screen.getByText(/too old to look up prices/)).toBeInTheDocument()
+  })
+
+  it('a monthly cap can be saved with no prices set', async () => {
+    const none = { fast: { in: 0, out: 0 }, deep: { in: 0, out: 0 } }
+    const { saved } = serve({ view: { ...storedView, settings: { ...storedSettings, prices: none } } })
     await openSection()
     const cap = screen.getByLabelText('Monthly cap')
     await userEvent.clear(cap)
     await userEvent.type(cap, '5')
-    expect(await screen.findByText('Set all four prices before a monthly cap')).toBeInTheDocument()
-    expect(cap).toHaveAttribute('aria-describedby', expect.stringContaining('-error'))
-    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled()
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(saved).toHaveLength(1))
   })
 
   it('Bedrock offers only the listed models', async () => {

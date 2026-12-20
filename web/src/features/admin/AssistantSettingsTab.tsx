@@ -50,12 +50,6 @@ function AssistantForm({ view }: { view: AssistantAdminView }) {
       }
     })
 
-  const setPrice = (slot: 'fast' | 'deep', direction: 'in' | 'out', value: string) =>
-    setDraft((current) => ({
-      ...current,
-      prices: { ...current.prices, [slot]: { ...current.prices[slot], [direction]: Number(value) } },
-    }))
-
   const setBudget = (field: keyof AssistantSettings['budget'], value: string) =>
     setDraft((current) => ({ ...current, budget: { ...current.budget, [field]: Number(value) } }))
 
@@ -132,11 +126,31 @@ function AssistantForm({ view }: { view: AssistantAdminView }) {
     )
   }
 
-  const priceField = (slot: 'fast' | 'deep', direction: 'in' | 'out', label: string) => (
-    <Field label={label} error={problems[`price-${slot}-${direction}`]}>
-      <TextInput type="number" step="any" value={draft.prices[slot][direction]} onChange={(event) => setPrice(slot, direction, event.target.value)} />
-    </Field>
-  )
+  // What a model costs is looked up by the server; the form only shows it, for the models as saved.
+  const priceSummary = (slot: 'fast' | 'deep', label: string) => {
+    const price = view.prices[slot]
+    const source = S.admin.priceSource(price.source, price.rate)
+    const checked = price.fetched_at ? S.admin.priceChecked(new Date(price.fetched_at).toLocaleString()) : ''
+    return (
+      <div className="assistant-price">
+        <strong>{label}</strong>
+        {price.state === 'missing' ? (
+          <p>
+            {S.admin.priceMissing}
+            {price.error !== '' && <> ({price.error})</>}
+          </p>
+        ) : price.state === 'free' ? (
+          <p>{S.admin.priceFree}</p>
+        ) : (
+          <p>
+            {S.admin.priceLine(price)}
+            {[source, checked].filter((part) => part !== '').length > 0 && <> ({[source, checked].filter((part) => part !== '').join(', ')})</>}
+          </p>
+        )}
+        {price.state === 'stale' && <p>{S.admin.priceStale}</p>}
+      </div>
+    )
+  }
 
   const testResult = test.data
   return (
@@ -181,17 +195,10 @@ function AssistantForm({ view }: { view: AssistantAdminView }) {
       <fieldset>
         <legend>{S.admin.pricesPerMillion}</legend>
         <div className="assistant-prices">
-          <fieldset>
-            <legend>{S.admin.summariesAndChat}</legend>
-            {priceField('fast', 'in', S.admin.priceInput)}
-            {priceField('fast', 'out', S.admin.priceOutput)}
-          </fieldset>
-          <fieldset>
-            <legend>{S.admin.rootCauseAndJobs}</legend>
-            {priceField('deep', 'in', S.admin.priceInput)}
-            {priceField('deep', 'out', S.admin.priceOutput)}
-          </fieldset>
+          {priceSummary('fast', S.admin.summariesAndChat)}
+          {priceSummary('deep', S.admin.rootCauseAndJobs)}
         </div>
+        <p>{S.admin.pricesNote}</p>
       </fieldset>
 
       <fieldset className="assistant-radios">

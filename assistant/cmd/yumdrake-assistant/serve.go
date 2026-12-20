@@ -13,6 +13,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/service/pricing"
 	"github.com/aws/aws-sdk-go-v2/service/secretsmanager"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/rcss-labs/yumdrake/assistant/internal/config"
@@ -20,6 +21,7 @@ import (
 	"github.com/rcss-labs/yumdrake/assistant/internal/digest"
 	"github.com/rcss-labs/yumdrake/assistant/internal/docs"
 	"github.com/rcss-labs/yumdrake/assistant/internal/palette"
+	"github.com/rcss-labs/yumdrake/assistant/internal/prices"
 	"github.com/rcss-labs/yumdrake/assistant/internal/provider"
 	"github.com/rcss-labs/yumdrake/assistant/internal/provider/fake"
 	"github.com/rcss-labs/yumdrake/assistant/internal/provider/keys"
@@ -95,6 +97,7 @@ func runService(ctx context.Context, cfg config.Config, logger *slog.Logger) err
 		Tester:        providers,
 		Digester:      &digest.Runner{Providers: providers, Log: logger},
 		Palette:       &palette.Runner{Providers: providers, Log: logger},
+		Pricer:        priceService(awsCfg),
 		Info: wire.Info{
 			Version:       version.String(),
 			SecretsPrefix: cfg.SecretsPrefix,
@@ -135,6 +138,17 @@ func runService(ctx context.Context, cfg config.Config, logger *slog.Logger) err
 	}
 	logger.Info("assistant stopped")
 	return nil
+}
+
+// priceService looks prices up in the public AWS price list (its API is served from us-east-1 whatever region the
+// models run in) and the public OpenRouter list.
+func priceService(awsCfg aws.Config) *prices.Service {
+	pricingCfg := awsCfg.Copy()
+	pricingCfg.Region = "us-east-1"
+	return &prices.Service{
+		Bedrock:    prices.Bedrock{API: pricing.NewFromConfig(pricingCfg)},
+		OpenRouter: prices.OpenRouter{},
+	}
 }
 
 func awsConfig(ctx context.Context, cfg config.Config) (aws.Config, error) {

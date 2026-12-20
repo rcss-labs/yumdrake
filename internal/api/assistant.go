@@ -29,6 +29,7 @@ func (s *server) assistantRoutes() []routeDef {
 		{"GET /api/v1/admin/assistant", auth.ManageConnections, s.getAssistantSettings},
 		{"PUT /api/v1/admin/assistant", auth.ManageConnections, s.putAssistantSettings},
 		{"POST /api/v1/admin/assistant/test", auth.ManageConnections, s.testAssistantProvider},
+		{"POST /api/v1/admin/assistant/prices/refresh", auth.ManageConnections, s.refreshAssistantPrices},
 		{"GET /api/v1/admin/assistant/usage", auth.ManageConnections, s.getAssistantUsage},
 		{"GET /api/v1/admin/assistant/usage/people/{id}", auth.ManageConnections, s.getAssistantPersonUsage},
 		{"GET /api/v1/admin/assistant/usage/groups/{id}", auth.ManageConnections, s.getAssistantGroupUsage},

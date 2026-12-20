@@ -76,7 +76,7 @@ func TestAddUsageAccumulates(t *testing.T) {
 		t.Fatalf("InsertAssistantRequest: %v", err)
 	}
 	for i := 0; i < 2; i++ {
-		if err := AddAssistantUsage(ctx, pool, ledgerReqA, 100, 20, 500); err != nil {
+		if err := AddAssistantUsage(ctx, pool, ledgerReqA, 100, 20, 500, true); err != nil {
 			t.Fatalf("AddAssistantUsage: %v", err)
 		}
 	}

@@ -14,6 +14,10 @@ import (
 // turns leave behind.
 const assistantSweepEvery = time.Hour
 
+// assistantPricesEvery is how often the orchestrator checks whether the assistant's model prices are due for a
+// lookup (they are looked up when a day old, or when a model has none).
+const assistantPricesEvery = time.Hour
+
 // assistantSweep closes the requests a turn left open, then deletes what has
 // outlived its retention: expired assistant tokens, cards older than a day and
 // requests older than 400 days. The order matters: requests close before they

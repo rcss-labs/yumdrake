@@ -25,6 +25,8 @@ type assistantAdminView struct {
 	EnvKeys       []string                `json:"env_keys"`
 	SecretsPrefix string                  `json:"secrets_prefix"`
 	Labels        []string                `json:"labels"`
+	// Prices is what the assistant's models cost: looked up from public price lists, never typed.
+	Prices assistantPricesView `json:"prices"`
 }
 
 // assistantTestRequest is the body of POST /api/v1/admin/assistant/test.
@@ -89,6 +91,12 @@ func (s *server) getAssistantSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view.Labels = labels
+	book, err := store.LoadAssistantPriceBook(ctx, s.Pool)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	view.Prices = newAssistantPricesView(book, settings, s.Now())
 	writeJSON(w, http.StatusOK, view)
 }
 
@@ -129,7 +137,15 @@ func (s *server) putAssistantSettings(w http.ResponseWriter, r *http.Request) {
 		invalid(w, problem)
 		return
 	}
+	previous, err := store.LoadAssistantSettings(r.Context(), s.Pool)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
 	settings := normalizeAssistantSettings(raw)
+	// Prices are looked up, not typed. The field stays in the stored document as an older version left it: the
+	// refresh seeds the price book from it once, so cost keeps counting if the first lookup fails.
+	settings.Prices = previous.Prices
 	detail, err := assistantSettingsAuditDetail(settings)
 	if err != nil {
 		s.internalError(w, r, err)
@@ -145,7 +161,34 @@ func (s *server) putAssistantSettings(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
+	s.refreshPricesAfterSave(r.Context(), previous, settings)
 	writeJSON(w, http.StatusOK, settings)
+}
+
+// refreshPricesAfterSave looks the prices of the saved models up when the provider, the region or a model changed,
+// or a model has no price yet, so the administrator sees them at once. A failure never fails the save: the price
+// view says why a price is missing.
+func (s *server) refreshPricesAfterSave(ctx context.Context, previous, saved store.AssistantSettings) {
+	changed := previous.Provider != saved.Provider || previous.Models != saved.Models ||
+		(saved.Provider == store.ProviderBedrock && previous.Providers.Bedrock.Region != saved.Providers.Bedrock.Region)
+	if !changed {
+		book, err := store.LoadAssistantPriceBook(ctx, s.Pool)
+		if err != nil {
+			s.Log.Error("load assistant prices failed", "error", err.Error())
+			return
+		}
+		for _, slot := range []string{store.SlotFast, store.SlotDeep} {
+			if entry, ok := book.Entry(saved, slot); !ok || entry.FetchedAt.IsZero() {
+				changed = true
+			}
+		}
+	}
+	if !changed {
+		return
+	}
+	if _, err := s.assistantRefresher().Refresh(context.WithoutCancel(ctx)); err != nil {
+		s.Log.Error("assistant price refresh after a save failed", "error", err.Error())
+	}
 }
 
 // assistantSettingsAuditDetail is the settings as the audit log keeps them:

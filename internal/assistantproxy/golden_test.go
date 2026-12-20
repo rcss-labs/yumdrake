@@ -171,3 +171,49 @@ func TestPaletteResultUnmarshalsFromTheGoldenBytes(t *testing.T) {
 		t.Fatalf("the golden palette result decodes to\n got: %+v\nwant: %+v", got, goldenPaletteResult())
 	}
 }
+
+// goldenPricesFile and goldenPricesResultFile are the price request and answer both services must agree on;
+// assistant/internal/wire holds the same files.
+const (
+	goldenPricesFile       = "../../test/e2e/testdata/assistant/prices.golden.json"
+	goldenPricesResultFile = "../../test/e2e/testdata/assistant/prices_result.golden.json"
+)
+
+func goldenPricesRequest() PricesRequest {
+	return PricesRequest{
+		Provider:       store.ProviderBedrock,
+		Models:         []string{"global.anthropic.claude-sonnet-5-5", "anthropic.claude-haiku-5-5"},
+		ProviderConfig: map[string]string{"region": "eu-central-1"},
+	}
+}
+
+func goldenPricesResult() PricesResult {
+	return PricesResult{Prices: []PriceRow{
+		{Model: "global.anthropic.claude-sonnet-5-5", In: 2, Out: 10, Source: PriceSourceAWS, Rate: PriceRateGlobal, Found: true},
+		{Model: "anthropic.claude-unknown-9", Source: PriceSourceAWS, Error: "no price found for this model"},
+	}}
+}
+
+func TestPricesRequestMarshalsToTheGoldenBytes(t *testing.T) {
+	assertMarshalsToGolden(t, goldenPricesFile, goldenPricesRequest())
+}
+
+func TestPricesResultMarshalsToTheGoldenBytes(t *testing.T) {
+	assertMarshalsToGolden(t, goldenPricesResultFile, goldenPricesResult())
+}
+
+func assertMarshalsToGolden(t *testing.T, file string, value any) {
+	t.Helper()
+	want, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatalf("read the golden file: %v", err)
+	}
+	got, err := json.MarshalIndent(value, "", "  ")
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	got = append(got, '\n')
+	if !bytes.Equal(got, want) {
+		t.Fatalf("no longer marshals to the golden bytes of %s:\n got: %s\nwant: %s", file, got, want)
+	}
+}

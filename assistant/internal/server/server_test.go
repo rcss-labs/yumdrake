@@ -57,6 +57,7 @@ func TestEveryKeyedRouteNeedsTheSharedKey(t *testing.T) {
 		{"POST", "/v1/test"},
 		{"POST", "/v1/digest"},
 		{"POST", "/v1/palette"},
+		{"POST", "/v1/prices"},
 		{"GET", "/v1/info"},
 	}
 	var want string

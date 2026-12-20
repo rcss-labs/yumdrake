@@ -329,3 +329,42 @@ type PaletteGroupChoice struct {
 	Version  string   `json:"version"`
 	Services []string `json:"services"`
 }
+
+// PricesRequest is the body of POST /v1/prices: ask what the listed models of one provider cost. Prices are looked
+// up from public sources only; nothing about the installation is sent. It mirrors the root module's
+// assistantproxy.PricesRequest.
+type PricesRequest struct {
+	Provider       string            `json:"provider"`
+	Models         []string          `json:"models"`
+	ProviderConfig map[string]string `json:"provider_config,omitempty"`
+}
+
+// Price sources, as sent in PriceRow.Source.
+const (
+	PriceSourceAWS        = "aws_price_list"
+	PriceSourceOpenRouter = "openrouter"
+	PriceSourceNone       = "none" // the fake provider: nothing to pay
+)
+
+// Price rates, as sent in PriceRow.Rate. Only Bedrock has them.
+const (
+	PriceRateGlobal   = "global"
+	PriceRateRegional = "regional"
+)
+
+// PriceRow is the price of one requested model, in US dollars per million tokens. When Found is false In and Out are
+// 0 and Error says why, in words.
+type PriceRow struct {
+	Model  string  `json:"model"`
+	In     float64 `json:"in"`
+	Out    float64 `json:"out"`
+	Source string  `json:"source"`
+	Rate   string  `json:"rate"`
+	Found  bool    `json:"found"`
+	Error  string  `json:"error"`
+}
+
+// PricesResult is the answer of POST /v1/prices: one row per requested model, in the order asked.
+type PricesResult struct {
+	Prices []PriceRow `json:"prices"`
+}

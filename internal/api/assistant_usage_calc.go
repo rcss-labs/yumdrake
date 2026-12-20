@@ -96,10 +96,22 @@ func readCategory(pattern string) string {
 	}
 }
 
-// usageAlerts derives the alerts of the usage screen, in the order
-// over_pace, error_burst, limit_reached (most hits first). It never returns nil.
+// usageAlerts derives the alerts of the usage screen, in the order price_missing, price_stale, over_pace,
+// error_burst, limit_reached (most hits first). It never returns nil.
 func usageAlerts(in usageAlertInput) []assistantAlert {
 	alerts := []assistantAlert{}
+	for _, state := range []string{store.PriceStateMissing, store.PriceStateStale} {
+		for _, slot := range in.PriceSlots {
+			if slot.State != state {
+				continue
+			}
+			if state == store.PriceStateMissing {
+				alerts = append(alerts, assistantAlert{Kind: alertPriceMissing, Severity: "error", Slot: slot.Slot, Model: slot.Model})
+			} else {
+				alerts = append(alerts, assistantAlert{Kind: alertPriceStale, Severity: "warning", Slot: slot.Slot, Model: slot.Model})
+			}
+		}
+	}
 	if in.ProjectedUSD != nil && in.MonthlyCapUSD > 0 && *in.ProjectedUSD > in.MonthlyCapUSD {
 		alerts = append(alerts, assistantAlert{Kind: alertOverPace, Severity: "warning", ProjectedUSD: *in.ProjectedUSD})
 	}
@@ -156,6 +168,14 @@ type usageAlertInput struct {
 	ProjectedUSD  *float64
 	ErrorsByDay   []dayCount // the period's errors per local day
 	LimitHits7d   []personCount
+	PriceSlots    []priceSlotState // the state of each slot's price
+}
+
+// priceSlotState is the state of one slot's price (store.PriceStateLive and the others).
+type priceSlotState struct {
+	Slot  string
+	Model string
+	State string
 }
 
 type dayCount struct {

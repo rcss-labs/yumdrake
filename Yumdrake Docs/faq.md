@@ -106,7 +106,7 @@ Because a limit was reached. The assistant stops and says which limit it hit and
 
 - 60 000 units for one answer, where one unit is one token, input and output together;
 - 200 000 units per person per day, counted in the installation's time zone;
-- $150 per month, from the prices the administrator entered for each model;
+- $150 per month, from the prices looked up for each model (nobody types them);
 - 120 seconds for one answer.
 
 If a limit is already reached when a person asks, the question does not start. A person may have two answers open at the same time.
