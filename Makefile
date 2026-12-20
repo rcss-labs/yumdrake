@@ -13,7 +13,7 @@ BINARY_PACKAGES := orchestrator runner
 # Compose builds read VERSION and COMMIT from the environment (see compose.yaml).
 export VERSION COMMIT
 
-.PHONY: help build cli-dist lint test cli-lint cli-test assistant-lint assistant-test assistant-build dev-up dev-down test-integration test-floci floci-clean test-e2e test-ha images smoke compose-check helm-lint helm-kind-check demo demo-down demo-check tf-check web-install web-lint web-test web-build web-e2e assistant-live-check
+.PHONY: test-critical test-integration-critical test-e2e-critical web-test-critical help build cli-dist lint test cli-lint cli-test assistant-lint assistant-test assistant-build dev-up dev-down test-integration test-floci floci-clean test-e2e test-ha images smoke compose-check helm-lint helm-kind-check demo demo-down demo-check tf-check web-install web-lint web-test web-build web-e2e assistant-live-check
 
 help: ## List available targets
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  %-18s %s\n", $$1, $$2}'
@@ -51,6 +51,11 @@ lint: ## Check gofmt, go vet and golangci-lint (with the integration, floci, e2e
 
 test: ## Run unit tests with the race detector (root module; the CLI has cli-test)
 	go test -race ./...
+
+# The critical tier is what every pull request runs (ci.yml): an allow-list at the end of scripts/test-groups.conf
+# (Go) and web/vitest.critical.config.ts (web). The targets above and below it run everything (full.yml, local).
+test-critical: ## Run the critical unit tests with the race detector (the allow-list in scripts/test-groups.conf)
+	./scripts/go-test-group.sh run critical-unit all -race
 
 # The CLI is a separate module, so the root lint and test never compile it.
 cli-lint: ## Check gofmt, go vet and golangci-lint in the CLI module (see cli/Makefile)
@@ -90,6 +95,12 @@ GROUP ?= all
 
 test-integration: ## Run integration tests against the local services (see dev-up; GROUP=<slug> runs one CI group)
 	./scripts/go-test-group.sh run integration $(GROUP) -race -count=1 -timeout 25m
+
+test-integration-critical: ## Run the critical integration tests against the local services (GROUP=api-store or engine-services, default both)
+	./scripts/go-test-group.sh run critical-integration $(GROUP) -race -count=1 -timeout 25m
+
+test-e2e-critical: ## Run the critical end-to-end tests against the local services
+	./scripts/go-test-group.sh run critical-e2e all -race -count=1 -timeout 15m
 
 # Floci (the local AWS emulator) is published on 4577; 4566 is deliberately unused.
 YUMDRAKE_TEST_AWS_ENDPOINT ?= http://localhost:4577
@@ -184,6 +195,9 @@ web-lint: ## Lint and type-check the web application
 
 web-test: ## Run the web application's unit tests once
 	npm --prefix web run test
+
+web-test-critical: ## Run the web application's critical unit tests once (web/vitest.critical.config.ts)
+	npm --prefix web run test:critical
 
 web-build: ## Build the web application and copy it into internal/webui/dist for embedding
 	npm --prefix web run build

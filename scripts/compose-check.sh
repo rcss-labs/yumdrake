@@ -18,6 +18,8 @@ assistant profile is on through COMPOSE_PROFILES in the throwaway .env):
   - an admin is created through `create-admin` (password on stdin)
   - the admin signs in through the API, the assistant reports available and
     /readyz reports ok
+  - / serves the web application (200, text/html, the root element, X-Frame-Options: DENY)
+    and the runner registers no fake steps
   - only the orchestrator publishes a port
   - `down` (volumes kept) and `up` again: the same admin still signs in
 TLS mode (compose.yaml + compose.tls.yaml, host name localhost, Caddy's
@@ -264,6 +266,29 @@ readyz_ok() {
 	[[ "$out" == *'"status":"ok"'* || "$out" == *'"status": "ok"'* ]]
 }
 
+# root_serves_web <base-url> [curl args...]: / answers 200 with text/html, the web application's root element and
+# X-Frame-Options: DENY (folded in from the former smoke check).
+root_serves_web() {
+	local headers body status
+	headers="$(mktemp)"
+	body="$(curl -s --max-time 10 -D "$headers" "$@" || true)"
+	status="$(awk 'NR==1 {print $2}' "$headers" | tr -d '\r')"
+	local ok=1
+	[ "$status" = "200" ] || ok=0
+	grep -qi '^content-type:.*text/html' "$headers" || ok=0
+	grep -qi '^x-frame-options:[[:space:]]*DENY' "$headers" || ok=0
+	grep -qF '<div id="root">' <<<"$body" || ok=0
+	rm -f "$headers"
+	[ "$ok" = 1 ]
+}
+
+# The production runner never registers the fake steps (smoke.sh checks that the dev setup does).
+runner_has_no_fake_steps() {
+	local logs
+	logs="$(compose_plain logs runner 2>&1)" || return 1
+	! grep -q 'fake steps are registered' <<<"$logs"
+}
+
 published_services() {
 	# Services that publish at least one port, one per line.
 	compose "$@" config --format json |
@@ -292,6 +317,8 @@ fi
 check "plain mode: the admin signs in through the API" sign_in "$plain_url"
 check "plain mode: the assistant is available to the signed-in admin" assistant_available "$plain_url"
 check "plain mode: /readyz reports ok" readyz_ok "$plain_url/readyz"
+check "plain mode: / serves the web application with X-Frame-Options DENY" root_serves_web "$plain_url/"
+check "plain mode: the runner registers no fake steps" runner_has_no_fake_steps
 
 if [ "$(published_services -f "$compose_dir/compose.yaml")" = "orchestrator" ]; then
 	pass "plain mode: only the orchestrator publishes a port"

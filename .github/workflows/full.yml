@@ -1,0 +1,345 @@
+name: full
+
+# The whole test suite, nothing skipped: every unit, integration (all groups), end-to-end, high-availability chaos,
+# smoke, Compose check, web unit and browser test. ci.yml runs only the critical subset on pull requests; this one runs
+# by hand (Actions > full > Run workflow) and nightly. Which tests are critical: the allow-lists at the end of
+# scripts/test-groups.conf and in web/vitest.critical.config.ts.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 2 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: full-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          # setup-go's own cache uses one key for every job, so only the first job's build cache is ever saved;
+          # each job keeps its own below instead.
+          cache: false
+      - name: Restore the Go caches
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+            ~/.cache/golangci-lint
+          key: go-lint-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-lint-${{ runner.os }}-${{ hashFiles('go.sum') }}-
+            go-lint-${{ runner.os }}-
+      # install-only: `make lint` stays the single source of lint behaviour.
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: v2.15.0
+          install-only: true
+      - run: make lint
+      # Saved from main only: pull requests read main's caches, and saving theirs would evict main's.
+      - name: Save the Go caches
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+            ~/.cache/golangci-lint
+          key: go-lint-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+
+  test:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          # setup-go's own cache uses one key for every job, so only the first job's build cache is ever saved;
+          # each job keeps its own below instead.
+          cache: false
+      - name: Restore the Go caches
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-test-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-test-${{ runner.os }}-${{ hashFiles('go.sum') }}-
+            go-test-${{ runner.os }}-
+      - run: make test
+      # Saved from main only: pull requests read main's caches, and saving theirs would evict main's.
+      - name: Save the Go caches
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-test-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+
+  # The integration and end-to-end suites run as parallel jobs named after what they test, each with its own
+  # services, so no job takes more than a few minutes. The groups are defined in scripts/test-groups.conf and run
+  # by scripts/go-test-group.sh, which selects only tests in files that need the integration or e2e build tag (unit
+  # tests run once, in the test job). The catch-all group picks up any new package or file, and every job first
+  # checks that no test belongs to two groups. To rebalance, edit the conf file and the matching entry here.
+  integration:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: "integration: API sign-in and access", target: test-integration, group: api-access }
+          - { name: "integration: API runs, jobs and inventory", target: test-integration, group: api-runs }
+          - { name: "integration: engine runs and approvals", target: test-integration, group: engine-runs }
+          - { name: "integration: engine restore and step types", target: test-integration, group: engine-restore }
+          - { name: "integration: store, runner and services", target: test-integration, group: services }
+          - { name: "end-to-end", target: test-e2e, group: e2e }
+          - { name: "high availability (chaos)", target: test-ha, group: ha }
+    # Same image tags as compose.yaml.
+    services:
+      postgres:
+        image: postgres:19.0-alpine3.24
+        env:
+          POSTGRES_DB: yumdrake
+          POSTGRES_USER: yumdrake
+          POSTGRES_PASSWORD: yumdrake
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U yumdrake"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      valkey:
+        image: valkey/valkey:9.2.1-alpine3.24
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "valkey-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      YUMDRAKE_TEST_DATABASE_URL: postgres://yumdrake:yumdrake@localhost:5432/yumdrake?sslmode=disable
+      YUMDRAKE_TEST_VALKEY_ADDR: localhost:6379
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          # setup-go's own cache uses one key for every job, so only the first job's build cache is ever saved;
+          # each job keeps its own below instead.
+          cache: false
+      # The last restore key lets a new group start from another group's build cache (same tags and flags) instead of cold.
+      - name: Restore the Go caches
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-integration-${{ matrix.group }}-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-integration-${{ matrix.group }}-${{ runner.os }}-${{ hashFiles('go.sum') }}-
+            go-integration-${{ matrix.group }}-${{ runner.os }}-
+            go-integration-
+      - name: Check that every test belongs to exactly one group
+        if: matrix.target != 'test-ha'
+        run: ./scripts/go-test-group.sh check ${{ matrix.target == 'test-e2e' && 'e2e' || 'integration' }}
+      - run: make ${{ matrix.target }} GROUP=${{ matrix.group }}
+      # Saved from main only: pull requests read main's caches, and saving theirs would evict main's.
+      - name: Save the Go caches
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-integration-${{ matrix.group }}-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+
+  # The Floci (local AWS) tests run in floci.yml (on pull requests that touch the AWS code, and nightly), not here; make demo-check runs locally.
+  smoke:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: make smoke
+
+  terraform:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.17.2
+          terraform_wrapper: false
+      # fmt and validate only: nothing is planned or applied, and no AWS credentials are present.
+      - run: make tf-check
+
+  web:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: make web-install web-lint web-test web-build
+
+  web-e2e:
+    runs-on: ubuntu-26.04
+    # aws-runs.spec.ts (real steps against Floci) is skipped here; it runs locally with YUMDRAKE_E2E_AWS_ENDPOINT set.
+    timeout-minutes: 20
+    # Same services and image tags as the integration job.
+    services:
+      postgres:
+        image: postgres:19.0-alpine3.24
+        env:
+          POSTGRES_DB: yumdrake
+          POSTGRES_USER: yumdrake
+          POSTGRES_PASSWORD: yumdrake
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U yumdrake"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      valkey:
+        image: valkey/valkey:9.2.1-alpine3.24
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "valkey-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      YUMDRAKE_TEST_DATABASE_URL: postgres://yumdrake:yumdrake@localhost:5432/yumdrake?sslmode=disable
+      YUMDRAKE_TEST_VALKEY_ADDR: localhost:6379
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Restore the Go and Playwright caches
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+            ~/.cache/ms-playwright
+          key: go-web-e2e-${{ runner.os }}-${{ hashFiles('go.sum', 'web/package-lock.json') }}-${{ github.sha }}
+          restore-keys: |
+            go-web-e2e-${{ runner.os }}-${{ hashFiles('go.sum', 'web/package-lock.json') }}-
+            go-web-e2e-${{ runner.os }}-
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: make web-install
+      # Chromium's system packages (35 MB, mostly fonts) come from the runner's apt mirror, which sometimes trickles
+      # them for many minutes. apt keeps the downloaded packages in a cached directory, so only the package lists
+      # are fetched from the mirror once the cache exists. The cache is small, so pull requests may save it too.
+      - name: Restore the apt packages for Chromium
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/apt-archives
+          key: apt-playwright-${{ runner.os }}-${{ hashFiles('web/package-lock.json') }}
+          restore-keys: |
+            apt-playwright-${{ runner.os }}-
+      - name: Install Chromium and its system packages
+        working-directory: web
+        timeout-minutes: 8
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/apt-archives/partial"
+          printf '%s\n' \
+            "Dir::Cache::Archives \"$HOME/apt-archives/\";" \
+            'APT::Keep-Downloaded-Packages "true";' \
+            'Acquire::Retries "5";' \
+            'Acquire::http::Timeout "20";' |
+            sudo tee /etc/apt/apt.conf.d/80-ci >/dev/null
+          npx playwright install --with-deps chromium
+          # apt runs as root; the cache step saves as the runner user.
+          sudo chown -R "$(id -u):$(id -g)" "$HOME/apt-archives"
+      - run: make web-e2e
+      - name: Save the Go and Playwright caches
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+            ~/.cache/ms-playwright
+          key: go-web-e2e-${{ runner.os }}-${{ hashFiles('go.sum', 'web/package-lock.json') }}-${{ github.sha }}
+      - name: Upload the Playwright report
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-report
+          path: |
+            web/playwright-report
+            web/test-results
+          retention-days: 7
+
+  system:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      # Builds the images and runs the production Compose setup for real: sign-in, restart, HTTPS front.
+      # The demo (make demo-check) needs Floci and runs locally only.
+      - run: make compose-check
+
+  # Green when every job passed: a red nightly shows on this one check.
+  full-ok:
+    if: always()
+    needs: [lint, test, integration, smoke, terraform, web, web-e2e, system]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: |
+          echo "$RESULTS"
+          if echo "$RESULTS" | grep -q -E '"(failure|cancelled)"'; then exit 1; fi
