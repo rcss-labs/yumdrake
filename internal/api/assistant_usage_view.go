@@ -40,6 +40,8 @@ type assistantUsageTotalsView struct {
 	UnitsPerAnswer   int64   `json:"units_per_answer"`
 	MedianSeconds    float64 `json:"median_seconds"`
 	P90Seconds       float64 `json:"p90_seconds"`
+	// MaxUnitsAnswer is the most units one answer of the period used.
+	MaxUnitsAnswer int64 `json:"max_units_answer"`
 }
 
 type assistantUsageDay struct {
@@ -122,6 +124,8 @@ type assistantUsageView struct {
 	People       []assistantPersonRow     `json:"people"`
 	Groups       []assistantGroupRow      `json:"groups"`
 	Alerts       []assistantAlert         `json:"alerts"`
+	// Estimate is this month's cost projected to its end, whatever the period.
+	Estimate assistantEstimate `json:"estimate"`
 }
 
 // assistantSubjectUsageView is the answer of GET .../usage/people/{id} and

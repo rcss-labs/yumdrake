@@ -1,75 +1,51 @@
-.assistant-form {
-  display: grid;
-  gap: 1.25rem;
-  max-width: 44rem;
-}
-
-.assistant-form fieldset {
-  display: grid;
-  gap: 0.5rem;
-  border: 0;
-  margin: 0;
-  padding: 0;
-}
-
-.assistant-form legend {
-  font-weight: 600;
-  margin-bottom: 0.25rem;
-}
-
-.assistant-form fieldset fieldset {
-  padding-left: 0.75rem;
-}
-
-.assistant-form .assistant-radios label {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-  margin-right: 1rem;
-}
-
-.assistant-form .assistant-prices {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.75rem;
-}
-
-.assistant-form .assistant-result {
-  display: flex;
-  gap: 0.5rem;
-}
-
-.assistant-form .assistant-actions {
-  display: flex;
-  gap: 0.5rem;
-  align-items: center;
-}
-
 .assistant-shell {
   display: grid;
-  gap: 1rem;
+  gap: 24px;
 }
 
 .assistant-head {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: flex-end;
   justify-content: space-between;
-  gap: 0.75rem;
+  gap: 16px;
+}
+
+.assistant-title {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.assistant-title h2 {
+  margin: 0;
+  font-size: 22px;
+  line-height: 28px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
 }
 
 .assistant-status {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 0.6rem;
+  gap: 12px;
   margin: 0;
   color: var(--ink2);
   font-size: 13px;
 }
 
+.assistant-status code {
+  color: var(--ink);
+}
+
+.assistant-dot {
+  color: var(--mute);
+}
+
 .assistant-panel {
   display: grid;
-  gap: 1rem;
+  gap: 16px;
   align-content: start;
 }
 

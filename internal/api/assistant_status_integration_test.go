@@ -181,6 +181,7 @@ func TestAssistantRoutesAre404WhenNotConfigured(t *testing.T) {
 		{http.MethodPut, "/api/v1/admin/assistant"},
 		{http.MethodPost, "/api/v1/admin/assistant/test"},
 		{http.MethodPost, "/api/v1/admin/assistant/prices/refresh"},
+		{http.MethodGet, "/api/v1/admin/assistant/changes"},
 	}
 	for _, route := range routes {
 		if code, _ := h.do(route.method, route.path, nil); code != http.StatusNotFound {

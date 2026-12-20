@@ -156,7 +156,7 @@ func (s *server) buildUsageView(ctx context.Context, scope usageScope) (assistan
 		Totals: assistantUsageTotalsView{
 			Answers: totals.Answers, Finished: totals.Outcomes[store.OutcomeDone], CostUSD: costUSD,
 			UnitsIn: totals.UnitsIn, UnitsOut: totals.UnitsOut, ActivePeople: totals.ActivePeople,
-			GrantedPeople: granted, MedianSeconds: totals.MedianSeconds, P90Seconds: totals.P90Seconds,
+			GrantedPeople: granted, MedianSeconds: totals.MedianSeconds, P90Seconds: totals.P90Seconds, MaxUnitsAnswer: totals.MaxUnitsAnswer,
 		},
 		Outcomes: totals.Outcomes,
 		Days:     dayViews(days),
@@ -204,6 +204,20 @@ func (s *server) buildUsageView(ctx context.Context, scope usageScope) (assistan
 		return assistantUsageView{}, err
 	}
 	view.Alerts = usageAlerts(alertInput)
+
+	monthTasks := tasks
+	if scope.view.Key != periodThisMonth {
+		month, _, err := resolveUsagePeriod(periodThisMonth, scope.now, scope.zone)
+		if err != nil {
+			return assistantUsageView{}, err
+		}
+		if monthTasks, err = store.AssistantUsageByTask(ctx, db, month, nil); err != nil {
+			return assistantUsageView{}, err
+		}
+	}
+	if view.Estimate, err = buildAssistantEstimate(monthTasks, scope.now, scope.zone); err != nil {
+		return assistantUsageView{}, err
+	}
 	return view, nil
 }
 

@@ -27,6 +27,20 @@ type assistantAdminView struct {
 	Labels        []string                `json:"labels"`
 	// Prices is what the assistant's models cost: looked up from public price lists, never typed.
 	Prices assistantPricesView `json:"prices"`
+	Access assistantAccessView `json:"access"`
+}
+
+// assistantAccessView is who may use the assistant: the people (not disabled) and the groups that give them
+// the right.
+type assistantAccessView struct {
+	GrantedPeople int64                  `json:"granted_people"`
+	Groups        []assistantAccessGroup `json:"groups"`
+}
+
+type assistantAccessGroup struct {
+	GroupID int64  `json:"group_id"`
+	Name    string `json:"name"`
+	Members int64  `json:"members"`
 }
 
 // assistantTestRequest is the body of POST /api/v1/admin/assistant/test.
@@ -97,6 +111,20 @@ func (s *server) getAssistantSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view.Prices = newAssistantPricesView(book, settings, s.Now())
+	granted, err := store.AssistantGrantedPeople(ctx, s.Pool)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	groups, err := store.AssistantAccessGroups(ctx, s.Pool)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	view.Access = assistantAccessView{GrantedPeople: granted, Groups: make([]assistantAccessGroup, 0, len(groups))}
+	for _, group := range groups {
+		view.Access.Groups = append(view.Access.Groups, assistantAccessGroup{GroupID: group.GroupID, Name: group.Name, Members: group.Members})
+	}
 	writeJSON(w, http.StatusOK, view)
 }
 

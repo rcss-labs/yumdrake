@@ -3216,6 +3216,12 @@ export interface AssistantPrices {
   deep: AssistantPriceSlot;
 }
 
+/** Who may use the assistant: people who are not disabled, and the groups that give them the right. */
+export interface AssistantAccess {
+  granted_people: number;
+  groups: { group_id: number; name: string; members: number }[];
+}
+
 export interface AssistantAdminView {
   settings: AssistantSettings;
   month_used_usd: number;
@@ -3223,6 +3229,25 @@ export interface AssistantAdminView {
   secrets_prefix: string;
   labels: string[];
   prices: AssistantPrices;
+  access: AssistantAccess;
+}
+
+/** One setting a save changed; from is "" for a setting that was not there before. */
+export interface AssistantSettingChange {
+  field: string;
+  from: string;
+  to: string;
+}
+
+/** GET /api/v1/admin/assistant/changes: the latest saves that changed something, newest first. */
+export interface AssistantChangesView {
+  items: { at: string; actor: string; changes: AssistantSettingChange[] }[];
+}
+
+/** This month's cost projected to its end, per model slot. */
+export interface AssistantEstimate {
+  total_usd: number;
+  slots: { slot: "fast" | "deep"; answers: number; usd: number }[];
 }
 
 /** ?period= of the assistant usage screens. */
@@ -3308,6 +3333,8 @@ export interface AssistantUsageView {
     units_per_answer: number;
     median_seconds: number;
     p90_seconds: number;
+    /** The most units one answer of the period used. */
+    max_units_answer: number;
   };
   outcomes: Record<AssistantOutcome, number>;
   days: AssistantUsageDay[];
@@ -3317,6 +3344,8 @@ export interface AssistantUsageView {
   people: AssistantPersonRow[];
   groups: AssistantGroupRow[];
   alerts: AssistantAlert[];
+  /** This month's cost projected to its end, whatever the period. */
+  estimate: AssistantEstimate;
 }
 
 /** GET /api/v1/admin/assistant/usage/people/{id} and .../usage/groups/{id}; member_costs for a group only. */

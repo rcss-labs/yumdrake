@@ -27,6 +27,8 @@ type AssistantUsageTotals struct {
 	Outcomes      map[string]int64
 	MedianSeconds float64
 	P90Seconds    float64
+	// MaxUnitsAnswer is the most units (in plus out) one answer of the period used.
+	MaxUnitsAnswer int64
 }
 
 // AssistantDayUsage is one local day of a period. Day is 00:00 of that day in

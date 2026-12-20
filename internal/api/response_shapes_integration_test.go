@@ -108,6 +108,7 @@ var sessionOnlyListRoutes = map[string]bool{
 	"GET /api/v1/admin/assistant/usage/groups/{id}": true,
 	"GET /api/v1/admin/assistant/activity":          true,
 	"GET /api/v1/admin/assistant/activity.csv":      true, // a CSV file, not JSON
+	"GET /api/v1/admin/assistant/changes":           true, // TestAssistantSettingsChanges
 }
 
 var notAListResponse = map[string]bool{

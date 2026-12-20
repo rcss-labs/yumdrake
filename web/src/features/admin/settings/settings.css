@@ -1,0 +1,424 @@
+/* The Settings screen: a section list, the section's cards with a sticky save bar, and a side panel.
+   It fills the window; nothing here sets a maximum width. */
+.settings {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 24px;
+}
+
+.settings-nav {
+  flex: 0 0 200px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.settings-nav button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: var(--r);
+  background: transparent;
+  color: var(--ink2);
+  font-size: 14px;
+  font-weight: 500;
+  text-align: left;
+}
+
+.settings-nav button:hover {
+  background: var(--raised);
+  color: var(--ink);
+}
+
+.settings-nav button[aria-current='true'] {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 0 0 1px var(--line);
+}
+
+.settings-nav-hint {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--ink3);
+}
+
+.settings-main {
+  flex: 999 1 480px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.settings-aside {
+  flex: 1 1 260px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.settings-card {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: 20px 24px;
+}
+
+.settings-card-roomy {
+  gap: 24px;
+}
+
+.settings-card-flush {
+  gap: 0;
+  padding: 0;
+}
+
+.settings-card-head {
+  padding: 20px 24px;
+}
+
+.settings-skeleton {
+  min-height: 160px;
+}
+
+.settings-card-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.settings-h2 {
+  margin: 0;
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 500;
+}
+
+.settings-sub {
+  margin: 0;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--ink3);
+}
+
+.settings-card-head .settings-sub,
+.settings-card > div > .settings-sub {
+  margin-top: 4px;
+}
+
+.settings-label {
+  margin: 0;
+  font-size: 13px;
+  line-height: 16px;
+  font-weight: 500;
+  color: var(--ink2);
+}
+
+.settings-note {
+  margin: 0;
+  font-size: 13px;
+  color: var(--ink2);
+}
+
+.settings-big {
+  margin: 0;
+  font-size: 28px;
+  line-height: 36px;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.settings-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+  gap: 16px;
+}
+
+/* The result of "Test": a band that takes its colour from the outcome. */
+.settings-test {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: var(--r-lg);
+  background: var(--bg);
+}
+
+.settings-test[data-state='ok'] {
+  background: var(--ok-b);
+  color: var(--ok-t);
+}
+
+.settings-test[data-state='bad'] {
+  background: var(--bad-b);
+  color: var(--bad-t);
+}
+
+.settings-test[data-state='running'] {
+  background: var(--run-b);
+  color: var(--run-t);
+}
+
+.settings-test-text {
+  display: flex;
+  flex: 1 1 240px;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.settings-test[data-state='ok'] .settings-sub,
+.settings-test[data-state='bad'] .settings-sub {
+  color: inherit;
+}
+
+/* One model slot: its picker beside what it costs. */
+.settings-slot {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+  gap: 16px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+}
+
+.settings-price {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.settings-price-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 20px;
+  margin: 0;
+  min-height: 36px;
+  font-size: 18px;
+  font-weight: 500;
+}
+
+.settings-price-source {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+
+.settings-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  border-radius: var(--r-lg);
+  background: var(--bg);
+  color: var(--ink2);
+}
+
+.settings-strip-text {
+  flex: 1 1 300px;
+  font-size: 13px;
+}
+
+.settings-who {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
+}
+
+.settings-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.settings-link-button {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--line2);
+  border-radius: var(--r);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.settings-link-button:hover {
+  background: var(--raised);
+}
+
+.settings-scroll {
+  overflow-x: auto;
+}
+
+.settings-policy {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.settings-policy th,
+.settings-policy td {
+  padding: 12px 16px;
+  border-top: 1px solid var(--line);
+  text-align: left;
+  vertical-align: middle;
+}
+
+.settings-policy thead th {
+  border-top: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--ink3);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.settings-policy tr > :first-child {
+  padding-left: 24px;
+}
+
+.settings-policy tbody th {
+  font-weight: 500;
+}
+
+.settings-envs {
+  color: var(--ink2);
+}
+
+.settings-legend {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
+  gap: 12px;
+  margin: 0;
+  padding: 16px 24px;
+  border-top: 1px solid var(--line);
+  background: var(--bg);
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ink3);
+}
+
+.settings-legend div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 4px;
+}
+
+.settings-legend dt {
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.settings-legend dd {
+  margin: 0;
+}
+
+.settings-legend dd::before {
+  content: '· ';
+}
+
+/* The cap: the field, then how much of it is used. */
+.settings-cap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 16px;
+}
+
+.settings-cap-field {
+  flex: 0 0 140px;
+}
+
+.settings-money {
+  position: relative;
+  display: flex;
+}
+
+.settings-money > span {
+  position: absolute;
+  left: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--ink3);
+}
+
+.settings-money input {
+  width: 100%;
+  padding-left: 24px;
+}
+
+.settings-cap-meter {
+  flex: 1 1 240px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 36px;
+  justify-content: center;
+}
+
+.settings-savebar {
+  position: sticky;
+  bottom: 16px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-pop);
+}
+
+.settings-savebar-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.settings-rows,
+.settings-changes {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+}
+
+.settings-rows li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.settings-changes {
+  gap: 10px;
+}
+
+@media (max-width: 800px) {
+  .settings-nav {
+    flex: 1 1 100%;
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+}

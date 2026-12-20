@@ -3,6 +3,9 @@ import type { AssistantCardRow, AssistantLedgerTask, AssistantOutcome, Assistant
 /** Text of the administrator's assistant screens: Overview, Usage and Activity. */
 export const U = {
   shell: {
+    title: 'Assistant',
+    fast: 'Fast',
+    deep: 'Deep',
     tabsLabel: 'Assistant sections',
     tabOverview: 'Overview',
     tabUsage: 'Usage',
