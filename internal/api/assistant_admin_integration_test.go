@@ -213,7 +213,7 @@ func TestPutRefusesInvalid(t *testing.T) {
 	settings.Enabled = true
 	settings.Models.Fast = "us.anthropic.claude-haiku-5-5"
 	code, raw := assistantAdminCall(h, http.MethodPut, "/api/v1/admin/assistant", "", h.newSession(h.admin.ID), settings)
-	want := "models.fast: Bedrock runs in one region; use a foundation-model id that starts with anthropic. (no us., eu. or global. profile, no ARN)"
+	want := "models.fast: on Bedrock use a model id that starts with anthropic. or global.anthropic. (no other inference profile, no ARN)"
 	if code != http.StatusBadRequest || assistantErrorMessage(t, raw) != want {
 		t.Fatalf("PUT status %d, body %s; want 400 with %q", code, raw, want)
 	}

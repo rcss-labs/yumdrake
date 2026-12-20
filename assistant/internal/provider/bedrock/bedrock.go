@@ -41,7 +41,7 @@ func newProvider(_ context.Context, region string, awsCfg aws.Config, extra ...o
 	return &checked{inner: claude.NewProvider(Name, client)}, nil
 }
 
-// checked refuses a model id that could leave the configured region before any request is made.
+// checked refuses a model id ValidateModelID does not accept before any request is made.
 type checked struct{ inner provider.Provider }
 
 func (c *checked) Stream(ctx context.Context, req provider.Request) (provider.Stream, error) {

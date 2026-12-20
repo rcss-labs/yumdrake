@@ -45,14 +45,16 @@ func TestCheckAssistantSettings(t *testing.T) {
 		{name: "deep model with whitespace", change: func(s *store.AssistantSettings) { s.Models.Deep = "anthropic.x y" },
 			want: "models.deep is required"},
 		{name: "us profile refused on bedrock", change: func(s *store.AssistantSettings) { s.Models.Fast = "us.anthropic.claude-sonnet-5-5" },
-			want: "models.fast: Bedrock runs in one region; use a foundation-model id that starts with anthropic. (no us., eu. or global. profile, no ARN)"},
+			want: "models.fast: on Bedrock use a model id that starts with anthropic. or global.anthropic. (no other inference profile, no ARN)"},
 		{name: "eu profile refused on bedrock", change: func(s *store.AssistantSettings) { s.Models.Deep = "eu.anthropic.x" },
-			want: "models.deep: Bedrock runs in one region; use a foundation-model id that starts with anthropic. (no us., eu. or global. profile, no ARN)"},
-		{name: "global profile refused on bedrock", change: func(s *store.AssistantSettings) { s.Models.Deep = "global.anthropic.x" },
-			want: "models.deep: Bedrock runs in one region; use a foundation-model id that starts with anthropic. (no us., eu. or global. profile, no ARN)"},
+			want: "models.deep: on Bedrock use a model id that starts with anthropic. or global.anthropic. (no other inference profile, no ARN)"},
+		{name: "global profile accepted on bedrock", change: func(s *store.AssistantSettings) {
+			s.Models.Fast = "global.anthropic.claude-haiku-5-5"
+			s.Models.Deep = "global.anthropic.claude-sonnet-5-5"
+		}, want: ""},
 		{name: "arn refused on bedrock", change: func(s *store.AssistantSettings) {
 			s.Models.Fast = "arn:aws:bedrock:eu-central-1::foundation-model/anthropic.x"
-		}, want: "models.fast: Bedrock runs in one region; use a foundation-model id that starts with anthropic. (no us., eu. or global. profile, no ARN)"},
+		}, want: "models.fast: on Bedrock use a model id that starts with anthropic. or global.anthropic. (no other inference profile, no ARN)"},
 		{name: "openai model names need no prefix", change: func(s *store.AssistantSettings) {
 			s.Provider = "openai"
 			s.Providers.OpenAI.KeySecret = "yumdrake/assistant/openai"

@@ -790,7 +790,7 @@ Answers the caller's conversations as summaries of `id`, `task`, `title` and `up
 
 ### PUT /api/v1/admin/assistant
 
-Takes the settings object and answers the saved settings. `400` with `invalid` for a Bedrock model id that is not a plain in-region id starting `anthropic.` (inference profiles such as `us.` or `eu.` prefixes and ARNs are refused), a secret name without the assistant's prefix (`secrets_prefix`), or a monthly cap without prices. `503` `assistant_unavailable` when the assistant cannot be asked for its keys. Nothing is saved on a refusal and no audit entry is written.
+Takes the settings object and answers the saved settings. `400` with `invalid` for a Bedrock model id that starts with neither `anthropic.` nor `global.anthropic.` (other inference profiles such as `us.` or `eu.` and ARNs are refused), a secret name without the assistant's prefix (`secrets_prefix`), or a monthly cap without prices. `503` `assistant_unavailable` when the assistant cannot be asked for its keys. Nothing is saved on a refusal and no audit entry is written.
 
 ### POST /api/v1/admin/assistant/test
 

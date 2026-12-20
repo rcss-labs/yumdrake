@@ -110,7 +110,7 @@ export const S = {
     test: 'Test',
     save: 'Save',
     setInEnvironment: 'Set in the environment',
-    bedrockModelsNote: 'Foundation-model ids of the region only; no inference profiles',
+    bedrockModelsNote: 'Foundation-model ids of the region, or their global inference profile (served from any region)',
     regionLabel: 'AWS region',
     secretNameLabel: 'Secret name',
     providerBedrock: 'Amazon Bedrock',
@@ -129,7 +129,7 @@ export const S = {
     problems: {
       modelRequired: 'Give a model id',
       modelFormat: 'A model id has no spaces and is at most 200 characters',
-      bedrockModel: 'Bedrock runs in one region: use a model id that starts with anthropic., with no us., eu. or global. prefix and no ARN',
+      bedrockModel: 'On Bedrock use a model id that starts with anthropic. or global.anthropic., with no other prefix and no ARN',
       price: 'A price is from 0 to 10000 dollars per million tokens',
       monthlyRange: 'The monthly cap is from 0 to 1000 dollars',
       capNeedsPrices: 'Set all four prices before a monthly cap',

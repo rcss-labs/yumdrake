@@ -84,8 +84,9 @@ resource "aws_iam_role" "assistant_task" {
 }
 
 # The whole of what the assistant may do in AWS: invoke the listed models and
-# read its own secrets. No wildcard: each model is one foundation-model ARN of
-# this region, and the secrets are those under the one prefix.
+# read its own secrets. Each model is one foundation-model ARN of this region,
+# unless assistant_bedrock_global_profiles also allows its global inference
+# profile; the secrets are those under the one prefix.
 data "aws_iam_policy_document" "assistant_task" {
   count = var.assistant_enabled ? 1 : 0
 
@@ -98,6 +99,25 @@ data "aws_iam_policy_document" "assistant_task" {
       resources = [
         for id in var.assistant_bedrock_model_ids : "arn:${local.partition}:bedrock:${var.region}::foundation-model/${id}"
       ]
+    }
+  }
+
+  # With assistant_bedrock_global_profiles, also the global inference profile of each model
+  # (global.<id>, the only way current Claude models are offered on Bedrock), and the model in
+  # every region that profile may send a call to: Bedrock checks both. The profile is named in
+  # this region; the foundation model is named for any region and for the global destination.
+  dynamic "statement" {
+    for_each = var.assistant_bedrock_global_profiles && length(var.assistant_bedrock_model_ids) > 0 ? [1] : []
+    content {
+      sid     = "InvokeListedModelsThroughTheGlobalProfile"
+      actions = ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"]
+      resources = flatten([
+        for id in var.assistant_bedrock_model_ids : [
+          "arn:${local.partition}:bedrock:${var.region}:${local.account_id}:inference-profile/global.${id}",
+          "arn:${local.partition}:bedrock:*::foundation-model/${id}",
+          "arn:${local.partition}:bedrock:::foundation-model/${id}",
+        ]
+      ])
     }
   }
 

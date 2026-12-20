@@ -10,7 +10,7 @@ The assistant reads your runs, jobs, plans and logs, and explains them in words 
 ## Enable it in Admin
 
 3. Open **Admin > Assistant**. Choose **Bedrock** as the provider and its region. By default, prod and preprod data may only go to Bedrock.
-4. Set the **models** for the `fast` and `deep` slots. For each slot, type the price per million input tokens and per million output tokens. The monthly dollar cap cannot be saved without these prices.
+4. Set the **models** for the `fast` and `deep` slots. Current Claude models are offered on Bedrock only through inference profiles, so pick the **(global)** entries, such as `global.anthropic.claude-sonnet-5-5`, and set `assistant_bedrock_global_profiles = true` in Terraform. A global profile may serve a call from any commercial AWS region. For each slot, type the price per million input tokens and per million output tokens. The monthly dollar cap cannot be saved without these prices.
 5. Press **Test**. The assistant asks the chosen model for a one-line reply, so you see the provider and the model work before anyone uses them.
 6. Leave the level at **Read and explain** and turn the assistant on.
 

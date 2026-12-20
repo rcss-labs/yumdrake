@@ -149,6 +149,19 @@ func run(t *testing.T, p provider.Provider, req provider.Request) ([]provider.Ev
 	}
 }
 
+// The global inference profile is invoked by its id, on the configured region's endpoint.
+func TestGlobalProfileIsInvoked(t *testing.T) {
+	s := newServer(t, "text.sse")
+	req := request()
+	req.Model = "global.anthropic.claude-haiku-5-5"
+	if _, err := run(t, newTestProvider(t, s), req); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.paths[0]; got != "/model/global.anthropic.claude-haiku-5-5/invoke-with-response-stream" {
+		t.Errorf("path = %s", got)
+	}
+}
+
 func TestRefusedIDMakesNoRequest(t *testing.T) {
 	s := newServer(t, "text.sse")
 	for _, id := range []string{"us.anthropic.claude-sonnet-5-5", "arn:aws:bedrock:eu-central-1::foundation-model/anthropic.x", ""} {
