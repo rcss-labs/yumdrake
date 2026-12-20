@@ -46,7 +46,7 @@ type checked struct{ inner provider.Provider }
 
 func (c *checked) Stream(ctx context.Context, req provider.Request) (provider.Stream, error) {
 	if err := ValidateModelID(req.Model); err != nil {
-		return nil, &provider.Error{Provider: Name, Err: err}
+		return nil, &provider.Error{Provider: Name, Err: err, Detail: err.Error()}
 	}
 	return c.inner.Stream(ctx, req)
 }

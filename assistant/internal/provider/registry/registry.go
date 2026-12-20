@@ -183,17 +183,21 @@ func (r *Registry) Test(ctx context.Context, req wire.TestRequest) wire.TestResu
 	ctx, cancel := context.WithTimeout(ctx, testTimeout)
 	defer cancel()
 	word := providerWord(req.Provider)
-	fail := func(status int) wire.TestResult {
+	fail := func(err error) wire.TestResult {
 		msg := word + " did not answer"
-		if status > 0 {
+		if status := statusOf(err); status > 0 {
 			msg += fmt.Sprintf(" (HTTP %d)", status)
+		}
+		var perr *provider.Error
+		if errors.As(err, &perr) && perr.Detail != "" {
+			msg += ": " + perr.Detail
 		}
 		return wire.TestResult{Error: msg}
 	}
 
 	p, err := r.For(ctx, req.Provider, req.Model, req.Config)
 	if err != nil {
-		return fail(statusOf(err))
+		return fail(err)
 	}
 	s, err := p.Stream(ctx, provider.Request{
 		Model:     req.Model,
@@ -202,7 +206,7 @@ func (r *Registry) Test(ctx context.Context, req wire.TestRequest) wire.TestResu
 		MaxOutput: testMaxOutput,
 	})
 	if err != nil {
-		return fail(statusOf(err))
+		return fail(err)
 	}
 	defer func() { _ = s.Close() }()
 
@@ -214,7 +218,7 @@ func (r *Registry) Test(ctx context.Context, req wire.TestRequest) wire.TestResu
 			break
 		}
 		if err != nil {
-			return fail(statusOf(err))
+			return fail(err)
 		}
 		switch ev.Kind {
 		case provider.EventTextDelta:
@@ -224,7 +228,7 @@ func (r *Registry) Test(ctx context.Context, req wire.TestRequest) wire.TestResu
 		}
 	}
 	if text.Len() == 0 || stop == provider.StopRefusal {
-		return fail(0)
+		return fail(nil)
 	}
 	reply := []rune(text.String())
 	if len(reply) > testReplyLimit {

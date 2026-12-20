@@ -39,7 +39,6 @@ func tool(def provider.ToolDef) *anthropicsdk.ToolParam {
 	param := &anthropicsdk.ToolParam{
 		Name:        def.Name,
 		Description: anthropicsdk.String(def.Description),
-		Strict:      anthropicsdk.Bool(true),
 		InputSchema: inputSchema(def.Schema),
 	}
 	return param

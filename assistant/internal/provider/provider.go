@@ -121,6 +121,9 @@ type Error struct {
 	Status    int
 	Retryable bool
 	Err       error
+	// Detail is the provider's own reason, from ErrorDetail: short, with anything key-shaped masked. It is shown to
+	// the person and logged, so a failure says why. It is kept out of Err and Error() on purpose.
+	Detail string
 }
 
 func (e *Error) Error() string {

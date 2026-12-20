@@ -254,7 +254,8 @@ func (s *stream) stopReason() provider.StopReason {
 	}
 }
 
-// convertError keeps the status and nothing else: neither the response body nor the SDK's request dump.
+// convertError keeps the status in the error text and the provider's masked reason in Detail; neither the raw
+// response body nor the SDK's request dump.
 func convertError(err error) error {
 	var apiErr *sdk.Error
 	if errors.As(err, &apiErr) {
@@ -263,6 +264,7 @@ func convertError(err error) error {
 			Status:    apiErr.StatusCode,
 			Retryable: apiErr.StatusCode == http.StatusTooManyRequests || apiErr.StatusCode >= http.StatusInternalServerError,
 			Err:       errors.New(http.StatusText(apiErr.StatusCode)),
+			Detail:    provider.ErrorDetail(firstReason(apiErr.Message, apiErr.RawJSON())),
 		}
 	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
@@ -273,4 +275,11 @@ func convertError(err error) error {
 		return &provider.Error{Provider: providerName, Retryable: true, Err: errors.New("the model stream reported an error")}
 	}
 	return &provider.Error{Provider: providerName, Retryable: true, Err: errors.New("the request or stream failed")}
+}
+
+func firstReason(message, raw string) string {
+	if message != "" {
+		return message
+	}
+	return raw
 }

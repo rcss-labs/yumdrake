@@ -77,7 +77,8 @@ func (s *stream) Next() (provider.Event, error) {
 
 func (s *stream) push(ev provider.Event) { s.pending = append(s.pending, ev) }
 
-// sourceError turns the SDK's failure into a provider.Error that carries a status and no response text.
+// sourceError turns the SDK's failure into a provider.Error: the status in the error text, the provider's masked
+// reason in Detail.
 func (s *stream) sourceError(err error) error {
 	var apiErr *anthropicsdk.Error
 	if errors.As(err, &apiErr) {
@@ -87,6 +88,7 @@ func (s *stream) sourceError(err error) error {
 			Status:    status,
 			Retryable: status == http.StatusTooManyRequests || status >= 500,
 			Err:       fmt.Errorf("the API answered %d %s", status, http.StatusText(status)),
+			Detail:    provider.ErrorDetail(apiErr.RawJSON()),
 		}
 	}
 	if err == nil {

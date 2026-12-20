@@ -829,6 +829,31 @@ func TestRiskLineAfterToolOnlyCall(t *testing.T) {
 	}
 }
 
+// The provider's reason (Detail, already masked by the provider) is shown and logged, so a failure says why.
+func TestProviderErrorShowsTheReason(t *testing.T) {
+	perr := &provider.Error{Provider: "bedrock", Status: 400, Err: errors.New("the API answered 400"),
+		Detail: "Too many strict tools (22). The maximum is 20."}
+	for name, p := range map[string]failingProvider{
+		"open":   {openErr: perr},
+		"stream": {streamErr: fmt.Errorf("wrapped: %w", perr)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := &recorder{}
+			var buf strings.Builder
+			l := Loop{Provider: p, ProviderName: "bedrock", Model: "m", Log: slog.New(slog.NewTextHandler(&buf, nil))}
+			l.Run(context.Background(), nil, "go", rec.emit)
+			errs := rec.all(wire.EventError)
+			want := "Bedrock could not answer: Too many strict tools (22). The maximum is 20. Try again."
+			if len(errs) != 1 || errs[0].Data.(wire.ErrorEvent).Message != want {
+				t.Fatalf("errors = %+v, want message %q", errs, want)
+			}
+			if !strings.Contains(buf.String(), "Too many strict tools (22)") {
+				t.Errorf("log lacks the reason: %s", buf.String())
+			}
+		})
+	}
+}
+
 func TestProviderErrorIsLogged(t *testing.T) {
 	inner := errors.New("ValidationException: tools.2.custom is not supported")
 	for name, p := range map[string]failingProvider{

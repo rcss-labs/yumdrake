@@ -289,6 +289,9 @@ func TestErrorHasNoBody(t *testing.T) {
 			t.Fatalf("error leaks %q: %v", leak, err)
 		}
 	}
+	if !strings.Contains(perr.Detail, "bad key") || strings.Contains(perr.Detail, "sk-test") {
+		t.Errorf("Detail = %q, want the reason without the key", perr.Detail)
+	}
 }
 
 func TestRequestForcesTheNamedTool(t *testing.T) {

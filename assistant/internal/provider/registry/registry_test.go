@@ -226,6 +226,19 @@ func TestTestFailureHasNoInternals(t *testing.T) {
 	}
 }
 
+func TestTestFailureShowsTheReason(t *testing.T) {
+	r := newRegistry(t, false, nil, registry.Builders{
+		Anthropic: func(string) provider.Provider {
+			return failing{err: &provider.Error{Provider: "anthropic", Status: 400, Err: errors.New("the API answered 400"),
+				Detail: "model: not found"}}
+		},
+	})
+	res := r.Test(context.Background(), testRequest())
+	if res.Error != "Anthropic did not answer (HTTP 400): model: not found" {
+		t.Fatalf("Error = %q, want the status and the provider's reason", res.Error)
+	}
+}
+
 // blockingSecrets answers each read after release is closed, or fails when the read's context ends.
 type blockingSecrets struct {
 	reads   atomic.Int32
