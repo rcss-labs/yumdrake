@@ -1,5 +1,5 @@
 /* The docked assistant column, to the right of the page. Spacing follows the approved mockup: 56 px head, 20 px body padding and gaps. */
-.assistant-panel {
+.ask-panel {
   flex: 0 0 440px;
   min-height: 0;
   display: flex;
@@ -8,7 +8,7 @@
   border-left: 1px solid var(--line);
   box-shadow: -8px 0 24px rgba(20, 24, 31, 0.06);
 }
-.assistant-head {
+.ask-head {
   flex: none;
   display: flex;
   align-items: center;
@@ -17,7 +17,7 @@
   padding: 0 12px 0 20px;
   border-bottom: 1px solid var(--line);
 }
-.assistant-head h2 {
+.ask-head h2 {
   flex: 1;
   margin: 0;
   font-size: 14px;
@@ -329,8 +329,15 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  white-space: nowrap;
+}
+.assistant-readonly {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .assistant-use {
+  flex: none;
   margin-left: auto;
 }
 .assistant-meter {
@@ -349,7 +356,7 @@
 }
 /* Narrow windows: the panel stacks under the page, like the sidebar above it. */
 @media (max-width: 800px) {
-  .assistant-panel {
+  .ask-panel {
     flex: none;
     max-height: 50%;
     border-left: 0;

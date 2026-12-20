@@ -208,7 +208,7 @@ test('confirm a rerun_failed card', async ({ page }) => {
   // The card says what it would do and as whom, and the answer ends with its rating, copy and cost line.
   await expect(panel.getByText('Runs as you')).toBeVisible()
   await expect(panel.getByRole('group', { name: 'Action details' }).getByText(`#${failedRun}`)).toBeVisible()
-  await expect(panel.getByRole('button', { name: 'Helpful' })).toBeVisible()
+  await expect(panel.getByRole('button', { name: 'Helpful', exact: true })).toBeVisible()
   await expect(panel.getByRole('button', { name: 'Copy' })).toBeVisible()
   await panel.getByRole('button', { name: 'Review and confirm' }).click()
   const dialog = page.getByRole('dialog')

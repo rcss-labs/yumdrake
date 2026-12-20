@@ -165,8 +165,8 @@ export function AssistantPanel() {
   const placeholder = limit?.back || (started ? S.followUpPlaceholder : S.composerPlaceholder)
 
   return (
-    <aside className="assistant-panel" aria-label={S.panelTitle} data-assistant-panel="" ref={panelRef}>
-      <header className="assistant-head">
+    <aside className="ask-panel" aria-label={S.panelTitle} data-ask-panel="" ref={panelRef}>
+      <header className="ask-head">
         <span className="assistant-badge" aria-hidden="true">
           <AssistantIcon name="spark" size={14} strokeWidth={2.2} />
         </span>
