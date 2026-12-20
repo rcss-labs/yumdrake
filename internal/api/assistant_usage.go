@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rcss-labs/yumdrake/internal/assistantprices"
 	"github.com/rcss-labs/yumdrake/internal/store"
 )
 
@@ -215,6 +216,18 @@ func (s *server) usageAlertInput(ctx context.Context, scope usageScope, projecte
 		return usageAlertInput{}, err
 	}
 	input := usageAlertInput{MonthlyCapUSD: scope.settings.Budget.MonthlyUSD, ProjectedUSD: projected}
+	book, err := store.LoadAssistantPriceBook(ctx, s.Pool)
+	if err != nil {
+		return usageAlertInput{}, err
+	}
+	for _, slot := range []string{store.SlotFast, store.SlotDeep} {
+		if !scope.settings.Enabled || scope.settings.SlotModel(slot) == "" {
+			continue // nothing is booked, so a missing price is no alert
+		}
+		input.PriceSlots = append(input.PriceSlots, priceSlotState{
+			Slot: slot, Model: scope.settings.SlotModel(slot), State: assistantprices.SlotState(book, scope.settings, slot, scope.now),
+		})
+	}
 	for _, day := range errorDays {
 		input.ErrorsByDay = append(input.ErrorsByDay, dayCount{Day: day.Day.Format(usageDayLayout), Count: day.Count})
 	}

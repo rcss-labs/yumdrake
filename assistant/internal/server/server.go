@@ -28,6 +28,7 @@ type Deps struct {
 	Tester        Tester
 	Digester      Digester
 	Palette       PaletteFiller
+	Pricer        Pricer
 	Info          wire.Info
 	Ready         func(context.Context) error
 	Log           *slog.Logger
@@ -67,6 +68,7 @@ func (s *Server) Handler() http.Handler {
 	keyed("POST /v1/test", s.test)
 	keyed("POST /v1/digest", s.digest)
 	keyed("POST /v1/palette", s.palette)
+	keyed("POST /v1/prices", s.prices)
 	keyed("GET /v1/info", s.info)
 	return mux
 }

@@ -36,12 +36,27 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10, $11, $12)`,
 	return mapError(err)
 }
 
-// AddAssistantUsage adds to the token and cost counters of one request.
-func AddAssistantUsage(ctx context.Context, db DBTX, id string, unitsIn, unitsOut, costMicros int64) error {
+// AddAssistantUsage adds to the token and cost counters of one request. Pass priced false when no price of the
+// model was known: the cost passed is then 0 and the request is marked unpriced, for BackfillAssistantRequestCosts.
+// One unpriced part leaves the whole request unpriced.
+func AddAssistantUsage(ctx context.Context, db DBTX, id string, unitsIn, unitsOut, costMicros int64, priced bool) error {
 	_, err := db.Exec(ctx, `UPDATE assistant_requests
-SET units_in = units_in + $2, units_out = units_out + $3, cost_micros = cost_micros + $4
-WHERE id = $1`, id, unitsIn, unitsOut, costMicros)
+SET units_in = units_in + $2, units_out = units_out + $3, cost_micros = cost_micros + $4, priced = priced AND $5
+WHERE id = $1`, id, unitsIn, unitsOut, costMicros, priced)
 	return requestIDError(err)
+}
+
+// BackfillAssistantRequestCosts prices the unpriced requests of one provider and model started at or after since:
+// it sets their cost from their units and marks them priced. It returns how many it changed.
+func BackfillAssistantRequestCosts(ctx context.Context, db DBTX, provider, model string, since time.Time, price AssistantPrice) (int64, error) {
+	tag, err := db.Exec(ctx, `UPDATE assistant_requests
+SET cost_micros = round(units_in::numeric * $4 + units_out::numeric * $5)::bigint, priced = true
+WHERE NOT priced AND provider = $1 AND model = $2 AND started_at >= $3`,
+		provider, model, dbTime(since), price.In, price.Out)
+	if err != nil {
+		return 0, mapError(err)
+	}
+	return tag.RowsAffected(), nil
 }
 
 // CloseAssistantRequest records how a request ended. It changes only an open
@@ -58,10 +73,10 @@ func AssistantRequestByID(ctx context.Context, db DBTX, id string) (AssistantReq
 	var r AssistantRequest
 	var contextJSON []byte
 	err := db.QueryRow(ctx, `SELECT id, user_id, started_at, ended_at, task, provider, model, context,
-       units_in, units_out, cost_micros, outcome
+       units_in, units_out, cost_micros, outcome, priced
 FROM assistant_requests WHERE id = $1`, id).Scan(
 		&r.ID, &r.UserID, &r.StartedAt, &r.EndedAt, &r.Task, &r.Provider, &r.Model, &contextJSON,
-		&r.UnitsIn, &r.UnitsOut, &r.CostMicros, &r.Outcome)
+		&r.UnitsIn, &r.UnitsOut, &r.CostMicros, &r.Outcome, &r.Priced)
 	if err != nil {
 		return AssistantRequest{}, requestIDError(err)
 	}

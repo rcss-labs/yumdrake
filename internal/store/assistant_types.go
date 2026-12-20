@@ -67,6 +67,9 @@ type AssistantRequest struct {
 	UnitsOut   int64
 	CostMicros int64
 	Outcome    string
+	// Priced is false while no price of the model was known when usage was booked: the cost is 0 until the price
+	// refresh fills it in.
+	Priced bool
 }
 
 // AssistantCard is an action the assistant proposed. JobID is job_sources.id.

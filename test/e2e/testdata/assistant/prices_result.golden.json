@@ -1,0 +1,22 @@
+{
+  "prices": [
+    {
+      "model": "global.anthropic.claude-sonnet-5-5",
+      "in": 2,
+      "out": 10,
+      "source": "aws_price_list",
+      "rate": "global",
+      "found": true,
+      "error": ""
+    },
+    {
+      "model": "anthropic.claude-unknown-9",
+      "in": 0,
+      "out": 0,
+      "source": "aws_price_list",
+      "rate": "",
+      "found": false,
+      "error": "no price found for this model"
+    }
+  ]
+}

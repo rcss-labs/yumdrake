@@ -5,6 +5,8 @@ import (
 	"reflect"
 	"testing"
 	"time"
+
+	"github.com/rcss-labs/yumdrake/internal/store"
 )
 
 func TestResolveUsagePeriod(t *testing.T) {
@@ -252,6 +254,37 @@ func TestUsageAlerts(t *testing.T) {
 			name: "empty input gives an empty, non-nil list",
 			in:   usageAlertInput{},
 			want: []assistantAlert{},
+		},
+		{
+			name: "a slot with no price is a price_missing error",
+			in: usageAlertInput{PriceSlots: []priceSlotState{
+				{Slot: "fast", Model: "anthropic.claude-haiku-5-5", State: store.PriceStateMissing},
+				{Slot: "deep", Model: "anthropic.claude-sonnet-5-5", State: store.PriceStateLive},
+			}},
+			want: []assistantAlert{{Kind: alertPriceMissing, Severity: "error", Slot: "fast", Model: "anthropic.claude-haiku-5-5"}},
+		},
+		{
+			name: "a stale price is a price_stale warning; free and live raise nothing",
+			in: usageAlertInput{PriceSlots: []priceSlotState{
+				{Slot: "fast", Model: "scripted", State: store.PriceStateFree},
+				{Slot: "deep", Model: "anthropic.claude-sonnet-5-5", State: store.PriceStateStale},
+			}},
+			want: []assistantAlert{{Kind: alertPriceStale, Severity: "warning", Slot: "deep", Model: "anthropic.claude-sonnet-5-5"}},
+		},
+		{
+			name: "price alerts come first, missing before stale",
+			in: usageAlertInput{
+				MonthlyCapUSD: 100, ProjectedUSD: ptr(120),
+				PriceSlots: []priceSlotState{
+					{Slot: "fast", Model: "a", State: store.PriceStateStale},
+					{Slot: "deep", Model: "b", State: store.PriceStateMissing},
+				},
+			},
+			want: []assistantAlert{
+				{Kind: alertPriceMissing, Severity: "error", Slot: "deep", Model: "b"},
+				{Kind: alertPriceStale, Severity: "warning", Slot: "fast", Model: "a"},
+				{Kind: alertOverPace, Severity: "warning", ProjectedUSD: 120},
+			},
 		},
 		{
 			name: "projected spend over the cap is an over_pace warning",

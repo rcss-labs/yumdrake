@@ -687,9 +687,10 @@ The assistant answers questions about runs, jobs, approvals and failures for a p
 | `GET /api/v1/assistant/conversations/{id}` | `view` | One of the caller's conversations, with its messages. `404` for another person's or an unknown one. |
 | `DELETE /api/v1/assistant/conversations/{id}` | `view` | Deletes one of the caller's conversations. `204`; `404` as above. |
 | `POST /api/v1/assistant/palette` | `view`, and `use_assistant` for the person | Turns plain words from the command palette into a run form to fill in. Browser sessions only; a token gets `403`. Nothing runs. |
-| `GET /api/v1/admin/assistant` | `manage_connections`, administrators only | The settings, the month's spend, the names of the environment's keys, the secret prefix and the labels. |
+| `GET /api/v1/admin/assistant` | `manage_connections`, administrators only | The settings, the month's spend, the names of the environment's keys, the secret prefix, the labels and the looked-up `prices`. |
 | `PUT /api/v1/admin/assistant` | the same | Saves the settings. Audited as `assistant.settings.update`. |
 | `POST /api/v1/admin/assistant/test` | the same | Asks the chosen provider and model for a one-line reply. |
+| `POST /api/v1/admin/assistant/prices/refresh` | the same | Looks the prices of the current models up now and answers the `prices` block. |
 
 ### GET /api/v1/assistant/status
 
@@ -781,16 +782,19 @@ Answers the caller's conversations as summaries of `id`, `task`, `title` and `up
 
 ```json
 {"settings": {"enabled": false, "level": "explain", "provider": "bedrock"}, "month_used_usd": 0.0296,
- "env_keys": ["..."], "secrets_prefix": "...", "labels": ["dev", "prod"]}
+ "env_keys": ["..."], "secrets_prefix": "...", "labels": ["dev", "prod"],
+ "prices": {"checked_at": "...", "fast": {"model": "...", "in": 1.1, "out": 5.5, "source": "aws_price_list", "rate": "regional", "state": "live", "fetched_at": "...", "error": ""}, "deep": {"...": "..."}}}
 ```
 
-`settings` has `enabled`; `level` (`explain` or `suggest`); `provider` (`bedrock`, `anthropic`, `openai` or `gemini`); `providers` (`bedrock` with `region`, and each key provider with `key_secret`, the name of a secret); `models` (`fast` and `deep`); `prices` (`fast` and `deep`, each with `in` and `out` in US dollars per million tokens); `policy` (`default` and `labels`, each `{"send", "redact"}`, where `send` is `bedrock_only`, `any` or `none`); and `budget` (`monthly_usd`, `daily_units` and `turn_units`). A label with no row gets `bedrock_only` with redaction on. Defaults: disabled, level `explain`, provider `bedrock`, budget 150 dollars a month (0 to 1000), 200 000 units a person a day (1000 to 1 000 000), 60 000 units an answer (1000 to 200 000). One unit is one token, input plus output.
+`settings` has `enabled`; `level` (`explain` or `suggest`); `provider` (`bedrock`, `anthropic`, `openai` or `gemini`); `providers` (`bedrock` with `region`, and each key provider with `key_secret`, the name of a secret); `models` (`fast` and `deep`); `prices` (legacy: prices an older version let an administrator type; the field is accepted and kept but no longer used, see `prices` below); `policy` (`default` and `labels`, each `{"send", "redact"}`, where `send` is `bedrock_only`, `any` or `none`); and `budget` (`monthly_usd`, `daily_units` and `turn_units`). A label with no row gets `bedrock_only` with redaction on. Defaults: disabled, level `explain`, provider `bedrock`, budget 150 dollars a month (0 to 1000), 200 000 units a person a day (1000 to 1 000 000), 60 000 units an answer (1000 to 200 000). One unit is one token, input plus output.
 
 `env_keys` is `[]` and `secrets_prefix` is empty when the assistant cannot be asked for them.
 
+`prices` (outside `settings`) is what the models cost, looked up and never typed: `checked_at` is the last lookup (`null` if none), and `fast` and `deep` each have the `model`, `in` and `out` in US dollars per million tokens, the `source` (`aws_price_list`, `openrouter`, `manual` for a price typed in an older version, or `none`), the Bedrock `rate` (`global` or `regional`), the `state` (`live`, `stale` after 48 hours, `missing` or `free`), when it was `fetched_at` and, if the last lookup failed, why (`error`). A `stale` price is still used. With a `missing` price, answers run and their cost is filled in when a price arrives.
+
 ### PUT /api/v1/admin/assistant
 
-Takes the settings object and answers the saved settings. `400` with `invalid` for a Bedrock model id that starts with neither `anthropic.` nor `global.anthropic.` (other inference profiles such as `us.` or `eu.` and ARNs are refused), a secret name without the assistant's prefix (`secrets_prefix`), or a monthly cap without prices. `503` `assistant_unavailable` when the assistant cannot be asked for its keys. Nothing is saved on a refusal and no audit entry is written.
+Takes the settings object and answers the saved settings. `400` with `invalid` for a Bedrock model id that starts with neither `anthropic.` nor `global.anthropic.` (other inference profiles such as `us.` or `eu.` and ARNs are refused), or a secret name without the assistant's prefix (`secrets_prefix`). A monthly cap needs no prices. When the provider, the Bedrock region or a model changes, the prices are looked up before the answer; a failed lookup does not fail the save. `503` `assistant_unavailable` when the assistant cannot be asked for its keys. Nothing is saved on a refusal and no audit entry is written.
 
 ### POST /api/v1/admin/assistant/test
 

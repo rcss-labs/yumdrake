@@ -82,7 +82,7 @@ func TestCostMicros(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := costMicros(tc.unitsIn, tc.unitsOut, tc.price); got != tc.want {
+			if got := store.AssistantCostMicros(tc.unitsIn, tc.unitsOut, tc.price); got != tc.want {
 				t.Fatalf("costMicros = %d, want %d", got, tc.want)
 			}
 		})
@@ -91,27 +91,24 @@ func TestCostMicros(t *testing.T) {
 
 func TestBudgetAllowance(t *testing.T) {
 	defaults := store.AssistantBudget{MonthlyUSD: 300, DailyUnits: 400000, TurnUnits: 60000}
-	prices := true
-	noPrices := false
 	cases := []struct {
 		name      string
 		budget    store.AssistantBudget
-		hasPrices bool
 		usedToday int64
 		monthCost int64
 		want      allowance
 	}{
-		{"nothing used", defaults, prices, 0, 0, allowance{60000, ""}},
-		{"part of the day left", defaults, prices, 380000, 0, allowance{20000, ""}},
-		{"day used up", defaults, prices, 400000, 0, allowance{0, "day"}},
-		{"one unit left", defaults, prices, 399999, 0, allowance{1, ""}},
-		{"month used up with prices", defaults, prices, 0, 300000000, allowance{0, "month"}},
-		{"month cost ignored without prices", defaults, noPrices, 0, 300000000, allowance{60000, ""}},
-		{"no monthly limit ignores the month", store.AssistantBudget{MonthlyUSD: 0, DailyUnits: 400000, TurnUnits: 60000}, prices, 0, 300000000, allowance{60000, ""}},
+		{"nothing used", defaults, 0, 0, allowance{60000, ""}},
+		{"part of the day left", defaults, 380000, 0, allowance{20000, ""}},
+		{"day used up", defaults, 400000, 0, allowance{0, "day"}},
+		{"one unit left", defaults, 399999, 0, allowance{1, ""}},
+		{"month used up: the cap needs no prices, it counts the cost booked", defaults, 0, 300000000, allowance{0, "month"}},
+		{"just under the cap", defaults, 0, 299999999, allowance{60000, ""}},
+		{"no monthly limit ignores the month", store.AssistantBudget{MonthlyUSD: 0, DailyUnits: 400000, TurnUnits: 60000}, 0, 300000000, allowance{60000, ""}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := budgetAllowance(tc.budget, tc.hasPrices, tc.usedToday, tc.monthCost)
+			got := budgetAllowance(tc.budget, tc.usedToday, tc.monthCost)
 			if got != tc.want {
 				t.Fatalf("budgetAllowance = %+v, want %+v", got, tc.want)
 			}

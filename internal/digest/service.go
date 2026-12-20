@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"math"
 	"slices"
 	"time"
 
@@ -287,8 +286,9 @@ func (s *Service) askAssistant(ctx context.Context, d store.TeamDigest, send sto
 	cleanup, cancelCleanup := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
 	defer cancelCleanup()
 	if callErr == nil {
-		cost := costMicros(result.UnitsIn, result.UnitsOut, settings.Prices.Fast)
-		if err := store.AddAssistantUsage(cleanup, s.Pool, requestID, result.UnitsIn, result.UnitsOut, cost); err != nil {
+		price, priced := s.fastPrice(cleanup, settings)
+		cost := store.AssistantCostMicros(result.UnitsIn, result.UnitsOut, price)
+		if err := store.AddAssistantUsage(cleanup, s.Pool, requestID, result.UnitsIn, result.UnitsOut, cost, priced); err != nil {
 			s.Log.Error("book assistant usage failed", "request", requestID, "error", err.Error())
 		}
 	}
@@ -323,9 +323,9 @@ func (s *Service) openLedgerRow(ctx context.Context, d store.TeamDigest, send st
 }
 
 // monthlyBudgetUsed reports whether this month's assistant cost has reached
-// the monthly cap. A cap needs prices; without them it cannot be measured.
+// the monthly cap, counting the cost booked so far.
 func (s *Service) monthlyBudgetUsed(ctx context.Context, settings store.AssistantSettings, now time.Time) (bool, error) {
-	if settings.Budget.MonthlyUSD <= 0 || !pricesSet(settings) {
+	if settings.Budget.MonthlyUSD <= 0 {
 		return false, nil
 	}
 	general, err := store.LoadGeneralSettings(ctx, s.Pool)
@@ -345,13 +345,15 @@ func (s *Service) monthlyBudgetUsed(ctx context.Context, settings store.Assistan
 	return cost >= int64(settings.Budget.MonthlyUSD*1e6), nil
 }
 
-func pricesSet(s store.AssistantSettings) bool {
-	return s.Prices.Fast.In > 0 && s.Prices.Fast.Out > 0 && s.Prices.Deep.In > 0 && s.Prices.Deep.Out > 0
-}
-
-// costMicros converts units into micro-dollars; prices are USD per million tokens.
-func costMicros(unitsIn, unitsOut int64, price store.AssistantPrice) int64 {
-	return int64(math.Round(float64(unitsIn)*price.In + float64(unitsOut)*price.Out))
+// fastPrice is the price to book a digest at, and whether one is known. The digest uses the fast model. When it
+// cannot be read the digest is booked unpriced, like a chat turn, and the price refresh fills the cost in later.
+func (s *Service) fastPrice(ctx context.Context, settings store.AssistantSettings) (store.AssistantPrice, bool) {
+	book, err := store.LoadAssistantPriceBook(ctx, s.Pool)
+	if err != nil {
+		s.Log.Error("load assistant prices failed", "error", err.Error())
+		return store.AssistantPrice{}, false
+	}
+	return book.EffectivePrice(settings, store.SlotFast)
 }
 
 func providerConfig(settings store.AssistantSettings) map[string]string {

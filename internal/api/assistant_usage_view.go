@@ -18,6 +18,8 @@ const (
 	alertLimitReached = "limit_reached" // a person's answers were refused by the daily or monthly limit 3+ times in the last 7 days
 	alertErrorBurst   = "error_burst"   // one day holds 10+ errors and at least half the period's errors
 	alertOverPace     = "over_pace"     // this month's projected spend is over the monthly cap
+	alertPriceMissing = "price_missing" // a model has no known price, so its usage is booked without a cost
+	alertPriceStale   = "price_stale"   // a model's price was last looked up more than 48 hours ago
 )
 
 type assistantUsagePeriod struct {
@@ -100,6 +102,9 @@ type assistantAlert struct {
 	Count    int64  `json:"count,omitempty"`
 	// ProjectedUSD is set on over_pace.
 	ProjectedUSD float64 `json:"projected_usd,omitempty"`
+	// Slot and Model are set on the price alerts.
+	Slot  string `json:"slot,omitempty"`
+	Model string `json:"model,omitempty"`
 }
 
 // assistantUsageView is the answer of GET /api/v1/admin/assistant/usage.

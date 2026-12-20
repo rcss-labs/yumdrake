@@ -118,7 +118,7 @@ func TestPaletteFillsTheRunFormForAJobThePersonMayStart(t *testing.T) {
 	}
 	row := c.request(req.RequestID)
 	if row.Task != assistantproxy.TaskPaletteAsk || row.Outcome != store.OutcomeDone || row.EndedAt == nil || row.UnitsIn != 100 ||
-		row.UnitsOut != 20 || row.CostMicros != costMicros(100, 20, store.AssistantPrice{In: 1, Out: 5}) || row.UserID != c.admin.ID {
+		row.UnitsOut != 20 || row.CostMicros != store.AssistantCostMicros(100, 20, store.AssistantPrice{In: 1, Out: 5}) || row.UserID != c.admin.ID {
 		t.Fatalf("row %+v", row)
 	}
 	var entries []store.AuditEntry

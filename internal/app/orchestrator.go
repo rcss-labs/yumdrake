@@ -20,6 +20,7 @@ import (
 	valkey "github.com/valkey-io/valkey-go"
 
 	"github.com/rcss-labs/yumdrake/internal/api"
+	"github.com/rcss-labs/yumdrake/internal/assistantprices"
 	"github.com/rcss-labs/yumdrake/internal/assistantproxy"
 	"github.com/rcss-labs/yumdrake/internal/auth"
 	"github.com/rcss-labs/yumdrake/internal/awsx"
@@ -285,6 +286,11 @@ func OrchestratorExtension(cfg config.Orchestrator) func(context.Context, *slog.
 				log.Info("assistant sweep started", "interval", assistantSweepEvery.String())
 				assistantSweepLoop(ctx, pool, log)
 				log.Info("assistant sweep stopped")
+			})
+			background = append(background, func(ctx context.Context) {
+				log.Info("assistant price refresh started", "interval", assistantPricesEvery.String())
+				(&assistantprices.Refresher{Pool: pool, Pricer: assistantprices.PricerOf(assistant), Now: time.Now, Log: log}).Run(ctx, assistantPricesEvery)
+				log.Info("assistant price refresh stopped")
 			})
 		}
 		if cfg.Metrics.EMF {

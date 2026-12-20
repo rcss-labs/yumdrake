@@ -92,3 +92,45 @@ func TestGoldenPaletteResultSurvivesARoundTrip(t *testing.T) {
 		t.Fatalf("the palette result changed on a round trip:\n got: %s\nwant: %s", again, golden)
 	}
 }
+
+func TestGoldenPricesRequestSurvivesARoundTrip(t *testing.T) {
+	golden, err := os.ReadFile("testdata/prices.golden.json")
+	if err != nil {
+		t.Fatalf("read the golden file: %v", err)
+	}
+	decoder := json.NewDecoder(bytes.NewReader(golden))
+	decoder.DisallowUnknownFields()
+	var value PricesRequest
+	if err := decoder.Decode(&value); err != nil {
+		t.Fatalf("the golden file has a field the assistant does not know: %v", err)
+	}
+	again, err := json.MarshalIndent(value, "", "  ")
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	again = append(again, '\n')
+	if !bytes.Equal(again, golden) {
+		t.Fatalf("the PricesRequest changed on a round trip:\n got: %s\nwant: %s", again, golden)
+	}
+}
+
+func TestGoldenPricesResultSurvivesARoundTrip(t *testing.T) {
+	golden, err := os.ReadFile("testdata/prices_result.golden.json")
+	if err != nil {
+		t.Fatalf("read the golden file: %v", err)
+	}
+	decoder := json.NewDecoder(bytes.NewReader(golden))
+	decoder.DisallowUnknownFields()
+	var value PricesResult
+	if err := decoder.Decode(&value); err != nil {
+		t.Fatalf("the golden file has a field the assistant does not know: %v", err)
+	}
+	again, err := json.MarshalIndent(value, "", "  ")
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	again = append(again, '\n')
+	if !bytes.Equal(again, golden) {
+		t.Fatalf("the PricesResult changed on a round trip:\n got: %s\nwant: %s", again, golden)
+	}
+}

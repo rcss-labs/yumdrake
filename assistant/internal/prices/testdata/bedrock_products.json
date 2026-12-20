@@ -1,0 +1,2202 @@
+[
+ {
+  "product": {
+   "sku": "2GHZ832VV8MGPU8X",
+   "productFamily": "Amazon Bedrock",
+   "attributes": {
+    "location": "US East (N. Virginia)",
+    "locationType": "AWS Region",
+    "usagetype": "USE1-MP:USE1_output_tokens_long_ctx_global_standard-Units",
+    "operation": "",
+    "feature": "On-demand Inference",
+    "inferenceType": "Output tokens",
+    "model": "Claude Haiku 5.5",
+    "provider": "Anthropic",
+    "regionCode": "us-east-1",
+    "servicename": "Claude Haiku 5.5 (Amazon Bedrock Edition)"
+   }
+  },
+  "terms": {
+   "OnDemand": {
+    "2GHZ832VV8MGPU8X.4799GE89SK": {
+     "offerTermCode": "4799GE89SK",
+     "sku": "2GHZ832VV8MGPU8X",
+     "effectiveDate": "2026-11-01T00:00:00Z",
+     "priceDimensions": {
+      "2GHZ832VV8MGPU8X.4799GE89SK.6YS6EN2CT7": {
+       "rateCode": "2GHZ832VV8MGPU8X.4799GE89SK.6YS6EN2CT7",
+       "description": "AWS Marketplace software usage|us-east-1|Output Tokens - Standard, Long Context, Global",
+       "beginRange": "0",
+       "endRange": "Inf",
+       "unit": "1M tokens",
+       "pricePerUnit": {
+        "USD": "2.5000000000"
+       },
+       "appliesTo": []
+      }
+     },
+     "termAttributes": {}
+    }
+   }
+  },
+  "serviceCode": "AmazonBedrockFoundationModels",
+  "version": "20261218213014",
+  "publicationDate": "2026-12-18T21:30:14Z"
+ },
+ {
+  "product": {
+   "sku": "2S3ZW3AM5592J4FS",
+   "productFamily": "Amazon Bedrock",
+   "attributes": {
+    "location": "Europe (Frankfurt)",
+    "locationType": "AWS Region",
+    "usagetype": "EUC1-MP:EUC1_cache_read_tokens_global_standard-Units",
+    "operation": "",
+    "feature": "On-demand Inference",
+    "inferenceType": "Prompt cache read input tokens",
+    "model": "Claude Sonnet 5.5",
+    "provider": "Anthropic",
+    "regionCode": "eu-central-1",
+    "servicename": "Claude Sonnet 5.5 (Amazon Bedrock Edition)"
+   }
+  },
+  "terms": {
+   "OnDemand": {
+    "2S3ZW3AM5592J4FS.4799GE89SK": {
+     "offerTermCode": "4799GE89SK",
+     "sku": "2S3ZW3AM5592J4FS",
+     "effectiveDate": "2026-11-01T00:00:00Z",
+     "priceDimensions": {
+      "2S3ZW3AM5592J4FS.4799GE89SK.6YS6EN2CT7": {
+       "rateCode": "2S3ZW3AM5592J4FS.4799GE89SK.6YS6EN2CT7",
+       "description": "AWS Marketplace software usage|eu-central-1|Cache Read Tokens - Standard, Global",
+       "beginRange": "0",
+       "endRange": "Inf",
+       "unit": "1M tokens",
+       "pricePerUnit": {
+        "USD": "0.1000000000"
+       },
+       "appliesTo": []
+      }
+     },
+     "termAttributes": {}
+    }
+   }
+  },
+  "serviceCode": "AmazonBedrockFoundationModels",
+  "version": "20261218213014",
+  "publicationDate": "2026-12-18T21:30:14Z"
+ },
+ {
+  "product": {
+   "sku": "3KW76RJZ3F7W8ZZ8",
+   "productFamily": "Amazon Bedrock",
+   "attributes": {
+    "location": "US East (N. Virginia)",
+    "locationType": "AWS Region",
+    "usagetype": "USE1-MP:USE1_cache_write_tokens_1h_global_standard-Units",
+    "operation": "",
+    "feature": "On-demand Inference",
+    "inferenceType": "Prompt cache write input tokens",
+    "model": "Claude Sonnet 5",
+    "provider": "Anthropic",
+    "regionCode": "us-east-1",
+    "servicename": "Claude Sonnet 5 (Amazon Bedrock Edition)"
+   }
+  },
+  "terms": {
+   "OnDemand": {
+    "3KW76RJZ3F7W8ZZ8.4799GE89SK": {
+     "offerTermCode": "4799GE89SK",
+     "sku": "3KW76RJZ3F7W8ZZ8",
+     "effectiveDate": "2026-11-01T00:00:00Z",
+     "priceDimensions": {
+      "3KW76RJZ3F7W8ZZ8.4799GE89SK.6YS6EN2CT7": {
+       "rateCode": "3KW76RJZ3F7W8ZZ8.4799GE89SK.6YS6EN2CT7",
+       "description": "AWS Marketplace software usage|us-east-1|Cache Write Tokens (1h TTL) - Standard, Global",
+       "beginRange": "0",
+       "endRange": "Inf",
+       "unit": "1M tokens",
+       "pricePerUnit": {
+        "USD": "4.0000000000"
+       },
+       "appliesTo": []
+      }
+     },
+     "termAttributes": {}
+    }
+   }
+  },
+  "serviceCode": "AmazonBedrockFoundationModels",
+  "version": "20261218213014",
+  "publicationDate": "2026-12-18T21:30:14Z"
+ },
+ {
+  "product": {
+   "sku": "487WBAJQRFHYFE5M",
+   "productFamily": "Amazon Bedrock",
+   "attributes": {
+    "location": "US East (N. Virginia)",
+    "locationType": "AWS Region",
+    "usagetype": "USE1-MP:USE1_cache_read_tokens_global_standard-Units",
+    "operation": "",
+    "feature": "On-demand Inference",
+    "inferenceType": "Prompt cache read input tokens",
+    "model": "Claude Sonnet 5.5",
+    "provider": "Anthropic",
+    "regionCode": "us-east-1",
+    "servicename": "Claude Sonnet 5.5 (Amazon Bedrock Edition)"
+   }
+  },
+  "terms": {
+   "OnDemand": {
+    "487WBAJQRFHYFE5M.4799GE89SK": {
+     "offerTermCode": "4799GE89SK",
+     "sku": "487WBAJQRFHYFE5M",
+     "effectiveDate": "2026-11-01T00:00:00Z",
+     "priceDimensions": {
+      "487WBAJQRFHYFE5M.4799GE89SK.6YS6EN2CT7": {
+       "rateCode": "487WBAJQRFHYFE5M.4799GE89SK.6YS6EN2CT7",
+       "description": "AWS Marketplace software usage|us-east-1|Cache Read Tokens - Standard, Global",
+       "beginRange": "0",
+       "endRange": "Inf",
+       "unit": "1M tokens",
+       "pricePerUnit": {
+        "USD": "0.1000000000"
+       },
+       "appliesTo": []
+      }
+     },
+     "termAttributes": {}
+    }
+   }
+  },
+  "serviceCode": "AmazonBedrockFoundationModels",
+  "version": "20261218213014",
+  "publicationDate": "2026-12-18T21:30:14Z"
+ },
+ {
+  "product": {
+   "sku": "6TG78WT6WYJUVS72",
+   "productFamily": "Amazon Bedrock",
+   "attributes": {
+    "location": "US East (N. Virginia)",
+    "locationType": "AWS Region",
+    "usagetype": "USE1-MP:USE1_input_tokens_standard-Units",
+    "operation": "",
+    "feature": "On-demand Inference",
+    "inferenceType": "Input tokens",
+    "model": "Claude Sonnet 5.5",
+    "provider": "Anthropic",
+    "regionCode": "us-east-1",
+    "servicename": "Claude Sonnet 5.5 (Amazon Bedrock Edition)"
+   }
+  },
+  "terms": {
+   "OnDemand": {
+    "6TG78WT6WYJUVS72.4799GE89SK": {
+     "offerTermCode": "4799GE89SK",
+     "sku": "6TG78WT6WYJUVS72",
+     "effectiveDate": "2026-11-01T00:00:00Z",
+     "priceDimensions": {
+      "6TG78WT6WYJUVS72.4799GE89SK.6YS6EN2CT7": {
+       "rateCode": "6TG78WT6WYJUVS72.4799GE89SK.6YS6EN2CT7",
+       "description": "AWS Marketplace software usage|us-east-1|Input Tokens - Standard",
+       "beginRange": "0",
+       "endRange": "Inf",
+       "unit": "1M tokens",
+       "pricePerUnit": {
+        "USD": "2.2000000000"
+       },
+       "appliesTo": []
+      }
+     },
+     "termAttributes": {}
+    }
+   }
+  },
+  "serviceCode": "AmazonBedrockFoundationModels",
+  "version": "20261218213014",
+  "publicationDate": "2026-12-18T21:30:14Z"
+ },
+ {
+  "product": {
+   "sku": "7NDPMJUKGT268YFU",
+   "productFamily": "Amazon Bedrock",
+   "attributes": {
+    "location": "Europe (Frankfurt)",
+    "locationType": "AWS Region",
+    "usagetype": "EUC1-MP:EUC1_input_tokens_standard-Units",
+    "operation": "",
+    "feature": "On-demand Inference",
+    "inferenceType": "Input tokens",
+    "model": "Claude Sonnet 5.5",
+    "provider": "Anthropic",
+    "regionCode": "eu-central-1",
+    "servicename": "Claude Sonnet 5.5 (Amazon Bedrock Edition)"
+   }
+  },
+  "terms": {
+   "OnDemand": {
+    "7NDPMJUKGT268YFU.4799GE89SK": {
+     "offerTermCode": "4799GE89SK",
+     "sku": "7NDPMJUKGT268YFU",
+     "effectiveDate": "2026-11-01T00:00:00Z",
+     "priceDimensions": {
+      "7NDPMJUKGT268YFU.4799GE89SK.6YS6EN2CT7": {
+       "rateCode": "7NDPMJUKGT268YFU.4799GE89SK.6YS6EN2CT7",
+       "description": "AWS Marketplace software usage|eu-central-1|Input Tokens - Standard",
+       "beginRange": "0",
+       "endRange": "Inf",
+       "unit": "1M tokens",
+       "pricePerUnit": {
+        "USD": "2.2000000000"
+       },
+       "appliesTo": []
+      }
+     },
+     "termAttributes": {}
+    }
+   }
+  },
+  "serviceCode": "AmazonBedrockFoundationModels",
+  "version": "20261218213014",
+  "publicationDate": "2026-12-18T21:30:14Z"
+ },
+ {
+  "product": {
+   "sku": "8FP5E8EDA6KXE8UU",
+   "productFamily": "Amazon Bedrock",
+   "attributes": {
+    "location": "US East (N. Virginia)",
+    "locationType": "AWS Region",
+    "usagetype": "USE1-MP:USE1_cache_read_tokens_global_standard-Units",
+    "operation": "",
+    "feature": "On-demand Inference",
+    "inferenceType": "Prompt cache read input tokens",
+    "model": "Claude Haiku 5.5",
+    "provider": "Anthropic",
+    "regionCode": "us-east-1",
+    "servicename": "Claude Haiku 5.5 (Amazon Bedrock Edition)"
+   }
+  },
+  "terms": {
+   "OnDemand": {
+    "8FP5E8EDA6KXE8UU.4799GE89SK": {
+     "offerTermCode": "4799GE89SK",
+     "sku": "8FP5E8EDA6KXE8UU",
+     "effectiveDate": "2026-11-01T00:00:00Z",
+     "priceDimensions": {
+      "8FP5E8EDA6KXE8UU.4799GE89SK.6YS6EN2CT7": {
+       "rateCode": "8FP5E8EDA6KXE8UU.4799GE89SK.6YS6EN2CT7",
+       "description": "AWS Marketplace software usage|us-east-1|Cache Read Tokens - Standard, Global",
+       "beginRange": "0",
+       "endRange": "Inf",
+       "unit": "1M tokens",
+       "pricePerUnit": {
+        "USD": "0.0100000000"
+       },
+       "appliesTo": []
+      }
+     },
+     "termAttributes": {}
+    }
+   }
+  },
+  "serviceCode": "AmazonBedrockFoundationModels",
+  "version": "20261218213014",
+  "publicationDate": "2026-12-18T21:30:14Z"
+ },
+ {
+  "product": {
+   "sku": "99NPNFEPJP2AB79S",
+   "productFamily": "Amazon Bedrock",
+   "attributes": {
+    "location": "US East (N. Virginia)",
+    "locationType": "AWS Region",
+    "usagetype": "USE1-MP:USE1_cache_write_tokens_standard-Units",
+    "operation": "",
+    "feature": "On-demand Inference",
+    "inferenceType": "Prompt cache write input tokens",
+    "model": "Claude Sonnet 5.5",
+    "provider": "Anthropic",
+    "regionCode": "us-east-1",
+    "servicename": "Claude Sonnet 5.5 (Amazon Bedrock Edition)"
+   }
+  },
+  "terms": {
+   "OnDemand": {
+    "99NPNFEPJP2AB79S.4799GE89SK": {
+     "offerTermCode": "4799GE89SK",
+     "sku": "99NPNFEPJP2AB79S",
+     "effectiveDate": "2026-11-01T00:00:00Z",
+     "priceDimensions": {
+      "99NPNFEPJP2AB79S.4799GE89SK.6YS6EN2CT7": {
+       "rateCode": "99NPNFEPJP2AB79S.4799GE89SK.6YS6EN2CT7",
+       "description": "AWS Marketplace software usage|us-east-1|Cache Write Tokens - Standard",
+       "beginRange": "0",
+       "endRange": "Inf",
+       "unit": "1M tokens",
+       "pricePerUnit": {
+        "USD": "2.7500000000"
+       },
+       "appliesTo": []
+      }
+     },
+     "termAttributes": {}
+    }
+   }
+  },
+  "serviceCode": "AmazonBedrockFoundationModels",
+  "version": "20261218213014",
+  "publicationDate": "2026-12-18T21:30:14Z"
+ },
+ {
+  "product": {
+   "sku": "9C6E7ATQE23Q4W66",
+   "productFamily": "Amazon Bedrock",
+   "attributes": {
+    "location": "US East (N. Virginia)",
+    "locationType": "AWS Region",
+    "usagetype": "USE1-MP:USE1_output_tokens_global_standard-Units",
+    "operation": "",
+    "feature": "On-demand Inference",
+    "inferenceType": "Output tokens",
+    "model": "Claude Haiku 5.5",
+    "provider": "Anthropic",
+    "regionCode": "us-east-1",
+    "servicename": "Claude Haiku 5.5 (Amazon Bedrock Edition)"
+   }
+  },
+  "terms": {
+   "OnDemand": {
+    "9C6E7ATQE23Q4W66.4799GE89SK": {
+     "offerTermCode": "4799GE89SK",
+     "sku": "9C6E7ATQE23Q4W66",
+     "effectiveDate": "2026-11-01T00:00:00Z",
+     "priceDimensions": {
+      "9C6E7ATQE23Q4W66.4799GE89SK.6YS6EN2CT7": {
+       "rateCode": "9C6E7ATQE23Q4W66.4799GE89SK.6YS6EN2CT7",
+       "description": "AWS Marketplace software usage|us-east-1|Output Tokens - Standard, Global",
+       "beginRange": "0",
+       "endRange": "Inf",
+       "unit": "1M tokens",
+       "pricePerUnit": {
+        "USD": "0.5000000000"
+       },
+       "appliesTo": []
+      }
+     },
+     "termAttributes": {}
+    }
+   }
+  },
+  "serviceCode": "AmazonBedrockFoundationModels",
+  "version": "20261218213014",
+  "publicationDate": "2026-12-18T21:30:14Z"
+ },
+ {
+  "product": {
+   "sku": "9D9A29KAR2Y2YD2K",
+   "productFamily": "Amazon Bedrock",
+   "attributes": {
+    "location": "US East (N. Virginia)",
+    "locationType": "AWS Region",
+    "usagetype": "USE1-MP:USE1_input_tokens_standard-Units",
+    "operation": "",
+    "feature": "On-demand Inference",
+    "inferenceType": "Input tokens",
+    "model": "Claude Sonnet 5",
+    "provider": "Anthropic",
+    "regionCode": "us-east-1",
+    "servicename": "Claude Sonnet 5 (Amazon Bedrock Edition)"
+   }
+  },
+  "terms": {
+   "OnDemand": {
+    "9D9A29KAR2Y2YD2K.4799GE89SK": {
+     "offerTermCode": "4799GE89SK",
+     "sku": "9D9A29KAR2Y2YD2K",
+     "effectiveDate": "2026-11-01T00:00:00Z",
+     "priceDimensions": {
+      "9D9A29KAR2Y2YD2K.4799GE89SK.6YS6EN2CT7": {
+       "rateCode": "9D9A29KAR2Y2YD2K.4799GE89SK.6YS6EN2CT7",
+       "description": "AWS Marketplace software usage|us-east-1|Input Tokens - Standard",
+       "beginRange": "0",
+       "endRange": "Inf",
+       "unit": "1M tokens",
+       "pricePerUnit": {
+        "USD": "2.2000000000"
+       },
+       "appliesTo": []
+      }
+     },
+     "termAttributes": {}
+    }
+   }
+  },
+  "serviceCode": "AmazonBedrockFoundationModels",
+  "version": "20261218213014",
+  "publicationDate": "2026-12-18T21:30:14Z"
+ },
+ {
+  "product": {
+   "sku": "AAZG88FS4RRJD2AH",
+   "productFamily": "Amazon Bedrock",
+   "attributes": {
+    "location": "US East (N. Virginia)",
+    "locationType": "AWS Region",
+    "usagetype": "USE1-MP:USE1_cache_write_tokens_1h_standard-Units",
+    "operation": "",
+    "feature": "On-demand Inference",
+    "inferenceType": "Prompt cache write input tokens",
+    "model": "Claude Haiku 5.5",
+    "provider": "Anthropic",
+    "regionCode": "us-east-1",
+    "servicename": "Claude Haiku 5.5 (Amazon Bedrock Edition)"
+   }
+  },
+  "terms": {
+   "OnDemand": {
+    "AAZG88FS4RRJD2AH.4799GE89SK": {
+     "offerTermCode": "4799GE89SK",
+     "sku": "AAZG88FS4RRJD2AH",
+     "effectiveDate": "2026-11-01T00:00:00Z",
+     "priceDimensions": {
+      "AAZG88FS4RRJD2AH.4799GE89SK.6YS6EN2CT7": {
+       "rateCode": "AAZG88FS4RRJD2AH.4799GE89SK.6YS6EN2CT7",
+       "description": "AWS Marketplace software usage|us-east-1|Cache Write Tokens (1h TTL) - Standard",
+       "beginRange": "0",
+       "endRange": "Inf",
+       "unit": "1M tokens",
+       "pricePerUnit": {
+        "USD": "0.2200000000"
+       },
+       "appliesTo": []
+      }
+     },
+     "termAttributes": {}
+    }
+   }
+  },
+  "serviceCode": "AmazonBedrockFoundationModels",
+  "version": "20261218213014",
+  "publicationDate": "2026-12-18T21:30:14Z"
+ },
+ {
+  "product": {
+   "sku": "CES7A5M9YH89UF9G",
+   "productFamily": "Amazon Bedrock",
+   "attributes": {
+    "location": "US East (N. Virginia)",
+    "locationType": "AWS Region",
+    "usagetype": "USE1-MP:USE1_cache_write_tokens_global_standard-Units",
+    "operation": "",
+    "feature": "On-demand Inference",
+    "inferenceType": "Prompt cache write input tokens",
+    "model": "Claude Sonnet 5.5",
+    "provider": "Anthropic",
+    "regionCode": "us-east-1",
+    "servicename": "Claude Sonnet 5.5 (Amazon Bedrock Edition)"
+   }
+  },
+  "terms": {
+   "OnDemand": {
+    "CES7A5M9YH89UF9G.4799GE89SK": {
+     "offerTermCode": "4799GE89SK",
+     "sku": "CES7A5M9YH89UF9G",
+     "effectiveDate": "2026-11-01T00:00:00Z",
+     "priceDimensions": {
+      "CES7A5M9YH89UF9G.4799GE89SK.6YS6EN2CT7": {
+       "rateCode": "CES7A5M9YH89UF9G.4799GE89SK.6YS6EN2CT7",
+       "description": "AWS Marketplace software usage|us-east-1|Cache Write Tokens - Standard, Global",
+       "beginRange": "0",
+       "endRange": "Inf",
+       "unit": "1M tokens",
+       "pricePerUnit": {
+        "USD": "2.5000000000"
+       },
+       "appliesTo": []
+      }
+     },
+     "termAttributes": {}
+    }
+   }
+  },
+  "serviceCode": "AmazonBedrockFoundationModels",
+  "version": "20261218213014",
+  "publicationDate": "2026-12-18T21:30:14Z"
+ },
+ {
+  "product": {
+   "sku": "CT2JY6DA5N94ZAXN",
+   "productFamily": "Amazon Bedrock",
+   "attributes": {
+    "location": "US East (N. Virginia)",
+    "locationType": "AWS Region",
+    "usagetype": "USE1-MP:USE1_input_tokens_global_standard-Units",
+    "operation": "",
+    "feature": "On-demand Inference",
+    "inferenceType": "Input tokens",
+    "model": "Claude Haiku 5.5",
+    "provider": "Anthropic",
+    "regionCode": "us-east-1",
+    "servicename": "Claude Haiku 5.5 (Amazon Bedrock Edition)"
+   }
+  },
+  "terms": {
+   "OnDemand": {
+    "CT2JY6DA5N94ZAXN.4799GE89SK": {
+     "offerTermCode": "4799GE89SK",
+     "sku": "CT2JY6DA5N94ZAXN",
+     "effectiveDate": "2026-11-01T00:00:00Z",
+     "priceDimensions": {
+      "CT2JY6DA5N94ZAXN.4799GE89SK.6YS6EN2CT7": {
+       "rateCode": "CT2JY6DA5N94ZAXN.4799GE89SK.6YS6EN2CT7",
+       "description": "AWS Marketplace software usage|us-east-1|Input Tokens - Standard, Global",
+       "beginRange": "0",
+       "endRange": "Inf",
+       "unit": "1M tokens",
+       "pricePerUnit": {
+        "USD": "0.1000000000"
+       },
+       "appliesTo": []
+      }
+     },
+     "termAttributes": {}
+    }
+   }
+  },
+  "serviceCode": "AmazonBedrockFoundationModels",
+  "version": "20261218213014",
+  "publicationDate": "2026-12-18T21:30:14Z"
+ },
+ {
+  "product": {
+   "sku": "CV39UEQ78VU65KM9",
+   "productFamily": "Amazon Bedrock",
+   "attributes": {
+    "location": "US East (N. Virginia)",
+    "locationType": "AWS Region",
+    "usagetype": "USE1-MP:USE1_cache_write_tokens_global_standard-Units",
+    "operation": "",
+    "feature": "On-demand Inference",
+    "inferenceType": "Prompt cache write input tokens",
+    "model": "Claude Haiku 5.5",
+    "provider": "Anthropic",
+    "regionCode": "us-east-1",
+    "servicename": "Claude Haiku 5.5 (Amazon Bedrock Edition)"
+   }
+  },
+  "terms": {
+   "OnDemand": {
+    "CV39UEQ78VU65KM9.4799GE89SK": {
+     "offerTermCode": "4799GE89SK",
+     "sku": "CV39UEQ78VU65KM9",
+     "effectiveDate": "2026-11-01T00:00:00Z",
+     "priceDimensions": {
+      "CV39UEQ78VU65KM9.4799GE89SK.6YS6EN2CT7": {
+       "rateCode": "CV39UEQ78VU65KM9.4799GE89SK.6YS6EN2CT7",
+       "description": "AWS Marketplace software usage|us-east-1|Cache Write Tokens - Standard, Global",
+       "beginRange": "0",
+       "endRange": "Inf",
+       "unit": "1M tokens",
+       "pricePerUnit": {
+        "USD": "0.1250000000"
+       },
+       "appliesTo": []
+      }
+     },
+     "termAttributes": {}
+    }
+   }
+  },
+  "serviceCode": "AmazonBedrockFoundationModels",
+  "version": "20261218213014",
+  "publicationDate": "2026-12-18T21:30:14Z"
+ },
+ {
+  "product": {
+   "sku": "E7TVM9F3MW6M99X9",
+   "productFamily": "Amazon Bedrock",
+   "attributes": {
+    "location": "US East (N. Virginia)",
+    "locationType": "AWS Region",
+    "usagetype": "USE1-MP:USE1_input_tokens_long_ctx_global_standard-Units",
+    "operation": "",
+    "feature": "On-demand Inference",
+    "inferenceType": "Input tokens",
+    "model": "Claude Haiku 5.5",
+    "provider": "Anthropic",
+    "regionCode": "us-east-1",
+    "servicename": "Claude Haiku 5.5 (Amazon Bedrock Edition)"
+   }
+  },
+  "terms": {
+   "OnDemand": {
+    "E7TVM9F3MW6M99X9.4799GE89SK": {
+     "offerTermCode": "4799GE89SK",
+     "sku": "E7TVM9F3MW6M99X9",
+     "effectiveDate": "2026-11-01T00:00:00Z",
+     "priceDimensions": {
+      "E7TVM9F3MW6M99X9.4799GE89SK.6YS6EN2CT7": {
+       "rateCode": "E7TVM9F3MW6M99X9.4799GE89SK.6YS6EN2CT7",
+       "description": "AWS Marketplace software usage|us-east-1|Input Tokens - Standard, Long Context, Global",
+       "beginRange": "0",
+       "endRange": "Inf",
+       "unit": "1M tokens",
+       "pricePerUnit": {
+        "USD": "0.5000000000"
+       },
+       "appliesTo": []
+      }
+     },
+     "termAttributes": {}
+    }
+   }
+  },
+  "serviceCode": "AmazonBedrockFoundationModels",
+  "version": "20261218213014",
+  "publicationDate": "2026-12-18T21:30:14Z"
+ },
+ {
+  "product": {
+   "sku": "EFCA839SS62N88RU",
+   "productFamily": "Amazon Bedrock",
+   "attributes": {
+    "location": "US East (N. Virginia)",
+    "locationType": "AWS Region",
+    "usagetype": "USE1-MP:USE1_cache_read_tokens_global_standard-Units",
+    "operation": "",
+    "feature": "On-demand Inference",
+    "inferenceType": "Prompt cache read input tokens",
+    "model": "Claude Sonnet 5",
+    "provider": "Anthropic",
+    "regionCode": "us-east-1",
+    "servicename": "Claude Sonnet 5 (Amazon Bedrock Edition)"
+   }
+  },
+  "terms": {
+   "OnDemand": {
+    "EFCA839SS62N88RU.4799GE89SK": {
+     "offerTermCode": "4799GE89SK",
+     "sku": "EFCA839SS62N88RU",
+     "effectiveDate": "2026-11-01T00:00:00Z",
+     "priceDimensions": {
+      "EFCA839SS62N88RU.4799GE89SK.6YS6EN2CT7": {
+       "rateCode": "EFCA839SS62N88RU.4799GE89SK.6YS6EN2CT7",
+       "description": "AWS Marketplace software usage|us-east-1|Cache Read Tokens - Standard, Global",
+       "beginRange": "0",
+       "endRange": "Inf",
+       "unit": "1M tokens",
+       "pricePerUnit": {
+        "USD": "0.2000000000"
+       },
+       "appliesTo": []
+      }
+     },
+     "termAttributes": {}
+    }
+   }
+  },
+  "serviceCode": "AmazonBedrockFoundationModels",
+  "version": "20261218213014",
+  "publicationDate": "2026-12-18T21:30:14Z"
+ },
+ {
+  "product": {
+   "sku": "G2KF4HARNER2AXE4",
+   "productFamily": "Amazon Bedrock",
+   "attributes": {
+    "location": "US East (N. Virginia)",
+    "locationType": "AWS Region",
+    "usagetype": "USE1-MP:USE1_cache_write_tokens_long_ctx_global_standard-Units",
+    "operation": "",
+    "feature": "On-demand Inference",
+    "inferenceType": "Prompt cache write input tokens",
+    "model": "Claude Haiku 5.5",
+    "provider": "Anthropic",
+    "regionCode": "us-east-1",
+    "servicename": "Claude Haiku 5.5 (Amazon Bedrock Edition)"
+   }
+  },
+  "terms": {
+   "OnDemand": {
+    "G2KF4HARNER2AXE4.4799GE89SK": {
+     "offerTermCode": "4799GE89SK",
+     "sku": "G2KF4HARNER2AXE4",
+     "effectiveDate": "2026-11-01T00:00:00Z",
+     "priceDimensions": {
+      "G2KF4HARNER2AXE4.4799GE89SK.6YS6EN2CT7": {
+       "rateCode": "G2KF4HARNER2AXE4.4799GE89SK.6YS6EN2CT7",
+       "description": "AWS Marketplace software usage|us-east-1|Cache Write Tokens - Standard, Long Context, Global",
+       "beginRange": "0",
+       "endRange": "Inf",
+       "unit": "1M tokens",
+       "pricePerUnit": {
+        "USD": "0.6250000000"
+       },
+       "appliesTo": []
+      }
+     },
+     "termAttributes": {}
+    }
+   }
+  },
+  "serviceCode": "AmazonBedrockFoundationModels",
+  "version": "20261218213014",
+  "publicationDate": "2026-12-18T21:30:14Z"
+ },
+ {
+  "product": {
+   "sku": "GVZFQ5E2J3BRKEG3",
+   "productFamily": "Amazon Bedrock",
+   "attributes": {
+    "location": "US East (N. Virginia)",
+    "locationType": "AWS Region",
+    "usagetype": "USE1-MP:USE1_cache_write_tokens_1h_long_ctx_global_standard-Units",
+    "operation": "",
+    "feature": "On-demand Inference",
+    "inferenceType": "Prompt cache write input tokens",
+    "model": "Claude Haiku 5.5",
+    "provider": "Anthropic",
+    "regionCode": "us-east-1",
+    "servicename": "Claude Haiku 5.5 (Amazon Bedrock Edition)"
+   }
+  },
+  "terms": {
+   "OnDemand": {
+    "GVZFQ5E2J3BRKEG3.4799GE89SK": {
+     "offerTermCode": "4799GE89SK",
+     "sku": "GVZFQ5E2J3BRKEG3",
+     "effectiveDate": "2026-11-01T00:00:00Z",
+     "priceDimensions": {
+      "GVZFQ5E2J3BRKEG3.4799GE89SK.6YS6EN2CT7": {
+       "rateCode": "GVZFQ5E2J3BRKEG3.4799GE89SK.6YS6EN2CT7",
+       "description": "AWS Marketplace software usage|us-east-1|Cache Write Tokens (1h TTL) - Standard, Long Context, Global",
+       "beginRange": "0",
+       "endRange": "Inf",
+       "unit": "1M tokens",
+       "pricePerUnit": {
+        "USD": "1.0000000000"
+       },
+       "appliesTo": []
+      }
+     },
+     "termAttributes": {}
+    }
+   }
+  },
+  "serviceCode": "AmazonBedrockFoundationModels",
+  "version": "20261218213014",
+  "publicationDate": "2026-12-18T21:30:14Z"
+ },
+ {
+  "product": {
+   "sku": "GWDHRAKM6RFD2XYJ",
+   "productFamily": "Amazon Bedrock",
+   "attributes": {
+    "location": "US East (N. Virginia)",
+    "locationType": "AWS Region",
+    "usagetype": "USE1-MP:USE1_input_tokens_standard-Units",
+    "operation": "",
+    "feature": "On-demand Inference",
+    "inferenceType": "Input tokens",
+    "model": "Claude Haiku 5.5",
+    "provider": "Anthropic",
+    "regionCode": "us-east-1",
+    "servicename": "Claude Haiku 5.5 (Amazon Bedrock Edition)"
+   }
+  },
+  "terms": {
+   "OnDemand": {
+    "GWDHRAKM6RFD2XYJ.4799GE89SK": {
+     "offerTermCode": "4799GE89SK",
+     "sku": "GWDHRAKM6RFD2XYJ",
+     "effectiveDate": "2026-11-01T00:00:00Z",
+     "priceDimensions": {
+      "GWDHRAKM6RFD2XYJ.4799GE89SK.6YS6EN2CT7": {
+       "rateCode": "GWDHRAKM6RFD2XYJ.4799GE89SK.6YS6EN2CT7",
+       "description": "AWS Marketplace software usage|us-east-1|Input Tokens - Standard",
+       "beginRange": "0",
+       "endRange": "Inf",
+       "unit": "1M tokens",
+       "pricePerUnit": {
+        "USD": "0.1100000000"
+       },
+       "appliesTo": []
+      }
+     },
+     "termAttributes": {}
+    }
+   }
+  },
+  "serviceCode": "AmazonBedrockFoundationModels",
+  "version": "20261218213014",
+  "publicationDate": "2026-12-18T21:30:14Z"
+ },
+ {
+  "product": {
+   "sku": "H6MJYZQS5DCKBCCM",
+   "productFamily": "Amazon Bedrock",
+   "attributes": {
+    "location": "US East (N. Virginia)",
+    "locationType": "AWS Region",
+    "usagetype": "USE1-MP:USE1_cache_read_tokens_standard-Units",
+    "operation": "",
+    "feature": "On-demand Inference",
+    "inferenceType": "Prompt cache read input tokens",
+    "model": "Claude Sonnet 5.5",
+    "provider": "Anthropic",
+    "regionCode": "us-east-1",
+    "servicename": "Claude Sonnet 5.5 (Amazon Bedrock Edition)"
+   }
+  },
+  "terms": {
+   "OnDemand": {
+    "H6MJYZQS5DCKBCCM.4799GE89SK": {
+     "offerTermCode": "4799GE89SK",
+     "sku": "H6MJYZQS5DCKBCCM",
+     "effectiveDate": "2026-11-01T00:00:00Z",
+     "priceDimensions": {
+      "H6MJYZQS5DCKBCCM.4799GE89SK.6YS6EN2CT7": {
+       "rateCode": "H6MJYZQS5DCKBCCM.4799GE89SK.6YS6EN2CT7",
+       "description": "AWS Marketplace software usage|us-east-1|Cache Read Tokens - Standard",
+       "beginRange": "0",
+       "endRange": "Inf",
+       "unit": "1M tokens",
+       "pricePerUnit": {
+        "USD": "0.1100000000"
+       },
+       "appliesTo": []
+      }
+     },
+     "termAttributes": {}
+    }
+   }
+  },
+  "serviceCode": "AmazonBedrockFoundationModels",
+  "version": "20261218213014",
+  "publicationDate": "2026-12-18T21:30:14Z"
+ },
+ {
+  "product": {
+   "sku": "HP32J6RXJZ3XYFUM",
+   "productFamily": "Amazon Bedrock",
+   "attributes": {
+    "location": "US East (N. Virginia)",
+    "locationType": "AWS Region",
+    "usagetype": "USE1-MP:USE1_output_tokens_global_standard-Units",
+    "operation": "",
+    "feature": "On-demand Inference",
+    "inferenceType": "Output tokens",
+    "model": "Claude Sonnet 5.5",
+    "provider": "Anthropic",
+    "regionCode": "us-east-1",
+    "servicename": "Claude Sonnet 5.5 (Amazon Bedrock Edition)"
+   }
+  },
+  "terms": {
+   "OnDemand": {
+    "HP32J6RXJZ3XYFUM.4799GE89SK": {
+     "offerTermCode": "4799GE89SK",
+     "sku": "HP32J6RXJZ3XYFUM",
+     "effectiveDate": "2026-11-01T00:00:00Z",
+     "priceDimensions": {
+      "HP32J6RXJZ3XYFUM.4799GE89SK.6YS6EN2CT7": {
+       "rateCode": "HP32J6RXJZ3XYFUM.4799GE89SK.6YS6EN2CT7",
+       "description": "AWS Marketplace software usage|us-east-1|Output Tokens - Standard, Global",
+       "beginRange": "0",
+       "endRange": "Inf",
+       "unit": "1M tokens",
+       "pricePerUnit": {
+        "USD": "10.0000000000"
+       },
+       "appliesTo": []
+      }
+     },
+     "termAttributes": {}
+    }
+   }
+  },
+  "serviceCode": "AmazonBedrockFoundationModels",
+  "version": "20261218213014",
+  "publicationDate": "2026-12-18T21:30:14Z"
+ },
+ {
+  "product": {
+   "sku": "HRWQFS82WPV9M4QM",
+   "productFamily": "Amazon Bedrock",
+   "attributes": {
+    "location": "US East (N. Virginia)",
+    "locationType": "AWS Region",
+    "usagetype": "USE1-MP:USE1_output_tokens_standard-Units",
+    "operation": "",
+    "feature": "On-demand Inference",
+    "inferenceType": "Output tokens",
+    "model": "Claude Sonnet 5",
+    "provider": "Anthropic",
+    "regionCode": "us-east-1",
+    "servicename": "Claude Sonnet 5 (Amazon Bedrock Edition)"
+   }
+  },
+  "terms": {
+   "OnDemand": {
+    "HRWQFS82WPV9M4QM.4799GE89SK": {
+     "offerTermCode": "4799GE89SK",
+     "sku": "HRWQFS82WPV9M4QM",
+     "effectiveDate": "2026-11-01T00:00:00Z",
+     "priceDimensions": {
+      "HRWQFS82WPV9M4QM.4799GE89SK.6YS6EN2CT7": {
+       "rateCode": "HRWQFS82WPV9M4QM.4799GE89SK.6YS6EN2CT7",
+       "description": "AWS Marketplace software usage|us-east-1|Output Tokens - Standard",
+       "beginRange": "0",
+       "endRange": "Inf",
+       "unit": "1M tokens",
+       "pricePerUnit": {
+        "USD": "11.0000000000"
+       },
+       "appliesTo": []
+      }
+     },
+     "termAttributes": {}
+    }
+   }
+  },
+  "serviceCode": "AmazonBedrockFoundationModels",
+  "version": "20261218213014",
+  "publicationDate": "2026-12-18T21:30:14Z"
+ },
+ {
+  "product": {
+   "sku": "HWV4P4XWUH8AFBTY",
+   "productFamily": "Amazon Bedrock",
+   "attributes": {
+    "location": "US East (N. Virginia)",
+    "locationType": "AWS Region",
+    "usagetype": "USE1-MP:USE1_input_tokens_long_ctx_standard-Units",
+    "operation": "",
+    "feature": "On-demand Inference",
+    "inferenceType": "Input tokens",
+    "model": "Claude Haiku 5.5",
+    "provider": "Anthropic",
+    "regionCode": "us-east-1",
+    "servicename": "Claude Haiku 5.5 (Amazon Bedrock Edition)"
+   }
+  },
+  "terms": {
+   "OnDemand": {
+    "HWV4P4XWUH8AFBTY.4799GE89SK": {
+     "offerTermCode": "4799GE89SK",
+     "sku": "HWV4P4XWUH8AFBTY",
+     "effectiveDate": "2026-11-01T00:00:00Z",
+     "priceDimensions": {
+      "HWV4P4XWUH8AFBTY.4799GE89SK.6YS6EN2CT7": {
+       "rateCode": "HWV4P4XWUH8AFBTY.4799GE89SK.6YS6EN2CT7",
+       "description": "AWS Marketplace software usage|us-east-1|Input Tokens - Standard, Long Context",
+       "beginRange": "0",
+       "endRange": "Inf",
+       "unit": "1M tokens",
+       "pricePerUnit": {
+        "USD": "0.5500000000"
+       },
+       "appliesTo": []
+      }
+     },
+     "termAttributes": {}
+    }
+   }
+  },
+  "serviceCode": "AmazonBedrockFoundationModels",
+  "version": "20261218213014",
+  "publicationDate": "2026-12-18T21:30:14Z"
+ },
+ {
+  "product": {
+   "sku": "JEHFQVAE53BY2X97",
+   "productFamily": "Amazon Bedrock",
+   "attributes": {
+    "location": "US East (N. Virginia)",
+    "locationType": "AWS Region",
+    "usagetype": "USE1-MP:USE1_output_tokens_global_standard-Units",
+    "operation": "",
+    "feature": "On-demand Inference",
+    "inferenceType": "Output tokens",
+    "model": "Claude Sonnet 5",
+    "provider": "Anthropic",
+    "regionCode": "us-east-1",
+    "servicename": "Claude Sonnet 5 (Amazon Bedrock Edition)"
+   }
+  },
+  "terms": {
+   "OnDemand": {
+    "JEHFQVAE53BY2X97.4799GE89SK": {
+     "offerTermCode": "4799GE89SK",
+     "sku": "JEHFQVAE53BY2X97",
+     "effectiveDate": "2026-11-01T00:00:00Z",
+     "priceDimensions": {
+      "JEHFQVAE53BY2X97.4799GE89SK.6YS6EN2CT7": {
+       "rateCode": "JEHFQVAE53BY2X97.4799GE89SK.6YS6EN2CT7",
+       "description": "AWS Marketplace software usage|us-east-1|Output Tokens - Standard, Global",
+       "beginRange": "0",
+       "endRange": "Inf",
+       "unit": "1M tokens",
+       "pricePerUnit": {
+        "USD": "10.0000000000"
+       },
+       "appliesTo": []
+      }
+     },
+     "termAttributes": {}
+    }
+   }
+  },
+  "serviceCode": "AmazonBedrockFoundationModels",
+  "version": "20261218213014",
+  "publicationDate": "2026-12-18T21:30:14Z"
+ },
+ {
+  "product": {
+   "sku": "K5J8XWH233KWAHRJ",
+   "productFamily": "Amazon Bedrock",
+   "attributes": {
+    "location": "Europe (Frankfurt)",
+    "locationType": "AWS Region",
+    "usagetype": "EUC1-MP:EUC1_cache_read_tokens_standard-Units",
+    "operation": "",
+    "feature": "On-demand Inference",
+    "inferenceType": "Prompt cache read input tokens",
+    "model": "Claude Sonnet 5.5",
+    "provider": "Anthropic",
+    "regionCode": "eu-central-1",
+    "servicename": "Claude Sonnet 5.5 (Amazon Bedrock Edition)"
+   }
+  },
+  "terms": {
+   "OnDemand": {
+    "K5J8XWH233KWAHRJ.4799GE89SK": {
+     "offerTermCode": "4799GE89SK",
+     "sku": "K5J8XWH233KWAHRJ",
+     "effectiveDate": "2026-11-01T00:00:00Z",
+     "priceDimensions": {
+      "K5J8XWH233KWAHRJ.4799GE89SK.6YS6EN2CT7": {
+       "rateCode": "K5J8XWH233KWAHRJ.4799GE89SK.6YS6EN2CT7",
+       "description": "AWS Marketplace software usage|eu-central-1|Cache Read Tokens - Standard",
+       "beginRange": "0",
+       "endRange": "Inf",
+       "unit": "1M tokens",
+       "pricePerUnit": {
+        "USD": "0.1100000000"
+       },
+       "appliesTo": []
+      }
+     },
+     "termAttributes": {}
+    }
+   }
+  },
+  "serviceCode": "AmazonBedrockFoundationModels",
+  "version": "20261218213014",
+  "publicationDate": "2026-12-18T21:30:14Z"
+ },
+ {
+  "product": {
+   "sku": "KSBHJHHKYATEYJ7G",
+   "productFamily": "Amazon Bedrock",
+   "attributes": {
+    "location": "US East (N. Virginia)",
+    "locationType": "AWS Region",
+    "usagetype": "USE1-MP:USE1_cache_write_tokens_global_standard-Units",
+    "operation": "",
+    "feature": "On-demand Inference",
+    "inferenceType": "Prompt cache write input tokens",
+    "model": "Claude Sonnet 5",
+    "provider": "Anthropic",
+    "regionCode": "us-east-1",
+    "servicename": "Claude Sonnet 5 (Amazon Bedrock Edition)"
+   }
+  },
+  "terms": {
+   "OnDemand": {
+    "KSBHJHHKYATEYJ7G.4799GE89SK": {
+     "offerTermCode": "4799GE89SK",
+     "sku": "KSBHJHHKYATEYJ7G",
+     "effectiveDate": "2026-11-01T00:00:00Z",
+     "priceDimensions": {
+      "KSBHJHHKYATEYJ7G.4799GE89SK.6YS6EN2CT7": {
+       "rateCode": "KSBHJHHKYATEYJ7G.4799GE89SK.6YS6EN2CT7",
+       "description": "AWS Marketplace software usage|us-east-1|Cache Write Tokens - Standard, Global",
+       "beginRange": "0",
+       "endRange": "Inf",
+       "unit": "1M tokens",
+       "pricePerUnit": {
+        "USD": "2.5000000000"
+       },
+       "appliesTo": []
+      }
+     },
+     "termAttributes": {}
+    }
+   }
+  },
+  "serviceCode": "AmazonBedrockFoundationModels",
+  "version": "20261218213014",
+  "publicationDate": "2026-12-18T21:30:14Z"
+ },
+ {
+  "product": {
+   "sku": "KYPW3D8EBWFD83XS",
+   "productFamily": "Amazon Bedrock",
+   "attributes": {
+    "location": "US East (N. Virginia)",
+    "locationType": "AWS Region",
+    "usagetype": "USE1-MP:USE1_output_tokens_standard-Units",
+    "operation": "",
+    "feature": "On-demand Inference",
+    "inferenceType": "Output tokens",
+    "model": "Claude Haiku 5.5",
+    "provider": "Anthropic",
+    "regionCode": "us-east-1",
+    "servicename": "Claude Haiku 5.5 (Amazon Bedrock Edition)"
+   }
+  },
+  "terms": {
+   "OnDemand": {
+    "KYPW3D8EBWFD83XS.4799GE89SK": {
+     "offerTermCode": "4799GE89SK",
+     "sku": "KYPW3D8EBWFD83XS",
+     "effectiveDate": "2026-11-01T00:00:00Z",
+     "priceDimensions": {
+      "KYPW3D8EBWFD83XS.4799GE89SK.6YS6EN2CT7": {
+       "rateCode": "KYPW3D8EBWFD83XS.4799GE89SK.6YS6EN2CT7",
+       "description": "AWS Marketplace software usage|us-east-1|Output Tokens - Standard",
+       "beginRange": "0",
+       "endRange": "Inf",
+       "unit": "1M tokens",
+       "pricePerUnit": {
+        "USD": "0.5500000000"
+       },
+       "appliesTo": []
+      }
+     },
+     "termAttributes": {}
+    }
+   }
+  },
+  "serviceCode": "AmazonBedrockFoundationModels",
+  "version": "20261218213014",
+  "publicationDate": "2026-12-18T21:30:14Z"
+ },
+ {
+  "product": {
+   "sku": "M3CX8DFV3V8HNT2G",
+   "productFamily": "Amazon Bedrock",
+   "attributes": {
+    "location": "US East (N. Virginia)",
+    "locationType": "AWS Region",
+    "usagetype": "USE1-MP:USE1_cache_write_tokens_1h_long_ctx_standard-Units",
+    "operation": "",
+    "feature": "On-demand Inference",
+    "inferenceType": "Prompt cache write input tokens",
+    "model": "Claude Haiku 5.5",
+    "provider": "Anthropic",
+    "regionCode": "us-east-1",
+    "servicename": "Claude Haiku 5.5 (Amazon Bedrock Edition)"
+   }
+  },
+  "terms": {
+   "OnDemand": {
+    "M3CX8DFV3V8HNT2G.4799GE89SK": {
+     "offerTermCode": "4799GE89SK",
+     "sku": "M3CX8DFV3V8HNT2G",
+     "effectiveDate": "2026-11-01T00:00:00Z",
+     "priceDimensions": {
+      "M3CX8DFV3V8HNT2G.4799GE89SK.6YS6EN2CT7": {
+       "rateCode": "M3CX8DFV3V8HNT2G.4799GE89SK.6YS6EN2CT7",
+       "description": "AWS Marketplace software usage|us-east-1|Cache Write Tokens (1h TTL) - Standard, Long Context",
+       "beginRange": "0",
+       "endRange": "Inf",
+       "unit": "1M tokens",
+       "pricePerUnit": {
+        "USD": "1.1000000000"
+       },
+       "appliesTo": []
+      }
+     },
+     "termAttributes": {}
+    }
+   }
+  },
+  "serviceCode": "AmazonBedrockFoundationModels",
+  "version": "20261218213014",
+  "publicationDate": "2026-12-18T21:30:14Z"
+ },
+ {
+  "product": {
+   "sku": "MDBPA3XJVXZM4SWS",
+   "productFamily": "Amazon Bedrock",
+   "attributes": {
+    "location": "US East (N. Virginia)",
+    "locationType": "AWS Region",
+    "usagetype": "USE1-MP:USE1_cache_write_tokens_1h_standard-Units",
+    "operation": "",
+    "feature": "On-demand Inference",
+    "inferenceType": "Prompt cache write input tokens",
+    "model": "Claude Sonnet 5",
+    "provider": "Anthropic",
+    "regionCode": "us-east-1",
+    "servicename": "Claude Sonnet 5 (Amazon Bedrock Edition)"
+   }
+  },
+  "terms": {
+   "OnDemand": {
+    "MDBPA3XJVXZM4SWS.4799GE89SK": {
+     "offerTermCode": "4799GE89SK",
+     "sku": "MDBPA3XJVXZM4SWS",
+     "effectiveDate": "2026-11-01T00:00:00Z",
+     "priceDimensions": {
+      "MDBPA3XJVXZM4SWS.4799GE89SK.6YS6EN2CT7": {
+       "rateCode": "MDBPA3XJVXZM4SWS.4799GE89SK.6YS6EN2CT7",
+       "description": "AWS Marketplace software usage|us-east-1|Cache Write Tokens (1h TTL) - Standard",
+       "beginRange": "0",
+       "endRange": "Inf",
+       "unit": "1M tokens",
+       "pricePerUnit": {
+        "USD": "4.4000000000"
+       },
+       "appliesTo": []
+      }
+     },
+     "termAttributes": {}
+    }
+   }
+  },
+  "serviceCode": "AmazonBedrockFoundationModels",
+  "version": "20261218213014",
+  "publicationDate": "2026-12-18T21:30:14Z"
+ },
+ {
+  "product": {
+   "sku": "MDMT744HMHCN4SWC",
+   "productFamily": "Amazon Bedrock",
+   "attributes": {
+    "location": "US East (N. Virginia)",
+    "locationType": "AWS Region",
+    "usagetype": "USE1-MP:USE1_cache_read_tokens_long_ctx_global_standard-Units",
+    "operation": "",
+    "feature": "On-demand Inference",
+    "inferenceType": "Prompt cache read input tokens",
+    "model": "Claude Haiku 5.5",
+    "provider": "Anthropic",
+    "regionCode": "us-east-1",
+    "servicename": "Claude Haiku 5.5 (Amazon Bedrock Edition)"
+   }
+  },
+  "terms": {
+   "OnDemand": {
+    "MDMT744HMHCN4SWC.4799GE89SK": {
+     "offerTermCode": "4799GE89SK",
+     "sku": "MDMT744HMHCN4SWC",
+     "effectiveDate": "2026-11-01T00:00:00Z",
+     "priceDimensions": {
+      "MDMT744HMHCN4SWC.4799GE89SK.6YS6EN2CT7": {
+       "rateCode": "MDMT744HMHCN4SWC.4799GE89SK.6YS6EN2CT7",
+       "description": "AWS Marketplace software usage|us-east-1|Cache Read Tokens - Standard, Long Context, Global",
+       "beginRange": "0",
+       "endRange": "Inf",
+       "unit": "1M tokens",
+       "pricePerUnit": {
+        "USD": "0.0500000000"
+       },
+       "appliesTo": []
+      }
+     },
+     "termAttributes": {}
+    }
+   }
+  },
+  "serviceCode": "AmazonBedrockFoundationModels",
+  "version": "20261218213014",
+  "publicationDate": "2026-12-18T21:30:14Z"
+ },
+ {
+  "product": {
+   "sku": "NUK3UV7WEE8KNQDT",
+   "productFamily": "Amazon Bedrock",
+   "attributes": {
+    "location": "Europe (Frankfurt)",
+    "locationType": "AWS Region",
+    "usagetype": "EUC1-MP:EUC1_output_tokens_global_standard-Units",
+    "operation": "",
+    "feature": "On-demand Inference",
+    "inferenceType": "Output tokens",
+    "model": "Claude Sonnet 5.5",
+    "provider": "Anthropic",
+    "regionCode": "eu-central-1",
+    "servicename": "Claude Sonnet 5.5 (Amazon Bedrock Edition)"
+   }
+  },
+  "terms": {
+   "OnDemand": {
+    "NUK3UV7WEE8KNQDT.4799GE89SK": {
+     "offerTermCode": "4799GE89SK",
+     "sku": "NUK3UV7WEE8KNQDT",
+     "effectiveDate": "2026-11-01T00:00:00Z",
+     "priceDimensions": {
+      "NUK3UV7WEE8KNQDT.4799GE89SK.6YS6EN2CT7": {
+       "rateCode": "NUK3UV7WEE8KNQDT.4799GE89SK.6YS6EN2CT7",
+       "description": "AWS Marketplace software usage|eu-central-1|Output Tokens - Standard, Global",
+       "beginRange": "0",
+       "endRange": "Inf",
+       "unit": "1M tokens",
+       "pricePerUnit": {
+        "USD": "10.0000000000"
+       },
+       "appliesTo": []
+      }
+     },
+     "termAttributes": {}
+    }
+   }
+  },
+  "serviceCode": "AmazonBedrockFoundationModels",
+  "version": "20261218213014",
+  "publicationDate": "2026-12-18T21:30:14Z"
+ },
+ {
+  "product": {
+   "sku": "PXMCKMF8EGSRB3GB",
+   "productFamily": "Amazon Bedrock",
+   "attributes": {
+    "location": "US East (N. Virginia)",
+    "locationType": "AWS Region",
+    "usagetype": "USE1-MP:USE1_input_tokens_global_standard-Units",
+    "operation": "",
+    "feature": "On-demand Inference",
+    "inferenceType": "Input tokens",
+    "model": "Claude Sonnet 5.5",
+    "provider": "Anthropic",
+    "regionCode": "us-east-1",
+    "servicename": "Claude Sonnet 5.5 (Amazon Bedrock Edition)"
+   }
+  },
+  "terms": {
+   "OnDemand": {
+    "PXMCKMF8EGSRB3GB.4799GE89SK": {
+     "offerTermCode": "4799GE89SK",
+     "sku": "PXMCKMF8EGSRB3GB",
+     "effectiveDate": "2026-11-01T00:00:00Z",
+     "priceDimensions": {
+      "PXMCKMF8EGSRB3GB.4799GE89SK.6YS6EN2CT7": {
+       "rateCode": "PXMCKMF8EGSRB3GB.4799GE89SK.6YS6EN2CT7",
+       "description": "AWS Marketplace software usage|us-east-1|Input Tokens - Standard, Global",
+       "beginRange": "0",
+       "endRange": "Inf",
+       "unit": "1M tokens",
+       "pricePerUnit": {
+        "USD": "2.0000000000"
+       },
+       "appliesTo": []
+      }
+     },
+     "termAttributes": {}
+    }
+   }
+  },
+  "serviceCode": "AmazonBedrockFoundationModels",
+  "version": "20261218213014",
+  "publicationDate": "2026-12-18T21:30:14Z"
+ },
+ {
+  "product": {
+   "sku": "QEWYH64DJ7XF8R7P",
+   "productFamily": "Amazon Bedrock",
+   "attributes": {
+    "location": "US East (N. Virginia)",
+    "locationType": "AWS Region",
+    "usagetype": "USE1-MP:USE1_cache_write_tokens_long_ctx_standard-Units",
+    "operation": "",
+    "feature": "On-demand Inference",
+    "inferenceType": "Prompt cache write input tokens",
+    "model": "Claude Haiku 5.5",
+    "provider": "Anthropic",
+    "regionCode": "us-east-1",
+    "servicename": "Claude Haiku 5.5 (Amazon Bedrock Edition)"
+   }
+  },
+  "terms": {
+   "OnDemand": {
+    "QEWYH64DJ7XF8R7P.4799GE89SK": {
+     "offerTermCode": "4799GE89SK",
+     "sku": "QEWYH64DJ7XF8R7P",
+     "effectiveDate": "2026-11-01T00:00:00Z",
+     "priceDimensions": {
+      "QEWYH64DJ7XF8R7P.4799GE89SK.6YS6EN2CT7": {
+       "rateCode": "QEWYH64DJ7XF8R7P.4799GE89SK.6YS6EN2CT7",
+       "description": "AWS Marketplace software usage|us-east-1|Cache Write Tokens - Standard, Long Context",
+       "beginRange": "0",
+       "endRange": "Inf",
+       "unit": "1M tokens",
+       "pricePerUnit": {
+        "USD": "0.6875000000"
+       },
+       "appliesTo": []
+      }
+     },
+     "termAttributes": {}
+    }
+   }
+  },
+  "serviceCode": "AmazonBedrockFoundationModels",
+  "version": "20261218213014",
+  "publicationDate": "2026-12-18T21:30:14Z"
+ },
+ {
+  "product": {
+   "sku": "QMZ693GXPNRSQRMV",
+   "productFamily": "Amazon Bedrock",
+   "attributes": {
+    "location": "US East (N. Virginia)",
+    "locationType": "AWS Region",
+    "usagetype": "USE1-MP:USE1_cache_write_tokens_1h_global_standard-Units",
+    "operation": "",
+    "feature": "On-demand Inference",
+    "inferenceType": "Prompt cache write input tokens",
+    "model": "Claude Haiku 5.5",
+    "provider": "Anthropic",
+    "regionCode": "us-east-1",
+    "servicename": "Claude Haiku 5.5 (Amazon Bedrock Edition)"
+   }
+  },
+  "terms": {
+   "OnDemand": {
+    "QMZ693GXPNRSQRMV.4799GE89SK": {
+     "offerTermCode": "4799GE89SK",
+     "sku": "QMZ693GXPNRSQRMV",
+     "effectiveDate": "2026-11-01T00:00:00Z",
+     "priceDimensions": {
+      "QMZ693GXPNRSQRMV.4799GE89SK.6YS6EN2CT7": {
+       "rateCode": "QMZ693GXPNRSQRMV.4799GE89SK.6YS6EN2CT7",
+       "description": "AWS Marketplace software usage|us-east-1|Cache Write Tokens (1h TTL) - Standard, Global",
+       "beginRange": "0",
+       "endRange": "Inf",
+       "unit": "1M tokens",
+       "pricePerUnit": {
+        "USD": "0.2000000000"
+       },
+       "appliesTo": []
+      }
+     },
+     "termAttributes": {}
+    }
+   }
+  },
+  "serviceCode": "AmazonBedrockFoundationModels",
+  "version": "20261218213014",
+  "publicationDate": "2026-12-18T21:30:14Z"
+ },
+ {
+  "product": {
+   "sku": "R52VH5VX2QC5J4CN",
+   "productFamily": "Amazon Bedrock",
+   "attributes": {
+    "location": "Europe (Frankfurt)",
+    "locationType": "AWS Region",
+    "usagetype": "EUC1-MP:EUC1_input_tokens_global_standard-Units",
+    "operation": "",
+    "feature": "On-demand Inference",
+    "inferenceType": "Input tokens",
+    "model": "Claude Sonnet 5.5",
+    "provider": "Anthropic",
+    "regionCode": "eu-central-1",
+    "servicename": "Claude Sonnet 5.5 (Amazon Bedrock Edition)"
+   }
+  },
+  "terms": {
+   "OnDemand": {
+    "R52VH5VX2QC5J4CN.4799GE89SK": {
+     "offerTermCode": "4799GE89SK",
+     "sku": "R52VH5VX2QC5J4CN",
+     "effectiveDate": "2026-11-01T00:00:00Z",
+     "priceDimensions": {
+      "R52VH5VX2QC5J4CN.4799GE89SK.6YS6EN2CT7": {
+       "rateCode": "R52VH5VX2QC5J4CN.4799GE89SK.6YS6EN2CT7",
+       "description": "AWS Marketplace software usage|eu-central-1|Input Tokens - Standard, Global",
+       "beginRange": "0",
+       "endRange": "Inf",
+       "unit": "1M tokens",
+       "pricePerUnit": {
+        "USD": "2.0000000000"
+       },
+       "appliesTo": []
+      }
+     },
+     "termAttributes": {}
+    }
+   }
+  },
+  "serviceCode": "AmazonBedrockFoundationModels",
+  "version": "20261218213014",
+  "publicationDate": "2026-12-18T21:30:14Z"
+ },
+ {
+  "product": {
+   "sku": "RKX4V7MD8AVBAZFQ",
+   "productFamily": "Amazon Bedrock",
+   "attributes": {
+    "location": "US East (N. Virginia)",
+    "locationType": "AWS Region",
+    "usagetype": "USE1-MP:USE1_output_tokens_long_ctx_standard-Units",
+    "operation": "",
+    "feature": "On-demand Inference",
+    "inferenceType": "Output tokens",
+    "model": "Claude Haiku 5.5",
+    "provider": "Anthropic",
+    "regionCode": "us-east-1",
+    "servicename": "Claude Haiku 5.5 (Amazon Bedrock Edition)"
+   }
+  },
+  "terms": {
+   "OnDemand": {
+    "RKX4V7MD8AVBAZFQ.4799GE89SK": {
+     "offerTermCode": "4799GE89SK",
+     "sku": "RKX4V7MD8AVBAZFQ",
+     "effectiveDate": "2026-11-01T00:00:00Z",
+     "priceDimensions": {
+      "RKX4V7MD8AVBAZFQ.4799GE89SK.6YS6EN2CT7": {
+       "rateCode": "RKX4V7MD8AVBAZFQ.4799GE89SK.6YS6EN2CT7",
+       "description": "AWS Marketplace software usage|us-east-1|Output Tokens - Standard, Long Context",
+       "beginRange": "0",
+       "endRange": "Inf",
+       "unit": "1M tokens",
+       "pricePerUnit": {
+        "USD": "2.7500000000"
+       },
+       "appliesTo": []
+      }
+     },
+     "termAttributes": {}
+    }
+   }
+  },
+  "serviceCode": "AmazonBedrockFoundationModels",
+  "version": "20261218213014",
+  "publicationDate": "2026-12-18T21:30:14Z"
+ },
+ {
+  "product": {
+   "sku": "S3X9GPAW2RBFGWNU",
+   "productFamily": "Amazon Bedrock",
+   "attributes": {
+    "location": "Europe (Frankfurt)",
+    "locationType": "AWS Region",
+    "usagetype": "EUC1-MP:EUC1_cache_write_tokens_global_standard-Units",
+    "operation": "",
+    "feature": "On-demand Inference",
+    "inferenceType": "Prompt cache write input tokens",
+    "model": "Claude Sonnet 5.5",
+    "provider": "Anthropic",
+    "regionCode": "eu-central-1",
+    "servicename": "Claude Sonnet 5.5 (Amazon Bedrock Edition)"
+   }
+  },
+  "terms": {
+   "OnDemand": {
+    "S3X9GPAW2RBFGWNU.4799GE89SK": {
+     "offerTermCode": "4799GE89SK",
+     "sku": "S3X9GPAW2RBFGWNU",
+     "effectiveDate": "2026-11-01T00:00:00Z",
+     "priceDimensions": {
+      "S3X9GPAW2RBFGWNU.4799GE89SK.6YS6EN2CT7": {
+       "rateCode": "S3X9GPAW2RBFGWNU.4799GE89SK.6YS6EN2CT7",
+       "description": "AWS Marketplace software usage|eu-central-1|Cache Write Tokens - Standard, Global",
+       "beginRange": "0",
+       "endRange": "Inf",
+       "unit": "1M tokens",
+       "pricePerUnit": {
+        "USD": "2.5000000000"
+       },
+       "appliesTo": []
+      }
+     },
+     "termAttributes": {}
+    }
+   }
+  },
+  "serviceCode": "AmazonBedrockFoundationModels",
+  "version": "20261218213014",
+  "publicationDate": "2026-12-18T21:30:14Z"
+ },
+ {
+  "product": {
+   "sku": "SUN5BR5NYRKSKR7N",
+   "productFamily": "Amazon Bedrock",
+   "attributes": {
+    "location": "US East (N. Virginia)",
+    "locationType": "AWS Region",
+    "usagetype": "USE1-MP:USE1_cache_write_tokens_standard-Units",
+    "operation": "",
+    "feature": "On-demand Inference",
+    "inferenceType": "Prompt cache write input tokens",
+    "model": "Claude Haiku 5.5",
+    "provider": "Anthropic",
+    "regionCode": "us-east-1",
+    "servicename": "Claude Haiku 5.5 (Amazon Bedrock Edition)"
+   }
+  },
+  "terms": {
+   "OnDemand": {
+    "SUN5BR5NYRKSKR7N.4799GE89SK": {
+     "offerTermCode": "4799GE89SK",
+     "sku": "SUN5BR5NYRKSKR7N",
+     "effectiveDate": "2026-11-01T00:00:00Z",
+     "priceDimensions": {
+      "SUN5BR5NYRKSKR7N.4799GE89SK.6YS6EN2CT7": {
+       "rateCode": "SUN5BR5NYRKSKR7N.4799GE89SK.6YS6EN2CT7",
+       "description": "AWS Marketplace software usage|us-east-1|Cache Write Tokens - Standard",
+       "beginRange": "0",
+       "endRange": "Inf",
+       "unit": "1M tokens",
+       "pricePerUnit": {
+        "USD": "0.1375000000"
+       },
+       "appliesTo": []
+      }
+     },
+     "termAttributes": {}
+    }
+   }
+  },
+  "serviceCode": "AmazonBedrockFoundationModels",
+  "version": "20261218213014",
+  "publicationDate": "2026-12-18T21:30:14Z"
+ },
+ {
+  "product": {
+   "sku": "SW4A7584KK4SK2MK",
+   "productFamily": "Amazon Bedrock",
+   "attributes": {
+    "location": "US East (N. Virginia)",
+    "locationType": "AWS Region",
+    "usagetype": "USE1-MP:USE1_cache_write_tokens_1h_global_standard-Units",
+    "operation": "",
+    "feature": "On-demand Inference",
+    "inferenceType": "Prompt cache write input tokens",
+    "model": "Claude Sonnet 5.5",
+    "provider": "Anthropic",
+    "regionCode": "us-east-1",
+    "servicename": "Claude Sonnet 5.5 (Amazon Bedrock Edition)"
+   }
+  },
+  "terms": {
+   "OnDemand": {
+    "SW4A7584KK4SK2MK.4799GE89SK": {
+     "offerTermCode": "4799GE89SK",
+     "sku": "SW4A7584KK4SK2MK",
+     "effectiveDate": "2026-11-01T00:00:00Z",
+     "priceDimensions": {
+      "SW4A7584KK4SK2MK.4799GE89SK.6YS6EN2CT7": {
+       "rateCode": "SW4A7584KK4SK2MK.4799GE89SK.6YS6EN2CT7",
+       "description": "AWS Marketplace software usage|us-east-1|Cache Write Tokens (1h TTL) - Standard, Global",
+       "beginRange": "0",
+       "endRange": "Inf",
+       "unit": "1M tokens",
+       "pricePerUnit": {
+        "USD": "4.0000000000"
+       },
+       "appliesTo": []
+      }
+     },
+     "termAttributes": {}
+    }
+   }
+  },
+  "serviceCode": "AmazonBedrockFoundationModels",
+  "version": "20261218213014",
+  "publicationDate": "2026-12-18T21:30:14Z"
+ },
+ {
+  "product": {
+   "sku": "TS3R2YYGETPSTFJH",
+   "productFamily": "Amazon Bedrock",
+   "attributes": {
+    "location": "US East (N. Virginia)",
+    "locationType": "AWS Region",
+    "usagetype": "USE1-MP:USE1_cache_write_tokens_standard-Units",
+    "operation": "",
+    "feature": "On-demand Inference",
+    "inferenceType": "Prompt cache write input tokens",
+    "model": "Claude Sonnet 5",
+    "provider": "Anthropic",
+    "regionCode": "us-east-1",
+    "servicename": "Claude Sonnet 5 (Amazon Bedrock Edition)"
+   }
+  },
+  "terms": {
+   "OnDemand": {
+    "TS3R2YYGETPSTFJH.4799GE89SK": {
+     "offerTermCode": "4799GE89SK",
+     "sku": "TS3R2YYGETPSTFJH",
+     "effectiveDate": "2026-11-01T00:00:00Z",
+     "priceDimensions": {
+      "TS3R2YYGETPSTFJH.4799GE89SK.6YS6EN2CT7": {
+       "rateCode": "TS3R2YYGETPSTFJH.4799GE89SK.6YS6EN2CT7",
+       "description": "AWS Marketplace software usage|us-east-1|Cache Write Tokens - Standard",
+       "beginRange": "0",
+       "endRange": "Inf",
+       "unit": "1M tokens",
+       "pricePerUnit": {
+        "USD": "2.7500000000"
+       },
+       "appliesTo": []
+      }
+     },
+     "termAttributes": {}
+    }
+   }
+  },
+  "serviceCode": "AmazonBedrockFoundationModels",
+  "version": "20261218213014",
+  "publicationDate": "2026-12-18T21:30:14Z"
+ },
+ {
+  "product": {
+   "sku": "U8VNEEFYKPCVZFB5",
+   "productFamily": "Amazon Bedrock",
+   "attributes": {
+    "location": "US East (N. Virginia)",
+    "locationType": "AWS Region",
+    "usagetype": "USE1-MP:USE1_cache_read_tokens_standard-Units",
+    "operation": "",
+    "feature": "On-demand Inference",
+    "inferenceType": "Prompt cache read input tokens",
+    "model": "Claude Haiku 5.5",
+    "provider": "Anthropic",
+    "regionCode": "us-east-1",
+    "servicename": "Claude Haiku 5.5 (Amazon Bedrock Edition)"
+   }
+  },
+  "terms": {
+   "OnDemand": {
+    "U8VNEEFYKPCVZFB5.4799GE89SK": {
+     "offerTermCode": "4799GE89SK",
+     "sku": "U8VNEEFYKPCVZFB5",
+     "effectiveDate": "2026-11-01T00:00:00Z",
+     "priceDimensions": {
+      "U8VNEEFYKPCVZFB5.4799GE89SK.6YS6EN2CT7": {
+       "rateCode": "U8VNEEFYKPCVZFB5.4799GE89SK.6YS6EN2CT7",
+       "description": "AWS Marketplace software usage|us-east-1|Cache Read Tokens - Standard",
+       "beginRange": "0",
+       "endRange": "Inf",
+       "unit": "1M tokens",
+       "pricePerUnit": {
+        "USD": "0.0110000000"
+       },
+       "appliesTo": []
+      }
+     },
+     "termAttributes": {}
+    }
+   }
+  },
+  "serviceCode": "AmazonBedrockFoundationModels",
+  "version": "20261218213014",
+  "publicationDate": "2026-12-18T21:30:14Z"
+ },
+ {
+  "product": {
+   "sku": "U9F57AYKUXX89X86",
+   "productFamily": "Amazon Bedrock",
+   "attributes": {
+    "location": "US East (N. Virginia)",
+    "locationType": "AWS Region",
+    "usagetype": "USE1-MP:USE1_cache_write_tokens_1h_standard-Units",
+    "operation": "",
+    "feature": "On-demand Inference",
+    "inferenceType": "Prompt cache write input tokens",
+    "model": "Claude Sonnet 5.5",
+    "provider": "Anthropic",
+    "regionCode": "us-east-1",
+    "servicename": "Claude Sonnet 5.5 (Amazon Bedrock Edition)"
+   }
+  },
+  "terms": {
+   "OnDemand": {
+    "U9F57AYKUXX89X86.4799GE89SK": {
+     "offerTermCode": "4799GE89SK",
+     "sku": "U9F57AYKUXX89X86",
+     "effectiveDate": "2026-11-01T00:00:00Z",
+     "priceDimensions": {
+      "U9F57AYKUXX89X86.4799GE89SK.6YS6EN2CT7": {
+       "rateCode": "U9F57AYKUXX89X86.4799GE89SK.6YS6EN2CT7",
+       "description": "AWS Marketplace software usage|us-east-1|Cache Write Tokens (1h TTL) - Standard",
+       "beginRange": "0",
+       "endRange": "Inf",
+       "unit": "1M tokens",
+       "pricePerUnit": {
+        "USD": "4.4000000000"
+       },
+       "appliesTo": []
+      }
+     },
+     "termAttributes": {}
+    }
+   }
+  },
+  "serviceCode": "AmazonBedrockFoundationModels",
+  "version": "20261218213014",
+  "publicationDate": "2026-12-18T21:30:14Z"
+ },
+ {
+  "product": {
+   "sku": "UF2NXQ7ZY8CVEA7A",
+   "productFamily": "Amazon Bedrock",
+   "attributes": {
+    "location": "Europe (Frankfurt)",
+    "locationType": "AWS Region",
+    "usagetype": "EUC1-MP:EUC1_cache_write_tokens_1h_global_standard-Units",
+    "operation": "",
+    "feature": "On-demand Inference",
+    "inferenceType": "Prompt cache write input tokens",
+    "model": "Claude Sonnet 5.5",
+    "provider": "Anthropic",
+    "regionCode": "eu-central-1",
+    "servicename": "Claude Sonnet 5.5 (Amazon Bedrock Edition)"
+   }
+  },
+  "terms": {
+   "OnDemand": {
+    "UF2NXQ7ZY8CVEA7A.4799GE89SK": {
+     "offerTermCode": "4799GE89SK",
+     "sku": "UF2NXQ7ZY8CVEA7A",
+     "effectiveDate": "2026-11-01T00:00:00Z",
+     "priceDimensions": {
+      "UF2NXQ7ZY8CVEA7A.4799GE89SK.6YS6EN2CT7": {
+       "rateCode": "UF2NXQ7ZY8CVEA7A.4799GE89SK.6YS6EN2CT7",
+       "description": "AWS Marketplace software usage|eu-central-1|Cache Write Tokens (1h TTL) - Standard, Global",
+       "beginRange": "0",
+       "endRange": "Inf",
+       "unit": "1M tokens",
+       "pricePerUnit": {
+        "USD": "4.0000000000"
+       },
+       "appliesTo": []
+      }
+     },
+     "termAttributes": {}
+    }
+   }
+  },
+  "serviceCode": "AmazonBedrockFoundationModels",
+  "version": "20261218213014",
+  "publicationDate": "2026-12-18T21:30:14Z"
+ },
+ {
+  "product": {
+   "sku": "UTS77B4XQMGCTPY8",
+   "productFamily": "Amazon Bedrock",
+   "attributes": {
+    "location": "Europe (Frankfurt)",
+    "locationType": "AWS Region",
+    "usagetype": "EUC1-MP:EUC1_output_tokens_standard-Units",
+    "operation": "",
+    "feature": "On-demand Inference",
+    "inferenceType": "Output tokens",
+    "model": "Claude Sonnet 5.5",
+    "provider": "Anthropic",
+    "regionCode": "eu-central-1",
+    "servicename": "Claude Sonnet 5.5 (Amazon Bedrock Edition)"
+   }
+  },
+  "terms": {
+   "OnDemand": {
+    "UTS77B4XQMGCTPY8.4799GE89SK": {
+     "offerTermCode": "4799GE89SK",
+     "sku": "UTS77B4XQMGCTPY8",
+     "effectiveDate": "2026-11-01T00:00:00Z",
+     "priceDimensions": {
+      "UTS77B4XQMGCTPY8.4799GE89SK.6YS6EN2CT7": {
+       "rateCode": "UTS77B4XQMGCTPY8.4799GE89SK.6YS6EN2CT7",
+       "description": "AWS Marketplace software usage|eu-central-1|Output Tokens - Standard",
+       "beginRange": "0",
+       "endRange": "Inf",
+       "unit": "1M tokens",
+       "pricePerUnit": {
+        "USD": "11.0000000000"
+       },
+       "appliesTo": []
+      }
+     },
+     "termAttributes": {}
+    }
+   }
+  },
+  "serviceCode": "AmazonBedrockFoundationModels",
+  "version": "20261218213014",
+  "publicationDate": "2026-12-18T21:30:14Z"
+ },
+ {
+  "product": {
+   "sku": "V4N6FGM4HBYCGZET",
+   "productFamily": "Amazon Bedrock",
+   "attributes": {
+    "location": "US East (N. Virginia)",
+    "locationType": "AWS Region",
+    "usagetype": "USE1-MP:USE1_cache_read_tokens_standard-Units",
+    "operation": "",
+    "feature": "On-demand Inference",
+    "inferenceType": "Prompt cache read input tokens",
+    "model": "Claude Sonnet 5",
+    "provider": "Anthropic",
+    "regionCode": "us-east-1",
+    "servicename": "Claude Sonnet 5 (Amazon Bedrock Edition)"
+   }
+  },
+  "terms": {
+   "OnDemand": {
+    "V4N6FGM4HBYCGZET.4799GE89SK": {
+     "offerTermCode": "4799GE89SK",
+     "sku": "V4N6FGM4HBYCGZET",
+     "effectiveDate": "2026-11-01T00:00:00Z",
+     "priceDimensions": {
+      "V4N6FGM4HBYCGZET.4799GE89SK.6YS6EN2CT7": {
+       "rateCode": "V4N6FGM4HBYCGZET.4799GE89SK.6YS6EN2CT7",
+       "description": "AWS Marketplace software usage|us-east-1|Cache Read Tokens - Standard",
+       "beginRange": "0",
+       "endRange": "Inf",
+       "unit": "1M tokens",
+       "pricePerUnit": {
+        "USD": "0.2200000000"
+       },
+       "appliesTo": []
+      }
+     },
+     "termAttributes": {}
+    }
+   }
+  },
+  "serviceCode": "AmazonBedrockFoundationModels",
+  "version": "20261218213014",
+  "publicationDate": "2026-12-18T21:30:14Z"
+ },
+ {
+  "product": {
+   "sku": "WT87XM3SX2YZ5Q9H",
+   "productFamily": "Amazon Bedrock",
+   "attributes": {
+    "location": "Europe (Frankfurt)",
+    "locationType": "AWS Region",
+    "usagetype": "EUC1-MP:EUC1_cache_write_tokens_standard-Units",
+    "operation": "",
+    "feature": "On-demand Inference",
+    "inferenceType": "Prompt cache write input tokens",
+    "model": "Claude Sonnet 5.5",
+    "provider": "Anthropic",
+    "regionCode": "eu-central-1",
+    "servicename": "Claude Sonnet 5.5 (Amazon Bedrock Edition)"
+   }
+  },
+  "terms": {
+   "OnDemand": {
+    "WT87XM3SX2YZ5Q9H.4799GE89SK": {
+     "offerTermCode": "4799GE89SK",
+     "sku": "WT87XM3SX2YZ5Q9H",
+     "effectiveDate": "2026-11-01T00:00:00Z",
+     "priceDimensions": {
+      "WT87XM3SX2YZ5Q9H.4799GE89SK.6YS6EN2CT7": {
+       "rateCode": "WT87XM3SX2YZ5Q9H.4799GE89SK.6YS6EN2CT7",
+       "description": "AWS Marketplace software usage|eu-central-1|Cache Write Tokens - Standard",
+       "beginRange": "0",
+       "endRange": "Inf",
+       "unit": "1M tokens",
+       "pricePerUnit": {
+        "USD": "2.7500000000"
+       },
+       "appliesTo": []
+      }
+     },
+     "termAttributes": {}
+    }
+   }
+  },
+  "serviceCode": "AmazonBedrockFoundationModels",
+  "version": "20261218213014",
+  "publicationDate": "2026-12-18T21:30:14Z"
+ },
+ {
+  "product": {
+   "sku": "XCA8KP4W9DAXTNDB",
+   "productFamily": "Amazon Bedrock",
+   "attributes": {
+    "location": "US East (N. Virginia)",
+    "locationType": "AWS Region",
+    "usagetype": "USE1-MP:USE1_cache_read_tokens_long_ctx_standard-Units",
+    "operation": "",
+    "feature": "On-demand Inference",
+    "inferenceType": "Prompt cache read input tokens",
+    "model": "Claude Haiku 5.5",
+    "provider": "Anthropic",
+    "regionCode": "us-east-1",
+    "servicename": "Claude Haiku 5.5 (Amazon Bedrock Edition)"
+   }
+  },
+  "terms": {
+   "OnDemand": {
+    "XCA8KP4W9DAXTNDB.4799GE89SK": {
+     "offerTermCode": "4799GE89SK",
+     "sku": "XCA8KP4W9DAXTNDB",
+     "effectiveDate": "2026-11-01T00:00:00Z",
+     "priceDimensions": {
+      "XCA8KP4W9DAXTNDB.4799GE89SK.6YS6EN2CT7": {
+       "rateCode": "XCA8KP4W9DAXTNDB.4799GE89SK.6YS6EN2CT7",
+       "description": "AWS Marketplace software usage|us-east-1|Cache Read Tokens - Standard, Long Context",
+       "beginRange": "0",
+       "endRange": "Inf",
+       "unit": "1M tokens",
+       "pricePerUnit": {
+        "USD": "0.0550000000"
+       },
+       "appliesTo": []
+      }
+     },
+     "termAttributes": {}
+    }
+   }
+  },
+  "serviceCode": "AmazonBedrockFoundationModels",
+  "version": "20261218213014",
+  "publicationDate": "2026-12-18T21:30:14Z"
+ },
+ {
+  "product": {
+   "sku": "XEGJWRQ29FYYYV3K",
+   "productFamily": "Amazon Bedrock",
+   "attributes": {
+    "location": "Europe (Frankfurt)",
+    "locationType": "AWS Region",
+    "usagetype": "EUC1-MP:EUC1_cache_write_tokens_1h_standard-Units",
+    "operation": "",
+    "feature": "On-demand Inference",
+    "inferenceType": "Prompt cache write input tokens",
+    "model": "Claude Sonnet 5.5",
+    "provider": "Anthropic",
+    "regionCode": "eu-central-1",
+    "servicename": "Claude Sonnet 5.5 (Amazon Bedrock Edition)"
+   }
+  },
+  "terms": {
+   "OnDemand": {
+    "XEGJWRQ29FYYYV3K.4799GE89SK": {
+     "offerTermCode": "4799GE89SK",
+     "sku": "XEGJWRQ29FYYYV3K",
+     "effectiveDate": "2026-11-01T00:00:00Z",
+     "priceDimensions": {
+      "XEGJWRQ29FYYYV3K.4799GE89SK.6YS6EN2CT7": {
+       "rateCode": "XEGJWRQ29FYYYV3K.4799GE89SK.6YS6EN2CT7",
+       "description": "AWS Marketplace software usage|eu-central-1|Cache Write Tokens (1h TTL) - Standard",
+       "beginRange": "0",
+       "endRange": "Inf",
+       "unit": "1M tokens",
+       "pricePerUnit": {
+        "USD": "4.4000000000"
+       },
+       "appliesTo": []
+      }
+     },
+     "termAttributes": {}
+    }
+   }
+  },
+  "serviceCode": "AmazonBedrockFoundationModels",
+  "version": "20261218213014",
+  "publicationDate": "2026-12-18T21:30:14Z"
+ },
+ {
+  "product": {
+   "sku": "YGES7RD83JWVPNKG",
+   "productFamily": "Amazon Bedrock",
+   "attributes": {
+    "location": "US East (N. Virginia)",
+    "locationType": "AWS Region",
+    "usagetype": "USE1-MP:USE1_input_tokens_global_standard-Units",
+    "operation": "",
+    "feature": "On-demand Inference",
+    "inferenceType": "Input tokens",
+    "model": "Claude Sonnet 5",
+    "provider": "Anthropic",
+    "regionCode": "us-east-1",
+    "servicename": "Claude Sonnet 5 (Amazon Bedrock Edition)"
+   }
+  },
+  "terms": {
+   "OnDemand": {
+    "YGES7RD83JWVPNKG.4799GE89SK": {
+     "offerTermCode": "4799GE89SK",
+     "sku": "YGES7RD83JWVPNKG",
+     "effectiveDate": "2026-11-01T00:00:00Z",
+     "priceDimensions": {
+      "YGES7RD83JWVPNKG.4799GE89SK.6YS6EN2CT7": {
+       "rateCode": "YGES7RD83JWVPNKG.4799GE89SK.6YS6EN2CT7",
+       "description": "AWS Marketplace software usage|us-east-1|Input Tokens - Standard, Global",
+       "beginRange": "0",
+       "endRange": "Inf",
+       "unit": "1M tokens",
+       "pricePerUnit": {
+        "USD": "2.0000000000"
+       },
+       "appliesTo": []
+      }
+     },
+     "termAttributes": {}
+    }
+   }
+  },
+  "serviceCode": "AmazonBedrockFoundationModels",
+  "version": "20261218213014",
+  "publicationDate": "2026-12-18T21:30:14Z"
+ },
+ {
+  "product": {
+   "sku": "ZNY2E4B6MTPHYXVH",
+   "productFamily": "Amazon Bedrock",
+   "attributes": {
+    "location": "US East (N. Virginia)",
+    "locationType": "AWS Region",
+    "usagetype": "USE1-MP:USE1_output_tokens_standard-Units",
+    "operation": "",
+    "feature": "On-demand Inference",
+    "inferenceType": "Output tokens",
+    "model": "Claude Sonnet 5.5",
+    "provider": "Anthropic",
+    "regionCode": "us-east-1",
+    "servicename": "Claude Sonnet 5.5 (Amazon Bedrock Edition)"
+   }
+  },
+  "terms": {
+   "OnDemand": {
+    "ZNY2E4B6MTPHYXVH.4799GE89SK": {
+     "offerTermCode": "4799GE89SK",
+     "sku": "ZNY2E4B6MTPHYXVH",
+     "effectiveDate": "2026-11-01T00:00:00Z",
+     "priceDimensions": {
+      "ZNY2E4B6MTPHYXVH.4799GE89SK.6YS6EN2CT7": {
+       "rateCode": "ZNY2E4B6MTPHYXVH.4799GE89SK.6YS6EN2CT7",
+       "description": "AWS Marketplace software usage|us-east-1|Output Tokens - Standard",
+       "beginRange": "0",
+       "endRange": "Inf",
+       "unit": "1M tokens",
+       "pricePerUnit": {
+        "USD": "11.0000000000"
+       },
+       "appliesTo": []
+      }
+     },
+     "termAttributes": {}
+    }
+   }
+  },
+  "serviceCode": "AmazonBedrockFoundationModels",
+  "version": "20261218213014",
+  "publicationDate": "2026-12-18T21:30:14Z"
+ }
+]

@@ -25,6 +25,11 @@ const storedView: AssistantAdminView = {
   env_keys: [],
   secrets_prefix: 'yumdrake/assistant/',
   labels: [],
+  prices: {
+    checked_at: '2026-12-20T08:00:00Z',
+    fast: { model: 'anthropic.claude-haiku-5-5', in: 1, out: 5, source: 'aws_price_list', rate: 'regional', state: 'live', fetched_at: '2026-12-20T08:00:00Z', error: '' },
+    deep: { model: 'anthropic.claude-sonnet-5-5', in: 3, out: 15, source: 'aws_price_list', rate: 'regional', state: 'live', fetched_at: '2026-12-20T08:00:00Z', error: '' },
+  },
 }
 
 function withSettings(patch: Partial<AssistantSettings>, viewPatch: Partial<AssistantAdminView> = {}) {
@@ -59,12 +64,12 @@ describe('formProblems', () => {
     expect(withSettings({ models: { fast: 'global.anthropic.claude-haiku-5-5', deep: 'global.anthropic.claude-sonnet-5-5' } })).toEqual({})
   })
 
-  it('a monthly cap needs all four prices', () => {
-    const problems = withSettings({
-      budget: { monthly_usd: 5, daily_units: 1000, turn_units: 10000 },
-      prices: { fast: { in: 1, out: 0 }, deep: { in: 3, out: 15 } },
-    })
-    expect(Object.keys(problems)).toEqual(['monthly-cap'])
+  it('has no price problems: prices are looked up, so a monthly cap needs none from the form', () => {
+    const none = { fast: { in: 0, out: 0 }, deep: { in: 0, out: 0 } }
+    expect(withSettings({ budget: { monthly_usd: 5, daily_units: 1000, turn_units: 10000 }, prices: none })).toEqual({})
+    // Whatever an older page left in the legacy field is not the form's business.
+    const odd = { fast: { in: 10001, out: -1 }, deep: { in: 0, out: 0 } }
+    expect(withSettings({ prices: odd })).toEqual({})
   })
 
   it('a key provider outside the environment needs a secret name with the secrets prefix', () => {
@@ -83,12 +88,9 @@ describe('formProblems', () => {
     expect(problems).toEqual({})
   })
 
-  it('keeps prices and budget numbers within the server ranges, each on its own field', () => {
-    const problems = withSettings({
-      prices: { fast: { in: 10001, out: 5 }, deep: { in: 3, out: 15 } },
-      budget: { monthly_usd: 0, daily_units: 0, turn_units: 10000 },
-    })
-    expect(Object.keys(problems).sort()).toEqual(['daily-units', 'price-fast-in'])
+  it('keeps budget numbers within the server ranges, each on its own field', () => {
+    const problems = withSettings({ budget: { monthly_usd: 5001, daily_units: 0, turn_units: 10000 } })
+    expect(Object.keys(problems).sort()).toEqual(['daily-units', 'monthly-cap'])
   })
 
   it('caps the month at 1000 dollars, a day at 1000 to 1000000 units and an answer at 200000 units', () => {
