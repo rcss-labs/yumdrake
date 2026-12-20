@@ -15,9 +15,9 @@ var promptTasks = []string{"explain_failure", "plan_summary", "ask", "explain_jo
 
 // promptHashes records each prompt's sha256 so that an edit is deliberate: change the prompt, then update the hash.
 var promptHashes = map[string]string{
-	"explain_failure": "86b8dcba52f5e9bd0d2809211ef499d4775526d770bd4dee441c86d64b3828b8",
+	"explain_failure": "f42c7ed7f8f7936b4c50a23cd77c348ef4408119a81e4ceafdefa0f762bed491",
 	"plan_summary":    "ef7c4248b3665a641ce80fc648e08ad292e990fbb7692719189525cf094f5697",
-	"ask":             "e88ee5b90dda9d20a819e41ea2f4a7ce1426538c87304432430fb581e02ba30b",
+	"ask":             "5a8df9e7f8cd9e963dfbb65531a08decdcbc7a6bf4c57bb26252c38398506af0",
 	"explain_job":     "0650f9eae69a2b6bf59db44e584ce2ff6cf781e4a68e1f08145019a9e6639880",
 	"explain_sync":    "287c608c1e358cbe177f15d1a5664c8fe8814dc882b21a037f6dad94739567fc",
 }

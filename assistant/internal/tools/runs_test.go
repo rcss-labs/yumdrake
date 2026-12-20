@@ -147,11 +147,66 @@ func TestListRunsRequest(t *testing.T) {
 	runsRunTool(t, "list_runs", api, `{"job":"billing-api","environment":"prod","label":"production","service":"billing","since":"2026-12-01","state":["failed","cancelled"],"q":"timeout","before":4900,"limit":20}`)
 	runsRunTool(t, "list_runs", api, `{}`)
 	want := []runsCall{
-		{path: "/api/v1/runs", query: "before=4900&environment=prod&job=billing-api&label=production&limit=20&q=timeout&service=billing&since=2026-12-01&state=failed&state=cancelled"},
+		{path: "/api/v1/runs", query: "before=4900&environment=prod&job=billing-api&label=production&limit=20&q=timeout&service=billing&since=2026-12-01&state=failed&state=cancelled&state=partially_succeeded"},
 		{path: "/api/v1/runs", query: ""},
 	}
 	if !reflect.DeepEqual(api.calls, want) {
 		t.Errorf("calls = %+v, want %+v", api.calls, want)
+	}
+}
+
+func TestListRunsCountsPartiallySucceededAsFailed(t *testing.T) {
+	api := &fakeRunsAPI{fixture: "list_runs.json"}
+	res, _ := runsRunTool(t, "list_runs", api, `{"state":["failed"]}`)
+	if want := []runsCall{{path: "/api/v1/runs", query: "state=failed&state=partially_succeeded"}}; !reflect.DeepEqual(api.calls, want) {
+		t.Errorf("calls = %+v, want %+v", api.calls, want)
+	}
+	found := false
+	for _, note := range res.Notes {
+		found = found || strings.Contains(note, "partially_succeeded runs are failed runs")
+	}
+	if !found {
+		t.Errorf("notes = %q, want one saying partially_succeeded runs are failed runs", res.Notes)
+	}
+
+	api = &fakeRunsAPI{fixture: "list_runs.json"}
+	res, _ = runsRunTool(t, "list_runs", api, `{"state":["failed","partially_succeeded"]}`)
+	if want := []runsCall{{path: "/api/v1/runs", query: "state=failed&state=partially_succeeded"}}; !reflect.DeepEqual(api.calls, want) {
+		t.Errorf("both given: calls = %+v, want %+v", api.calls, want)
+	}
+
+	api = &fakeRunsAPI{fixture: "list_runs.json"}
+	res, _ = runsRunTool(t, "list_runs", api, `{"state":["succeeded"]}`)
+	if want := []runsCall{{path: "/api/v1/runs", query: "state=succeeded"}}; !reflect.DeepEqual(api.calls, want) {
+		t.Errorf("succeeded: calls = %+v, want %+v", api.calls, want)
+	}
+	for _, note := range res.Notes {
+		if strings.Contains(note, "partially_succeeded") {
+			t.Errorf("unexpected note for succeeded: %q", note)
+		}
+	}
+}
+
+func TestListRunsStateSchemaListsEveryState(t *testing.T) {
+	var schema struct {
+		Properties struct {
+			State struct {
+				Description string `json:"description"`
+				Items       struct {
+					Enum []string `json:"enum"`
+				} `json:"items"`
+			} `json:"state"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal([]byte(runsListSchema), &schema); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"resolving", "planned", "waiting_approval", "queued", "running", "cancelling", "needs_reconciliation", "succeeded", "partially_succeeded", "failed", "cancelled", "rejected", "expired", "invalidated"}
+	if !reflect.DeepEqual(schema.Properties.State.Items.Enum, want) {
+		t.Errorf("enum = %q, want %q", schema.Properties.State.Items.Enum, want)
+	}
+	if !strings.Contains(schema.Properties.State.Description, "partially_succeeded") {
+		t.Errorf("description %q does not explain partially_succeeded", schema.Properties.State.Description)
 	}
 }
 

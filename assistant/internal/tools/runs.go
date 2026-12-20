@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strconv"
 	"time"
 
@@ -33,7 +34,7 @@ type runsLogTool struct{ deps Deps }
 
 type runsPlanTool struct{ deps Deps }
 
-const runsListSchema = `{"type":"object","properties":{"job":{"type":"string"},"environment":{"type":"string"},"label":{"type":"string"},"service":{"type":"string"},"since":{"type":"string"},"state":{"type":"array","items":{"type":"string"}},"q":{"type":"string"},"before":{"type":"integer","minimum":1},"limit":{"type":"integer","minimum":1,"maximum":50}},"required":[],"additionalProperties":false}`
+const runsListSchema = `{"type":"object","properties":{"job":{"type":"string"},"environment":{"type":"string"},"label":{"type":"string"},"service":{"type":"string"},"since":{"type":"string"},"state":{"type":"array","description":"Run states to include. partially_succeeded means some steps failed: it counts as a failed run, so ask for failed and partially_succeeded together.","items":{"type":"string","enum":["resolving","planned","waiting_approval","queued","running","cancelling","needs_reconciliation","succeeded","partially_succeeded","failed","cancelled","rejected","expired","invalidated"]}},"q":{"type":"string"},"before":{"type":"integer","minimum":1},"limit":{"type":"integer","minimum":1,"maximum":50}},"required":[],"additionalProperties":false}`
 
 const runsGetSchema = `{"type":"object","properties":{"run_id":{"type":"integer","minimum":1}},"required":["run_id"],"additionalProperties":false}`
 
@@ -226,7 +227,8 @@ func (t runsListTool) Run(ctx context.Context, args json.RawMessage) (Result, St
 	runsSetIfSet(query, "service", in.Service)
 	runsSetIfSet(query, "since", in.Since)
 	runsSetIfSet(query, "q", in.Query)
-	for _, state := range in.State {
+	states, includedPartial := runsStatesWithPartial(in.State)
+	for _, state := range states {
 		query.Add("state", state)
 	}
 	if in.Before != nil {
@@ -248,10 +250,22 @@ func (t runsListTool) Run(ctx context.Context, args json.RawMessage) (Result, St
 			Fields:  runsRunFields(run, failures),
 		})
 	}
+	if includedPartial {
+		res.Notes = append(res.Notes, "partially_succeeded runs are failed runs (some steps failed) and are included with the failed ones.")
+	}
 	if page.NextBefore != nil {
 		res.Notes = append(res.Notes, fmt.Sprintf("next_before: %d", *page.NextBefore))
 	}
 	return res, StatusOK, nil
+}
+
+// runsStatesWithPartial adds partially_succeeded when failed is asked for without it, because a partially succeeded
+// run is a failed run; the bool says it was added.
+func runsStatesWithPartial(states []string) ([]string, bool) {
+	if !slices.Contains(states, "failed") || slices.Contains(states, "partially_succeeded") {
+		return states, false
+	}
+	return append(slices.Clone(states), "partially_succeeded"), true
 }
 
 func (t runsGetTool) Run(ctx context.Context, args json.RawMessage) (Result, Status, error) {
@@ -428,7 +442,7 @@ func runsRunFields(run runsRunWire, failures []runsFailureWire) map[string]any {
 			"detail":  Clip(failure.Detail, MaxDetailChars),
 		})
 	}
-	return map[string]any{
+	fields := map[string]any{
 		"id":                run.ID,
 		"job_id":            run.JobID,
 		"environment":       run.Environment,
@@ -442,6 +456,10 @@ func runsRunFields(run runsRunWire, failures []runsFailureWire) map[string]any {
 		"finished_at":       run.FinishedAt,
 		"failures":          shaped,
 	}
+	if run.State == "partially_succeeded" {
+		fields["outcome"] = "failed (partially succeeded: some steps failed)"
+	}
+	return fields
 }
 
 func runsApprovalFields(approval *runsApprovalWire) map[string]any {

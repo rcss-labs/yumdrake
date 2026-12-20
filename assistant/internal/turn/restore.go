@@ -2,6 +2,8 @@ package turn
 
 import (
 	"regexp"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/rcss-labs/yumdrake/assistant/internal/redact"
 )
@@ -17,7 +19,7 @@ var placeholderStart = regexp.MustCompile(`^(?:h|ho|hos|host|host-\d*|i|ip|ip-\d
 type Restorer struct {
 	redactor redact.Redactor
 	held     string
-	prev     byte // last byte already emitted, so a placeholder glued to it is not restored
+	prev     string // last character already emitted, so a placeholder glued to it is not restored
 }
 
 // NewRestorer returns a restorer for r's placeholders.
@@ -49,12 +51,10 @@ func (r *Restorer) emit(text string) string {
 	if text == "" {
 		return ""
 	}
-	var out string
-	if r.prev != 0 {
-		out = r.redactor.Restore(string(r.prev) + text)[1:]
-	} else {
-		out = r.redactor.Restore(text)
-	}
-	r.prev = text[len(text)-1]
+	// The previous character is put in front so a placeholder glued to it is seen as glued and not restored. Restore
+	// leaves that prefix as it is (a placeholder is at least four ASCII characters), so it is cut off by its length.
+	out := strings.TrimPrefix(r.redactor.Restore(r.prev+text), r.prev)
+	_, size := utf8.DecodeLastRuneInString(text)
+	r.prev = text[len(text)-size:]
 	return out
 }
