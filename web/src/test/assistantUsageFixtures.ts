@@ -28,6 +28,7 @@ export const assistantUsageFixture: AssistantUsageView = {
     units_per_answer: 11900,
     median_seconds: 6.4,
     p90_seconds: 18,
+    max_units_answer: 31_200,
   },
   outcomes: { open: 0, done: 1171, error: 38, cancelled: 31, budget: 19, timeout: 9 },
   days: usageDaysFixture,
@@ -56,6 +57,13 @@ export const assistantUsageFixture: AssistantUsageView = {
     { kind: 'error_burst', severity: 'error', day: '2026-12-09', count: 21 },
     { kind: 'limit_reached', severity: 'warning', user_id: 12, name: 'Noa Ben-David', count: 9 },
   ],
+  estimate: {
+    total_usd: 42,
+    slots: [
+      { slot: 'fast', answers: 460, usd: 6.4 },
+      { slot: 'deep', answers: 186, usd: 35.6 },
+    ],
+  },
 }
 
 /** An empty period as the server answers it: no answers or people, but every group that has members is still listed. */
@@ -63,7 +71,7 @@ export const emptyUsageFixture: AssistantUsageView = {
   ...assistantUsageFixture,
   period: { key: 'last_month', from: '2026-11-01', to: '2026-11-30' },
   projected_usd: null,
-  totals: { ...assistantUsageFixture.totals, answers: 0, finished: 0, cost_usd: 0, units_in: 0, units_out: 0, active_people: 0, cost_per_answer_usd: 0, units_per_answer: 0, median_seconds: 0, p90_seconds: 0 },
+  totals: { ...assistantUsageFixture.totals, answers: 0, finished: 0, cost_usd: 0, units_in: 0, units_out: 0, active_people: 0, cost_per_answer_usd: 0, units_per_answer: 0, median_seconds: 0, p90_seconds: 0, max_units_answer: 0 },
   outcomes: { open: 0, done: 0, error: 0, cancelled: 0, budget: 0, timeout: 0 },
   days: [],
   tasks: [],

@@ -5,6 +5,7 @@ import type { ReactNode } from 'react'
 import { describe, expect, it } from 'vitest'
 import type { AssistantAdminView, AssistantSettings, AssistantStatus } from '../../api/types'
 import { assistantUsageFixture, personUsageFixture } from '../../test/assistantUsageFixtures'
+import { storedAdminView } from '../../test/assistantSettingsFixtures'
 import { failNext, mockState, server } from '../../test/server'
 import { useAssistantSubjectUsage, useAssistantUsage } from '../admin/assistantUsageQueries'
 import { useAssistantAdmin, useAssistantStatus, useSaveAssistantSettings, useTestAssistant } from './queries'
@@ -38,6 +39,7 @@ const settings = {
 } as unknown as AssistantSettings
 
 const adminView: AssistantAdminView = {
+  ...storedAdminView,
   settings,
   month_used_usd: 1.5,
   env_keys: [],

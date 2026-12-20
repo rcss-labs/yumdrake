@@ -1,7 +1,7 @@
 import { useSearchParams } from 'react-router-dom'
 import type { AssistantOutcome, AssistantUsagePeriodKey } from '../../api/types'
-import { ErrorState, Loading, Select, StatusPill, Tabs, type TabItem } from '../../ui'
-import { useAssistantStatus } from '../assistant/queries'
+import { ErrorState, Loading, Segmented, StatusPill, Tabs, type TabItem } from '../../ui'
+import { useAssistantAdmin, useAssistantStatus } from '../assistant/queries'
 import { AssistantActivityTab } from './AssistantActivityTab'
 import { AssistantAlerts } from './AssistantAlerts'
 import { AssistantOverviewTab } from './AssistantOverviewTab'
@@ -10,6 +10,8 @@ import { AssistantUsageTab } from './AssistantUsageTab'
 import type { OpenActivity } from './assistantTabs'
 import { useAssistantUsage } from './assistantUsageQueries'
 import { U } from './assistantUsageStrings'
+import { providerTitle } from './settings/ProviderSection'
+import { isSection, type SectionId } from './settings/sections'
 import './assistant-section.css'
 
 type TabId = 'overview' | 'usage' | 'activity' | 'settings'
@@ -31,13 +33,16 @@ const isOutcome = (value: string | null): value is AssistantOutcome => OUTCOMES.
 export function AssistantSection() {
   const [params, setParams] = useSearchParams()
   const status = useAssistantStatus()
+  const admin = useAssistantAdmin()
 
   const tabParam = params.get('tab')
   const periodParam = params.get('period')
   const outcomeParam = params.get('outcome')
+  const sectionParam = params.get('section')
   const tab: TabId = isTab(tabParam) ? tabParam : 'overview'
   const period: AssistantUsagePeriodKey = isPeriod(periodParam) ? periodParam : 'this_month'
   const outcome: AssistantOutcome | '' = isOutcome(outcomeParam) ? outcomeParam : ''
+  const section: SectionId = isSection(sectionParam) ? sectionParam : 'provider'
   const userParam = Number(params.get('user'))
   const userId = Number.isInteger(userParam) && userParam > 0 ? userParam : 0
 
@@ -56,13 +61,13 @@ export function AssistantSection() {
 
   const openActivity: OpenActivity = (filter) =>
     update({ tab: 'activity', outcome: filter.outcome ?? '', user: filter.userId ? String(filter.userId) : '' })
-  const openSettings = () => update({ tab: 'settings' })
+  const openSettings = () => update({ tab: 'settings', section: 'limits' })
 
   const view = status.data
   const panelId = (id: string) => `assistant-panel-${id}`
 
   const body = () => {
-    if (tab === 'settings') return <AssistantSettingsTab />
+    if (tab === 'settings') return <AssistantSettingsTab section={section} onSection={(id) => update({ section: id })} />
     // Activity needs the usage answer only for its list of people, so it shows without it.
     if (tab === 'activity') {
       return (
@@ -92,22 +97,46 @@ export function AssistantSection() {
     )
   }
 
+  const settings = admin.data?.settings
+  const region = settings?.provider === 'bedrock' ? settings.providers.bedrock.region : ''
+  const provider = settings ? [providerTitle(settings.provider), region].filter((part) => part !== '').join(' · ') : ''
+
   return (
     <div className="assistant-shell">
       <div className="assistant-head">
-        {view && (
-          <p className="assistant-status">
-            <StatusPill status={view.enabled ? 'succeeded' : 'skipped'} label={view.enabled ? U.shell.running : U.shell.off} />
-            {view.provider !== '' && <span>{U.shell.via(view.models.deep, view.provider)}</span>}
-          </p>
+        <div className="assistant-title">
+          <h2>{U.shell.title}</h2>
+          {view && (
+            <p className="assistant-status">
+              <StatusPill status={view.enabled ? 'succeeded' : 'skipped'} label={view.enabled ? U.shell.running : U.shell.off} />
+              {provider !== '' && <span>{provider}</span>}
+              {view.provider !== '' && (
+                <>
+                  <span aria-hidden="true" className="assistant-dot">
+                    ·
+                  </span>
+                  <span>
+                    {U.shell.fast} <code className="mono">{view.models.fast}</code>
+                  </span>
+                  <span aria-hidden="true" className="assistant-dot">
+                    ·
+                  </span>
+                  <span>
+                    {U.shell.deep} <code className="mono">{view.models.deep}</code>
+                  </span>
+                </>
+              )}
+            </p>
+          )}
+        </div>
+        {tab !== 'settings' && (
+          <Segmented
+            label={U.shell.period}
+            value={period}
+            onChange={(key) => update({ period: key })}
+            options={PERIODS.map((key) => ({ value: key, label: U.periods[key] }))}
+          />
         )}
-        <Select aria-label={U.shell.period} size="sm" value={period} onChange={(event) => update({ period: event.target.value })}>
-          {PERIODS.map((key) => (
-            <option key={key} value={key}>
-              {U.periods[key]}
-            </option>
-          ))}
-        </Select>
       </div>
       <Tabs
         tabs={TABS}

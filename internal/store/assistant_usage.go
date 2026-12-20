@@ -23,10 +23,11 @@ func AssistantUsageTotalsFor(ctx context.Context, db DBTX, p AssistantPeriod) (A
        COALESCE(percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch from ended_at - started_at))
                 FILTER (WHERE ended_at IS NOT NULL), 0)::float8,
        COALESCE(percentile_cont(0.9) WITHIN GROUP (ORDER BY extract(epoch from ended_at - started_at))
-                FILTER (WHERE ended_at IS NOT NULL), 0)::float8
+                FILTER (WHERE ended_at IS NOT NULL), 0)::float8,
+       COALESCE(MAX(units_in + units_out), 0)::bigint
 FROM assistant_requests WHERE started_at >= $1 AND started_at < $2`, dbTime(p.From), dbTime(p.To)).Scan(
 		&totals.Answers, &totals.UnitsIn, &totals.UnitsOut, &totals.CostMicros, &totals.ActivePeople,
-		&totals.MedianSeconds, &totals.P90Seconds)
+		&totals.MedianSeconds, &totals.P90Seconds, &totals.MaxUnitsAnswer)
 	if err != nil {
 		return AssistantUsageTotals{}, fmt.Errorf("assistant usage totals: %w", mapError(err))
 	}
