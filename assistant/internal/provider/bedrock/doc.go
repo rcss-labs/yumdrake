@@ -7,7 +7,9 @@
 //
 // which sends InvokeModel and InvokeModelWithResponseStream to
 // https://bedrock-runtime.<region>.amazonaws.com with a plain foundation-model id
-// (anthropic.claude-haiku-5-5, anthropic.claude-sonnet-5-5, anthropic.claude-opus-5-5; no us./eu./global. prefix).
+// (anthropic.claude-haiku-5-5, anthropic.claude-sonnet-5-5, anthropic.claude-opus-5-5), or the global inference
+// profile of one (global.anthropic.claude-sonnet-5-5): a real account offers current Claude models only through
+// inference profiles (seen 2026-12-20 in us-east-1). Other profiles (us., eu., apac.) and ARNs are refused.
 // The Mantle client (bedrock.NewMantleClient) is not used: it targets a different endpoint
 // (bedrock-mantle.<region>.api.aws) and Floci does not serve it.
 //

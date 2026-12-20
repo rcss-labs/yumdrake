@@ -32,11 +32,14 @@ function withSettings(patch: Partial<AssistantSettings>, viewPatch: Partial<Assi
 }
 
 describe('the Bedrock model list', () => {
-  it('offers the three models the spike found, by their ids', () => {
+  it('offers each model in the region and through the global inference profile, by their ids', () => {
     expect(BEDROCK_MODELS.map((model) => model.id)).toEqual([
       'anthropic.claude-haiku-5-5',
       'anthropic.claude-sonnet-5-5',
       'anthropic.claude-opus-5-5',
+      'global.anthropic.claude-haiku-5-5',
+      'global.anthropic.claude-sonnet-5-5',
+      'global.anthropic.claude-opus-5-5',
     ])
   })
 })
@@ -50,6 +53,10 @@ describe('formProblems', () => {
     expect(withSettings({ models: { fast: 'anthropic.claude-haiku-5-5', deep: 'us.anthropic.claude-sonnet-5-5' } })).toHaveProperty(
       'models-deep',
     )
+  })
+
+  it('accepts the global inference profile of a Bedrock model', () => {
+    expect(withSettings({ models: { fast: 'global.anthropic.claude-haiku-5-5', deep: 'global.anthropic.claude-sonnet-5-5' } })).toEqual({})
   })
 
   it('a monthly cap needs all four prices', () => {

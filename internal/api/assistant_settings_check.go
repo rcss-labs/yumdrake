@@ -86,8 +86,8 @@ func checkAssistantSettings(s store.AssistantSettings, info assistantproxy.Info,
 		if !validModelID(model.id) {
 			return fmt.Sprintf("models.%s is required", model.slot)
 		}
-		if n.Provider == store.ProviderBedrock && !strings.HasPrefix(model.id, "anthropic.") {
-			return fmt.Sprintf("models.%s: Bedrock runs in one region; use a foundation-model id that starts with anthropic. (no us., eu. or global. profile, no ARN)", model.slot)
+		if n.Provider == store.ProviderBedrock && !bedrockModelAllowed(model.id) {
+			return fmt.Sprintf("models.%s: on Bedrock use a model id that starts with anthropic. or global.anthropic. (no other inference profile, no ARN)", model.slot)
 		}
 	}
 	prices := []struct {

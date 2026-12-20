@@ -610,7 +610,7 @@ variable "assistant_enabled" {
 }
 
 variable "assistant_bedrock_model_ids" {
-  description = "Amazon Bedrock model ids the assistant may invoke, for example anthropic.claude-sonnet-5-5. Each becomes one foundation-model ARN in this region; inference profiles are not supported. Leave empty to give the assistant no Bedrock access (it then uses a provider API key instead)."
+  description = "Amazon Bedrock model ids the assistant may invoke, for example anthropic.claude-sonnet-5-5. Each becomes one foundation-model ARN in this region, and with assistant_bedrock_global_profiles also its global inference profile. Leave empty to give the assistant no Bedrock access (it then uses a provider API key instead)."
   type        = list(string)
   default     = []
 
@@ -618,6 +618,12 @@ variable "assistant_bedrock_model_ids" {
     condition     = alltrue([for id in var.assistant_bedrock_model_ids : startswith(id, "anthropic.") && !strcontains(id, ":") && !strcontains(id, "/")])
     error_message = "Each assistant_bedrock_model_ids entry must start with anthropic. and must not contain : or / (plain model ids only, no versions with a colon, no inference profiles or ARNs)."
   }
+}
+
+variable "assistant_bedrock_global_profiles" {
+  description = "Also let the assistant invoke the global inference profile of each model in assistant_bedrock_model_ids (global.anthropic.<model> in Admin, Assistant). Current Claude models are offered on Bedrock only through inference profiles, and a global profile may serve a call from any commercial AWS region, so the assistant's prompts can leave this region. Off by default."
+  type        = bool
+  default     = false
 }
 
 variable "assistant_image" {

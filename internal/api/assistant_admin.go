@@ -231,8 +231,17 @@ func checkAssistantTestTarget(provider, model, region string, allowFake bool, in
 	if !validModelID(model) {
 		return "model is required"
 	}
-	if provider == store.ProviderBedrock && !strings.HasPrefix(model, "anthropic.") {
-		return "model: Bedrock runs in one region; use a foundation-model id that starts with anthropic. (no us., eu. or global. profile, no ARN)"
+	if provider == store.ProviderBedrock && !bedrockModelAllowed(model) {
+		return "model: on Bedrock use a model id that starts with anthropic. or global.anthropic. (no other inference profile, no ARN)"
 	}
 	return ""
+}
+
+// bedrockModelAllowed reports whether model is a Bedrock model id the assistant accepts: a plain foundation-model
+// id (anthropic.<model>, served in the configured region) or its global inference profile
+// (global.anthropic.<model>, which may be served from any commercial region; current Claude models are offered
+// on Bedrock only through inference profiles). Other profiles and ARNs are refused. The assistant checks the
+// same rule again before each call (assistant/internal/provider/bedrock).
+func bedrockModelAllowed(model string) bool {
+	return strings.HasPrefix(strings.TrimPrefix(model, "global."), "anthropic.")
 }

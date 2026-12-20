@@ -101,12 +101,14 @@ func TestAssistantTaskRoleAllowsOnlyBedrockInvokeAndItsSecrets(t *testing.T) {
 	for _, match := range actions {
 		got = append(got, match[1])
 	}
-	want := []string{"bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream", "secretsmanager:GetSecretValue"}
+	// The in-region models, the opt-in global profiles of the same models, and the secrets.
+	want := []string{"bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream",
+		"bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream", "secretsmanager:GetSecretValue"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Errorf("the task role's actions = %v, want exactly %v", got, want)
 	}
-	if n := regexp.MustCompile(`(?m)^\s*(dynamic "statement"|statement) \{`).FindAllString(policy, -1); len(n) != 2 {
-		t.Errorf("the task role has %d statements, want 2", len(n))
+	if n := regexp.MustCompile(`(?m)^\s*(dynamic "statement"|statement) \{`).FindAllString(policy, -1); len(n) != 3 {
+		t.Errorf("the task role has %d statements, want 3", len(n))
 	}
 	if regexp.MustCompile(`"\*"`).MatchString(policy) {
 		t.Error(`the task role's policy has a "*" resource`)
@@ -117,7 +119,22 @@ func TestAssistantTaskRoleAllowsOnlyBedrockInvokeAndItsSecrets(t *testing.T) {
 	if !strings.Contains(policy, `secret:${var.assistant_secrets_prefix}*`) {
 		t.Error("the secrets resource is not limited to var.assistant_secrets_prefix")
 	}
-	for _, word := range []string{"inference-profile", "sts:AssumeRole", "s3:", "kms:", "ecs:"} {
+	// Inference profiles appear only in the statement gated on assistant_bedrock_global_profiles, and only the
+	// global one, named in the deployment's region.
+	profiles := regexp.MustCompile(`inference-profile/[^"]*`).FindAllString(policy, -1)
+	if len(profiles) != 1 || profiles[0] != "inference-profile/global.${id}" {
+		t.Errorf("the task role's inference profiles = %v, want only inference-profile/global.${id}", profiles)
+	}
+	if !regexp.MustCompile(`for_each\s*=\s*var\.assistant_bedrock_global_profiles && `).MatchString(policy) {
+		t.Error("the global profile statement is not gated on var.assistant_bedrock_global_profiles")
+	}
+	if !regexp.MustCompile(`default\s*=\s*false`).MatchString(variableBlock(t, "assistant_bedrock_global_profiles")) {
+		t.Error("assistant_bedrock_global_profiles must default to false")
+	}
+	if strings.Count(text, "inference-profile") != 1 {
+		t.Errorf("%s names inference-profile outside the global profile statement", assistantTerraform)
+	}
+	for _, word := range []string{"sts:AssumeRole", "s3:", "kms:", "ecs:"} {
 		// The trust policy of the shared tasks_trust document lives in iam.tf, not here.
 		if strings.Contains(text, word) {
 			t.Errorf("%s mentions %q", assistantTerraform, word)

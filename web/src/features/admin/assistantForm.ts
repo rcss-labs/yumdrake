@@ -1,11 +1,18 @@
 import type { AssistantAdminView, AssistantSettings } from '../../api/types'
 import { S } from '../assistant/strings'
 
-/** The Bedrock foundation models the spike found in the region, as the form suggests them. */
+/**
+ * The Bedrock models the form suggests: each in the region, and through Bedrock's global inference profile,
+ * which may serve a call from any commercial region. Current Claude models are offered on Bedrock only
+ * through inference profiles, so the in-region ids work only where a region still serves them on demand.
+ */
 export const BEDROCK_MODELS: { id: string; label: string }[] = [
   { id: 'anthropic.claude-haiku-5-5', label: 'Claude Haiku 5.5' },
   { id: 'anthropic.claude-sonnet-5-5', label: 'Claude Sonnet 5.5' },
   { id: 'anthropic.claude-opus-5-5', label: 'Claude Opus 5.5' },
+  { id: 'global.anthropic.claude-haiku-5-5', label: 'Claude Haiku 5.5 (global)' },
+  { id: 'global.anthropic.claude-sonnet-5-5', label: 'Claude Sonnet 5.5 (global)' },
+  { id: 'global.anthropic.claude-opus-5-5', label: 'Claude Opus 5.5 (global)' },
 ]
 
 const KEY_PROVIDERS = ['anthropic', 'openai', 'gemini'] as const
@@ -24,7 +31,7 @@ export function formProblems(settings: AssistantSettings, view: AssistantAdminVi
       problems[`models-${slot}`] = S.admin.problems.modelRequired
     } else if (/\s/.test(model) || model.length > 200) {
       problems[`models-${slot}`] = S.admin.problems.modelFormat
-    } else if (bedrock && !model.startsWith('anthropic.')) {
+    } else if (bedrock && !model.replace(/^global\./, '').startsWith('anthropic.')) {
       problems[`models-${slot}`] = S.admin.problems.bedrockModel
     }
     for (const direction of ['in', 'out'] as const) {

@@ -250,7 +250,7 @@ The assistant runs as one Fargate task in the private subnets, with a read-only 
 
 Its task role has exactly two permissions:
 
-- `bedrock:InvokeModel` and `bedrock:InvokeModelWithResponseStream` on the foundation-model ARNs of the models in `assistant_bedrock_model_ids`, in the deployment's region only. No inference profiles, no other region and no wildcard.
+- `bedrock:InvokeModel` and `bedrock:InvokeModelWithResponseStream` on the foundation-model ARNs of the models in `assistant_bedrock_model_ids`, in the deployment's region. With `assistant_bedrock_global_profiles = true`, also on the global inference profile of each (`global.<id>`) and on the model in the regions that profile may use: current Claude models are offered on Bedrock only through inference profiles, and a global profile may serve a call from any commercial AWS region. No other profile and no other model.
 - `secretsmanager:GetSecretValue` on the secrets whose names start with `assistant_secrets_prefix`.
 
 Its execution role reads only the two secrets the assistant needs: its database password and its shared key.
