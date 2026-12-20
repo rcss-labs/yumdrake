@@ -1,0 +1,29 @@
+.ui-gauge {
+  position: relative;
+  flex: none;
+}
+.ui-gauge svg {
+  display: block;
+}
+.ui-gauge path {
+  fill: none;
+  stroke-width: 12;
+  stroke-linecap: round;
+}
+.ui-gauge-track {
+  stroke: var(--raised);
+}
+.ui-gauge-projected {
+  stroke: var(--accent-3);
+}
+.ui-gauge-spent {
+  stroke: var(--accent);
+}
+.ui-gauge-centre {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}

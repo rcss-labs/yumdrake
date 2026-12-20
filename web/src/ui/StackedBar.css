@@ -1,0 +1,13 @@
+.ui-stacked {
+  display: flex;
+  gap: 2px;
+  height: 8px;
+  border-radius: var(--r-sm);
+  background: var(--raised);
+  overflow: hidden;
+}
+.ui-stacked-seg {
+  flex-basis: 0;
+  flex-shrink: 1;
+  min-width: 2px;
+}

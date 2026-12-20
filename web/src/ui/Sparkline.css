@@ -1,0 +1,10 @@
+.ui-spark {
+  display: block;
+}
+.ui-spark polyline {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
