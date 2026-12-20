@@ -2819,6 +2819,12 @@ export const handlers: HttpHandler[] = [
 
   route('POST', '/api/v1/assistant/palette', 'session', () => json(paletteFillFixture)),
 
+  route('GET', '/api/v1/assistant/conversations', 'session', () => json({ conversations: [] })),
+
+  route('PUT', '/api/v1/assistant/requests/:id/feedback', 'session', noContent),
+
+  route('POST', '/api/v1/assistant/cards/:id/opened', 'session', noContent),
+
   // ---- Terragrunt settings ----
 
   route('GET', '/api/v1/settings/terragrunt', manageConnections, () => json(state.terragrunt)),

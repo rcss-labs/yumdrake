@@ -31,3 +31,17 @@ export function useDeleteConversation() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: conversationsKey }),
   })
 }
+
+/** PUT the person's rating of one answer: 1 helpful, -1 not helpful, null takes it back. */
+export function useRateAnswer(requestId: string | undefined) {
+  return useMutation<void, ApiError, 1 | -1 | null>({
+    mutationFn: (feedback) => api<void>('PUT', `/api/v1/assistant/requests/${requestId}/feedback`, { feedback }),
+  })
+}
+
+/** POST that the person opened a card to review it; the server keeps the first time. */
+export function useMarkCardOpened(cardId: string) {
+  return useMutation<void, ApiError>({
+    mutationFn: () => api<void>('POST', `/api/v1/assistant/cards/${cardId}/opened`),
+  })
+}

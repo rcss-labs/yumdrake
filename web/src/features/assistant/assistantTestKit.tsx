@@ -14,6 +14,8 @@ export const onStatus: AssistantStatus = {
   day_used: 1200,
   day_cap: 50000,
   month_exhausted: false,
+  day_resets_at: '2026-12-21T00:00:00+02:00',
+  month_resets_at: '2027-01-01T00:00:00+02:00',
 }
 
 export function setStatus(over: Partial<AssistantStatus> = {}) {

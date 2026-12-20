@@ -3,25 +3,51 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import type { AssistantCitation } from '../../api/types'
 import { S } from './strings'
-import { CitationChip, ErrorNote, RiskNote, ToolLine, citationLabel } from './MessageParts'
+import { CitationChip, ErrorNote, RiskNote, Trace, citationLabel } from './MessageParts'
 
 const base: AssistantCitation = { n: 1, handle: 'h', kind: 'run', quote: 'quoted text' }
 
-describe('ToolLine', () => {
-  it('shows the status words', () => {
-    const { rerender } = render(<ToolLine name="get_run" args="7" status="ok" />)
-    expect(screen.queryByText(S.toolDenied)).not.toBeInTheDocument()
-    rerender(<ToolLine name="get_run" args="7" status="denied" />)
-    expect(screen.getByText(S.toolDenied)).toBeInTheDocument()
-    rerender(<ToolLine name="get_run" args="7" status="policy" />)
-    expect(screen.getByText(S.toolPolicy)).toBeInTheDocument()
-    rerender(<ToolLine name="get_run" args="7" status="error" />)
-    expect(screen.getByText(S.toolError)).toBeInTheDocument()
+describe('Trace', () => {
+  const tools = [
+    { name: 'get_run', args: '{"run_id":4821}', status: 'ok' as const, ms: 200 },
+    { name: 'get_run_log', args: '{"run_id":4821}', status: 'ok' as const, ms: 1400 },
+    { name: 'get_secret', args: '{"env":"preprod-eu"}', status: 'policy' as const },
+    { name: 'get_job', args: '{"job_id":13}', status: 'denied' as const },
+  ]
+
+  it('is closed at first and says what was read', () => {
+    render(<Trace tools={tools} streaming={false} />)
+    const toggle = screen.getByRole('button', { name: /Read 2 sources/ })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(toggle).toHaveTextContent('1 hidden by policy')
+    expect(screen.queryByText('Read run #4821')).not.toBeInTheDocument()
   })
 
-  it('renders markup as text', () => {
-    render(<ToolLine name="search_docs" args="**x** <b>" status="ok" />)
-    expect(screen.getByText('search_docs **x** <b>')).toBeInTheDocument()
+  it('opens to every step, with the time of a live one and the items the data policy held back', async () => {
+    render(<Trace tools={tools} streaming={false} />)
+    await userEvent.click(screen.getByRole('button', { name: /Read 2 sources/ }))
+    expect(screen.getByRole('button', { name: /Read 2 sources/ })).toHaveAttribute('aria-expanded', 'true')
+    const steps = screen.getAllByRole('listitem')
+    expect(steps).toHaveLength(4)
+    expect(steps[0]).toHaveTextContent('Read run #4821')
+    expect(steps[0]).toHaveTextContent('0.2 s')
+    expect(steps[1]).toHaveTextContent('1.4 s')
+    expect(steps[2]).toHaveTextContent(S.toolPolicy)
+    expect(steps[3]).toHaveTextContent(S.toolDenied)
+    expect(steps[2]).not.toHaveTextContent(/\d s$/)
+  })
+
+  it('shows the step in progress while streaming and draws nothing without steps once finished', () => {
+    const { rerender, container } = render(<Trace tools={tools.slice(0, 2)} streaming />)
+    expect(screen.getByRole('button', { name: 'Read the log of run #4821…' })).toBeInTheDocument()
+    rerender(<Trace tools={[]} streaming={false} />)
+    expect(container).toBeEmptyDOMElement()
+  })
+
+  it('renders markup in a tool call as text', async () => {
+    render(<Trace tools={[{ name: 'search_docs', args: '**x** <b>', status: 'ok' }]} streaming={false} />)
+    await userEvent.click(screen.getByRole('button'))
+    expect(screen.getByText('Searched the docs')).toBeInTheDocument()
     expect(document.querySelector('b')).toBeNull()
   })
 })

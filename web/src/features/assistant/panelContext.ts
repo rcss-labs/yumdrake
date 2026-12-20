@@ -9,6 +9,8 @@ export interface AssistantPanelApi {
   focusTick: number
   status: AssistantStatus | undefined
   page: AssistantPageContext
+  /** What the context chip adds after the page, such as the job's name; undefined when the page gave none. */
+  pageLabel: string | undefined
   conversation: ConversationApi
   close(): void
   /** Sends a typed or suggested question as task ask from the page the person is on. */

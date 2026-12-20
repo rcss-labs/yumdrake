@@ -23,7 +23,9 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
   }, [conversation])
 
   const [page, setPageState] = useState<AssistantPageContext>(otherPage)
+  const [pageLabel, setPageLabel] = useState<string | undefined>(undefined)
   const pageRef = useRef(page)
+  const labelRef = useRef<string | undefined>(undefined)
   const [isOpen, setIsOpen] = useState(false)
   const [focusTick, setFocusTick] = useState(0)
   const [focus, setFocus] = useState<AssistantCitation | null>(null)
@@ -31,9 +33,11 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
   // The run or job the running conversation is about, to tell when a task concerns another one.
   const conversationTargetRef = useRef<AssistantPageContext | null>(null)
 
-  const setPage = useCallback((context: AssistantPageContext) => {
+  const setPage = useCallback((context: AssistantPageContext, label?: string) => {
     pageRef.current = context
+    labelRef.current = label
     setPageState(context)
+    setPageLabel(label)
   }, [])
 
   const open = useCallback(
@@ -43,7 +47,8 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
         openerRef.current = active
       }
       const context = request.context.page === 'other' ? pageRef.current : request.context
-      setPage(context)
+      // The label belongs to the page the person is on; opening for another target drops it.
+      setPage(context, sameTarget(pageRef.current, context) && pageRef.current.page === context.page ? labelRef.current : undefined)
       setIsOpen(true)
       setFocusTick((tick) => tick + 1)
       const message = request.task === 'ask' ? request.message : (request.message ?? S.openingMessage[request.task])
@@ -84,8 +89,8 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
     [status, visible, open, setPage, focus],
   )
   const panel = useMemo<AssistantPanelApi>(
-    () => ({ isOpen, focusTick, status, page, conversation, close, ask, openStored }),
-    [isOpen, focusTick, status, page, conversation, close, ask, openStored],
+    () => ({ isOpen, focusTick, status, page, pageLabel, conversation, close, ask, openStored }),
+    [isOpen, focusTick, status, page, pageLabel, conversation, close, ask, openStored],
   )
 
   return (

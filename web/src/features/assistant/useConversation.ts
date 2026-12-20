@@ -47,7 +47,7 @@ export function useConversation(): ConversationApi {
       const controller = new AbortController()
       controllerRef.current = controller
       const conversationId = stateRef.current.conversationId
-      dispatch({ type: 'ask', message: request.message })
+      dispatch({ type: 'ask', message: request.message, at: Date.now() })
       const body = conversationId ? { ...request, conversation_id: conversationId } : request
       streamChat(body, {
         signal: controller.signal,
@@ -55,7 +55,7 @@ export function useConversation(): ConversationApi {
           if (controllerRef.current !== controller) {
             return
           }
-          dispatch({ type: 'event', event })
+          dispatch({ type: 'event', event, at: Date.now() })
           if (event.type === 'done') {
             refreshUse()
           }
@@ -80,7 +80,7 @@ export function useConversation(): ConversationApi {
       return
     }
     controller.abort()
-    dispatch({ type: 'event', event: { type: 'done', reason: 'stopped' } })
+    dispatch({ type: 'event', event: { type: 'done', reason: 'stopped' }, at: Date.now() })
     refreshUse()
   }, [dispatch, refreshUse])
 

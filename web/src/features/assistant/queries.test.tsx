@@ -24,6 +24,8 @@ const status: AssistantStatus = {
   day_used: 3,
   day_cap: 50,
   month_exhausted: false,
+  day_resets_at: '2026-12-21T00:00:00Z',
+  month_resets_at: '2027-01-01T00:00:00Z',
 }
 
 const settings = {

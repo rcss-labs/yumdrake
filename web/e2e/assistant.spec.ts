@@ -113,7 +113,9 @@ test('explain a failed run and follow a citation', async ({ page }) => {
 
   const panel = panelOf(page)
   await expect(panel.getByText('Explain why this run failed.')).toBeVisible()
-  await expect(panel.getByText(/^get_run_log /)).toBeVisible()
+  // What it read is one collapsed line; opened, it lists the steps in plain words.
+  await panel.getByRole('button', { name: /^Read 2 sources/ }).click()
+  await expect(panel.getByText(`Read the log of run #${failedRun}`)).toBeVisible()
   await expect(panel.getByText(/never reported them healthy/)).toBeVisible()
 
   await panel.getByRole('button', { name: 'Citation 1' }).first().click()
@@ -157,6 +159,41 @@ test('ask on Overview', async ({ page }) => {
   await watch.assertClean(page)
 })
 
+test('the panel shows the start state, the answering state and the history', async ({ page }) => {
+  const watch = await signedIn(page, people.asker)
+  await page.goto(`${baseURL}/runs/${failedRun}`)
+  await page.getByRole('button', { name: /^Ask Yumdrake/ }).click()
+  const panel = panelOf(page)
+
+  // Start: where the person is, suggestions with a note, and the read-only footer with today's meter.
+  await expect(panel.getByText('Looking at')).toBeVisible()
+  await expect(panel.getByText(`Run #${failedRun}`, { exact: true })).toBeVisible()
+  await expect(panel.getByRole('heading', { name: 'What do you want to know about this run?' })).toBeVisible()
+  await expect(panel.getByRole('button', { name: /Why did this run fail\?/ })).toBeVisible()
+  await expect(panel.getByText('Reads with your permissions · read-only')).toBeVisible()
+  await expect(panel.getByRole('meter', { name: 'Units used today' })).toBeVisible()
+
+  // Answering: hold the stream back so Stop can be seen; it leaves when the answer ends.
+  await page.route('**/api/v1/assistant/chat', async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 1500))
+    await route.continue()
+  })
+  await ask(page, 'How are things going?')
+  await expect(panel.getByRole('button', { name: 'Stop' })).toBeVisible()
+  await expect(panel.getByText(defaultAnswer)).toBeVisible()
+  await expect(panel.getByRole('button', { name: 'Stop' })).toHaveCount(0)
+  await page.unroute('**/api/v1/assistant/chat')
+
+  // History: the conversation is listed with where it was asked, and opens again.
+  await panel.getByRole('button', { name: 'Recent conversations' }).click()
+  await expect(panel.getByRole('heading', { name: 'Recent conversations' })).toBeVisible()
+  const row = panel.getByRole('listitem').filter({ hasText: 'How are things going?' }).first()
+  await expect(row).toContainText(`Run #${failedRun}`)
+  await row.getByRole('button', { name: /How are things going\?/ }).click()
+  await expect(panel.getByText(defaultAnswer)).toBeVisible()
+  await watch.assertClean(page)
+})
+
 test('confirm a rerun_failed card', async ({ page }) => {
   // Product bug: the assistant's cite and card events carry the citation and the card at the top level, but web/src/features/assistant/stream.ts
   // reads event.citation and event.card, so the panel crashes ("Cannot read properties of undefined (reading 'n')"). Remove this line when it is fixed;
@@ -168,11 +205,17 @@ test('confirm a rerun_failed card', async ({ page }) => {
 
   const panel = panelOf(page)
   await expect(panel.getByText('Review the card and confirm it.')).toBeVisible()
+  // The card says what it would do and as whom, and the answer ends with its rating, copy and cost line.
+  await expect(panel.getByText('Runs as you')).toBeVisible()
+  await expect(panel.getByRole('group', { name: 'Action details' }).getByText(`#${failedRun}`)).toBeVisible()
+  await expect(panel.getByRole('button', { name: 'Helpful' })).toBeVisible()
+  await expect(panel.getByRole('button', { name: 'Copy' })).toBeVisible()
   await panel.getByRole('button', { name: 'Review and confirm' }).click()
   const dialog = page.getByRole('dialog')
   await dialog.getByRole('button', { name: 'Re-run failed' }).click()
 
-  await panel.getByRole('link', { name: /^Run #\d+$/ }).click()
+  await expect(panel.getByText(/^Run #\d+ started$/)).toBeVisible()
+  await panel.getByRole('link', { name: 'View run' }).click()
   await expect(page).toHaveURL(/\/runs\/\d+$/)
   expect(page.url()).not.toContain(`/runs/${failedRun}`)
   await expect(page.getByText('via assistant')).toBeVisible()
@@ -242,11 +285,14 @@ test('budget reached shows the message', async ({ page, browser }) => {
     await person.goto(`${baseURL}/`)
     await pressAskShortcut(person)
     const panel = panelOf(person)
-    // The default answer costs 1 200 units, over the cap of 1 000, so the second question is refused.
+    // The default answer costs 1 200 units, over the cap of 1 000, so the panel then shows the limit state: a notice with
+    // the reset time, a disabled composer and a full meter.
     await ask(person, 'First question')
     await expect(panel.getByText(defaultAnswer)).toBeVisible()
-    await ask(person, 'Second question')
-    await expect(panel.getByText("You have used today's assistant allowance (1,000 units). It resets at", { exact: false })).toBeVisible()
+    await expect(panel.getByRole('status')).toContainText("You have used today's allowance")
+    await expect(panel.getByRole('status')).toContainText('It resets at')
+    await expect(panel.getByLabel('Ask the assistant')).toBeDisabled()
+    await expect(panel.getByRole('meter', { name: 'Units used today' })).toHaveAttribute('data-tone', 'bad')
     await personWatch.assertClean(person)
   } finally {
     await person.context().close()

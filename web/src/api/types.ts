@@ -3050,6 +3050,9 @@ export interface AssistantStatus {
   day_used: number;
   day_cap: number;
   month_exhausted: boolean;
+  /** When today's allowance resets (the next local midnight) and when the month's budget does, RFC 3339 in the installation's time zone; "" when the assistant is not configured. */
+  day_resets_at: string;
+  month_resets_at: string;
 }
 
 /** POST /api/v1/assistant/palette: the person's words from the command palette. */
@@ -3125,7 +3128,7 @@ export interface AssistantCard {
 }
 
 export type AssistantEvent =
-  | { type: "meta"; conversation_id: string; provider: string; model: string }
+  | { type: "meta"; conversation_id: string; provider: string; model: string; request_id?: string }
   | { type: "tool"; name: string; args: string; status: AssistantToolStatus }
   | { type: "text"; delta: string }
   | { type: "cite"; citation: AssistantCitation }
@@ -3140,6 +3143,8 @@ export interface AssistantConversationSummary {
   task: AssistantTask;
   title: string;
   updated_at: string;
+  /** Where the first question was asked; absent on conversations listed by an older assistant. */
+  context?: AssistantPageContext;
 }
 
 export interface AssistantStoredMessage {
@@ -3149,6 +3154,11 @@ export interface AssistantStoredMessage {
   citations: AssistantCitation[];
   cards: AssistantCard[];
   risk?: { level: string; note: string };
+  /** What an assistant message kept since the panel redesign: its ledger row (to rate it by), the model, the tokens and the seconds of the turn. */
+  request_id?: string;
+  model?: string;
+  units?: number;
+  seconds?: number;
 }
 
 export interface AssistantConversation extends AssistantConversationSummary {
