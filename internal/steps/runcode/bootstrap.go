@@ -118,6 +118,9 @@ func Bootstrap(in BootstrapInput) (string, error) {
 	line("# Made by Yumdrake for one run-code step. It holds links that stop working when the step is over.")
 	line("set -eu")
 	line("yd_fail() { yd_status=$1; shift; echo \"yumdrake: $*\" >&2; exit \"$yd_status\"; }")
+	// yd_curl succeeds only on a 2xx answer. It reads the status instead of using -f, because some curl builds
+	// exit 0 after an HTTP error when --retry is set (macOS curl 8.14.1 does), which would let a failed transfer pass.
+	line("yd_curl() { yd_hc=$(curl -sS --retry 3 -w '%%{http_code}' \"$@\") || return 1; case $yd_hc in (2??) return 0;; esac; echo \"curl: the server answered HTTP $yd_hc\" >&2; return 1; }")
 	line("yd_firstlink() { while IFS= read -r yd_line; do case $yd_line in (l*|h*) printf '%%s' \"$yd_line\"; break;; esac; done; }")
 	// yd_checklinks reads the links found in the kept folder $2 (one path per line) and prints the first
 	// that may not be packed as a copy: only a link whose final target is a regular file under the real
@@ -220,7 +223,7 @@ func Bootstrap(in BootstrapInput) (string, error) {
 // read: 412 means the entry changed after the step that made it finished.
 func downloadCommand(i int, d Download, target string) (string, error) {
 	if len(d.Headers) == 0 {
-		return fmt.Sprintf("curl -fsS --retry 3 -o %s %s", target, quote(d.URL)), nil
+		return fmt.Sprintf("yd_curl -o %s %s", target, quote(d.URL)), nil
 	}
 	names := make([]string, 0, len(d.Headers))
 	for name := range d.Headers {
@@ -255,7 +258,7 @@ func writeOutputsUpload(b *strings.Builder, o *OutputsUpload) {
 	fmt.Fprintf(b, "yd_size=$(wc -c < \"$yd_outputs\") || %s\n", fail("could not read the outputs file"))
 	fmt.Fprintf(b, "yd_size=$((yd_size + 0))\n")
 	fmt.Fprintf(b, "[ \"$yd_size\" -le %d ] || %s\n", maxOutputsFileBytes, fail(fmt.Sprintf("the outputs file is larger than %d KiB", maxOutputsFileBytes/1024)))
-	fmt.Fprintf(b, "curl -fsS --retry 3 -T \"$yd_outputs\" %s || %s\n", quote(o.URL), fail("could not upload the outputs file"))
+	fmt.Fprintf(b, "yd_curl -o /dev/null -T \"$yd_outputs\" %s || %s\n", quote(o.URL), fail("could not upload the outputs file"))
 }
 
 func writeKeep(b *strings.Builder, i int, u Upload) {
@@ -286,9 +289,9 @@ func writeKeep(b *strings.Builder, i int, u Upload) {
 	fmt.Fprintf(b, "tar $yd_tarh -czhf %s -C %s . || %s\n", archive, p, fail(quote("could not pack the kept folder "+u.Path)))
 	fmt.Fprintf(b, "yd_link=$(tar -tvzf %s | yd_firstlink)\n", archive)
 	fmt.Fprintf(b, "[ -z \"$yd_link\" ] || yd_fail %d %s \"$yd_link\"\n", StatusKeep, quote("the kept folder "+u.Path+" holds a link, which cannot be kept in the workspace:"))
-	fmt.Fprintf(b, "curl -fsS --retry 3 -T %s %s || %s\n", archive, quote(u.FolderURL), fail(quote("could not upload the kept folder "+u.Path)))
+	fmt.Fprintf(b, "yd_curl -o /dev/null -T %s %s || %s\n", archive, quote(u.FolderURL), fail(quote("could not upload the kept folder "+u.Path)))
 	fmt.Fprintf(b, "elif [ -f %s ]; then\n", p)
-	fmt.Fprintf(b, "curl -fsS --retry 3 -T %s %s || %s\n", p, quote(u.FileURL), fail(quote("could not upload the kept file "+u.Path)))
+	fmt.Fprintf(b, "yd_curl -o /dev/null -T %s %s || %s\n", p, quote(u.FileURL), fail(quote("could not upload the kept file "+u.Path)))
 	fmt.Fprintf(b, "else %s\n", fail(quote("the code did not produce the kept path "+u.Path)))
 	fmt.Fprintf(b, "fi\n")
 }

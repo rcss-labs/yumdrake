@@ -38,7 +38,7 @@ func TestBootstrapTextCoversInputsEnvironmentAndKeeps(t *testing.T) {
 	})
 	for _, want := range []string{
 		"set -eu",
-		"curl -fsS --retry 3",
+		"yd_curl -o",
 		"tar -xzf",
 		"'http://store/files/app.json?sig=1'",
 		"'http://store/dirs/src.tgz?sig=2'",
@@ -46,7 +46,7 @@ func TestBootstrapTextCoversInputsEnvironmentAndKeeps(t *testing.T) {
 		"export YD_ENV",
 		"YD_VAR_API_URL='https://api'",
 		"sh -e",
-		"curl -fsS --retry 3 -T",
+		"yd_curl -o /dev/null -T",
 		"'http://store/put/f?sig=3'",
 		"'http://store/put/d?sig=4'",
 		"-czhf",
@@ -158,6 +158,8 @@ type fakeStore struct {
 	puts    map[string][]byte
 	// ifMatch makes a GET of the path answer 412 unless it sends this If-Match, as S3 does for a signed header.
 	ifMatch map[string]string
+	// putStatus, when set, makes every PUT answer this status and store nothing.
+	putStatus int
 }
 
 func newFakeStore(objects map[string][]byte) (*fakeStore, *httptest.Server) {
@@ -181,6 +183,10 @@ func (s *fakeStore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		_, _ = w.Write(data)
 	case http.MethodPut:
+		if s.putStatus != 0 {
+			http.Error(w, "refused", s.putStatus)
+			return
+		}
 		if r.ContentLength < 0 {
 			http.Error(w, "chunked uploads are refused, as S3 does", http.StatusNotImplemented)
 			return
@@ -221,13 +227,18 @@ func tarGz(t *testing.T, files map[string]string, links map[string]string) []byt
 
 func runScript(t *testing.T, script string) (status int, output string, work string) {
 	t.Helper()
+	return runScriptEnv(t, script)
+}
+
+func runScriptEnv(t *testing.T, script string, env ...string) (status int, output string, work string) {
+	t.Helper()
 	work = t.TempDir()
 	path := filepath.Join(work, "bootstrap.sh")
 	if err := os.WriteFile(path, []byte(script), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command("sh", path) //nolint:gosec // the script under test, in a temp dir
-	cmd.Env = append(os.Environ(), "TMPDIR="+work)
+	cmd.Env = append(append(os.Environ(), "TMPDIR="+work), env...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		var exit *exec.ExitError
@@ -503,4 +514,93 @@ func TestAHeaderValueCannotBreakOutOfItsShellWord(t *testing.T) {
 	if _, err := Bootstrap(BootstrapInput{Downloads: []Download{{Path: "a", URL: "https://x", Headers: map[string]string{"If-Match": "a\nb"}}}}); err == nil {
 		t.Error("a header with a line break was accepted")
 	}
+}
+
+// curlThatAlwaysSucceeds puts a curl on PATH that runs the real one and exits 0
+// whatever happened, as some curl builds do for an HTTP error when --retry is set
+// (seen with macOS curl 8.14.1). The script must not trust curl's exit status.
+func curlThatAlwaysSucceeds(t *testing.T) string {
+	t.Helper()
+	real, err := exec.LookPath("curl")
+	if err != nil {
+		t.Skip("no curl on PATH")
+	}
+	dir := t.TempDir()
+	shim := "#!/bin/sh\n" + strconv.Quote(real) + " \"$@\"\nexit 0\n"
+	if err := os.WriteFile(filepath.Join(dir, "curl"), []byte(shim), 0o700); err != nil { //nolint:gosec // a test shim in a temp dir
+		t.Fatal(err)
+	}
+	return "PATH=" + dir + string(os.PathListSeparator) + os.Getenv("PATH")
+}
+
+func TestBootstrapChecksTheHTTPStatusNotCurlsExitStatus(t *testing.T) {
+	path := curlThatAlwaysSucceeds(t)
+
+	t.Run("a download that answers 404 fails with the download status and the code never runs", func(t *testing.T) {
+		_, server := newFakeStore(nil)
+		defer server.Close()
+		script := mustBootstrap(t, BootstrapInput{
+			Downloads: []Download{{Path: "gone.txt", URL: server.URL + "/files/gone.txt"}},
+			Code:      "echo ran > ran.txt\n",
+		})
+		status, output, work := runScriptEnv(t, script, path)
+		if status != StatusDownload {
+			t.Errorf("status = %d, want %d\n%s", status, StatusDownload, output)
+		}
+		if ran, _ := filepath.Glob(filepath.Join(work, "*", "ws", "ran.txt")); len(ran) != 0 {
+			t.Error("the code ran after a failed download")
+		}
+	})
+
+	t.Run("a kept file whose upload is refused fails with the keep status", func(t *testing.T) {
+		store, server := newFakeStore(nil)
+		store.putStatus = http.StatusForbidden
+		defer server.Close()
+		script := mustBootstrap(t, BootstrapInput{
+			Code:    "echo hi > out.txt\n",
+			Uploads: []Upload{{Path: "out.txt", FileURL: server.URL + "/put/f", FolderURL: server.URL + "/put/d"}},
+		})
+		status, output, _ := runScriptEnv(t, script, path)
+		if status != StatusKeep {
+			t.Errorf("status = %d, want %d\n%s", status, StatusKeep, output)
+		}
+	})
+
+	t.Run("an outputs file whose upload is refused fails with the keep status", func(t *testing.T) {
+		store, server := newFakeStore(nil)
+		store.putStatus = http.StatusForbidden
+		defer server.Close()
+		script := mustBootstrap(t, BootstrapInput{Code: "true\n", Outputs: &OutputsUpload{URL: server.URL + "/put/outputs"}})
+		status, output, _ := runScriptEnv(t, script, path)
+		if status != StatusKeep {
+			t.Errorf("status = %d, want %d\n%s", status, StatusKeep, output)
+		}
+	})
+
+	t.Run("a start command whose script download answers 404 fails with the fetch status and runs nothing", func(t *testing.T) {
+		_, server := newFakeStore(map[string][]byte{})
+		defer server.Close()
+		work := t.TempDir()
+		cmd := exec.Command("sh", "-c", startCommand(server.URL+"/scripts/gone.sh")) //nolint:gosec // the command under test
+		cmd.Env = append(os.Environ(), "TMPDIR="+work, path)
+		out, err := cmd.CombinedOutput()
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || exit.ExitCode() != StatusFetch {
+			t.Errorf("err = %v, want exit %d\n%s", err, StatusFetch, out)
+		}
+	})
+
+	t.Run("a kept folder whose upload is refused fails with the keep status", func(t *testing.T) {
+		store, server := newFakeStore(nil)
+		store.putStatus = http.StatusForbidden
+		defer server.Close()
+		script := mustBootstrap(t, BootstrapInput{
+			Code:    "mkdir dist && echo hi > dist/a.txt\n",
+			Uploads: []Upload{{Path: "dist", FileURL: server.URL + "/put/f", FolderURL: server.URL + "/put/d"}},
+		})
+		status, output, _ := runScriptEnv(t, script, path)
+		if status != StatusKeep {
+			t.Errorf("status = %d, want %d\n%s", status, StatusKeep, output)
+		}
+	})
 }

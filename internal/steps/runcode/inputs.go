@@ -347,8 +347,7 @@ func (l *leg) prepare(spot int, inputs []input, vars []Var) (prepared, *queue.Ou
 	}
 	// If the script is cut short, sh would run what arrived: it goes to a file
 	// first, and a failed download is its own exit status.
-	p.command = fmt.Sprintf(`f=$(mktemp "${TMPDIR:-/tmp}/yd-boot.XXXXXX") || exit %[1]d; curl -fsS --retry 3 -o "$f" %[2]s || exit %[1]d; exec sh "$f"`,
-		StatusFetch, quote(remember(link)))
+	p.command = startCommand(remember(link))
 	if len(p.command) > maxOverrideChars-200 {
 		out := end("failed", "the task's start command is longer than ECS allows",
 			fmt.Sprintf("%d characters; ECS allows %d for all overrides", len(p.command), maxOverrideChars))
@@ -356,4 +355,13 @@ func (l *leg) prepare(spot int, inputs []input, vars []Var) (prepared, *queue.Ou
 	}
 	l.links = append(l.links, p.links...)
 	return p, nil
+}
+
+// startCommand is the task's start command: it downloads the script at link to
+// a file and runs it. The HTTP status is read rather than curl's exit status,
+// because some curl builds exit 0 after an HTTP error when --retry is set, and
+// sh would then run the error page.
+func startCommand(link string) string {
+	return fmt.Sprintf(`f=$(mktemp "${TMPDIR:-/tmp}/yd-boot.XXXXXX") || exit %[1]d; c=$(curl -sS --retry 3 -o "$f" -w '%%{http_code}' %[2]s) || exit %[1]d; case $c in (2??) ;; (*) echo "curl: the server answered HTTP $c" >&2; exit %[1]d;; esac; exec sh "$f"`,
+		StatusFetch, quote(link))
 }
