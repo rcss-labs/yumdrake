@@ -458,10 +458,20 @@ func BuildWithInputs(job spec.Job, inv spec.Inventory, envName string, sel Selec
 					add("step %q for service %q: %v", step.Name, c.service, err)
 					continue
 				}
+				// A version that holds "/" (a branch) is checked on every step, since
+				// it may reach a field that cannot take it.
+				slashVersion := strings.Contains(c.version, "/")
+				if slashVersion {
+					for _, problem := range step.SlashVersionProblems() {
+						add("step %q for service %q: %s", step.Name, c.service, problem)
+					}
+				}
 				if usesInput(step) {
 					for _, problem := range step.EmptiedByInputs(values) {
 						add("step %q for service %q: %s", step.Name, c.service, problem)
 					}
+				}
+				if slashVersion || usesInput(step) {
 					for _, problem := range expanded.CheckExpanded() {
 						add("step %q for service %q: %s", step.Name, c.service, problem)
 					}

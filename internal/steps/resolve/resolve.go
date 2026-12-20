@@ -450,6 +450,21 @@ func targetsOf(rawSelection []byte, job spec.Job, inv spec.Inventory, environmen
 				applies, err := step.RunsFor(entry, values)
 				return err != nil || applies
 			}
+			if strings.Contains(version, "/") {
+				// A branch version cannot become an image tag, an S3 key or a URL path.
+				var problems []string
+				for _, step := range job.AllSteps() {
+					if step.Group != group || !runs(step) {
+						continue
+					}
+					for _, problem := range step.SlashVersionProblems() {
+						problems = append(problems, fmt.Sprintf("step %q for service %q: %s", step.Name, name, problem))
+					}
+				}
+				if len(problems) > 0 {
+					return nil, errors.New(strings.Join(problems, "\n"))
+				}
+			}
 			shutdown, resume, resumeCount := coverage(job, group, runs)
 			work := job.ServiceWorkFor(group, runs)
 			scale := groupHasStep(job, group, "ecs-scale", runs)
