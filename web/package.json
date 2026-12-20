@@ -13,6 +13,7 @@
     "preview": "vite preview",
     "lint": "eslint . --max-warnings 0 && tsc --noEmit && tsc --noEmit -p tsconfig.e2e.json",
     "test": "vitest run",
+    "test:critical": "vitest run --config vitest.critical.config.ts",
     "test:e2e": "playwright test"
   },
   "dependencies": {

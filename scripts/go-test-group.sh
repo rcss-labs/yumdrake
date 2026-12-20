@@ -15,11 +15,14 @@ Usage:
   scripts/go-test-group.sh list SUITE GROUP
   scripts/go-test-group.sh run SUITE GROUP [go test flags...]
 
-  SUITE  integration or e2e (the build tag; also passed to go test as -tags SUITE)
+  SUITE  integration or e2e (the build tag; also passed to go test as -tags SUITE), or one of the critical suites:
+         critical-unit (no tag), critical-integration (tag integration), critical-e2e (tag e2e). The critical suites
+         are an allow-list (see the end of scripts/test-groups.conf): what every pull request runs.
   GROUP  a slug from scripts/test-groups.conf, or "all" for every group of the suite
 
   groups  print the group slugs of the suite
-  check   fail if two groups claim one test, a group claims nothing, or a test is claimed by no group
+  check   fail if two groups claim one test, a group claims nothing, or a test is claimed by no group (the critical
+          suites need not claim every test, but every row must match a test)
   list    print "<package dir> <test name>" for the group
   run     run the group's tests; go test flags (-race -count=1 -timeout 25m ...) are passed through
 
@@ -61,9 +64,14 @@ esac
 suite="$1"
 shift
 case "$suite" in
-integration | e2e) ;;
-*) die_usage "SUITE must be integration or e2e" ;;
+integration | e2e) tag="$suite" ;;
+critical-unit) tag="" ;;
+critical-integration) tag="integration" ;;
+critical-e2e) tag="e2e" ;;
+*) die_usage "SUITE must be integration, e2e, critical-unit, critical-integration or critical-e2e" ;;
 esac
+critical=0
+case "$suite" in critical-*) critical=1 ;; esac
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 conf="$script_dir/test-groups.conf"
@@ -74,7 +82,7 @@ conf="$script_dir/test-groups.conf"
 repo_root="$(cd "$script_dir/.." && pwd)"
 
 if [ "$command_name" = "groups" ]; then
-	awk -v suite="$suite" '$1 == suite {print $2}' "$conf"
+	awk -v suite="$suite" '$1 == suite && $0 !~ /^[[:space:]]*#/ {print $2}' "$conf" | awk '!seen[$0]++'
 	exit 0
 fi
 
@@ -86,9 +94,9 @@ flags=("$@")
 # Every test function in every test file go list builds under the suite tag, as
 # "<package dir> <file> <tagged 0|1> <test name>"; tagged is 1 when the file's //go:build line needs the suite tag.
 # shellcheck disable=SC2016 # the Go template and the awk program are meant to stay literal
-table="$(cd "$repo_root" && go list -tags "$suite" -f '{{$d := .Dir}}{{range .TestGoFiles}}{{$d}}/{{.}}{{"\n"}}{{end}}{{range .XTestGoFiles}}{{$d}}/{{.}}{{"\n"}}{{end}}' ./... |
+table="$(cd "$repo_root" && go list -tags "$tag" -f '{{$d := .Dir}}{{range .TestGoFiles}}{{$d}}/{{.}}{{"\n"}}{{end}}{{range .XTestGoFiles}}{{$d}}/{{.}}{{"\n"}}{{end}}' ./... |
 	sed '/^$/d' | sort -u |
-	xargs -r awk -v suite="$suite" -v root="$repo_root/" '
+	xargs -r awk -v suite="$tag" -v root="$repo_root/" '
 		function flush() {
 			if (file == "") return
 			dir = file
@@ -98,10 +106,10 @@ table="$(cd "$repo_root" && go list -tags "$suite" -f '{{$d := .Dir}}{{range .Te
 			sub(/^.*\//, "", base)
 			for (i = 1; i <= n; i++) print dir, base, tagged, names[i]
 		}
-		FNR == 1 { flush(); file = FILENAME; n = 0; tagged = 0; seen = 0 }
+		FNR == 1 { flush(); file = FILENAME; n = 0; tagged = (suite == "") ? 1 : 0; seen = 0 }
 		!seen && /^\/\/go:build / {
 			seen = 1
-			if ($0 ~ ("(^|[^!A-Za-z0-9_])" suite "([^A-Za-z0-9_]|$)")) tagged = 1
+			if (suite == "" || $0 ~ ("(^|[^!A-Za-z0-9_])" suite "([^A-Za-z0-9_]|$)")) tagged = 1
 		}
 		/^func Test[A-Za-z0-9_]*\(/ {
 			name = $2
@@ -114,7 +122,7 @@ table="$(cd "$repo_root" && go list -tags "$suite" -f '{{$d := .Dir}}{{range .Te
 # Assigns every selected test to its group: "<group> <package dir> <test name>". A test claimed twice or by no group
 # is reported on stderr and makes the function fail.
 assign() {
-	awk -v suite="$suite" '
+	awk -v suite="$suite" -v critical="$critical" '
 		FNR == NR {
 			if ($1 != suite || $0 ~ /^[[:space:]]*#/) next
 			ng++
@@ -127,17 +135,25 @@ assign() {
 			claims = 0; owner = ""
 			for (g = 1; g <= ng; g++) {
 				if (files[g] == "REST") continue
-				if (dir ~ ("^(" pkg[g] ")$") && base ~ files[g]) { claims++; owner = owner " " slug[g]; first = slug[g] }
+				if (!(dir ~ ("^(" pkg[g] ")$"))) continue
+				if (files[g] == "ALL") hit = 1
+				else if (files[g] ~ /^tests:/) hit = (name ~ ("^" substr(files[g], 7) "$"))
+				else hit = (base ~ files[g])
+				if (hit) { claims++; owner = owner " " slug[g]; first = slug[g]; firstg = g; rowhits[g]++ }
 			}
 			if (claims > 1) { printf "overlap: %s %s is claimed by:%s\n", dir, name, owner > "/dev/stderr"; bad = 1; next }
-			if (claims == 1) { print first, dir, name; next }
+			if (claims == 1) { print first, dir, name, (suite == "critical-unit" && files[firstg] == "ALL") ? 1 : 0; next }
+			if (critical) next
 			for (g = 1; g <= ng; g++) {
 				if (files[g] == "REST" && dir ~ ("^(" pkg[g] ")$")) { print slug[g], dir, name; found = 1; break }
 			}
 			if (!found) { printf "unclaimed: %s %s is in no group\n", dir, name > "/dev/stderr"; bad = 1 }
 			found = 0
 		}
-		END { exit bad }
+		END {
+			if (critical) for (g = 1; g <= ng; g++) if (!rowhits[g]) { printf "no test: the %s row \"%s %s\" matches nothing\n", suite, pkg[g], files[g] > "/dev/stderr"; bad = 1 }
+			exit bad
+		}
 	' "$conf" <(printf '%s\n' "$table") | sort -u
 }
 
@@ -146,7 +162,7 @@ if ! assigned="$(assign)"; then
 	exit 3
 fi
 
-slugs="$(awk -v suite="$suite" '$1 == suite && $0 !~ /^[[:space:]]*#/ {print $2}' "$conf")"
+slugs="$(awk -v suite="$suite" '$1 == suite && $0 !~ /^[[:space:]]*#/ {print $2}' "$conf" | awk '!seen[$0]++')"
 if [ -z "$slugs" ]; then
 	echo "go-test-group: no groups for $suite in $conf" >&2
 	exit 3
@@ -173,6 +189,7 @@ check)
 	for slug in $slugs; do
 		printf '%s\n' "$assigned" | awk -v s="$slug" '$1 == s {t++; p[$2]=1} END {n=0; for (d in p) n++; printf "go-test-group: %-14s %4d tests in %d packages\n", s, t, n}'
 	done
+	[ "$critical" -eq 0 ] || echo "go-test-group: critical suite: the tests no row claims are left to the full tier"
 	echo "go-test-group: $suite groups cover $(printf '%s\n' "$assigned" | wc -l | tr -d ' ') tests, each exactly once"
 	exit 0
 	;;
@@ -182,7 +199,9 @@ list)
 	;;
 esac
 
-selected="$(printf '%s\n' "$assigned" | awk -v s="$group" 's == "all" || $1 == s {print $2, $3}')"
+selected="$(printf '%s\n' "$assigned" | awk -v s="$group" '(s == "all" || $1 == s) && $4 != 1 {print $2, $3}')"
+# critical-unit rows that name a whole package run it as it is, with no -run.
+whole_packages="$(printf '%s\n' "$assigned" | awk -v s="$group" '(s == "all" || $1 == s) && $4 == 1 {print "./" $2}' | sort -u)"
 
 # "<key> <package dir> <test name>": packages that would also run a selected test of another package by name get a
 # call of their own (key "own:<dir>"); the rest share one call (key "shared").
@@ -204,8 +223,14 @@ plan="$(awk '
 # One regex is one argument, and Linux caps one argument at 128 KiB, so many tests run in several go test calls.
 chunk_bytes=60000
 rc=0
-total="$(printf '%s\n' "$selected" | wc -l | tr -d ' ')"
-echo "go-test-group: $suite group $group runs $total tests"
+total=0
+[ -z "$selected" ] || total="$(printf '%s\n' "$selected" | wc -l | tr -d ' ')"
+echo "go-test-group: $suite group $group runs $total tests by name and $(printf '%s\n' "$whole_packages" | awk 'NF' | wc -l | tr -d ' ') whole packages"
+if [ -n "$whole_packages" ]; then
+	wholes=()
+	while IFS= read -r dir; do wholes+=("$dir"); done <<<"$whole_packages"
+	(cd "$repo_root" && go test ${tag:+-tags "$tag"} ${flags[@]+"${flags[@]}"} "${wholes[@]}") || rc=1
+fi
 while IFS= read -r key; do
 	[ -n "$key" ] || continue
 	rows="$(printf '%s\n' "$plan" | awk -v k="$key" '$1 == k')"
@@ -217,7 +242,7 @@ while IFS= read -r key; do
 		END { if (cur != "") print cur }')"
 	while IFS= read -r names; do
 		[ -n "$names" ] || continue
-		(cd "$repo_root" && go test -tags "$suite" ${flags[@]+"${flags[@]}"} -run "^($names)\$" "${packages[@]}") || rc=1
+		(cd "$repo_root" && go test -tags "$tag" ${flags[@]+"${flags[@]}"} -run "^($names)\$" "${packages[@]}") || rc=1
 	done <<<"$regexes"
-done < <(printf '%s\n' "$plan" | awk '{print $1}' | sort -u)
+done < <(printf '%s\n' "$plan" | awk 'NF {print $1}' | sort -u)
 exit "$rc"

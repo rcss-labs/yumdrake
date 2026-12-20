@@ -84,6 +84,7 @@ Run `make help` for the list.
 | `compose-check` | Runs the production Compose setup for real: sign-in, restart, the HTTPS front. |
 | `demo`, `demo-down`, `demo-check` | The demo, and a script that exercises it end to end. |
 | `tf-check` | `terraform fmt -check` and `terraform validate` of the example. Never plans or applies; needs no credentials. |
+| `test-critical`, `test-integration-critical`, `test-e2e-critical`, `web-test-critical` | The critical tier of the tests below (see "Critical and full tests"). |
 | `web-install`, `web-lint`, `web-test`, `web-build`, `web-e2e` | The web application: install, lint and type-check, unit tests, production build, browser test. |
 
 ## Tests
@@ -100,24 +101,33 @@ Run `make help` for the list.
 
 Write a test first for a bug fix or a change in behaviour, watch it fail for the right reason, and then make it pass. Test what a person or a caller can observe, not how the code is arranged. A refactor that existing tests already cover needs no new test.
 
+### Critical and full tests
+
+Every pull request runs only the critical tests. The commands above run every test; the full suite runs by hand and nightly (`.github/workflows/full.yml`). A test is critical only when its file is on an allow-list, so a new test is full-only until someone lists it:
+
+- Go: the rows of the `critical-unit`, `critical-integration` and `critical-e2e` suites at the end of `scripts/test-groups.conf` (a package, a file pattern, or for end-to-end tests a test-name pattern). `scripts/go-test-group.sh check critical-unit` (or `critical-integration`, `critical-e2e`) fails when a row matches no test or two rows claim one test.
+- Web unit tests: the `include` list in `web/vitest.critical.config.ts`.
+- The browser test (`make web-e2e`) and the high-availability, smoke and Compose checks are not critical.
+
+List a test when it guards data loss, a wrong deploy target, sign-in or permissions, a migration, run or approval state, or the main deploy path. Everything else stays full-only.
+
 ## CI
 
-The GitHub Actions workflow `.github/workflows/ci.yml` runs on every pull request and every push to `main`:
+The GitHub Actions workflow `.github/workflows/ci.yml` runs on every pull request and every push to `main`, with the critical tests only:
 
 | Job | Runs |
 | --- | --- |
-| `lint` | `make lint` |
-| `test` | `make test` |
-| `integration` | `make test-integration` and `make test-e2e` |
-| `smoke` | `make smoke` |
+| `lint` | `make lint` (every build tag, so full-only test files are still linted) |
+| `test` | `make test-critical` |
+| `integration` | `make test-integration-critical` (groups `api-store` and `engine-services`) and `make test-e2e-critical` |
 | `terraform` | `make tf-check` |
-| `web` | `make web-install web-lint web-test web-build` |
-| `web-e2e` | `make web-e2e` (`aws-runs.spec.ts` is skipped) |
-| `system` | `make compose-check` |
+| `web` | `make web-install web-lint web-test-critical web-build` |
+
+`.github/workflows/full.yml` runs everything: `make test`, every integration group, `make test-e2e`, the high-availability chaos test, `make smoke`, `make compose-check`, `make web-test` and `make web-e2e` (`aws-runs.spec.ts` is skipped). Start it from the Actions tab (Run workflow); it also runs nightly.
 
 The server workflow skips work that cannot be affected. A job named `changes` lists the changed files (the pull request's, or for a push to `main` the commits since the previous push) and decides with `scripts/ci-changed-code.sh`:
 
-- Only docs, `LICENSE` and `deploy/terraform/` changed: the integration, `smoke`, `web-e2e` and `system` jobs are skipped. The how-to guides and `yaml-reference.md` in `Yumdrake Docs/` still count as code, because they are compiled into the web application.
+- Only docs, `LICENSE` and `deploy/terraform/` changed: the integration jobs are skipped. The how-to guides and `yaml-reference.md` in `Yumdrake Docs/` still count as code, because they are compiled into the web application.
 - Only the CLI changed (`cli/`, `.github/workflows/cli.yml`, `.github/workflows/cli-release.yml`): everything except `changes` is skipped, because the CLI has its own workflow.
 - The `Makefile`, `.golangci.yml` and the scripts are shared, so a change to them runs everything.
 - If the changed files cannot be worked out (a new branch, a forced push), everything runs.
