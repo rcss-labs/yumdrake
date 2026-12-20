@@ -2,9 +2,11 @@ package claude
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/rcss-labs/yumdrake/assistant/internal/provider"
+	"github.com/rcss-labs/yumdrake/assistant/internal/tools"
 )
 
 func sampleRequest() provider.Request {
@@ -160,5 +162,99 @@ func TestParamsLeavesToolChoiceUnsetByDefault(t *testing.T) {
 	body := marshalParams(t, sampleRequest())
 	if _, ok := body["tool_choice"]; ok {
 		t.Errorf("request carries tool_choice without a named tool: %v", body["tool_choice"])
+	}
+}
+
+// strictUnsupported are the keywords strict tool use rejects with a 400.
+var strictUnsupported = []string{
+	"minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf",
+	"minLength", "maxLength", "maxItems", "uniqueItems",
+}
+
+func convertedSchema(t *testing.T, def provider.ToolDef) map[string]any {
+	t.Helper()
+	body := marshalParams(t, provider.Request{Tools: []provider.ToolDef{def}})
+	return body["tools"].([]any)[0].(map[string]any)["input_schema"].(map[string]any)
+}
+
+func TestToolSchemaDropsKeywordsStrictRejects(t *testing.T) {
+	schema := convertedSchema(t, provider.ToolDef{Name: "t", Description: "d", Schema: json.RawMessage(`{
+		"type":"object",
+		"properties":{
+			"limit":{"type":"integer","minimum":1,"maximum":50,"description":"Page size."},
+			"name":{"type":"string","minLength":2,"maxLength":10,"enum":["ab","cd"]},
+			"ids":{"type":"array","maxItems":5,"items":{"type":"integer","minimum":0,"maximum":9}},
+			"nested":{"type":"object","properties":{"n":{"type":"integer","minimum":3}},"required":["n"],"additionalProperties":false}
+		},
+		"required":["limit"],
+		"additionalProperties":false}`)})
+
+	raw, _ := json.Marshal(schema)
+	for _, keyword := range strictUnsupported {
+		if strings.Contains(string(raw), `"`+keyword+`"`) {
+			t.Errorf("schema still carries %q: %s", keyword, raw)
+		}
+	}
+	props := schema["properties"].(map[string]any)
+	limit := props["limit"].(map[string]any)
+	if limit["type"] != "integer" || limit["description"] != "Page size. Minimum 1. Maximum 50." {
+		t.Errorf("limit = %v", limit)
+	}
+	if name := props["name"].(map[string]any); name["enum"] == nil || name["description"] != "Min length 2. Max length 10." {
+		t.Errorf("name = %v", name)
+	}
+	ids := props["ids"].(map[string]any)
+	if item := ids["items"].(map[string]any); item["type"] != "integer" || item["description"] != "Minimum 0. Maximum 9." {
+		t.Errorf("items = %v", item)
+	}
+	if ids["description"] != "Max items 5." {
+		t.Errorf("ids = %v", ids)
+	}
+	nested := props["nested"].(map[string]any)
+	if nested["additionalProperties"] != false || nested["required"] == nil {
+		t.Errorf("nested lost structure: %v", nested)
+	}
+	if schema["additionalProperties"] != false || schema["required"] == nil {
+		t.Errorf("top level lost structure: %v", schema)
+	}
+}
+
+func TestToolSchemaDropsKeywordsInsideCombinatorsAndDefs(t *testing.T) {
+	schema := convertedSchema(t, provider.ToolDef{Name: "t", Schema: json.RawMessage(`{
+		"type":"object",
+		"properties":{"x":{"anyOf":[{"type":"integer","minimum":1},{"type":"null"}]}},
+		"$defs":{"d":{"type":"string","maxLength":4}}}`)})
+	raw, _ := json.Marshal(schema)
+	for _, keyword := range strictUnsupported {
+		if strings.Contains(string(raw), `"`+keyword+`"`) {
+			t.Errorf("schema still carries %q: %s", keyword, raw)
+		}
+	}
+}
+
+// TestEveryRegisteredToolSchemaIsStrictSafe keeps a future tool from reintroducing a keyword strict tool use rejects.
+func TestEveryRegisteredToolSchemaIsStrictSafe(t *testing.T) {
+	for _, tool := range tools.All(tools.Deps{}) {
+		def := tool.Def()
+		raw, _ := json.Marshal(convertedSchema(t, def))
+		var walk func(node any, path string)
+		walk = func(node any, path string) {
+			switch n := node.(type) {
+			case map[string]any:
+				for key, value := range n {
+					for _, bad := range strictUnsupported {
+						if key == bad && path != "properties" {
+							t.Errorf("tool %s: %s carries %q: %s", def.Name, path, key, raw)
+						}
+					}
+					walk(value, key)
+				}
+			case []any:
+				for _, value := range n {
+					walk(value, path)
+				}
+			}
+		}
+		walk(convertedSchema(t, def), "$")
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"reflect"
 	"strings"
 	"sync"
@@ -823,6 +824,30 @@ func TestRiskLineAfterToolOnlyCall(t *testing.T) {
 			}
 			if s.rec.text() != out.Text {
 				t.Fatalf("streamed text %q differs from outcome %q", s.rec.text(), out.Text)
+			}
+		})
+	}
+}
+
+func TestProviderErrorIsLogged(t *testing.T) {
+	inner := errors.New("ValidationException: tools.2.custom is not supported")
+	for name, p := range map[string]failingProvider{
+		"open":   {openErr: &provider.Error{Provider: "bedrock", Status: 400, Err: inner}},
+		"stream": {streamErr: fmt.Errorf("wrapped: %w", inner)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var buf strings.Builder
+			l := Loop{Provider: p, ProviderName: "bedrock", Model: "m-1", RequestID: "req-7",
+				Log: slog.New(slog.NewTextHandler(&buf, nil))}
+			l.Run(context.Background(), nil, "tell me secret-prompt-text", (&recorder{}).emit)
+			line := buf.String()
+			for _, want := range []string{"level=ERROR", "request_id=req-7", "provider=bedrock", "model=m-1", "ValidationException"} {
+				if !strings.Contains(line, want) {
+					t.Errorf("log lacks %q: %s", want, line)
+				}
+			}
+			if strings.Contains(line, "secret-prompt-text") {
+				t.Errorf("log carries prompt content: %s", line)
 			}
 		})
 	}

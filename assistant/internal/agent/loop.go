@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"regexp"
 	"strconv"
 	"strings"
@@ -61,6 +62,9 @@ type Loop struct {
 	MaxOutput    int
 	// Task is the task name; only plan_summary has its first line read as a risk line.
 	Task string
+	// RequestID and Log let a provider failure be logged with the request it belongs to; a nil Log discards it.
+	RequestID string
+	Log       *slog.Logger
 }
 
 // Outcome is what a turn produced, as the conversation store keeps it.
@@ -200,9 +204,15 @@ func (t *turn) interrupted() bool {
 	return true
 }
 
-func (t *turn) providerFailed() {
+// providerFailed ends the turn with the generic message the user sees and logs the real error for operators. The
+// error text carries the provider's status and message, never the prompt or credentials.
+func (t *turn) providerFailed(err error) {
 	if t.interrupted() {
 		return
+	}
+	if log := t.loop.Log; log != nil {
+		log.Error("provider call failed", "request_id", t.loop.RequestID, "provider", t.loop.ProviderName,
+			"model", t.loop.Model, "error", err.Error())
 	}
 	t.fail(errorCodeProvider, upperFirst(providerWord(t.loop.ProviderName))+" could not answer. Try again.")
 	t.finish(wire.DoneError)
@@ -281,7 +291,7 @@ func (t *turn) callModel(defs []provider.ToolDef) modelResult {
 	}
 	stream, err := t.loop.Provider.Stream(t.ctx, req)
 	if err != nil {
-		t.providerFailed()
+		t.providerFailed(err)
 		return modelResult{}
 	}
 	defer func() { _ = stream.Close() }()
@@ -308,7 +318,7 @@ func (t *turn) callModel(defs []provider.ToolDef) modelResult {
 			break
 		}
 		if nextErr != nil {
-			t.providerFailed()
+			t.providerFailed(nextErr)
 			return modelResult{}
 		}
 		switch ev.Kind {
