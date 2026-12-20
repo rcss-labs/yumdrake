@@ -1,0 +1,18 @@
+.ui-meter {
+  height: 6px;
+  border-radius: var(--r-sm);
+  background: var(--raised);
+  overflow: hidden;
+}
+.ui-meter-fill {
+  height: 100%;
+  border-radius: var(--r-sm);
+  background: var(--accent);
+  transition: width 0.3s var(--ease);
+}
+.ui-meter[data-tone='warn'] .ui-meter-fill {
+  background: var(--wait);
+}
+.ui-meter[data-tone='bad'] .ui-meter-fill {
+  background: var(--bad);
+}

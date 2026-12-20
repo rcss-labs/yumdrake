@@ -1,0 +1,70 @@
+.ui-donut {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 24px;
+  min-width: 0;
+}
+.ui-donut-chart {
+  flex: none;
+}
+.ui-donut-chart circle {
+  fill: none;
+  stroke-width: 13;
+}
+.ui-donut-track {
+  stroke: var(--raised);
+}
+.ui-donut-empty {
+  stroke: var(--line2);
+  stroke-dasharray: 2 3;
+}
+.ui-donut-legend {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  flex: 1 1 160px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.ui-donut-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 28px;
+  padding: 0 8px;
+  margin: 0 -8px;
+  border: 0;
+  border-radius: var(--r);
+  background: transparent;
+  color: var(--ink);
+  font-size: 13px;
+  text-align: left;
+}
+.ui-donut-row-button {
+  cursor: pointer;
+}
+.ui-donut-row-button:hover {
+  background: var(--raised);
+}
+.ui-donut-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--r-sm);
+}
+.ui-donut-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink2);
+}
+.ui-donut-value {
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+}

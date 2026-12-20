@@ -10,6 +10,9 @@ body {
   --ink2: #474F5C;
   --ink3: #646C79;
   --accent: #1F5FD1;
+  /* Lighter blues for the second and third series of a chart. */
+  --accent-2: #6C93E0;
+  --accent-3: #A9C1EE;
   --ok: #1E9E5A;
   --ok-t: #0F6B3A;
   --ok-b: #E3F3EA;
