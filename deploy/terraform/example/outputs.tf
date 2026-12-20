@@ -80,6 +80,6 @@ output "run_code_secrets_policy_json" {
 }
 
 output "assistant_task_role_arn" {
-  description = "ARN of the assistant's task role (null unless assistant_enabled). Its policy allows only bedrock:InvokeModel and bedrock:InvokeModelWithResponseStream on the foundation-model ARNs of assistant_bedrock_model_ids, and secretsmanager:GetSecretValue under assistant_secrets_prefix."
+  description = "ARN of the assistant's task role (null unless assistant_enabled). Its policy allows only bedrock:InvokeModel and bedrock:InvokeModelWithResponseStream on the foundation-model ARNs of assistant_bedrock_model_ids, secretsmanager:GetSecretValue under assistant_secrets_prefix, and pricing:GetProducts (the public price list; it has no resource-level permissions)."
   value       = var.assistant_enabled ? aws_iam_role.assistant_task[0].arn : null
 }

@@ -248,10 +248,11 @@ The assistant is off by default: `assistant_enabled` is `false`, and with it `fa
 
 The assistant runs as one Fargate task in the private subnets, with a read-only root file system, its own log group `/<name>/assistant`, and no load balancer. It is not behind the public load balancer, so its traffic stays inside the VPC.
 
-Its task role has exactly two permissions:
+Its task role has exactly three permissions:
 
 - `bedrock:InvokeModel` and `bedrock:InvokeModelWithResponseStream` on the foundation-model ARNs of the models in `assistant_bedrock_model_ids`, in the deployment's region. With `assistant_bedrock_global_profiles = true`, also on the global inference profile of each (`global.<id>`) and on the model in the regions that profile may use: current Claude models are offered on Bedrock only through inference profiles, and a global profile may serve a call from any commercial AWS region. No other profile and no other model.
 - `secretsmanager:GetSecretValue` on the secrets whose names start with `assistant_secrets_prefix`.
+- `pricing:GetProducts` on all resources. The assistant reads the public AWS price list to look up what each Bedrock model costs, so nobody types a price. The action has no resource-level permissions and reads public data only.
 
 Its execution role reads only the two secrets the assistant needs: its database password and its shared key.
 

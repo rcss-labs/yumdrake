@@ -83,8 +83,8 @@ resource "aws_iam_role" "assistant_task" {
   assume_role_policy = data.aws_iam_policy_document.tasks_trust.json
 }
 
-# The whole of what the assistant may do in AWS: invoke the listed models and
-# read its own secrets. Each model is one foundation-model ARN of this region,
+# The whole of what the assistant may do in AWS: invoke the listed models, read
+# its own secrets and read the public AWS price list (to look up what the models cost). Each model is one foundation-model ARN of this region,
 # unless assistant_bedrock_global_profiles also allows its global inference
 # profile; the secrets are those under the one prefix.
 data "aws_iam_policy_document" "assistant_task" {
@@ -125,6 +125,14 @@ data "aws_iam_policy_document" "assistant_task" {
     sid       = "ReadOwnSecretsOnly"
     actions   = ["secretsmanager:GetSecretValue"]
     resources = ["arn:${local.partition}:secretsmanager:${var.region}:${local.account_id}:secret:${var.assistant_secrets_prefix}*"] # *: the random suffix Secrets Manager adds to a secret's ARN
+  }
+
+  # The Bedrock model prices come from the AWS Price List API. pricing:GetProducts reads public price
+  # data only and has no resource-level permissions, so a wildcard is the only resource it accepts.
+  statement {
+    sid       = "ReadPublicPriceList"
+    actions   = ["pricing:GetProducts"]
+    resources = ["*"]
   }
 }
 

@@ -45,12 +45,13 @@ no action, resource or principal wildcard.
 | 13e | migrate execution (only with `assistant_enabled`) | ReadAssistantDatabasePassword | `secretsmanager:GetSecretValue` | the `assistant-database` secret, which ECS injects into the migrate task as `YUMDRAKE_ASSISTANT_DATABASE_PASSWORD` | none |
 | 73 | assistant task (only with `assistant_enabled`) | InvokeListedModelsOnly | `bedrock:InvokeModel`, `bedrock:InvokeModelWithResponseStream` | `arn:aws:bedrock:<region>::foundation-model/<id>` for each id in `assistant_bedrock_model_ids`; this region only | none. The ids are validated (`anthropic.` prefix, no `:` or `/`), so there is no inference-profile ARN and no wildcard |
 | 74 | assistant task (only with `assistant_enabled`) | ReadOwnSecretsOnly | `secretsmanager:GetSecretValue` | `secret:<assistant_secrets_prefix>*` in this account and region | `*`: the random suffix Secrets Manager adds to an ARN, as 11k |
+| 75 | assistant task (only with `assistant_enabled`) | ReadPublicPriceList | `pricing:GetProducts` | `*` | `*`: this action has no resource-level permissions. It reads the public AWS price list only, so the assistant can look up what a Bedrock model costs and the administrator never types a price |
 
 Only the migrate execution role (13b) can read the database owner's password: the
 orchestrator and runner roles (13, 13a) read their own service passwords and
 nothing else. The migrate task has no task role, because it calls no AWS API.
 
-The assistant task role holds only statements 73 and 74: no `sts:AssumeRole`, no
+The assistant task role holds only statements 73, 74 and 75: no `sts:AssumeRole`, no
 S3, no KMS and no ECS action. Its execution role (13c) reads its own two secrets
 and nothing else.
 
