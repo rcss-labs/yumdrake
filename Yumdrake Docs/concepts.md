@@ -82,7 +82,7 @@ A service whose environments have no `ecs_service` and `ecr_repository` is not a
 
 ### Versions from S3
 
-`versions.from` in a service file lists versions from the folders of a bucket (`s3://<bucket>/<key with {version}>`) instead of the tags of an ECR repository, read with the connection of `versions.account` (default: the environment's account). The list is cached for 60 seconds like an ECR list. A chosen version must match `versions.pattern` and hold no `/`, and the plan checks that the object exists (`version exists`).
+`versions.from` in a service file lists versions from the folders of a bucket (`s3://<bucket>/<key with {version}>`) instead of the tags of an ECR repository, read with the connection of `versions.account` (default: the environment's account). The list is cached for 60 seconds like an ECR list. A chosen version must match `versions.pattern` and hold no `/` (only a branch of a `github://` source may, see [Versions from GitHub branches](yaml-reference.md#versions-from-github-branches)), and the plan checks that the object exists (`version exists`).
 
 ### The workspace
 

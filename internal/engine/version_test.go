@@ -12,14 +12,22 @@ func TestBuildRejectsAVersionThatIsNotValidForTheService(t *testing.T) {
 		t.Run("group "+bad, func(t *testing.T) {
 			job, inv := fixture()
 			_, problems := Build(job, inv, "staging", Selection{"workers": {Version: bad, Services: map[string]string{"w1": ""}}})
-			if got := problemMessages(problems); !strings.Contains(got, `service "w1": version `) || !strings.Contains(got, "is not a valid version (it must match ") {
-				t.Errorf("version %q: problems = %q", bad, got)
+			want := "is not a valid version"
+			if strings.Contains(bad, "/") {
+				want = `holds "/", which only a service whose versions come from a GitHub repository`
+			}
+			if got := problemMessages(problems); !strings.Contains(got, `service "w1": version `) || !strings.Contains(got, want) {
+				t.Errorf("version %q: problems = %q, want %q", bad, got, want)
 			}
 		})
 		t.Run("service "+bad, func(t *testing.T) {
+			want := "is not a valid version"
+			if strings.Contains(bad, "/") {
+				want = `holds "/"`
+			}
 			job, inv := fixture()
 			_, problems := Build(job, inv, "staging", Selection{"workers": {Version: "2.0.0", Services: map[string]string{"w1": bad}}})
-			if got := problemMessages(problems); !strings.Contains(got, "is not a valid version") {
+			if got := problemMessages(problems); !strings.Contains(got, want) {
 				t.Errorf("override %q: problems = %q", bad, got)
 			}
 		})
