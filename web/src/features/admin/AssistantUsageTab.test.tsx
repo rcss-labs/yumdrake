@@ -9,7 +9,7 @@ import { assistantUsageFixture, emptyUsageFixture, groupUsageFixture, personUsag
 import { AssistantUsageTab } from './AssistantUsageTab'
 import { U } from './assistantUsageStrings'
 
-async function renderTab(usage: AssistantUsageView = assistantUsageFixture) {
+async function renderTab(usage: AssistantUsageView | 'loading' = assistantUsageFixture) {
   const requested: string[] = []
   server.use(
     http.get('/api/v1/admin/assistant/usage/people/:id', ({ request }) => {
@@ -26,7 +26,7 @@ async function renderTab(usage: AssistantUsageView = assistantUsageFixture) {
   const onOpenActivity = vi.fn()
   const onOpenSettings = vi.fn()
   renderApp(
-    <AssistantUsageTab usage={usage} period="this_month" onOpenActivity={onOpenActivity} onOpenSettings={onOpenSettings} />,
+    <AssistantUsageTab usage={usage === 'loading' ? undefined : usage} period="this_month" onOpenActivity={onOpenActivity} onOpenSettings={onOpenSettings} />,
   )
   await waitForElementToBeRemoved(() => screen.queryByText('Loading your session'))
   return { requested, onOpenActivity, onOpenSettings, user: userEvent.setup() }
@@ -54,17 +54,18 @@ describe('AssistantUsageTab', () => {
     expect(screen.getByRole('heading', { name: 'Noa Ben-David' })).toBeInTheDocument()
   })
 
-  it('marks used-today bars: full at 100%, warning from 75%', async () => {
+  it('measures used-today against the daily limit: full at 100%, warning from 80%', async () => {
     await renderTab({
       ...assistantUsageFixture,
       people: assistantUsageFixture.people.map((person) =>
-        person.user_id === 11 ? { ...person, units_today: 150000 } : person,
+        person.user_id === 11 ? { ...person, units_today: 170000 } : person,
       ),
     })
-    expect(screen.getByRole('meter', { name: 'Noa Ben-David: used today' })).toHaveClass('usage-bar-full')
-    expect(screen.getByRole('meter', { name: 'Dana Levi: used today' })).toHaveClass('usage-bar-warn')
-    expect(screen.getByRole('meter', { name: 'Maya Cohen: used today' })).not.toHaveClass('usage-bar-warn')
-    expect(screen.getByRole('meter', { name: 'Maya Cohen: used today' })).not.toHaveClass('usage-bar-full')
+    const noa = screen.getByRole('meter', { name: 'Noa Ben-David: used today' })
+    expect(noa).toHaveAttribute('aria-valuenow', '200000')
+    expect(noa).toHaveAttribute('data-tone', 'bad')
+    expect(screen.getByRole('meter', { name: 'Dana Levi: used today' })).toHaveAttribute('data-tone', 'warn')
+    expect(screen.getByRole('meter', { name: 'Maya Cohen: used today' })).toHaveAttribute('data-tone', 'ok')
   })
 
   it('says how many granted people have not used the assistant', async () => {
@@ -72,22 +73,24 @@ describe('AssistantUsageTab', () => {
     expect(screen.getByText(U.usage.notUsed(2))).toBeInTheDocument()
   })
 
-  it('switches to groups, fetches the first group and shows the groups note', async () => {
+  it('switches to group cards that show the share of spend, the spend and who uses it', async () => {
     const { requested, user } = await renderTab()
     await user.click(screen.getByRole('button', { name: U.usage.byGroup }))
-    const table = screen.getByRole('table', { name: U.usage.group })
-    const onCall = within(table).getByRole('button', { name: 'On-call' }).closest('tr') as HTMLElement
-    expect(within(onCall).getByText(U.usage.activeOf(2, 3))).toBeInTheDocument()
-    expect(within(onCall).getByText('86%')).toBeInTheDocument()
-    expect(within(onCall).getByText('$18.00')).toBeInTheDocument()
-    expect(within(onCall).getByText('Explain a failed run')).toBeInTheDocument()
+    const onCall = screen.getByRole('button', { name: /On-call/ })
+    expect(onCall).toHaveAttribute('aria-pressed', 'true')
+    expect(within(onCall).getByText('86% of spend')).toBeInTheDocument()
+    expect(within(onCall).getByText('$36.00')).toBeInTheDocument()
+    expect(within(onCall).getByText('2 of 3 using it · $18.00 per active person')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Web/ })).toHaveAttribute('aria-pressed', 'false')
     expect(screen.getByText(U.usage.groupsNote)).toBeInTheDocument()
     expect(screen.queryByText(U.usage.notUsed(2))).not.toBeInTheDocument()
     await waitFor(() => expect(requested).toContain('/api/v1/admin/assistant/usage/groups/21?period=this_month'))
-    await user.click(within(table).getByRole('button', { name: 'Web' }))
+    await user.click(screen.getByRole('button', { name: /Web/ }))
     await waitFor(() => expect(requested).toContain('/api/v1/admin/assistant/usage/groups/22?period=this_month'))
+    expect(screen.getByRole('button', { name: /Web/ })).toHaveAttribute('aria-pressed', 'true')
     const groupChart = await screen.findByRole('group', { name: U.usage.perDayGroup })
     expect(groupChart.querySelector('[data-reference]')).toBeNull()
+    expect(screen.getByRole('heading', { name: U.usage.groupChart('Web') })).toBeInTheDocument()
   })
 
   it('draws the daily limit as a reference line on a person chart', async () => {
@@ -107,11 +110,25 @@ describe('AssistantUsageTab', () => {
     expect(within(list).getByText(/56%/)).toBeInTheDocument()
   })
 
-  it('splits a person answers by task', async () => {
+  it('shows the person card with their figures, busiest day and what they ask most about', async () => {
     await renderTab()
-    const list = await screen.findByRole('list', { name: U.usage.whatTheyAsk })
-    expect(within(list).getByText(/Explain a failed run/)).toBeInTheDocument()
-    expect(within(list).getByText(/71%/)).toBeInTheDocument()
+    const card = (await screen.findByRole('heading', { name: 'Dana Levi', level: 3 })).closest('section') as HTMLElement
+    expect(within(card).getByText('On-call, Platform')).toBeInTheDocument()
+    expect(within(card).getByText('600')).toBeInTheDocument()
+    expect(within(card).getByText('$20.10')).toBeInTheDocument()
+    // the busiest day of personUsageFixture is its 200,000-unit day
+    await waitFor(() => expect(within(card).getByText('Busiest day').parentElement).toHaveTextContent('200,000'))
+    const topics = within(card).getByRole('list', { name: U.usage.asksMostAboutShort })
+    expect(within(topics).getByText('Explain a failed run')).toBeInTheDocument()
+    expect(within(topics).getByText('Question')).toBeInTheDocument()
+  })
+
+  it('holds the place of the table and the person card while the usage answer is loading', async () => {
+    await renderTab('loading')
+    const busy = document.querySelector('[aria-busy="true"]')
+    expect(busy).not.toBeNull()
+    expect(busy!.querySelectorAll('.aov-skeleton-card').length).toBeGreaterThanOrEqual(2)
+    expect(screen.queryByRole('table')).not.toBeInTheDocument()
   })
 
   it('opens the person answers and the settings', async () => {

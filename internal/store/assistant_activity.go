@@ -73,7 +73,8 @@ SELECT r.id, r.user_id,
        CASE WHEN r.user_id = 0 THEN 'Weekly digests'
             ELSE COALESCE(NULLIF(u.name, ''), u.email, 'Deleted user #' || r.user_id) END, COALESCE(u.email, ''),
        r.started_at, r.ended_at, r.task, r.provider, r.model, r.context, COALESCE(reads.n, 0),
-       r.units_in, r.units_out, r.cost_micros, r.outcome, COALESCE(card.kind, '')
+       r.units_in, r.units_out, r.cost_micros, r.outcome, COALESCE(card.kind, ''),
+       COALESCE(r.feedback, 0)
 FROM page r
 LEFT JOIN users u ON u.id = r.user_id
 LEFT JOIN (
@@ -102,7 +103,7 @@ ORDER BY r.started_at DESC, r.id DESC`
 		var contextJSON []byte
 		if err := rows.Scan(&r.RequestID, &r.UserID, &r.Name, &r.Email, &r.StartedAt, &r.EndedAt,
 			&r.Task, &r.Provider, &r.Model, &contextJSON, &r.Reads,
-			&r.UnitsIn, &r.UnitsOut, &r.CostMicros, &r.Outcome, &r.CardUsed); err != nil {
+			&r.UnitsIn, &r.UnitsOut, &r.CostMicros, &r.Outcome, &r.CardUsed, &r.Feedback); err != nil {
 			return fmt.Errorf("scan: %w", err)
 		}
 		r.Context = json.RawMessage(contextJSON)

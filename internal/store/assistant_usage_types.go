@@ -47,12 +47,24 @@ type AssistantTaskUsage struct {
 	CostMicros int64
 }
 
-// AssistantCardUsage counts the cards of one kind created in a period and how
-// many of them a person used.
+// AssistantModelUsage is the use of one model by one task in a period. The model
+// slot (fast or deep) follows from the task; the caller works it out.
+type AssistantModelUsage struct {
+	Task       string
+	Model      string
+	Answers    int64
+	UnitsIn    int64
+	UnitsOut   int64
+	CostMicros int64
+}
+
+// AssistantCardUsage counts the cards of one kind created in a period, how many
+// a person opened to review, and how many they used.
 type AssistantCardUsage struct {
 	Kind      string
 	Suggested int64
 	Used      int64
+	Opened    int64
 }
 
 // AssistantReadCount counts the assistant.read audit entries of one route
@@ -113,6 +125,7 @@ type AssistantActivityRow struct {
 	CostMicros int64
 	Outcome    string
 	CardUsed   string
+	Feedback   int
 }
 
 // AssistantActivityFilter selects activity rows: requests that started in

@@ -831,7 +831,8 @@ The usage answer has these fields. Money is US dollars. `days` are `YYYY-MM-DD` 
 - `outcomes`: the count of each outcome.
 - `days`, one per day of the period: `day`, `answers`, `units` and `cost_usd`.
 - `tasks`: `task`, `answers` and `cost_usd`.
-- `cards`: one row per kind (`run`, `rerun_failed`, `cancel`): `kind`, `suggested` and `used`.
+- `models`: one row per model slot and model, most cost first: `slot` (`fast` or `deep`; the digest and the palette count as fast), `model`, `answers`, `cost_usd`, `units_in` and `units_out`.
+- `cards`: one row per kind (`run`, `rerun_failed`, `cancel`): `kind`, `suggested`, `opened` (cards a person opened to review) and `used`.
 - `reads`: `total`, `logs`, `runs`, `definitions` and `other`.
 - `people`: `user_id`, `name`, `email`, `groups`, `answers`, `cost_usd`, `units_today`, `limit_hits` and `last_at`.
 - `groups`: `group_id`, `name`, `members`, `active`, `answers`, `cost_usd`, `limit_hits` and `top_task`.
@@ -845,7 +846,9 @@ The activity answer has `items` and `next`. Each item has `request_id`, `user_id
 
 The CSV has a header row, then one row per answer in the period, newest first. Its columns are:
 
-`started_at, person, email, task, run_id, job_id, reads, units_in, units_out, cost_usd, seconds, outcome, card_used`
+`started_at, person, email, task, run_id, job_id, reads, units_in, units_out, cost_usd, seconds, outcome, card_used, model, feedback`
+
+`feedback` is `helpful`, `not_helpful`, or empty when the person did not rate the answer.
 
 The file is named `assistant-activity-<from>-<to>.csv`. It never holds the text of a question or an answer.
 

@@ -3276,7 +3276,19 @@ export interface AssistantTaskRow {
 export interface AssistantCardRow {
   kind: "run" | "rerun_failed" | "cancel";
   suggested: number;
+  /** Cards a person opened to review. */
+  opened: number;
   used: number;
+}
+
+/** Use of one model; digests and the palette count as the fast slot. */
+export interface AssistantModelRow {
+  slot: "fast" | "deep";
+  model: string;
+  answers: number;
+  cost_usd: number;
+  units_in: number;
+  units_out: number;
 }
 
 export interface AssistantPersonRow {
@@ -3303,13 +3315,16 @@ export interface AssistantGroupRow {
 }
 
 export interface AssistantAlert {
-  kind: "limit_reached" | "error_burst" | "over_pace";
+  kind: "limit_reached" | "error_burst" | "over_pace" | "price_missing" | "price_stale";
   severity: "warning" | "error";
   user_id?: number;
   name?: string;
   day?: string;
   count?: number;
   projected_usd?: number;
+  /** Set on the price alerts: the slot and the model whose price is missing or stale. */
+  slot?: "fast" | "deep";
+  model?: string;
 }
 
 export type AssistantOutcome = "open" | "done" | "error" | "cancelled" | "budget" | "timeout";
@@ -3339,6 +3354,7 @@ export interface AssistantUsageView {
   outcomes: Record<AssistantOutcome, number>;
   days: AssistantUsageDay[];
   tasks: AssistantTaskRow[];
+  models: AssistantModelRow[];
   cards: AssistantCardRow[];
   reads: { total: number; logs: number; runs: number; definitions: number; other: number };
   people: AssistantPersonRow[];

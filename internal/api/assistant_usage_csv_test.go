@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"encoding/csv"
 	"errors"
 	"strings"
 	"testing"
@@ -47,5 +48,40 @@ func TestWriteActivityCSVMarksAnIncompleteExport(t *testing.T) {
 	lines = strings.Split(strings.TrimSpace(cut.String()), "\n")
 	if len(lines) != 3 || lines[2] != "# export incomplete" {
 		t.Fatalf("cut export = %q; want header, 1 row and the line \"# export incomplete\"", cut.String())
+	}
+}
+
+func TestActivityCSVCarriesModelAndFeedback(t *testing.T) {
+	at := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	rows := []store.AssistantActivityRow{
+		{RequestID: "r1", Name: "Ann", StartedAt: at, Task: "ask", Model: "model-a", Feedback: 1, Outcome: "done"},
+		{RequestID: "r2", Name: "Bob", StartedAt: at, Task: "ask", Model: "model-b", Feedback: -1, Outcome: "done"},
+		{RequestID: "r3", Name: "Cy", StartedAt: at, Task: "ask", Model: "model-c", Outcome: "done"},
+	}
+	var out bytes.Buffer
+	err := writeActivityCSV(&out, func(fn func(store.AssistantActivityRow) error) error {
+		for _, row := range rows {
+			if err := fn(row); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("writeActivityCSV: %v", err)
+	}
+	records, err := csv.NewReader(&out).ReadAll()
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	header := records[0]
+	if got := header[len(header)-2:]; got[0] != "model" || got[1] != "feedback" {
+		t.Fatalf("header ends %v; want model, feedback", got)
+	}
+	for i, want := range [][2]string{{"model-a", "helpful"}, {"model-b", "not_helpful"}, {"model-c", ""}} {
+		row := records[i+1]
+		if got := [2]string{row[len(row)-2], row[len(row)-1]}; got != want {
+			t.Errorf("row %d ends %v; want %v", i+1, got, want)
+		}
 	}
 }

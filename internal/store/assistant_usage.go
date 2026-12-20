@@ -130,10 +130,37 @@ ORDER BY SUM(cost_micros) DESC, task`, dbTime(p.From), dbTime(p.To), userIDs)
 	return tasks, nil
 }
 
+// AssistantUsageByModel returns the use of each task and model in p, most cost
+// first.
+func AssistantUsageByModel(ctx context.Context, db DBTX, p AssistantPeriod) ([]AssistantModelUsage, error) {
+	rows, err := db.Query(ctx, `SELECT task, model, COUNT(*), COALESCE(SUM(units_in), 0)::bigint,
+       COALESCE(SUM(units_out), 0)::bigint, COALESCE(SUM(cost_micros), 0)::bigint
+FROM assistant_requests
+WHERE started_at >= $1 AND started_at < $2
+GROUP BY task, model
+ORDER BY SUM(cost_micros) DESC, task, model`, dbTime(p.From), dbTime(p.To))
+	if err != nil {
+		return nil, fmt.Errorf("assistant usage by model: %w", mapError(err))
+	}
+	defer rows.Close()
+	var models []AssistantModelUsage
+	for rows.Next() {
+		var m AssistantModelUsage
+		if err := rows.Scan(&m.Task, &m.Model, &m.Answers, &m.UnitsIn, &m.UnitsOut, &m.CostMicros); err != nil {
+			return nil, fmt.Errorf("assistant usage by model: scan: %w", err)
+		}
+		models = append(models, m)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("assistant usage by model: %w", mapError(err))
+	}
+	return models, nil
+}
+
 // AssistantCardUsageFor returns run, rerun_failed and cancel, in that order,
 // always all three.
 func AssistantCardUsageFor(ctx context.Context, db DBTX, p AssistantPeriod) ([]AssistantCardUsage, error) {
-	rows, err := db.Query(ctx, `SELECT kind, COUNT(*), COUNT(used_at)
+	rows, err := db.Query(ctx, `SELECT kind, COUNT(*), COUNT(used_at), COUNT(opened_at)
 FROM assistant_cards WHERE created_at >= $1 AND created_at < $2 GROUP BY kind`, dbTime(p.From), dbTime(p.To))
 	if err != nil {
 		return nil, fmt.Errorf("assistant card usage: %w", mapError(err))
@@ -142,7 +169,7 @@ FROM assistant_cards WHERE created_at >= $1 AND created_at < $2 GROUP BY kind`, 
 	byKind := make(map[string]AssistantCardUsage, len(assistantCardKinds))
 	for rows.Next() {
 		var c AssistantCardUsage
-		if err := rows.Scan(&c.Kind, &c.Suggested, &c.Used); err != nil {
+		if err := rows.Scan(&c.Kind, &c.Suggested, &c.Used, &c.Opened); err != nil {
 			return nil, fmt.Errorf("assistant card usage: scan: %w", err)
 		}
 		byKind[c.Kind] = c

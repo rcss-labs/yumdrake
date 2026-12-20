@@ -5,13 +5,15 @@ export type OpenActivity = (filter: { outcome?: AssistantOutcome | ''; userId?: 
 
 /** Props of AssistantOverviewTab (AssistantOverviewTab.tsx). */
 export interface OverviewTabProps {
-  usage: AssistantUsageView
+  /** Undefined while the usage answer is loading: the tab then holds the place of every card. */
+  usage: AssistantUsageView | undefined
   onOpenActivity: OpenActivity
 }
 
 /** Props of AssistantUsageTab (AssistantUsageTab.tsx). */
 export interface UsageTabProps {
-  usage: AssistantUsageView
+  /** Undefined while the usage answer is loading. */
+  usage: AssistantUsageView | undefined
   period: AssistantUsagePeriodKey
   onOpenActivity: OpenActivity
   onOpenSettings: () => void
@@ -21,6 +23,8 @@ export interface UsageTabProps {
 export interface ActivityTabProps {
   period: AssistantUsagePeriodKey
   people: AssistantPersonRow[]
+  /** The period's answers by outcome, for the counts on the chips; undefined while the usage answer is loading. */
+  outcomes?: Record<AssistantOutcome, number>
   outcome: AssistantOutcome | ''
   userId: number
   onFilterChange: (filter: { outcome: AssistantOutcome | ''; userId: number }) => void

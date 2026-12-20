@@ -16,3 +16,15 @@ export function dayLabels(date: string): { label: string; title: string } {
   const format = (options: Intl.DateTimeFormatOptions) => parsed.toLocaleDateString('en-GB', { ...options, timeZone: 'UTC' })
   return { label: format({ day: 'numeric', month: 'short' }), title: format({ day: 'numeric', month: 'long', year: 'numeric' }) }
 }
+
+/** A model id as people say it: "anthropic.claude-sonnet-5-5" and "global.anthropic.claude-sonnet-5-5" read "claude-sonnet-5-5". */
+export const modelName = (model: string) => model.replace(/^global\./, '').replace(/^anthropic\./, '')
+
+/** Whole percent of `part` in `whole`; 0 when there is no whole. */
+export const percentOf = (part: number, whole: number) => (whole > 0 ? Math.round((part / whole) * 100) : 0)
+
+/** One decimal, none when whole: "92.4%", "3%". */
+export const share = (part: number, whole: number) => `${whole > 0 ? Math.round((part / whole) * 1000) / 10 : 0}%`
+
+/** The model slot a task runs on: the explanations use the deep model, everything else the fast one (as assistantproxy.SlotFor). */
+export const slotOfTask = (task: string): 'fast' | 'deep' => (task.startsWith('explain_') ? 'deep' : 'fast')

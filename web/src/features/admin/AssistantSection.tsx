@@ -1,6 +1,6 @@
 import { useSearchParams } from 'react-router-dom'
 import type { AssistantOutcome, AssistantUsagePeriodKey } from '../../api/types'
-import { ErrorState, Loading, Segmented, StatusPill, Tabs, type TabItem } from '../../ui'
+import { ErrorState, Segmented, StatusPill, Tabs, type TabItem } from '../../ui'
 import { useAssistantAdmin, useAssistantStatus } from '../assistant/queries'
 import { AssistantActivityTab } from './AssistantActivityTab'
 import { AssistantAlerts } from './AssistantAlerts'
@@ -74,20 +74,21 @@ export function AssistantSection() {
         <AssistantActivityTab
           period={period}
           people={usage.data?.people ?? []}
+          outcomes={usage.data?.outcomes}
           outcome={outcome}
           userId={userId}
           onFilterChange={(filter) => update({ outcome: filter.outcome, user: filter.userId ? String(filter.userId) : '' })}
         />
       )
     }
-    if (usage.isPending) return <Loading />
-    if (usage.error || !usage.data) {
+    if (usage.error) {
       return <ErrorState error={usage.error} onRetry={() => void usage.refetch()} />
     }
+    // While the answer is loading the tabs hold the place of every card, so nothing moves when it arrives.
     const data = usage.data
     return (
       <>
-        <AssistantAlerts usage={data} onOpenActivity={openActivity} onOpenSettings={openSettings} />
+        {data && <AssistantAlerts usage={data} onOpenActivity={openActivity} onOpenSettings={openSettings} />}
         {tab === 'overview' ? (
           <AssistantOverviewTab usage={data} onOpenActivity={openActivity} />
         ) : (

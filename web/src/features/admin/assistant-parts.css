@@ -1,0 +1,66 @@
+.ui-stacked.ap-share {
+  height: 6px;
+  gap: 0;
+}
+.ap-seats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+.ap-seat {
+  width: 6px;
+  height: 14px;
+  border-radius: 2px;
+  background: var(--raised);
+}
+.ap-seat-on {
+  background: var(--accent);
+}
+.ap-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--run-b);
+  color: var(--run-t);
+  font-size: 11px;
+  font-weight: 600;
+}
+.ap-avatar-lg {
+  width: 40px;
+  height: 40px;
+  font-size: 14px;
+}
+.ap-skeleton {
+  display: block;
+  border-radius: var(--r-sm);
+  background: linear-gradient(90deg, var(--raised) 0%, var(--surface) 50%, var(--raised) 100%);
+  background-size: 200% 100%;
+  animation: ap-shimmer 1.4s linear infinite;
+}
+.ap-skeleton-line {
+  height: 14px;
+  width: 40%;
+}
+.ap-skeleton-block {
+  height: 100%;
+  min-height: 48px;
+  flex: 1;
+}
+@keyframes ap-shimmer {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ap-skeleton {
+    animation: none;
+    background: var(--raised);
+  }
+}
