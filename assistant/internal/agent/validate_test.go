@@ -76,3 +76,20 @@ func TestValidateErrorNeverEchoesValues(t *testing.T) {
 		t.Fatalf("error must exist and not repeat the value: %v", err)
 	}
 }
+
+func TestValidateArgsEnforcesArrayLimits(t *testing.T) {
+	schema := json.RawMessage(`{"type":"object","properties":{"ids":{"type":"array","minItems":2,"maxItems":3,"uniqueItems":true,"items":{"type":"integer"}}},"additionalProperties":false}`)
+	cases := map[string]string{
+		`{"ids":[1,2]}`:     "",
+		`{"ids":[1]}`:       "ids",
+		`{"ids":[1,2,3,4]}`: "ids",
+		`{"ids":[1,1]}`:     "ids",
+		`{}`:                "",
+	}
+	for args, want := range cases {
+		err := validateArgs(schema, json.RawMessage(args))
+		if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
+			t.Errorf("%s: err = %v, want containing %q", args, err, want)
+		}
+	}
+}

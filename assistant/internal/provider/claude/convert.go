@@ -5,6 +5,7 @@ package claude
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	anthropicsdk "github.com/anthropics/anthropic-sdk-go/v2"
 	"github.com/rcss-labs/yumdrake/assistant/internal/provider"
@@ -47,8 +48,17 @@ func tool(def provider.ToolDef) *anthropicsdk.ToolParam {
 // inputSchema splits a JSON Schema into the SDK's typed fields and keeps every other keyword (additionalProperties
 // and the like) as extra fields, so the schema reaches the API as written.
 func inputSchema(raw json.RawMessage) anthropicsdk.ToolInputSchemaParam {
+	var root map[string]any
+	if len(raw) == 0 || json.Unmarshal(raw, &root) != nil {
+		return anthropicsdk.ToolInputSchemaParam{}
+	}
+	stripStrictUnsupported(root)
+	stripped, err := json.Marshal(root)
+	if err != nil {
+		return anthropicsdk.ToolInputSchemaParam{}
+	}
 	var fields map[string]json.RawMessage
-	if len(raw) == 0 || json.Unmarshal(raw, &fields) != nil {
+	if json.Unmarshal(stripped, &fields) != nil {
 		return anthropicsdk.ToolInputSchemaParam{}
 	}
 	var schema anthropicsdk.ToolInputSchemaParam
@@ -74,6 +84,75 @@ func inputSchema(raw json.RawMessage) anthropicsdk.ToolInputSchemaParam {
 		schema.ExtraFields = extra
 	}
 	return schema
+}
+
+// strictLimits are the constraints strict tool use rejects with a 400 ("For 'integer' type, property 'minimum' is not
+// supported"), in the order they are described to the model. The agent loop still enforces every one of them against
+// the original schema before a tool runs, so dropping them from the request loses no validation.
+var strictLimits = []struct{ keyword, label string }{
+	{"minimum", "Minimum"}, {"exclusiveMinimum", "Exclusive minimum"},
+	{"maximum", "Maximum"}, {"exclusiveMaximum", "Exclusive maximum"}, {"multipleOf", "Multiple of"},
+	{"minLength", "Min length"}, {"maxLength", "Max length"},
+	{"minItems", "Min items"}, {"maxItems", "Max items"}, {"uniqueItems", "Unique items"},
+}
+
+// stripStrictUnsupported removes those keywords from schema and every sub-schema, and appends them to the
+// description of the schema they came from so the model still sees the limits. minItems of 0 or 1 is supported and
+// stays.
+func stripStrictUnsupported(schema map[string]any) {
+	var notes []string
+	for _, limit := range strictLimits {
+		value, present := schema[limit.keyword]
+		if !present {
+			continue
+		}
+		if limit.keyword == "minItems" {
+			if n, ok := value.(float64); ok && n <= 1 {
+				continue
+			}
+		}
+		delete(schema, limit.keyword)
+		switch v := value.(type) {
+		case bool:
+			if v {
+				notes = append(notes, limit.label+".")
+			}
+		default:
+			notes = append(notes, fmt.Sprintf("%s %v.", limit.label, v))
+		}
+	}
+	if len(notes) > 0 {
+		description, _ := schema["description"].(string)
+		schema["description"] = strings.TrimSpace(description + " " + strings.Join(notes, " "))
+	}
+	for _, key := range []string{"properties", "$defs", "definitions"} {
+		if children, ok := schema[key].(map[string]any); ok {
+			for _, child := range children {
+				stripChild(child)
+			}
+		}
+	}
+	for _, key := range []string{"items", "additionalProperties", "not"} {
+		stripChild(schema[key])
+	}
+	for _, key := range []string{"anyOf", "allOf", "oneOf", "prefixItems"} {
+		if children, ok := schema[key].([]any); ok {
+			for _, child := range children {
+				stripChild(child)
+			}
+		}
+	}
+}
+
+func stripChild(node any) {
+	switch n := node.(type) {
+	case map[string]any:
+		stripStrictUnsupported(n)
+	case []any:
+		for _, child := range n {
+			stripChild(child)
+		}
+	}
 }
 
 func messages(in []provider.Message) []anthropicsdk.MessageParam {

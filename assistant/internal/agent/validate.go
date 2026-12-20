@@ -57,6 +57,9 @@ func validateValue(spec map[string]any, value any, path string) error {
 	case map[string]any:
 		return checkObject(spec, v, path)
 	case []any:
+		if err := checkArraySize(spec, v, path); err != nil {
+			return err
+		}
 		items, ok := spec["items"].(map[string]any)
 		if !ok {
 			return nil
@@ -156,6 +159,26 @@ func checkObject(spec map[string]any, obj map[string]any, path string) error {
 		}
 		if err := validateValue(sub, obj[key], path+"."+key); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+func checkArraySize(spec map[string]any, items []any, path string) error {
+	if min, ok := spec["minItems"].(float64); ok && float64(len(items)) < min {
+		return fmt.Errorf("%s has fewer than %v items", path, min)
+	}
+	if max, ok := spec["maxItems"].(float64); ok && float64(len(items)) > max {
+		return fmt.Errorf("%s has more than %v items", path, max)
+	}
+	if unique, _ := spec["uniqueItems"].(bool); unique {
+		seen := make(map[string]bool, len(items))
+		for _, item := range items {
+			encoded, _ := json.Marshal(item)
+			if seen[string(encoded)] {
+				return fmt.Errorf("%s has duplicate items", path)
+			}
+			seen[string(encoded)] = true
 		}
 	}
 	return nil

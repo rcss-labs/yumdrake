@@ -195,7 +195,7 @@ func (s *Service) runLoop(ctx context.Context, e wire.Envelope, plan agent.TaskP
 	loop := agent.Loop{
 		Provider: prov, ProviderName: e.Provider, Model: e.Model, System: system,
 		Tools: tools.Guarded(tools.Subset(tools.All(deps), plan.Tools), guard),
-		Cards: e.Cards, Task: e.Task,
+		Cards: e.Cards, Task: e.Task, RequestID: e.RequestID, Log: s.log(),
 		Limits: agent.Limits{MaxUnits: e.Limits.MaxUnits, MaxToolCalls: e.Limits.MaxToolCalls},
 	}
 	// The loop's own done is held back by out until the turn is stored.
