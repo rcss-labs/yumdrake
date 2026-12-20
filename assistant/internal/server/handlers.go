@@ -21,6 +21,10 @@ type storedContent struct {
 	Citations []wire.Cite           `json:"citations"`
 	Cards     []wire.Card           `json:"cards"`
 	Risk      *wire.Risk            `json:"risk"`
+	RequestID string                `json:"request_id"`
+	Model     string                `json:"model"`
+	Units     int64                 `json:"units"`
+	Seconds   int                   `json:"seconds"`
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -58,11 +62,17 @@ func (s *Server) listConversations(w http.ResponseWriter, r *http.Request) {
 }
 
 func summaryOf(c convo.Conversation) wire.ConversationSummary {
+	var page wire.PageContext
+	if len(c.Context) > 0 {
+		// A context that does not parse only costs the row its "where"; the list still shows.
+		_ = json.Unmarshal(c.Context, &page)
+	}
 	return wire.ConversationSummary{
 		ID:        c.ID,
 		Task:      c.Task,
 		Title:     c.Title,
 		UpdatedAt: c.UpdatedAt.UTC().Format(time.RFC3339),
+		Context:   page,
 	}
 }
 
@@ -126,6 +136,10 @@ func restoreMessage(restorer *redact.R, role string, content storedContent) wire
 		Citations: content.Citations,
 		Cards:     content.Cards,
 		Risk:      content.Risk,
+		RequestID: content.RequestID,
+		Model:     content.Model,
+		Units:     content.Units,
+		Seconds:   content.Seconds,
 	}
 	for i := range msg.Tools {
 		msg.Tools[i].Args = restorer.Restore(msg.Tools[i].Args)

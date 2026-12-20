@@ -84,6 +84,19 @@ FROM assistant_requests WHERE id = $1`, id).Scan(
 	return r, nil
 }
 
+// SetAssistantFeedback stores the owner's rating of an answer: 1 helpful, -1 not helpful, nil to clear it. A
+// request that does not exist or is another person's is ErrNotFound, so a rating cannot probe other people's ids.
+func SetAssistantFeedback(ctx context.Context, db DBTX, id string, userID int64, feedback *int) error {
+	tag, err := db.Exec(ctx, `UPDATE assistant_requests SET feedback = $3 WHERE id = $1 AND user_id = $2`, id, userID, feedback)
+	if err != nil {
+		return requestIDError(err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 // AssistantUnitsSince sums the tokens (in and out) of one user's requests
 // started at or after since.
 func AssistantUnitsSince(ctx context.Context, db DBTX, userID int64, since time.Time) (int64, error) {

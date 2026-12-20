@@ -13,6 +13,8 @@ import (
 
 // Hooks let the caller book usage and vet cards while the stream passes.
 type Hooks struct {
+	// RequestID, when set, is put on the meta event so the web can rate the answer by its ledger row.
+	RequestID string
 	// OnUsage receives each usage event; true means the allowance is spent.
 	OnUsage func(Usage) (spent bool)
 	// OnCard receives each card; false drops it, otherwise the returned card is forwarded.
@@ -127,6 +129,10 @@ func Relay(ctx context.Context, upstream io.Reader, send func([]byte) error, kee
 				continue
 			}
 			switch p.ev.Name {
+			case EventMeta:
+				if fields, isObject := payload.(map[string]any); isObject && h.RequestID != "" {
+					fields["request_id"] = h.RequestID
+				}
 			case EventUsage:
 				u := payload.(Usage)
 				if h.OnUsage != nil && h.OnUsage(u) {

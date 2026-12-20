@@ -26,6 +26,8 @@ func (s *server) assistantRoutes() []routeDef {
 		{"GET /api/v1/assistant/conversations", auth.View, s.listAssistantConversations},
 		{"GET /api/v1/assistant/conversations/{id}", auth.View, s.getAssistantConversation},
 		{"DELETE /api/v1/assistant/conversations/{id}", auth.View, s.deleteAssistantConversation},
+		{"PUT /api/v1/assistant/requests/{id}/feedback", auth.View, s.putAssistantFeedback},
+		{"POST /api/v1/assistant/cards/{id}/opened", auth.View, s.markAssistantCardOpened},
 		{"GET /api/v1/admin/assistant", auth.ManageConnections, s.getAssistantSettings},
 		{"PUT /api/v1/admin/assistant", auth.ManageConnections, s.putAssistantSettings},
 		{"POST /api/v1/admin/assistant/test", auth.ManageConnections, s.testAssistantProvider},

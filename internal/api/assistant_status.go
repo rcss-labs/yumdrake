@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"time"
 
 	"github.com/rcss-labs/yumdrake/internal/auth"
 	"github.com/rcss-labs/yumdrake/internal/store"
@@ -18,6 +19,10 @@ type assistantStatusBody struct {
 	DayUsed        int64                 `json:"day_used"`
 	DayCap         int64                 `json:"day_cap"`
 	MonthExhausted bool                  `json:"month_exhausted"`
+	// DayResetsAt and MonthResetsAt are the next local midnight and the first of next month in the installation's
+	// time zone (RFC 3339, with the zone's offset); empty when the assistant is not configured.
+	DayResetsAt   string `json:"day_resets_at"`
+	MonthResetsAt string `json:"month_resets_at"`
 }
 
 // assistantStatus answers 200 for any signed-in person, also when the
@@ -50,6 +55,16 @@ func (s *server) assistantStatus(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
+	dayReset, err := nextDayStart(now, general.DefaultTimezone)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	monthReset, err := nextMonthStart(now, general.DefaultTimezone)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
 	usedToday, err := store.AssistantUnitsSince(ctx, s.Pool, principal.UserID, since)
 	if err != nil {
 		s.internalError(w, r, err)
@@ -69,6 +84,8 @@ func (s *server) assistantStatus(w http.ResponseWriter, r *http.Request) {
 		DayUsed:        usedToday,
 		DayCap:         settings.Budget.DailyUnits,
 		MonthExhausted: allow.Refusal == "month",
+		DayResetsAt:    dayReset.Format(time.RFC3339),
+		MonthResetsAt:  monthReset.Format(time.RFC3339),
 	}
 	if settings.Enabled {
 		body.Provider = settings.Provider

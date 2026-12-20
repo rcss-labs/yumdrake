@@ -818,6 +818,7 @@ func TestPaletteGoldenIsSharedByBothModules(t *testing.T) {
 		{"testdata/assistant/palette_result.golden.json", "../../assistant/internal/wire/testdata/palette_result.golden.json"},
 		{"testdata/assistant/prices.golden.json", "../../assistant/internal/wire/testdata/prices.golden.json"},
 		{"testdata/assistant/prices_result.golden.json", "../../assistant/internal/wire/testdata/prices_result.golden.json"},
+		{"testdata/assistant/conversation.golden.json", "../../assistant/internal/wire/testdata/conversation.golden.json"},
 	}
 	for _, pair := range pairs {
 		orchestratorSide, err := os.ReadFile(pair[0])

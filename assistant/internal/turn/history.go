@@ -21,6 +21,11 @@ type storedAssistant struct {
 	Citations []wire.Cite           `json:"citations"`
 	Cards     []wire.Card           `json:"cards"`
 	Risk      *wire.Risk            `json:"risk"`
+	// Kept since the panel redesign; an older row has none of them.
+	RequestID string `json:"request_id,omitempty"`
+	Model     string `json:"model,omitempty"`
+	Units     int64  `json:"units,omitempty"`
+	Seconds   int    `json:"seconds,omitempty"`
 }
 
 // buildHistory turns stored messages into the provider's view. A tool call of an earlier turn is one line of the

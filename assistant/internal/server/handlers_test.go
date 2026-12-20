@@ -281,3 +281,55 @@ func TestInfo(t *testing.T) {
 		t.Errorf("info %+v, want %+v", got, want)
 	}
 }
+
+// An answer stored before the panel redesign has no request id, model, units or seconds; it still renders, and the
+// new fields stay out of its JSON.
+func TestGetRendersOldAndNewStoredAnswers(t *testing.T) {
+	store := newMemStore()
+	msgs := []convo.Message{
+		{Seq: 1, Role: "user", Content: json.RawMessage(`{"text":"first"}`)},
+		{Seq: 2, Role: "assistant", Content: json.RawMessage(`{"text":"old answer","tools":[],"citations":[],"cards":[],"risk":null}`)},
+		{Seq: 3, Role: "user", Content: json.RawMessage(`{"text":"second"}`)},
+		{Seq: 4, Role: "assistant", Content: json.RawMessage(
+			`{"text":"new answer","tools":[],"citations":[],"cards":[],"risk":null,` +
+				`"request_id":"9d7c1f0e-8d4a-4c3b-9a2e-1f0e8d4a4c3b","model":"sonnet","units":18420,"seconds":12}`)},
+	}
+	store.seed(seededConvo(convoOne, 1, "disk alert"), msgs, nil)
+	h := handlerRoutes(store, &fakeTester{}, wire.Info{})
+
+	rec := serve(t, h, http.MethodGet, "/v1/conversations/"+convoOne+"?user=1", "")
+	expectStatus(t, rec, http.StatusOK)
+	var got wire.Conversation
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	old, fresh := got.Messages[1], got.Messages[3]
+	if old.Text != "old answer" || old.RequestID != "" || old.Units != 0 {
+		t.Errorf("old answer = %+v, want its text and no request fields", old)
+	}
+	if fresh.RequestID != "9d7c1f0e-8d4a-4c3b-9a2e-1f0e8d4a4c3b" || fresh.Model != "sonnet" || fresh.Units != 18420 || fresh.Seconds != 12 {
+		t.Errorf("new answer = %+v, want its request id, model, units and seconds", fresh)
+	}
+	if strings.Contains(rec.Body.String(), `"request_id":""`) {
+		t.Errorf("body has an empty request id: %s", rec.Body.String())
+	}
+}
+
+// Each row of the list says where the question was asked, so the history can show "Run #4812".
+func TestListSummariesCarryTheContext(t *testing.T) {
+	store := newMemStore()
+	store.seed(seededConvo(convoOne, 1, "disk alert"), nil, nil)
+	h := handlerRoutes(store, &fakeTester{}, wire.Info{})
+
+	rec := serve(t, h, http.MethodGet, "/v1/conversations?user=1", "")
+	expectStatus(t, rec, http.StatusOK)
+	var body struct {
+		Conversations []wire.ConversationSummary `json:"conversations"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if got := body.Conversations[0].Context; got.Page != "run" || got.RunID != 4812 {
+		t.Fatalf("summary context = %+v, want page run and run 4812", got)
+	}
+}

@@ -336,6 +336,7 @@ func (s *server) assistantChat(w http.ResponseWriter, r *http.Request) {
 	bookingCtx := context.WithoutCancel(ctx)
 	var totalUnits int64
 	outcome = assistantproxy.Relay(turnCtx, upstream, send, s.AssistantKeepAlive, assistantproxy.Hooks{
+		RequestID: requestID,
 		OnUsage: func(u assistantproxy.Usage) bool {
 			totalUnits += u.In + u.Out
 			booking, cancel := context.WithTimeout(bookingCtx, assistantCleanupTimeout)
