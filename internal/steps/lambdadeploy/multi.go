@@ -235,7 +235,7 @@ func (m *many) deploy(fresh bool) queue.Outcome {
 		}
 	}
 	if !m.hasAlias() {
-		m.env.Log("ok", fmt.Sprintf("The code of %s is updated and a version of each is published. The step has no alias, so no alias was moved and nothing can be restored.", strings.Join(m.names(nil), ", ")))
+		m.env.Log("ok", m.noAliasSummary())
 		return m.finish()
 	}
 	if m.revertBegun() {
@@ -258,6 +258,35 @@ func (m *many) deploy(fresh bool) queue.Outcome {
 		sub.env.Log("ok", fmt.Sprintf("Alias %s now points at version %s.", alias, sub.version))
 	}
 	return m.finish()
+}
+
+// noAliasSummary says which functions had their code updated and which already
+// held the package, for a step without aliases.
+func (m *many) noAliasSummary() string {
+	var updated, current []int
+	for i := range m.subs {
+		if m.results[i].Unchanged {
+			current = append(current, i)
+		} else {
+			updated = append(updated, i)
+		}
+	}
+	var parts []string
+	if len(updated) > 0 {
+		names, each := strings.Join(m.names(updated), ", "), "a version of each is published"
+		if len(updated) == 1 {
+			each = "a version of it is published"
+		}
+		parts = append(parts, fmt.Sprintf("The code of %s is updated and %s.", names, each))
+	}
+	if len(current) > 0 {
+		verb := "was"
+		if len(current) > 1 {
+			verb = "were"
+		}
+		parts = append(parts, fmt.Sprintf("The code of %s %s already up to date (%s).", strings.Join(m.names(current), ", "), verb, m.subs[current[0]].sameAs()))
+	}
+	return strings.Join(parts, " ") + " The step has no alias, so no alias was moved and nothing can be restored."
 }
 
 // revertBegun says an earlier attempt began to move aliases back.
