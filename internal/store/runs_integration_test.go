@@ -1140,3 +1140,45 @@ func TestRunRequiresMetRoundTrip(t *testing.T) {
 		t.Errorf("SetRunRequiresMet of an unknown run = %v, want ErrNotFound", err)
 	}
 }
+
+func TestLastSucceededRunPicksTheNewestEarlierSuccessOfTheSameJobAndEnvironment(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := newPool(t)
+	fx := newRunFixture(t, pool)
+	other, err := CreateJobSource(ctx, pool, JobSource{FolderID: fx.folderID, Repo: "acme/jobs", Branch: "main", Path: "other.yaml"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mk := func(state, env, kind string, source int64) Run {
+		r := fx.run(state)
+		r.Environment, r.JobSourceID, r.Kind = env, source, kind
+		got, err := InsertRun(ctx, pool, r, nil, nil)
+		if err != nil {
+			t.Fatalf("InsertRun: %v", err)
+		}
+		return got
+	}
+	older := mk("succeeded", "prod-eu", "deploy", fx.sourceID)
+	newer := mk("succeeded", "prod-eu", "deploy", fx.sourceID)
+	mk("succeeded", "prod-us", "deploy", fx.sourceID)  // another environment
+	mk("succeeded", "prod-eu", "deploy", other.ID)     // another job
+	mk("succeeded", "prod-eu", "restore", fx.sourceID) // a restore is not a deploy
+	mk("partially_succeeded", "prod-eu", "deploy", fx.sourceID)
+	failed := mk("failed", "prod-eu", "deploy", fx.sourceID)
+	later := mk("succeeded", "prod-eu", "deploy", fx.sourceID) // after the failed run
+
+	got, found, err := LastSucceededRun(ctx, pool, failed)
+	if err != nil || !found || got.ID != newer.ID {
+		t.Fatalf("LastSucceededRun(failed) = run %d, found %v, %v; want run %d", got.ID, found, err, newer.ID)
+	}
+	if got, found, err = LastSucceededRun(ctx, pool, newer); err != nil || !found || got.ID != older.ID {
+		t.Fatalf("LastSucceededRun(newer) = run %d, found %v, %v; want run %d", got.ID, found, err, older.ID)
+	}
+	if _, found, err = LastSucceededRun(ctx, pool, older); err != nil || found {
+		t.Fatalf("LastSucceededRun(older) found %v, %v; want none", found, err)
+	}
+	if got, found, err = LastSucceededRun(ctx, pool, later); err != nil || !found || got.ID != newer.ID {
+		t.Fatalf("LastSucceededRun(later) = run %d, found %v, %v; want run %d", got.ID, found, err, newer.ID)
+	}
+}

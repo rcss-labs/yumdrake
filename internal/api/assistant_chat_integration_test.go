@@ -488,6 +488,7 @@ func TestChatBadBodies(t *testing.T) {
 		"unknown page":         {"task": "ask", "message": "hi", "context": page("settings", nil)},
 		"failure without run":  {"task": "explain_failure", "message": "hi", "context": page("run", nil)},
 		"summary without run":  {"task": "plan_summary", "message": "hi", "context": page("approval", nil)},
+		"changes without run":  {"task": "what_changed", "message": "hi", "context": page("run", nil)},
 		"job without job":      {"task": "explain_job", "message": "hi", "context": page("job", nil)},
 		"conversation not uid": {"task": "ask", "message": "hi", "context": page("other", nil), "conversation_id": "nope"},
 		"unknown field":        {"task": "ask", "message": "hi", "context": page("other", nil), "extra": 1},

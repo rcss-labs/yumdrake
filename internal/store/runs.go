@@ -337,6 +337,32 @@ func ListRuns(ctx context.Context, db DBTX, f RunFilter) ([]Run, error) {
 	return runs, nil
 }
 
+// LastSucceededRun finds the newest deploy run that succeeded before run, of the same job source and
+// environment: what the run changed is measured against it. found is false when there is none.
+func LastSucceededRun(ctx context.Context, db DBTX, run Run) (Run, bool, error) {
+	r, err := scanRun(db.QueryRow(ctx, "SELECT "+runColumns+` FROM runs
+		WHERE job_source_id = $1 AND environment = $2 AND kind = 'deploy' AND state = 'succeeded' AND id < $3
+		ORDER BY id DESC LIMIT 1`, run.JobSourceID, run.Environment, run.ID))
+	if errors.Is(mapError(err), ErrNotFound) {
+		return Run{}, false, nil
+	}
+	if err != nil {
+		return Run{}, false, fmt.Errorf("last succeeded run: %w", mapError(err))
+	}
+	return r, true, nil
+}
+
+// RunsBetween counts the runs of a job source in an environment whose id lies strictly between after and before,
+// and how many of them failed (failed or partially succeeded).
+func RunsBetween(ctx context.Context, db DBTX, jobSourceID int64, environment string, after, before int64) (count, failed int, err error) {
+	err = db.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE state IN ('failed', 'partially_succeeded')) FROM runs
+		WHERE job_source_id = $1 AND environment = $2 AND id > $3 AND id < $4`, jobSourceID, environment, after, before).Scan(&count, &failed)
+	if err != nil {
+		return 0, 0, fmt.Errorf("runs between: %w", mapError(err))
+	}
+	return count, failed, nil
+}
+
 // runListQuery builds the SQL of ListRuns and its arguments.
 func runListQuery(f RunFilter) (string, []any) {
 	var where []string

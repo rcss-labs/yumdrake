@@ -533,3 +533,36 @@ func TestPathsWithDotSegmentsAreRefusedWithoutARequest(t *testing.T) {
 		t.Errorf("requests = %d, want 1 for the valid path", requests)
 	}
 }
+
+func TestListCommitsAsksForTheFileAndTheTimeAndShapesTheAnswer(t *testing.T) {
+	var gotPath, gotQuery string
+	c := newTokenClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath, gotQuery = r.URL.Path, r.URL.RawQuery
+		_, _ = fmt.Fprint(w, `[{"sha":"bbb","commit":{"message":"Raise memory\n\nbody","author":{"name":"Ada","date":"2026-12-02T10:00:00Z"}}},
+			{"sha":"aaa","commit":{"message":"Initial","author":{"name":"Bob","date":"2026-12-01T10:00:00Z"}}}]`)
+	}))
+	since := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	commits, err := c.ListCommits(context.Background(), "o/r", "jobs/deploy.yaml", "main", since, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotPath != "/repos/o/r/commits" {
+		t.Errorf("path = %q", gotPath)
+	}
+	for _, want := range []string{"path=jobs%2Fdeploy.yaml", "sha=main", "since=2026-12-01T00%3A00%3A00Z", "per_page=20"} {
+		if !strings.Contains(gotQuery, want) {
+			t.Errorf("query %q lacks %q", gotQuery, want)
+		}
+	}
+	if len(commits) != 2 || commits[0].SHA != "bbb" || commits[0].Author != "Ada" || commits[0].Message != "Raise memory\n\nbody" ||
+		!commits[0].Date.Equal(time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)) {
+		t.Errorf("commits = %+v", commits)
+	}
+}
+
+func TestListCommitsOfAnUnknownRepositoryIsNotFound(t *testing.T) {
+	c := newTokenClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNotFound) }))
+	if _, err := c.ListCommits(context.Background(), "o/r", "a.yaml", "main", time.Time{}, 5); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("err = %v, want ErrNotFound", err)
+	}
+}

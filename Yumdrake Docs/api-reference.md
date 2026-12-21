@@ -268,6 +268,7 @@ Branches that read as versions come first, newest first, then the others by name
 | `GET /api/v1/runs` | `view` | Lists runs. |
 | `GET /api/v1/runs/{id}` | `view` | The run detail. |
 | `GET /api/v1/runs/{id}/plan` | `view` | The plan. `404` until the run has one. |
+| `GET /api/v1/runs/{id}/changes` | `view` | What differs from the last successful run. |
 | `GET /api/v1/runs/{id}/log` | `view_logs` on the target | The stored log, paged. |
 | `GET /api/v1/runs/{id}/events` | `view` | A live stream (Server-Sent Events). Log events need `view_logs`. |
 | `POST /api/v1/runs/{id}/start` | `run` (`restore` for a restore run) | Starts a planned run. Only its requester may; anyone else gets 403. |
@@ -388,6 +389,27 @@ A restore's plan also has `restore_of`, each service's `target_task_definition`,
 Every other plan has `change_window`, in the same shape as the run detail's, saying when the run may start under its [change windows](#change-windows). It is `null` for a restore.
 
 A service of a group that takes no version has `version: ""`. A service covered by an `ecs-shutdown` or `ecs-resume` step also has `desired_count` and `running_count` (what the plan read from ECS), `scaling` (`{"exists", "min", "max", "suspended"}`, the service's auto scaling) and, when an earlier shutdown left a record, `saved_state` (`{"count", "run_id", "scaling"}`: the task count recorded by that run and the auto scaling settings to put back). These fields are left out for every other service. Such a plan also has the checks `scaling readable` (auto scaling could be read), `saved state readable` and, for `ecs-resume`, `resume count known` (a count is recorded, the step has a `count`, the service already runs, or the same job shuts the service down first).
+
+### GET /api/v1/runs/{id}/changes
+
+What differs between the run and an earlier one, to see what changed since the job last worked. Query: `since` (a run id; default is the newest earlier deploy run of the same job and environment that `succeeded`). The assistant's token needs `use_assistant` and the data policy to allow both runs.
+
+```json
+{"run_id": 4812, "label": "prod", "base_run_id": 4790, "base_found": true,
+ "runs_between": {"count": 2, "failed": 1},
+ "job": {"commit_from": "d4e5f0", "commit_to": "d4e5f6", "repo": "acme/jobs", "path": "billing/deploy.yaml",
+   "compare_url": "https://github.com/acme/jobs/compare/d4e5f0...d4e5f6",
+   "fields": [{"path": "steps[1].retry", "from": "1", "to": "3"}],
+   "commits": [{"sha": "d4e5f6", "author": "Ada", "date": "2026-12-09T15:00:00Z", "message": "Raise retries"}]},
+ "inventory": {"commit_from": "...", "commit_to": "...", "fields": []},
+ "services": [{"service": "billing", "version_from": "2.30.0", "version_to": "2.31.0", "image_digest_from": "sha256:...", "image_digest_to": "sha256:..."}],
+ "config": [{"service": "billing", "kind": "env", "name": "billing.env", "sha_from": "...", "sha_to": "...", "branch_from": "main", "branch_to": "hotfix", "commit_from": "...", "commit_to": "..."}],
+ "inputs": [{"name": "release_note", "from": "Fix", "to": "Fix retries"}], "selection_changed": true,
+ "people": {"base": {"requested_by": "Dana", "via": "web", "approved_by": "Lee"}, "run": {"requested_by": "Sam", "via": "schedule", "approved_by": ""}},
+ "runners": {"base": ["runner-a"], "run": ["runner-b"]}}
+```
+
+Without an earlier successful run the answer is `{"run_id", "label", "base_found": false, "base_note"}`. A section is left out when nothing differs in it. `fields` compare the job file and the inventory as stored for each run, by path, and `fields_omitted` counts what the 100 shown leave out; values are cut at 200 characters. `commits` are the commits that touched the job file since the earlier run (at most 20); when GitHub cannot be asked, `commits_error` says why and the rest still stands. `people` and the other sections never carry secret values.
 
 ### GET /api/v1/runs/{id}/log
 
@@ -709,8 +731,8 @@ The assistant answers questions about runs, jobs, approvals and failures for a p
  "context": {"page": "run", "run_id": 4812}, "conversation_id": null}
 ```
 
-- `task` is one of `explain_failure`, `plan_summary`, `ask`, `explain_job` or `explain_sync`.
-- `context.page` is one of `run`, `approval`, `job`, `inventory`, `overview`, `queue` or `other`. `run_id` is required for `explain_failure` and `plan_summary`, and `job_id` for `explain_job`.
+- `task` is one of `explain_failure`, `plan_summary`, `ask`, `explain_job`, `explain_sync` or `what_changed`.
+- `context.page` is one of `run`, `approval`, `job`, `inventory`, `overview`, `queue` or `other`. `run_id` is required for `explain_failure`, `plan_summary` and `what_changed`, and `job_id` for `explain_job`.
 - `message` is 1 to 4000 characters. `conversation_id` is empty, or the id of one of the caller's conversations (a UUID).
 
 The answer is `200` with a `text/event-stream` body. Each event has an `event:` name and a JSON `data:` line:

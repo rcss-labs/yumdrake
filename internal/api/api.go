@@ -125,6 +125,9 @@ type Deps struct {
 	// the owner's GitHub connection, for services whose versions.from is
 	// github://owner/repo. Nil means such a service has no version list.
 	GitHubBranches func(ctx context.Context, owner string) (versions.Branches, error)
+	// GitHubCommits returns the commit lister of a repository owner, through the owner's GitHub connection, for the
+	// commits the run-changes answer lists. Nil, or an error, leaves them out with a reason.
+	GitHubCommits func(ctx context.Context, owner string) (CommitLister, error)
 	// DevicePollInterval is how often a CLI may poll a device sign-in (default
 	// 5 seconds). Tests shorten it.
 	DevicePollInterval time.Duration
