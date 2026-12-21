@@ -47,8 +47,10 @@ func (f *fakeLive) Logs(_ context.Context, t livecheck.Target, q livecheck.LogQu
 	return livecheck.LogResult{Groups: []string{"/ecs/s1"}, Lines: []livecheck.LogLine{{At: time.Unix(1, 0).UTC(), Message: "boom"}}}, nil
 }
 
+// withLive installs a fake reader and turns the live_aws category on (it is off by default).
 func (f *runFixture) withLive() *fakeLive {
 	f.t.Helper()
+	f.setLiveCategory(true)
 	live := &fakeLive{}
 	f.rebuild(func(d *Deps) { d.LiveChecks = live })
 	f.deps.LiveChecks = live
@@ -201,8 +203,8 @@ func TestAssistantLiveLogsNeedViewLogsToo(t *testing.T) {
 
 func TestAssistantLiveChecksFollowTheDataPolicy(t *testing.T) {
 	f := newRunFixture(t)
+	f.setPolicy(store.SendBedrockOnly, store.SendAny) // saves the defaults, so install the reader after it
 	live := f.withLive()
-	f.setPolicy(store.SendBedrockOnly, store.SendAny)
 	openai, _ := f.assistantTokenFor(f.admin.ID, store.ProviderOpenAI)
 	for _, kind := range []string{"health", "stopped-tasks", "logs"} {
 		code, body := f.status(openai, "GET", livePath("s1", kind, envQuery(prodEnvironment)))
@@ -239,5 +241,69 @@ func TestAssistantLiveReadsAreAudited(t *testing.T) {
 	if e.TargetType != "service" || e.TargetID != "s2" || detail["environment"] != prodEnvironment ||
 		detail["route"] != "GET /api/v1/services/{name}/live/stopped-tasks" || detail["request"] != requestID {
 		t.Errorf("entry = %s %s %v", e.TargetType, e.TargetID, detail)
+	}
+}
+
+func (f *runFixture) setLiveCategory(on bool) {
+	f.t.Helper()
+	ctx := context.Background()
+	settings, err := store.LoadAssistantSettings(ctx, f.pool)
+	if err != nil {
+		f.t.Fatalf("LoadAssistantSettings: %v", err)
+	}
+	settings.Features.CategoriesOff = []string{}
+	if !on {
+		settings.Features.CategoriesOff = []string{"live_aws"}
+	}
+	if err := store.SaveAssistantSettings(ctx, f.pool, settings); err != nil {
+		f.t.Fatalf("SaveAssistantSettings: %v", err)
+	}
+}
+
+func TestAssistantLiveReadsAreRefusedWhileTheirToolIsOff(t *testing.T) {
+	f := newRunFixture(t)
+	live := f.withLive()
+	token, _ := f.assistantTokenFor(f.admin.ID, store.ProviderBedrock)
+	routes := map[string]string{"health": "get_service_health", "stopped-tasks": "get_stopped_tasks", "logs": "tail_service_logs"}
+
+	// Off by default: the category, then one tool alone.
+	f.setLiveCategory(false)
+	for kind := range routes {
+		code, body := f.status(token, "GET", livePath("s1", kind, envQuery(prodEnvironment)))
+		if code != http.StatusForbidden || errorCode(t, body) != "assistant_feature_off" {
+			t.Errorf("live/%s with the category off = %d %v, want 403 assistant_feature_off", kind, code, body)
+		}
+	}
+	for kind, tool := range routes {
+		f.setLiveCategory(true)
+		settings, _ := store.LoadAssistantSettings(context.Background(), f.pool)
+		settings.Features.ToolsOff = []string{tool}
+		if err := store.SaveAssistantSettings(context.Background(), f.pool, settings); err != nil {
+			t.Fatalf("SaveAssistantSettings: %v", err)
+		}
+		for other := range routes {
+			code, body := f.status(token, "GET", livePath("s1", other, envQuery(prodEnvironment)))
+			if other == kind && (code != http.StatusForbidden || errorCode(t, body) != "assistant_feature_off") {
+				t.Errorf("live/%s with %s off = %d %v, want 403 assistant_feature_off", other, tool, code, body)
+			}
+			if other != kind && code != http.StatusOK {
+				t.Errorf("live/%s with only %s off = %d, want 200", other, tool, code)
+			}
+		}
+	}
+	if len(live.targets) != 6 {
+		t.Errorf("reader calls = %d, want 6 (refused reads never reach it)", len(live.targets))
+	}
+	if got := len(f.assistantReads()); got != 6 {
+		t.Errorf("assistant.read entries = %d, want 6 (refused reads write none)", got)
+	}
+}
+
+func TestPeopleReachLiveReadsWhateverTheAssistantSwitchSays(t *testing.T) {
+	f := newRunFixture(t)
+	f.withLive()
+	f.setLiveCategory(false)
+	if code, _ := f.doRaw("GET", livePath("s1", "health", envQuery(prodEnvironment)), f.adminToken, nil); code != http.StatusOK {
+		t.Errorf("a person's live read with the assistant category off = %d, want 200", code)
 	}
 }

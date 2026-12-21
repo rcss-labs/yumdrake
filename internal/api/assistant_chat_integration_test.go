@@ -379,7 +379,7 @@ func TestEnvelopeCarriesWhatTheSpecSays(t *testing.T) {
 	var generic map[string]any
 	_ = json.Unmarshal(raw, &generic)
 	want := []string{"request_id", "user", "conversation_id", "task", "message", "context", "delegated_token", "provider",
-		"model", "provider_config", "policy", "cards", "limits"}
+		"model", "provider_config", "policy", "cards", "limits", "disabled_tools"} // live_aws starts off, so its tools are listed
 	if len(generic) != len(want) {
 		t.Fatalf("envelope keys = %v", generic)
 	}

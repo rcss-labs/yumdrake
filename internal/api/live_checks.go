@@ -66,6 +66,22 @@ func (s *server) liveScope(r *http.Request) (liveScope, *liveRefusal) {
 	return liveScope{}, &liveRefusal{status: http.StatusNotFound, code: codeNotFound, message: "environment not found for this service"}
 }
 
+// The three answers: the service and environment asked about, then the result inline.
+type (
+	liveHealthResponse struct {
+		liveHeader
+		livecheck.Health
+	}
+	liveStoppedTasksResponse struct {
+		liveHeader
+		livecheck.StoppedTasks
+	}
+	liveLogsResponse struct {
+		liveHeader
+		livecheck.LogResult
+	}
+)
+
 type liveHeader struct {
 	Service     string `json:"service"`
 	Environment string `json:"environment"`
@@ -115,10 +131,7 @@ func (s *server) getLiveHealth(w http.ResponseWriter, r *http.Request) {
 		s.liveFailed(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, struct {
-		liveHeader
-		livecheck.Health
-	}{scope.header(), health})
+	writeJSON(w, http.StatusOK, liveHealthResponse{scope.header(), health})
 }
 
 // getLiveStoppedTasks answers GET /api/v1/services/{name}/live/stopped-tasks.
@@ -132,10 +145,7 @@ func (s *server) getLiveStoppedTasks(w http.ResponseWriter, r *http.Request) {
 		s.liveFailed(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, struct {
-		liveHeader
-		livecheck.StoppedTasks
-	}{scope.header(), stopped})
+	writeJSON(w, http.StatusOK, liveStoppedTasksResponse{scope.header(), stopped})
 }
 
 // getLiveLogs answers GET /api/v1/services/{name}/live/logs?environment=&minutes=&limit=&errors_only=&q=.
@@ -181,8 +191,5 @@ func (s *server) getLiveLogs(w http.ResponseWriter, r *http.Request) {
 		s.liveFailed(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, struct {
-		liveHeader
-		livecheck.LogResult
-	}{scope.header(), logs})
+	writeJSON(w, http.StatusOK, liveLogsResponse{scope.header(), logs})
 }

@@ -132,7 +132,9 @@ func (f *fake) FilterLogEvents(_ context.Context, in *cloudwatchlogs.FilterLogEv
 	all := f.events[aws.ToString(in.LogGroupName)]
 	start := 0
 	if in.NextToken != nil {
-		fmt.Sscanf(aws.ToString(in.NextToken), "%d", &start)
+		if _, err := fmt.Sscanf(aws.ToString(in.NextToken), "%d", &start); err != nil {
+			return nil, err
+		}
 	}
 	end := min(start+pageSize, len(all))
 	out := &cloudwatchlogs.FilterLogEventsOutput{Events: all[start:end]}
@@ -222,7 +224,7 @@ func TestHealthDetectsARollback(t *testing.T) {
 	if len(f.sessions) == 0 || f.sessions[0] != "yumdrake-orchestrator-livecheck" {
 		t.Errorf("sessions = %v, want the livecheck session", f.sessions)
 	}
-	if got.Lambda != nil && len(got.Lambda) != 0 {
+	if len(got.Lambda) != 0 {
 		t.Errorf("Lambda = %+v, want none for an ECS-only service", got.Lambda)
 	}
 }

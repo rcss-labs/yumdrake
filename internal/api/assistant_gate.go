@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 
 	"github.com/rcss-labs/yumdrake/internal/assistantproxy"
@@ -45,6 +46,14 @@ var assistantServiceEnvPatterns = map[string]bool{
 	"GET /api/v1/services/{name}/live/health":        true,
 	"GET /api/v1/services/{name}/live/stopped-tasks": true,
 	"GET /api/v1/services/{name}/live/logs":          true,
+}
+
+// assistantLiveTools names the assistant tool behind each live route: the route is refused for the assistant
+// while an administrator has that tool (or its category) switched off.
+var assistantLiveTools = map[string]string{
+	"GET /api/v1/services/{name}/live/health":        assistantproxy.ToolServiceHealth,
+	"GET /api/v1/services/{name}/live/stopped-tasks": assistantproxy.ToolStoppedTasks,
+	"GET /api/v1/services/{name}/live/logs":          assistantproxy.ToolServiceLogs,
 }
 
 // assistantGate is the one place that decides what the assistant's delegated
@@ -146,6 +155,10 @@ func (s *server) assistantGate(pattern string, next http.Handler) http.Handler {
 			settings, err := store.LoadAssistantSettings(ctx, s.Pool)
 			if err != nil {
 				s.internalError(w, r, err)
+				return
+			}
+			if slices.Contains(assistantproxy.DisabledTools(settings.Features), assistantLiveTools[pattern]) {
+				writeError(w, http.StatusForbidden, codeAssistantFeatureOff, "This assistant feature is turned off by an admin.")
 				return
 			}
 			send := assistantproxy.PolicyFor(settings.Policy, scope.env.Label).Send

@@ -461,6 +461,9 @@ func TestEveryRouteEnforcesItsAction(t *testing.T) {
 		"PUT /api/v1/admin/terraducktel-connections/{id}":       auth.ManageConnections,
 		"DELETE /api/v1/admin/terraducktel-connections/{id}":    auth.ManageConnections,
 		"POST /api/v1/admin/terraducktel-connections/{id}/test": auth.ManageConnections,
+		"GET /api/v1/services/{name}/live/health":               auth.View,
+		"GET /api/v1/services/{name}/live/stopped-tasks":        auth.View,
+		"GET /api/v1/services/{name}/live/logs":                 auth.View, // view_logs on the environment is checked in the handler
 		"GET /api/v1/admin/snyk-connection":                     auth.ManageConnections,
 		"PUT /api/v1/admin/snyk-connection":                     auth.ManageConnections,
 		"DELETE /api/v1/admin/snyk-connection":                  auth.ManageConnections,

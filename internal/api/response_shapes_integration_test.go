@@ -240,6 +240,10 @@ func TestNoRouteReturnsNullForAList(t *testing.T) {
 		list("GET /api/v1/inventory/services/{name}", "/api/v1/inventory/services/orders", reflect.TypeFor[serviceDetail]()),
 		list("GET /api/v1/inventory/services/{name}", "/api/v1/inventory/services/backend-api", reflect.TypeFor[serviceDetail]()),
 		list("GET /api/v1/services/{name}", "/api/v1/services/orders", reflect.TypeFor[servicePageResponse]()),
+		// No AWS account is connected, so these answer with error codes: still lists, never null.
+		list("GET /api/v1/services/{name}/live/health", "/api/v1/services/orders/live/health?environment=prod-01", reflect.TypeFor[liveHealthResponse]()),
+		list("GET /api/v1/services/{name}/live/stopped-tasks", "/api/v1/services/orders/live/stopped-tasks?environment=prod-01", reflect.TypeFor[liveStoppedTasksResponse]()),
+		list("GET /api/v1/services/{name}/live/logs", "/api/v1/services/orders/live/logs?environment=prod-01", reflect.TypeFor[liveLogsResponse]()),
 	}
 	for _, r := range populatedOnly {
 		listed[r.pattern] = true

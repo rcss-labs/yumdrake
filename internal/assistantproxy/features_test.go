@@ -77,6 +77,31 @@ func TestEveryTaskIsAFeature(t *testing.T) {
 	}
 }
 
+// toolsNotYetInTheAssistant are catalogue tools whose assistant side lands in a later change (the live AWS
+// tools); the orchestrator already gates their routes. Remove an entry when the assistant gets the tool.
+var toolsNotYetInTheAssistant = map[string]bool{"get_service_health": true, "get_stopped_tasks": true, "tail_service_logs": true}
+
+// Live AWS reads cost a call to the customer's account and put application logs in front of a model, so the
+// category is off until an administrator turns it on.
+func TestLiveAWSCategoryIsOffByDefault(t *testing.T) {
+	if !KnownCategory("live_aws") {
+		t.Fatal("live_aws is not in the catalogue")
+	}
+	settings := store.DefaultAssistantSettings()
+	if !slices.Contains(settings.Features.CategoriesOff, "live_aws") {
+		t.Errorf("default categories_off = %v, want it to hold live_aws", settings.Features.CategoriesOff)
+	}
+	disabled := DisabledTools(settings.Features)
+	for _, tool := range []string{"get_service_health", "get_stopped_tasks", "tail_service_logs"} {
+		if !slices.Contains(disabled, tool) {
+			t.Errorf("%s is on by default, want off", tool)
+		}
+	}
+	if got := DisabledTools(store.AssistantFeatures{}); slices.Contains(got, "tail_service_logs") {
+		t.Errorf("with the category switched on, tail_service_logs is still disabled: %v", got)
+	}
+}
+
 // The assistant module writes the same file from its router; the two must agree on the tools of every task.
 func TestCatalogueMatchesTheAssistantsGolden(t *testing.T) {
 	raw, err := os.ReadFile("../../test/e2e/testdata/assistant/catalogue.golden.json")
@@ -111,7 +136,7 @@ func TestCatalogueMatchesTheAssistantsGolden(t *testing.T) {
 	inCategory := map[string]bool{"whoami": true}
 	for _, category := range FeatureCatalogue.Categories {
 		for _, name := range category.Tools {
-			if !known[name] {
+			if !known[name] && !toolsNotYetInTheAssistant[name] {
 				t.Errorf("category %s lists %s, which the assistant does not have", category.ID, name)
 			}
 			inCategory[name] = true

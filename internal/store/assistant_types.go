@@ -178,8 +178,10 @@ func DefaultAssistantSettings() AssistantSettings {
 			Default: LabelPolicy{Send: SendBedrockOnly, Redact: true},
 			Labels:  map[string]LabelPolicy{},
 		},
-		Budget:   AssistantBudget{MonthlyUSD: 150, DailyUnits: 200000, TurnUnits: 60000},
-		Features: nonNilFeatures(AssistantFeatures{}),
+		Budget: AssistantBudget{MonthlyUSD: 150, DailyUnits: 200000, TurnUnits: 60000},
+		// The live AWS checks read application logs and ECS/Lambda state, so that tool category starts off
+		// (assistantproxy.CategoryLiveAWS; a test keeps the two in step).
+		Features: nonNilFeatures(AssistantFeatures{CategoriesOff: []string{"live_aws"}}),
 	}
 }
 
