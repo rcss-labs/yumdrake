@@ -42,7 +42,7 @@ function FeatureTable({ view, draft, update }: SectionProps) {
                   <td>{feature.needs.length > 0 ? feature.needs.join(', ') : T.noNeeds}</td>
                   <td>
                     <Tag className="settings-feature-pill" data-state={status.state}>
-                      {status.state === 'on' ? T.pillOn : status.state === 'off' ? T.pillOff : T.pillStopped(status.missing)}
+                      {status.state === 'on' ? T.pillOn : status.state === 'off' ? T.pillOff : T.pillStopped(status.categories.map((id) => nameOf(T.categoryNames, id)), status.tools)}
                     </Tag>
                   </td>
                   <td>

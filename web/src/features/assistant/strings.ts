@@ -207,7 +207,13 @@ export const S = {
       noNeeds: 'Nothing',
       pillOn: 'On',
       pillOff: 'Off for everyone',
-      pillStopped: (tools: string[]) => `Stopped: needs ${tools.join(', ')}`,
+      /** Categories by their names, then single tools: "Stopped: Live AWS checks is off", "Stopped: Runs and Jobs are off", "Stopped: tool get_plan is off". */
+      pillStopped: (categories: string[], tools: string[]) => {
+        const parts = [...categories, ...(tools.length > 0 ? [`${tools.length === 1 ? 'tool' : 'tools'} ${tools.join(', ')}`] : [])]
+        const list = parts.length <= 1 ? parts.join('') : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`
+        const plural = parts.length > 1 || tools.length > 1
+        return `Stopped: ${list} ${plural ? 'are' : 'is'} off`
+      },
       switchFor: (name: string) => `${name} for everyone`,
       toolsTitle: 'Tools the assistant may read with',
       toolsNote: 'Turning a category off keeps the choices you made for its tools, so turning it on again restores them.',

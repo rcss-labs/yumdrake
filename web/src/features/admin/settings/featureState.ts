@@ -3,7 +3,8 @@ import type { AssistantCatalogue, AssistantFeatureEntry, AssistantFeatures } fro
 /** whoami is always on: every answer depends on it, and the server never turns it off. */
 export const ALWAYS_ON_TOOL = 'whoami'
 
-export type FeatureStatus = { state: 'on' } | { state: 'off' } | { state: 'stopped'; missing: string[] }
+/** A stopped feature names what to turn back on: the off categories that hold a tool it needs, and the needed tools whose own switch is off (inside a category that is on). */
+export type FeatureStatus = { state: 'on' } | { state: 'off' } | { state: 'stopped'; missing: string[]; categories: string[]; tools: string[] }
 
 /** The tools the settings turn off: those listed and those of a category that is off. The server also turns off tools built on an off tool (diff_runs); the catalogue does not list those. */
 export function toolsOff(catalogue: AssistantCatalogue, features: AssistantFeatures): Set<string> {
@@ -20,7 +21,11 @@ export function featureStatus(catalogue: AssistantCatalogue, features: Assistant
   if (features.off.includes(feature.id)) return { state: 'off' }
   const off = toolsOff(catalogue, features)
   const missing = feature.needs.filter((tool) => off.has(tool))
-  return missing.length > 0 ? { state: 'stopped', missing } : { state: 'on' }
+  if (missing.length === 0) return { state: 'on' }
+  const offCategories = catalogue.categories.filter((category) => features.categories_off.includes(category.id))
+  const categories = offCategories.filter((category) => category.tools.some((tool) => missing.includes(tool))).map((category) => category.id)
+  const tools = missing.filter((tool) => !offCategories.some((category) => category.tools.includes(tool)))
+  return { state: 'stopped', missing, categories, tools }
 }
 
 /** Every tool of every category once, in catalogue order. */
