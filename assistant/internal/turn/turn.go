@@ -358,6 +358,9 @@ func pageLine(page wire.PageContext) string {
 	if page.Environment != "" {
 		parts = append(parts, "environment "+page.Environment)
 	}
+	if page.Service != "" {
+		parts = append(parts, "service "+page.Service)
+	}
 	if len(parts) == 0 {
 		return ""
 	}

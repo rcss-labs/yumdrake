@@ -9,7 +9,7 @@ import { useConversation } from './useConversation'
 const otherPage: AssistantPageContext = { page: 'other' }
 
 function sameTarget(a: AssistantPageContext | null, b: AssistantPageContext): boolean {
-  return a !== null && a.run_id === b.run_id && a.job_id === b.job_id
+  return a !== null && a.run_id === b.run_id && a.job_id === b.job_id && a.service === b.service && (b.service === undefined || a.environment === b.environment)
 }
 
 /** Supplies AssistantContext to the app and the state the panel draws. Without a visible assistant it adds nothing. */

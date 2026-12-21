@@ -45,11 +45,15 @@ func (l *liveRefusal) write(w http.ResponseWriter, s *server, r *http.Request) {
 // liveScope resolves {name} and ?environment= against the active inventory.
 // The gate and the handlers share it, so both refuse the same way.
 func (s *server) liveScope(r *http.Request) (liveScope, *liveRefusal) {
-	name, envName := r.PathValue("name"), r.URL.Query().Get("environment")
+	return s.liveScopeOf(r.Context(), r.PathValue("name"), r.URL.Query().Get("environment"))
+}
+
+// liveScopeOf resolves a service and an environment name against the active inventory.
+func (s *server) liveScopeOf(ctx context.Context, name, envName string) (liveScope, *liveRefusal) {
 	if envName == "" {
 		return liveScope{}, &liveRefusal{status: http.StatusBadRequest, code: codeInvalid, message: "environment is required"}
 	}
-	_, inventory, _, active, err := s.inventoryView(r.Context())
+	_, inventory, _, active, err := s.inventoryView(ctx)
 	if err != nil {
 		return liveScope{}, &liveRefusal{err: err}
 	}

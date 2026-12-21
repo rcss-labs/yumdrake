@@ -28,6 +28,11 @@ func Plan(task string) (agent.TaskPlan, error) {
 			"whoami", "list_jobs", "get_job", "get_job_versions", "get_job_triggers", "list_schedules",
 			"get_schedule", "get_inventory", "get_service", "search_docs", "read_doc", "propose_action",
 		}}, nil
+	case "check_deploy":
+		return agent.TaskPlan{Task: task, Slot: "deep", Tools: []string{
+			"whoami", "get_service_health", "get_stopped_tasks", "tail_service_logs", "get_service",
+			"get_running_versions", "get_run", "get_run_log", "list_runs", "search_docs", "read_doc", "propose_action",
+		}}, nil
 	case "explain_sync":
 		return agent.TaskPlan{Task: task, Slot: "deep", Tools: []string{
 			"whoami", "get_inventory", "get_service", "list_jobs", "get_job", "search_docs", "read_doc",

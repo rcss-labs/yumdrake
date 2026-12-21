@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-var promptTasks = []string{"explain_failure", "plan_summary", "ask", "explain_job", "explain_sync", "what_changed", "explain_stuck"}
+var promptTasks = []string{"explain_failure", "plan_summary", "ask", "explain_job", "explain_sync", "what_changed", "explain_stuck", "check_deploy"}
 
 // promptHashes records each prompt's sha256 so that an edit is deliberate: change the prompt, then update the hash.
 var promptHashes = map[string]string{
@@ -22,6 +22,7 @@ var promptHashes = map[string]string{
 	"explain_sync":    "287c608c1e358cbe177f15d1a5664c8fe8814dc882b21a037f6dad94739567fc",
 	"what_changed":    "39a43a4d8fe9a5a429ba03c3b3e775a78352ed82ee19b89cc3b94be905d5005c",
 	"explain_stuck":   "e1efceea6d62eefe72b9fdd0463f3b50e30b1379c1030a995d3803dda948d7fe",
+	"check_deploy":    "1244e5c3b6d7314b1e07299bb89976882bfbfca7860117ea3cc779b4ae25aa69",
 }
 
 func TestSystemPromptsAreByteStable(t *testing.T) {
@@ -49,6 +50,19 @@ func TestWhatChangedPromptSaysWhatToCompareAndNotToBlame(t *testing.T) {
 	for _, want := range []string{"get_run_changes", "last successful run", "commits_error", "Do not blame a person", "partially_succeeded"} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("what_changed prompt lacks %q", want)
+		}
+	}
+}
+
+func TestCheckDeployPromptOrdersTheChecksAndRoutesFixesThroughCards(t *testing.T) {
+	prompt, _ := SystemPrompt("check_deploy")
+	health, stopped, logs := strings.Index(prompt, "get_service_health"), strings.Index(prompt, "get_stopped_tasks"), strings.Index(prompt, "tail_service_logs")
+	if health < 0 || health >= stopped || stopped >= logs {
+		t.Errorf("check_deploy must name get_service_health, get_stopped_tasks, tail_service_logs in that order (%d, %d, %d)", health, stopped, logs)
+	}
+	for _, want := range []string{"first real error", "AWS refused", "IAM action", "propose_action"} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("check_deploy prompt lacks %q", want)
 		}
 	}
 }

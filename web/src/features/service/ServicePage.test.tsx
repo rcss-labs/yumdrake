@@ -6,7 +6,9 @@ import { Route, Routes } from 'react-router-dom'
 import type { Me, ServicePage as ServicePageBody } from '../../api/types'
 import { runningCell, servicePageFixture } from '../../test/handlers'
 import { renderApp } from '../../test/render'
-import { mockState, server, viewerMe } from '../../test/server'
+import { adminMe, mockState, server, viewerMe } from '../../test/server'
+import { AssistantContext, type AssistantApi } from '../assistant/context'
+import { S } from '../assistant/strings'
 import { ServicePage } from './ServicePage'
 
 const path = '/api/v1/services/backend-api'
@@ -300,5 +302,49 @@ describe('a service with only Auto Scaling groups', () => {
     show()
     expect(await screen.findByText('Auto Scaling groups with tags Role=workers in eu-west-1')).toBeInTheDocument()
     expect(screen.queryByText(/No ECS service: this service is not deployed to ECS/)).not.toBeInTheDocument()
+  })
+})
+
+describe('Check deploy on the service page', () => {
+  const assistant = (visible: boolean, open = vi.fn()): AssistantApi => ({
+    status: undefined,
+    visible,
+    open,
+    setPage: () => {},
+    focus: null,
+    setFocus: () => {},
+  })
+  const showWith = (api: AssistantApi, me: Me = adminMe) =>
+    renderApp(
+      <AssistantContext.Provider value={api}>
+        <Routes>
+          <Route path="/services/:name" element={<ServicePage />} />
+        </Routes>
+      </AssistantContext.Provider>,
+      { route: '/services/backend-api', me },
+    )
+
+  it('has one button per environment that opens check_deploy for that service and environment', async () => {
+    const open = vi.fn()
+    showWith(assistant(true, open))
+    await screen.findByRole('heading', { level: 1, name: 'backend-api' })
+    expect(screen.getAllByRole('button', { name: S.checkDeploy })).toHaveLength(2)
+    await userEvent.click(within(card('prod-01')).getByRole('button', { name: S.checkDeploy }))
+    expect(open).toHaveBeenCalledWith({
+      task: 'check_deploy',
+      context: { page: 'service', service: 'backend-api', environment: 'prod-01' },
+    })
+  })
+
+  it('has none when the assistant is not visible', async () => {
+    showWith(assistant(false))
+    await screen.findByRole('heading', { level: 1, name: 'backend-api' })
+    expect(screen.queryByRole('button', { name: S.checkDeploy })).not.toBeInTheDocument()
+  })
+
+  it('has none without use_assistant on the environment', async () => {
+    showWith(assistant(true), viewerMe)
+    await screen.findByRole('heading', { level: 1, name: 'backend-api' })
+    expect(screen.queryByRole('button', { name: S.checkDeploy })).not.toBeInTheDocument()
   })
 })

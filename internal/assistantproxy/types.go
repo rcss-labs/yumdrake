@@ -30,6 +30,7 @@ const (
 	TaskExplainSync    = "explain_sync"
 	TaskWhatChanged    = "what_changed"
 	TaskExplainStuck   = "explain_stuck"
+	TaskCheckDeploy    = "check_deploy"
 )
 
 // Model slots: fast for summaries and chat, deep for root cause and jobs.
@@ -60,6 +61,7 @@ var slotOfTask = map[string]string{
 	TaskExplainSync:    SlotDeep,
 	TaskWhatChanged:    SlotDeep,
 	TaskExplainStuck:   SlotFast,
+	TaskCheckDeploy:    SlotDeep,
 }
 
 // SlotFor returns the model slot of a task; ok is false for an unknown task.
@@ -86,6 +88,7 @@ type PageContext struct {
 	RunID       int64  `json:"run_id,omitempty"`
 	JobID       int64  `json:"job_id,omitempty"`
 	Environment string `json:"environment,omitempty"`
+	Service     string `json:"service,omitempty"`
 }
 
 // Limits bound one turn.

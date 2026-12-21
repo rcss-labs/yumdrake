@@ -68,6 +68,7 @@ const taskIcons: Record<string, { icon: AssistantIconName; tone: string }> = {
   plan_summary: { icon: 'shield', tone: 'wait' },
   explain_job: { icon: 'spark', tone: 'run' },
   what_changed: { icon: 'pulse', tone: 'wait' },
+  check_deploy: { icon: 'pulse', tone: 'run' },
 }
 const askIcons: { icon: AssistantIconName; tone: string }[] = [
   { icon: 'users', tone: 'run' },

@@ -47,13 +47,13 @@ export function useFeatureOn(): (task: string) => boolean {
 /** Tells the panel which page this is for as long as the caller is mounted. The label (a job's name, say) is for the context chip only and never goes to the server. */
 export function useAssistantPage(context: AssistantPageContext, label?: string): void {
   const { setPage } = useAssistant()
-  const { page, run_id: runId, job_id: jobId, environment } = context
+  const { page, run_id: runId, job_id: jobId, environment, service } = context
   useEffect(() => {
-    const target = { page, run_id: runId, job_id: jobId, environment }
+    const target = { page, run_id: runId, job_id: jobId, environment, service }
     if (label === undefined) setPage(target)
     else setPage(target, label)
     return () => setPage({ page: 'other' })
-  }, [setPage, page, runId, jobId, environment, label])
+  }, [setPage, page, runId, jobId, environment, service, label])
 }
 
 /** What the page is, in the words of the context chip and the history: "Run #4821", "Inventory". */
@@ -67,6 +67,8 @@ export function describePage(context: AssistantPageContext): string {
       return context.run_id === undefined ? 'Approvals' : `Approval #${context.run_id}`
     case 'inventory':
       return 'Inventory'
+    case 'service':
+      return context.service === undefined ? 'Service' : `Service ${context.service}`
     case 'overview':
       return 'Overview'
     case 'queue':

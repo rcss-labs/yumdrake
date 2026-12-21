@@ -30,6 +30,7 @@ export const U = {
     explain_sync: 'Explain a sync',
     what_changed: 'What changed',
     explain_stuck: 'Explain a waiting run',
+    check_deploy: 'Check a deploy',
     weekly_digest: 'Weekly digest',
     palette_ask: 'Fill the run form (palette)',
   } satisfies Record<AssistantLedgerTask, string>,

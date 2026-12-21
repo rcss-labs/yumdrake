@@ -829,3 +829,11 @@ func TestNoTurnedOffLineWhenNothingIsDisabled(t *testing.T) {
 		t.Fatalf("unexpected line:\n%s", text)
 	}
 }
+
+func TestPageLineNamesTheService(t *testing.T) {
+	got := pageLine(wire.PageContext{Page: "service", Service: "billing", Environment: "prod-eu"})
+	want := "[Page context: page service, environment prod-eu, service billing]\n\n"
+	if got != want {
+		t.Errorf("pageLine = %q, want %q", got, want)
+	}
+}

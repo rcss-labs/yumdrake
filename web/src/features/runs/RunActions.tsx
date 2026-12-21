@@ -36,6 +36,9 @@ const mayRerun = ['partially_succeeded', 'failed', 'cancelled']
 const mayPlanAgain = ['invalidated', 'rejected', 'expired']
 // Every state in which a run has not finished and may be waiting for something.
 const mayBeWaiting = ['resolving', 'queued', 'waiting_approval', 'running', 'cancelling', 'needs_reconciliation']
+// The states of a run whose deploy there is something to check live in AWS, and the steps that deploy to ECS or Lambda.
+const deployCheckable = ['running', 'failed', 'partially_succeeded', 'succeeded']
+const awsDeploySteps = ['ecs-deploy', 'lambda-deploy']
 
 export function RunActions({ run, reload }: RunActionsProps) {
   const can = useCan()
@@ -146,6 +149,22 @@ export function RunActions({ run, reload }: RunActionsProps) {
       onClick: () =>
         assistant.open({
           task: 'explain_stuck',
+          context: { page: 'run', run_id: run.id, job_id: run.job_source_id, environment: run.environment },
+        }),
+    })
+  }
+  if (
+    assistant.visible &&
+    featureOn('check_deploy') &&
+    deployCheckable.includes(state) &&
+    run.steps.some((step) => awsDeploySteps.includes(step.use)) &&
+    can('use_assistant', target)
+  ) {
+    buttons.push({
+      name: S.checkDeploy,
+      onClick: () =>
+        assistant.open({
+          task: 'check_deploy',
           context: { page: 'run', run_id: run.id, job_id: run.job_source_id, environment: run.environment },
         }),
     })

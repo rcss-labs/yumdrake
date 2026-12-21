@@ -762,8 +762,8 @@ The assistant answers questions about runs, jobs, approvals and failures for a p
  "context": {"page": "run", "run_id": 4812}, "conversation_id": null}
 ```
 
-- `task` is one of `explain_failure`, `plan_summary`, `ask`, `explain_job`, `explain_sync` or `what_changed`.
-- `context.page` is one of `run`, `approval`, `job`, `inventory`, `overview`, `queue` or `other`. `run_id` is required for `explain_failure`, `plan_summary` and `what_changed`, and `job_id` for `explain_job`.
+- `task` is one of `explain_failure`, `plan_summary`, `ask`, `explain_job`, `explain_sync`, `what_changed` or `check_deploy`.
+- `context.page` is one of `run`, `approval`, `job`, `inventory`, `service`, `overview`, `queue` or `other`. `run_id` is required for `explain_failure`, `plan_summary` and `what_changed`, and `job_id` for `explain_job`. `check_deploy` needs `run_id`, or `service` (at most 200 characters) together with `environment`; a `service` context is checked with `use_assistant` on that environment and its label's data policy.
 - `message` is 1 to 4000 characters. `conversation_id` is empty, or the id of one of the caller's conversations (a UUID).
 
 The answer is `200` with a `text/event-stream` body. Each event has an `event:` name and a JSON `data:` line:

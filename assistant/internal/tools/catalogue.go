@@ -7,6 +7,7 @@ var Names = []string{
 	"list_approvals", "get_queue", "list_freezes", "get_run_blockers", "list_schedules", "get_schedule",
 	"get_inventory", "get_service", "get_running_versions", "get_overview", "get_audit",
 	"search_docs", "read_doc", "propose_action",
+	"get_service_health", "get_stopped_tasks", "tail_service_logs",
 }
 
 // All returns every tool, built from d.
@@ -14,7 +15,7 @@ func All(d Deps) []Tool {
 	var all []Tool
 	for _, group := range [][]Tool{
 		jobTools(d), runTools(d), changesTools(d), diffTools(d), approvalTools(d), blockerTools(d),
-		scheduleTools(d), inventoryTools(d), docTools(d), proposeTools(d),
+		scheduleTools(d), inventoryTools(d), docTools(d), proposeTools(d), liveTools(d),
 	} {
 		all = append(all, group...)
 	}

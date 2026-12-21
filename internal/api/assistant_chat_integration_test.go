@@ -482,16 +482,20 @@ func TestChatBadBodies(t *testing.T) {
 		return ctx
 	}
 	cases := map[string]map[string]any{
-		"unknown task":         {"task": "dance", "message": "hi", "context": page("other", nil)},
-		"empty message":        {"task": "ask", "message": "", "context": page("other", nil)},
-		"message too long":     {"task": "ask", "message": strings.Repeat("x", 4001), "context": page("other", nil)},
-		"unknown page":         {"task": "ask", "message": "hi", "context": page("settings", nil)},
-		"failure without run":  {"task": "explain_failure", "message": "hi", "context": page("run", nil)},
-		"summary without run":  {"task": "plan_summary", "message": "hi", "context": page("approval", nil)},
-		"changes without run":  {"task": "what_changed", "message": "hi", "context": page("run", nil)},
-		"job without job":      {"task": "explain_job", "message": "hi", "context": page("job", nil)},
-		"conversation not uid": {"task": "ask", "message": "hi", "context": page("other", nil), "conversation_id": "nope"},
-		"unknown field":        {"task": "ask", "message": "hi", "context": page("other", nil), "extra": 1},
+		"unknown task":               {"task": "dance", "message": "hi", "context": page("other", nil)},
+		"empty message":              {"task": "ask", "message": "", "context": page("other", nil)},
+		"message too long":           {"task": "ask", "message": strings.Repeat("x", 4001), "context": page("other", nil)},
+		"unknown page":               {"task": "ask", "message": "hi", "context": page("settings", nil)},
+		"failure without run":        {"task": "explain_failure", "message": "hi", "context": page("run", nil)},
+		"summary without run":        {"task": "plan_summary", "message": "hi", "context": page("approval", nil)},
+		"changes without run":        {"task": "what_changed", "message": "hi", "context": page("run", nil)},
+		"job without job":            {"task": "explain_job", "message": "hi", "context": page("job", nil)},
+		"deploy without target":      {"task": "check_deploy", "message": "hi", "context": page("service", nil)},
+		"deploy service without env": {"task": "check_deploy", "message": "hi", "context": page("service", map[string]any{"service": "s1"})},
+		"deploy env without service": {"task": "check_deploy", "message": "hi", "context": page("service", map[string]any{"environment": prodEnvironment})},
+		"service name too long":      {"task": "ask", "message": "hi", "context": page("service", map[string]any{"service": strings.Repeat("x", 201), "environment": prodEnvironment})},
+		"conversation not uid":       {"task": "ask", "message": "hi", "context": page("other", nil), "conversation_id": "nope"},
+		"unknown field":              {"task": "ask", "message": "hi", "context": page("other", nil), "extra": 1},
 	}
 	for name, body := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -881,5 +885,51 @@ func TestEnvelopeCarriesTheDisabledTools(t *testing.T) {
 	want := []string{"get_job", "get_queue", "get_run_blockers", "list_approvals", "list_freezes"}
 	if got := c.fake.envelope(0).DisabledTools; !reflect.DeepEqual(got, want) {
 		t.Fatalf("disabled_tools = %v, want %v", got, want)
+	}
+}
+
+func (c *chatFixture) serviceBody(service, environment string) map[string]any {
+	return map[string]any{"task": "check_deploy", "message": "is it healthy?",
+		"context": map[string]any{"page": "service", "service": service, "environment": environment}}
+}
+
+func TestChatChecksUseAssistantOnTheContextService(t *testing.T) {
+	c := newChatFixture(t, nil, nil)
+	_, devUser := c.userWithID("dev-user", store.Grant{Action: string(auth.UseAssistant), Label: "dev"})
+	devSession := c.newSession(devUser)
+	if status, _, _, _ := c.refusal(devSession, c.serviceBody("s1", prodEnvironment)); status != http.StatusForbidden {
+		t.Fatalf("prod service with a dev grant: status %d", status)
+	}
+	if status, _, _ := c.mustPost(devSession, c.serviceBody("s1", devEnvironment)); status != http.StatusOK {
+		t.Fatalf("dev service with a dev grant: status %d", status)
+	}
+	if status, _, _, _ := c.refusal(c.adminSession(), c.serviceBody("nope", prodEnvironment)); status != http.StatusNotFound {
+		t.Fatalf("unknown service: status %d", status)
+	}
+	if status, _, _, _ := c.refusal(c.adminSession(), c.serviceBody("s1", "nowhere")); status != http.StatusNotFound {
+		t.Fatalf("unknown environment: status %d", status)
+	}
+	status, _, _ := c.mustPost(c.adminSession(), c.serviceBody("s1", prodEnvironment))
+	if status != http.StatusOK {
+		t.Fatalf("admin: status %d", status)
+	}
+	last := c.fake.envelope(c.fake.calls() - 1)
+	if last.Context.Service != "s1" || last.Context.Environment != prodEnvironment || last.Task != assistantproxy.TaskCheckDeploy {
+		t.Errorf("envelope = %+v, want check_deploy about s1 in %s", last, prodEnvironment)
+	}
+}
+
+func TestChatRefusesWhenContextServiceLabelForbidsProvider(t *testing.T) {
+	c := newChatFixture(t, func(s *store.AssistantSettings) {
+		s.Provider = store.ProviderOpenAI
+		s.Providers.OpenAI.KeySecret = "assistant-openai"
+		s.Policy.Labels = map[string]store.LabelPolicy{"prod": {Send: store.SendBedrockOnly, Redact: true}}
+	}, nil)
+	status, code, _, _ := c.refusal(c.adminSession(), c.serviceBody("s1", prodEnvironment))
+	if status != http.StatusForbidden || code != "data_policy" {
+		t.Fatalf("status %d code %q, want 403 data_policy", status, code)
+	}
+	if c.fake.calls() != 0 {
+		t.Fatalf("Chat was called")
 	}
 }
