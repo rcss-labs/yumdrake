@@ -54,6 +54,9 @@ Commands:
       List runs waiting for approval, approve the plan you saw, or reject it.
   triggers list JOB | triggers enable JOB TRIGGER | triggers disable JOB TRIGGER
       List a job's triggers, or switch one on (you become its owner) or off.
+  investigate run RUN [--print] [--dir DIR]
+      Write what the server knows about a run into a folder and start Claude Code
+      in the current directory with a prompt to find the root cause.
   version
       Print the version.
 
@@ -127,6 +130,8 @@ func runEnv(args []string, stdout, stderr io.Writer, e env) int {
 		return approvalsCmd(args[1:], stdout, stderr, e)
 	case "triggers":
 		return triggersCmd(args[1:], stdout, stderr, e)
+	case "investigate":
+		return investigateCmd(args[1:], stdout, stderr, e)
 	default:
 		_, _ = fmt.Fprintf(stderr, "yumdrake: unknown command %q\n\n%s", args[0], usageText)
 		return exitUsage

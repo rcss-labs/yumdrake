@@ -144,6 +144,8 @@ var notAListResponse = map[string]bool{
 	// The plan needs a stored manifest; TestPlanEndpointServesRedactedManifest
 	// checks its lists with nullSlices.
 	"GET /api/v1/runs/{id}/plan": true,
+	// The handoff needs a run; TestRunHandoffFollowsTheLabelsDataPolicy checks its list with nullSlices.
+	"GET /api/v1/runs/{id}/handoff": true,
 	// A run's approvals need a run; TestStepApprovalsRoutesListShape checks the [].
 	"GET /api/v1/runs/{id}/step-approvals": true,
 	"GET /api/v1/runs/{id}/events":         true,

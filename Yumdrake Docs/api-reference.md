@@ -422,6 +422,19 @@ Query: `step` (a step name of the run), `service`, `level` (`info`, `ok`, `warn`
 
 `gaps` lists lines that were lost. `400` for an unknown level or step, or a cursor this log did not produce.
 
+### GET /api/v1/runs/{id}/handoff
+
+What "Investigate in Claude Code" and `yumdrake investigate run` give: the run's facts for a person to take to Claude Code. Needs `view`; the log tail needs `view_logs` on the target (else it is left out and the bundle says so), and the job definition and services need `view_inventory`. The data policy of the run's label applies: `send: none` gives states only (no errors, logs, plan, job or services), `redact` masks hosts, addresses, accounts and emails and removes credentials. The assistant's token may not read it.
+
+```json
+{"headline": "Run 4812 of job roll-backends in prod is failed",
+ "prompt": "# Investigate: ...",
+ "files": [{"name": "run.md", "content": "..."}],
+ "truncated": false}
+```
+
+`prompt` is one self-contained Markdown text of at most 60,000 characters (the logs are cut first, then services, job and plan). `files` hold the same facts by topic for the CLI (`run.md`, `steps.md`, `failed-step-log.txt`, `plan.txt`, `job.yaml`, `services.md`; a file with nothing to say is left out). `truncated` is true when something was cut to fit. A log tail is the last 200 lines of each of up to 5 failed, running or unreconciled steps.
+
 ### GET /api/v1/runs/{id}/events
 
 A `text/event-stream`. The first event is `state`. Then `log` events (the SSE `id` is the cursor after the batch; a reconnect with `Last-Event-ID`, or `?after=`, continues with no repeated or lost line), further `state` events as the run changes, and a final `end` event once the run is final and its last lines were sent. Idle streams send a `ping` event every 15 seconds. A client without `view_logs` gets `state` events only. The `state` body has the run's state, reasons, times, `legs`, `locks`, `summary`, `waits` and `cancel_requested`. `waits` is the same list as in the run detail (see [The run](#the-run)).

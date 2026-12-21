@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -157,7 +158,15 @@ type harness struct {
 	ctx       context.Context
 	clock     time.Time // fake time, advanced by every wait
 	onWait    func(call int) error
+	// claudePath is where "claude" is found; empty means it is not installed.
+	claudePath string
+	claudeExit int
+	claudeRuns []claudeRun
+	tempRoot   string
 }
+
+// claudeRun is one start of Claude Code the command asked for.
+type claudeRun struct{ Path, Prompt string }
 
 func newHarness(t *testing.T) *harness {
 	t.Helper()
@@ -186,8 +195,19 @@ func (h *harness) run(args ...string) (code int, stdout, stderr string) {
 			}
 			return nil
 		},
-		Now: func() time.Time { return h.clock },
-		Ctx: h.ctx,
+		Now:      func() time.Time { return h.clock },
+		Ctx:      h.ctx,
+		TempRoot: h.tempRoot,
+		LookPath: func(name string) (string, error) {
+			if name == "claude" && h.claudePath != "" {
+				return h.claudePath, nil
+			}
+			return "", exec.ErrNotFound
+		},
+		RunClaude: func(_ context.Context, path, prompt string, _ io.Reader, _, _ io.Writer) (int, error) {
+			h.claudeRuns = append(h.claudeRuns, claudeRun{path, prompt})
+			return h.claudeExit, nil
+		},
 	}
 	code = runEnv(args, &out, &errOut, e)
 	return code, out.String(), errOut.String()
