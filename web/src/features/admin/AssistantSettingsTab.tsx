@@ -8,6 +8,8 @@ import { S } from '../assistant/strings'
 import { formProblems } from './assistantForm'
 import { useAssistantUsage } from './assistantUsageQueries'
 import { AccessSection } from './settings/AccessSection'
+import { FeaturesSection } from './settings/FeaturesSection'
+import { countOn } from './settings/featureState'
 import { LimitsSection } from './settings/LimitsSection'
 import { ModelsSection } from './settings/ModelsSection'
 import { PolicySection } from './settings/PolicySection'
@@ -22,11 +24,12 @@ const BODIES: Record<SectionId, (props: SectionProps) => React.JSX.Element> = {
   provider: ProviderSection,
   models: ModelsSection,
   access: AccessSection,
+  features: FeaturesSection,
   policy: PolicySection,
   limits: LimitsSection,
 }
 
-function sectionHint(id: SectionId, draft: AssistantSettings): string {
+function sectionHint(id: SectionId, draft: AssistantSettings, view: AssistantAdminView | undefined): string {
   switch (id) {
     case 'provider':
       return providerTitle(draft.provider)
@@ -34,6 +37,11 @@ function sectionHint(id: SectionId, draft: AssistantSettings): string {
       return S.settings.modelsHint
     case 'access':
       return S.settings.ceilings[draft.level].title
+    case 'features': {
+      if (!view) return ''
+      const n = countOn(view.catalogue, draft.features)
+      return S.settings.featuresHint(n.features, n.featuresTotal, n.tools, n.toolsTotal)
+    }
     case 'policy':
       return S.settings.labelCount(Object.keys(draft.policy.labels).length + 1)
     case 'limits':
@@ -45,15 +53,16 @@ interface NavProps {
   section: SectionId
   onSection: (id: SectionId) => void
   draft?: AssistantSettings
+  view?: AssistantAdminView
 }
 
-function SectionNav({ section, onSection, draft }: NavProps) {
+function SectionNav({ section, onSection, draft, view }: NavProps) {
   return (
     <nav aria-label={S.settings.sectionsLabel} className="settings-nav">
       {SECTIONS.map((id) => (
         <button key={id} type="button" aria-current={id === section ? 'true' : undefined} onClick={() => onSection(id)}>
           <span>{S.settings.sections[id]}</span>
-          {draft && <span className="settings-nav-hint">{sectionHint(id, draft)}</span>}
+          {draft && <span className="settings-nav-hint">{sectionHint(id, draft, view)}</span>}
         </button>
       ))}
     </nav>
@@ -89,7 +98,7 @@ function AssistantForm({ view, usage, section, onSection }: FormProps) {
 
   return (
     <div className="settings">
-      <SectionNav section={section} onSection={onSection} draft={draft} />
+      <SectionNav section={section} onSection={onSection} draft={draft} view={view} />
       <form className="settings-main" onSubmit={submit} noValidate>
         <Body view={view} draft={draft} problems={problems} update={update} usage={usage} />
         {save.error && <Note tone="error">{errorMessage(save.error)}</Note>}

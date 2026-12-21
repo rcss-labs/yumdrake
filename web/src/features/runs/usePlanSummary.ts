@@ -63,6 +63,8 @@ export function usePlanSummary(runId: number): PlanSummary {
       if (next.signal.aborted) return
       if (caught instanceof AssistantRequestError && caught.code === 'too_many_requests') {
         setError(S.tooManyTurns)
+      } else if (caught instanceof AssistantRequestError && caught.code === 'assistant_feature_off') {
+        setError(S.featureOffNotice)
       } else {
         setError(caught instanceof Error ? caught.message : String(caught))
       }

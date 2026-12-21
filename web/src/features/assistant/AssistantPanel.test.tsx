@@ -218,6 +218,42 @@ describe('the assistant panel', () => {
   })
 })
 
+describe('when an admin turned off asking', () => {
+  it('replaces the composer and suggestions with a note, and one-click features still answer', async () => {
+    setStatus({ features_off: ['ask'] })
+    const bodies = answerChat(simpleAnswer)
+    await openPanel({ task: 'explain_failure', context: { page: 'run', run_id: 4812 } })
+    await screen.findByText('Because the plan failed.')
+    expect(bodies[0]?.task).toBe('explain_failure')
+    expect(screen.queryByRole('textbox', { name: S.inputLabel })).not.toBeInTheDocument()
+    expect(screen.getByText(S.askOff)).toBeInTheDocument()
+  })
+
+  it('keeps the one-click suggestions of the page and drops the ones that ask', async () => {
+    setStatus({ features_off: ['ask'] })
+    await openPanel({ task: 'ask', context: { page: 'run', run_id: 4812 } })
+    for (const suggestion of S.suggestions.run) {
+      const shown = screen.queryByText(suggestion.label)
+      if (suggestion.task === 'ask') expect(shown).not.toBeInTheDocument()
+      else expect(shown).toBeInTheDocument()
+    }
+    expect(screen.queryByRole('textbox', { name: S.inputLabel })).not.toBeInTheDocument()
+    expect(screen.getByText(S.askOff)).toBeInTheDocument()
+  })
+
+  it('a 403 assistant_feature_off shows as a plain notice, not an alert', async () => {
+    setStatus()
+    server.use(
+      http.post('/api/v1/assistant/chat', () =>
+        HttpResponse.json({ error: { code: 'assistant_feature_off', message: 'x' } }, { status: 403 }),
+      ),
+    )
+    await openPanel({ task: 'ask', context: { page: 'other' }, message: 'why?' })
+    expect(await screen.findByText(S.featureOffNotice)).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+})
+
 describe('the start state', () => {
   const recent = (n: number) => ({ id: `c-${n}`, task: 'ask', title: `Question ${n}`, updated_at: new Date(Date.now() - n * 3_600_000).toISOString(), context: { page: 'run', run_id: n } })
 

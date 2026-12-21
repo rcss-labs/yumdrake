@@ -1,4 +1,4 @@
-import { useAssistant } from '../assistant/context'
+import { useAssistant, useFeatureOn } from '../assistant/context'
 import { AnswerText } from '../assistant/AnswerText'
 import { ErrorNote, RiskNote } from '../assistant/MessageParts'
 import { S } from '../assistant/strings'
@@ -20,7 +20,8 @@ export interface PlanSummaryCardProps {
 export function PlanSummaryCard(props: PlanSummaryCardProps) {
   const { visible, open, setFocus } = useAssistant()
   const me = useMe()
-  if (!visible || props.label === undefined || !can(me, 'use_assistant', { label: props.label, environment: props.environment })) {
+  const featureOn = useFeatureOn()
+  if (!visible || !featureOn('plan_summary') || props.label === undefined || !can(me, 'use_assistant', { label: props.label, environment: props.environment })) {
     return null
   }
   return <SummaryBody {...props} label={props.label} open={open} setFocus={setFocus} />

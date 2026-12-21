@@ -32,6 +32,9 @@ describe('fillOffReason', () => {
     expect(fillOffReason({ ...usable, may_use: false }, true)).toBe('you have no access to the assistant')
     expect(fillOffReason(usable, false)).toBe('you have no access to the assistant')
   })
+  it('says an admin turned it off when palette_ask is in features_off', () => {
+    expect(fillOffReason({ ...usable, features_off: ['palette_ask'] }, true)).toBe('an admin turned it off')
+  })
   it('says the month budget is used up', () => {
     expect(fillOffReason({ ...usable, month_exhausted: true }, true)).toBe("the assistant's monthly budget is used up")
   })

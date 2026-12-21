@@ -2,7 +2,7 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { errorMessage } from '../../api/client'
 import { useCan } from '../../api/hooks'
 import type { Inventory } from '../../api/types'
-import { useAssistant, useAssistantPage } from '../assistant/context'
+import { useAssistant, useAssistantPage, useFeatureOn } from '../assistant/context'
 import { S } from '../assistant/strings'
 import { NoAccess } from '../../shell/NoAccess'
 import { Button, EmptyState, ErrorState, Facts, Loading, Note, PageHeader, ProblemList, Tabs } from '../../ui'
@@ -38,7 +38,8 @@ function Commit({ commit }: { commit: string }) {
 
 function ExplainSyncButton() {
   const assistant = useAssistant()
-  if (!assistant.visible) return null
+  const featureOn = useFeatureOn()
+  if (!assistant.visible || !featureOn('explain_sync')) return null
   return (
     <Button onClick={() => assistant.open({ task: 'explain_sync', context: { page: 'inventory' } })}>
       {S.explainSync}

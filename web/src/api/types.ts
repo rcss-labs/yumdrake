@@ -3053,6 +3053,8 @@ export interface AssistantStatus {
   /** When today's allowance resets (the next local midnight) and when the month's budget does, RFC 3339 in the installation's time zone; "" when the assistant is not configured. */
   day_resets_at: string;
   month_resets_at: string;
+  /** Ids of the features an administrator switched off, plus those stopped because a tool they need is off. Always a list. */
+  features_off: string[];
 }
 
 /** POST /api/v1/assistant/palette: the person's words from the command palette. */
@@ -3191,6 +3193,32 @@ export interface AssistantSettings {
   prices: { fast: { in: number; out: number }; deep: { in: number; out: number } };
   policy: { default: AssistantLabelPolicy; labels: Record<string, AssistantLabelPolicy> };
   budget: { monthly_usd: number; daily_units: number; turn_units: number };
+  features: AssistantFeatures;
+}
+
+/** What an administrator switched off for everyone: feature ids, tool category ids, and single tool names. A category switch never changes tools_off. */
+export interface AssistantFeatures {
+  off: string[];
+  categories_off: string[];
+  tools_off: string[];
+}
+
+/** A switchable feature and the tools it cannot work without; when one is off the feature is stopped. */
+export interface AssistantFeatureEntry {
+  id: string;
+  needs: string[];
+}
+
+/** Tools switched together. */
+export interface AssistantToolCategory {
+  id: string;
+  tools: string[];
+}
+
+/** What can be switched; the server serves it so a new feature or category appears without a web change. */
+export interface AssistantCatalogue {
+  features: AssistantFeatureEntry[];
+  categories: AssistantToolCategory[];
 }
 
 /** Body of POST /api/v1/admin/assistant/test: the form's provider, deep model and credential field. */
@@ -3240,6 +3268,7 @@ export interface AssistantAdminView {
   labels: string[];
   prices: AssistantPrices;
   access: AssistantAccess;
+  catalogue: AssistantCatalogue;
 }
 
 /** One setting a save changed; from is "" for a setting that was not there before. */

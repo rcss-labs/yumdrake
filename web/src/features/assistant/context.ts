@@ -37,6 +37,13 @@ export function useAssistant(): AssistantApi {
   return useContext(AssistantContext)
 }
 
+/** Whether an administrator left a feature (a chat task, or "palette_ask") on; true until the server says it is off or stopped. */
+export function useFeatureOn(): (task: string) => boolean {
+  const { status } = useAssistant()
+  const off = status?.features_off
+  return (task) => !(off ?? []).includes(task)
+}
+
 /** Tells the panel which page this is for as long as the caller is mounted. The label (a job's name, say) is for the context chip only and never goes to the server. */
 export function useAssistantPage(context: AssistantPageContext, label?: string): void {
   const { setPage } = useAssistant()

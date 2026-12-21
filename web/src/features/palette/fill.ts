@@ -7,6 +7,7 @@ export function fillOffReason(status: AssistantStatus | undefined, assistantVisi
   if (!status) return 'the assistant is still loading'
   if (!status.available) return 'the assistant is not set up'
   if (!status.enabled) return 'the assistant is switched off'
+  if (status.features_off.includes('palette_ask')) return 'an admin turned it off'
   if (!status.may_use || !assistantVisible) return 'you have no access to the assistant'
   if (status.month_exhausted) return "the assistant's monthly budget is used up"
   if (status.day_cap > 0 && status.day_used >= status.day_cap) return "you have used today's assistant allowance"

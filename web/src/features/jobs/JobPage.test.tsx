@@ -14,6 +14,7 @@ import {
   viewerMe,
 } from "../../test/server";
 import type { JobStep } from "../../api/types";
+import { assistantStatusFixture } from "../../test/fixtures";
 import { renderApp } from "../../test/render";
 import { AssistantContext, type AssistantApi } from "../assistant/context";
 import { S } from "../assistant/strings";
@@ -45,6 +46,12 @@ function renderJobWithAssistant(assistant: AssistantApi) {
 describe("the assistant on the job page", () => {
   it("draws no Explain this job button when the assistant is not visible", async () => {
     renderJobWithAssistant(assistantApi({ visible: false }));
+    expect(await screen.findByRole("button", { name: "Run this job" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: S.explainJob })).not.toBeInTheDocument();
+  });
+
+  it("draws no Explain this job button when an admin turned off explain_job", async () => {
+    renderJobWithAssistant(assistantApi({ status: { ...assistantStatusFixture, features_off: ["explain_job"] } }));
     expect(await screen.findByRole("button", { name: "Run this job" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: S.explainJob })).not.toBeInTheDocument();
   });

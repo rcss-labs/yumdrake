@@ -2,7 +2,7 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useCan } from '../../api/hooks'
-import { useAssistant } from '../assistant/context'
+import { useAssistant, useFeatureOn } from '../assistant/context'
 import { S } from '../assistant/strings'
 import { ApiError } from '../../api/error'
 import { useMe } from '../../auth/session'
@@ -38,6 +38,7 @@ export function RunActions({ run, reload }: RunActionsProps) {
   const can = useCan()
   const me = useMe()
   const assistant = useAssistant()
+  const featureOn = useFeatureOn()
   const navigate = useNavigate()
   const [confirming, setConfirming] = useState<Confirming | null>(null)
   const [busy, setBusy] = useState(false)
@@ -127,7 +128,7 @@ export function RunActions({ run, reload }: RunActionsProps) {
   if ((state === 'waiting_approval' || state === 'queued' || state === 'running') && mayCancel) {
     buttons.push({ name: 'Cancel', onClick: () => setConfirming('cancel') })
   }
-  if (assistant.visible && (state === 'failed' || state === 'partially_succeeded') && can('use_assistant', target)) {
+  if (assistant.visible && featureOn('explain_failure') && (state === 'failed' || state === 'partially_succeeded') && can('use_assistant', target)) {
     buttons.push({
       name: S.explainFailure,
       onClick: () =>

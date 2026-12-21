@@ -7,7 +7,7 @@ import { useCan } from '../../api/hooks'
 import { canSomewhere } from '../../auth/permissions'
 import { useMe } from '../../auth/session'
 import { Button, Card, ConfirmDialog, ErrorState, Loading, Note, PageHeader, Tabs, type TabItem } from '../../ui'
-import { useAssistant, useAssistantPage } from '../assistant/context'
+import { useAssistant, useAssistantPage, useFeatureOn } from '../assistant/context'
 import { S } from '../assistant/strings'
 import { DefinitionTab } from './DefinitionTab'
 import { EditJobSourceForm } from './EditJobSourceForm'
@@ -53,7 +53,8 @@ export function JobPage() {
   const [confirmingDelete, setConfirmingDelete] = useState(false)
   const assistant = useAssistant()
   const me = useMe()
-  const canAskAssistant = assistant.visible && canSomewhere(me, 'use_assistant')
+  const featureOn = useFeatureOn()
+  const canAskAssistant = assistant.visible && featureOn('explain_job') && canSomewhere(me, 'use_assistant')
   useAssistantPage({ page: 'job', job_id: query.data?.id }, query.data?.title || undefined)
 
   if (query.isPending) return <Loading />
