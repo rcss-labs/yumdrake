@@ -553,3 +553,29 @@ func TestQueueLeavesNoOutboxRowWhenTheSendIsAlreadyQueued(t *testing.T) {
 		t.Errorf("outbox rows = %d, want 0: enqueue and finish are one transaction", n)
 	}
 }
+
+// With the feature switch off the digest still goes out, from the template, and says why.
+func TestTickFallsBackWhenTheDigestFeatureIsSwitchedOff(t *testing.T) {
+	f := newServiceFixture(t)
+	f.shipRun()
+	f.digest(store.TeamDigest{Enabled: true, UseAssistant: true})
+	f.assistant(store.AssistantSettings{Features: store.AssistantFeatures{Off: []string{assistantproxy.TaskWeeklyDigest}}})
+	f.fake.answer = answering("never")
+
+	f.tick(f.service())
+
+	send := f.onlySend()
+	if send.SummaryBy != store.SummaryByTemplate || send.AssistantRequestID != nil ||
+		send.FallbackReason != "the weekly digest summary is turned off by an admin" {
+		t.Errorf("send = %+v, want the template and the switch as the reason", send)
+	}
+	if f.fake.calls() != 0 {
+		t.Errorf("assistant called %d times, want 0", f.fake.calls())
+	}
+	if n := f.count(`SELECT count(*) FROM assistant_requests`); n != 0 {
+		t.Errorf("ledger rows = %d, want 0", n)
+	}
+	if !strings.Contains(f.digestText(payments), "*Shipped* (1)") {
+		t.Errorf("the template digest was not queued")
+	}
+}

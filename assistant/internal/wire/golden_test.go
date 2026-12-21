@@ -157,3 +157,15 @@ func TestGoldenConversationSurvivesARoundTrip(t *testing.T) {
 		t.Fatalf("the conversation changed on a round trip:\n got: %s\nwant: %s", again, golden)
 	}
 }
+
+func TestEnvelopeWithDisabledToolsIsAccepted(t *testing.T) {
+	decoder := json.NewDecoder(bytes.NewReader([]byte(`{"request_id":"r","task":"ask","disabled_tools":["get_plan"]}`)))
+	decoder.DisallowUnknownFields()
+	var envelope Envelope
+	if err := decoder.Decode(&envelope); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(envelope.DisabledTools) != 1 || envelope.DisabledTools[0] != "get_plan" {
+		t.Fatalf("DisabledTools = %v", envelope.DisabledTools)
+	}
+}

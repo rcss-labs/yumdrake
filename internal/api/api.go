@@ -55,6 +55,7 @@ const (
 	codeAssistantBudget      = "assistant_budget"      //nolint:unused // used from the assistant gate and chat tasks
 	codeDataPolicy           = "data_policy"           //nolint:unused // used from the assistant gate task
 	codeAssistantUnavailable = "assistant_unavailable" //nolint:unused // used from the assistant chat task
+	codeAssistantFeatureOff  = "assistant_feature_off"
 )
 
 // Syncer runs on-demand syncs; *sync.Engine satisfies it. The request context

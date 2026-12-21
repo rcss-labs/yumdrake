@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -831,5 +832,53 @@ func TestTokenAppearsNowhere(t *testing.T) {
 	}
 	if strings.Contains(c.logs.String(), token) {
 		t.Fatal("token in the log")
+	}
+}
+
+// A feature an administrator turned off is refused for everyone, before a request row or a token exists.
+func TestChatRefusesATaskThatIsSwitchedOff(t *testing.T) {
+	c := newChatFixture(t, func(s *store.AssistantSettings) {
+		s.Features.Off = []string{assistantproxy.TaskPlanSummary}
+	}, nil)
+	rows := c.count("SELECT count(*) FROM assistant_requests")
+	status, code, message, _ := c.refusal(c.adminSession(), c.runBody("plan_summary", c.devRun))
+	if status != http.StatusForbidden || code != "assistant_feature_off" || message != "This assistant feature is turned off by an admin." {
+		t.Fatalf("status %d code %q message %q", status, code, message)
+	}
+	if c.fake.calls() != 0 || c.count("SELECT count(*) FROM assistant_requests") != rows ||
+		c.count("SELECT count(*) FROM api_tokens WHERE kind = 'assistant'") != 0 {
+		t.Fatal("a refused feature left a request row or a token, or reached the assistant")
+	}
+	// Other tasks still answer.
+	if status, _, _ := c.mustPost(c.adminSession(), c.runBody("explain_failure", c.devRun)); status != http.StatusOK {
+		t.Fatalf("explain_failure: status %d", status)
+	}
+}
+
+// A feature whose tool is off is stopped, and refused the same way.
+func TestChatRefusesATaskWhoseToolIsSwitchedOff(t *testing.T) {
+	c := newChatFixture(t, func(s *store.AssistantSettings) {
+		s.Features.CategoriesOff = []string{"runs"}
+	}, nil)
+	status, code, _, _ := c.refusal(c.adminSession(), c.runBody("explain_failure", c.devRun))
+	if status != http.StatusForbidden || code != "assistant_feature_off" || c.fake.calls() != 0 {
+		t.Fatalf("status %d code %q calls %d", status, code, c.fake.calls())
+	}
+	if c.count("SELECT count(*) FROM assistant_requests") != 0 {
+		t.Fatal("a stopped feature left a request row")
+	}
+}
+
+func TestEnvelopeCarriesTheDisabledTools(t *testing.T) {
+	c := newChatFixture(t, func(s *store.AssistantSettings) {
+		s.Features.CategoriesOff = []string{"approvals_queue"}
+		s.Features.ToolsOff = []string{"get_job"}
+	}, nil)
+	if status, _, _ := c.mustPost(c.adminSession(), c.runBody("explain_failure", c.devRun)); status != http.StatusOK {
+		t.Fatalf("status %d", status)
+	}
+	want := []string{"get_job", "get_queue", "list_approvals", "list_freezes"}
+	if got := c.fake.envelope(0).DisabledTools; !reflect.DeepEqual(got, want) {
+		t.Fatalf("disabled_tools = %v, want %v", got, want)
 	}
 }

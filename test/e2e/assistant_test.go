@@ -794,6 +794,22 @@ func TestEnvelopeGoldenIsSharedByBothModules(t *testing.T) {
 	}
 }
 
+// TestCatalogueGoldenIsSharedByBothModules: the assistant's router test checks its side against the plans; the
+// orchestrator's feature catalogue is checked against the other copy.
+func TestCatalogueGoldenIsSharedByBothModules(t *testing.T) {
+	orchestratorSide, err := os.ReadFile("testdata/assistant/catalogue.golden.json")
+	if err != nil {
+		t.Fatalf("read the orchestrator side's golden catalogue: %v", err)
+	}
+	assistantSide, err := os.ReadFile("../../assistant/internal/wire/testdata/catalogue.golden.json")
+	if err != nil {
+		t.Fatalf("read the assistant side's golden catalogue: %v", err)
+	}
+	if !bytes.Equal(orchestratorSide, assistantSide) {
+		t.Fatal("the two golden catalogue files differ; change both together")
+	}
+}
+
 // TestDigestGoldenIsSharedByBothModules: each module's own test checks its side of the golden digest request (in
 // internal/assistantproxy and assistant/internal/wire); this checks they are one file.
 func TestDigestGoldenIsSharedByBothModules(t *testing.T) {

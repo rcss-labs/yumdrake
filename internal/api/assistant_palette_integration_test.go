@@ -285,3 +285,17 @@ func TestPaletteAnswersWhenTheAssistantFailsOrRefuses(t *testing.T) {
 		t.Fatalf("row %+v", row)
 	}
 }
+
+func TestPaletteRefusedWhenItsSwitchIsOff(t *testing.T) {
+	c, fake := newPaletteFixture(t, func(s *store.AssistantSettings) {
+		s.Features.Off = []string{assistantproxy.TaskPaletteAsk}
+	})
+	status, body := c.askPalette(c.adminSession(), "release")
+	errorBody, _ := body["error"].(map[string]any)
+	if status != http.StatusForbidden || errorBody["code"] != "assistant_feature_off" || fake.calls() != 0 {
+		t.Fatalf("status %d body %v calls %d", status, body, fake.calls())
+	}
+	if c.count("SELECT count(*) FROM assistant_requests") != 0 {
+		t.Fatal("a refused palette question left a ledger row")
+	}
+}

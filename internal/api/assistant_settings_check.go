@@ -38,7 +38,24 @@ func normalizeAssistantSettings(s store.AssistantSettings) store.AssistantSettin
 		labels[strings.TrimSpace(key)] = policy
 	}
 	s.Policy.Labels = labels
+	s.Features = store.AssistantFeatures{
+		Off:           normalizeIDList(s.Features.Off),
+		CategoriesOff: normalizeIDList(s.Features.CategoriesOff),
+		ToolsOff:      normalizeIDList(s.Features.ToolsOff),
+	}
 	return s
+}
+
+// normalizeIDList trims and lower-cases each id, drops empty ones and duplicates and sorts the rest; never nil.
+func normalizeIDList(ids []string) []string {
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if id = normalizeWord(id); id != "" {
+			out = append(out, id)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 func normalizeWord(value string) string {
@@ -99,7 +116,40 @@ func checkAssistantSettings(s store.AssistantSettings, info assistantproxy.Info,
 	if !(n.Budget.MonthlyUSD >= 0 && n.Budget.MonthlyUSD <= 1000) {
 		return "budget.monthly_usd is out of range"
 	}
+	if problem := checkAssistantFeatures(s.Features, n.Features); problem != "" {
+		return problem
+	}
 	return checkAssistantPolicy(s, n)
+}
+
+const maxAssistantFeatureEntries = 100
+
+// checkAssistantFeatures reads the lists as given (for their length) and the normalized ones (for their ids).
+func checkAssistantFeatures(given, n store.AssistantFeatures) string {
+	lists := []struct {
+		name         string
+		given, ids   []string
+		known        func(string) bool
+		unknownLabel string
+	}{
+		{"features.off", given.Off, n.Off, assistantproxy.KnownFeature, "a feature"},
+		{"features.categories_off", given.CategoriesOff, n.CategoriesOff, assistantproxy.KnownCategory, "a tool category"},
+		{"features.tools_off", given.ToolsOff, n.ToolsOff, assistantproxy.KnownTool, "a tool"},
+	}
+	for _, list := range lists {
+		if len(list.given) > maxAssistantFeatureEntries {
+			return list.name + ": at most 100 entries"
+		}
+		for _, id := range list.ids {
+			if assistantproxy.IsWhoami(id) && list.name == "features.tools_off" {
+				return list.name + ": whoami cannot be turned off"
+			}
+			if !list.known(id) {
+				return fmt.Sprintf("%s: %q is not %s", list.name, id, list.unknownLabel)
+			}
+		}
+	}
+	return ""
 }
 
 // checkAssistantPolicy reads the label keys of s, before trimming, and the

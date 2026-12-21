@@ -180,3 +180,30 @@ func TestAssistantUsageViewCarriesTheLongestAnswerAndTheEstimate(t *testing.T) {
 		t.Errorf("max_units_answer = %v, want at least 140000", totals["max_units_answer"])
 	}
 }
+
+func TestAssistantAdminViewServesTheCatalogue(t *testing.T) {
+	h := newHarness(t)
+	h.rebuild(func(d *Deps) {
+		d.Assistant = &fakeAssistantClient{info: assistantproxy.Info{SecretsPrefix: "yumdrake/assistant/"}}
+	})
+	rec := h.sessionSend(h.newSession(h.admin.ID), http.MethodGet, "/api/v1/admin/assistant", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+	}
+	var body struct {
+		Catalogue json.RawMessage `json:"catalogue"`
+		Settings  struct {
+			Features json.RawMessage `json:"features"`
+		} `json:"settings"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	want, _ := json.Marshal(assistantproxy.FeatureCatalogue)
+	if string(body.Catalogue) != string(want) {
+		t.Fatalf("catalogue = %s, want %s", body.Catalogue, want)
+	}
+	if string(body.Settings.Features) != `{"off":[],"categories_off":[],"tools_off":[]}` {
+		t.Fatalf("features = %s", body.Settings.Features)
+	}
+}

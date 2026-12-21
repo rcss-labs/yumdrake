@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -777,5 +778,54 @@ func TestMetaCarriesTheRequestID(t *testing.T) {
 	out := h.run(t, baseEnvelope("Why is the deploy slow?"))
 	if meta := out.list[0].Data.(wire.Meta); meta.RequestID != "req-1" {
 		t.Fatalf("meta request id = %q, want req-1", meta.RequestID)
+	}
+}
+
+func offeredTools(req provider.Request) []string {
+	var names []string
+	for _, def := range req.Tools {
+		names = append(names, def.Name)
+	}
+	return names
+}
+
+func TestDisabledToolsAreNotOfferedAndWhoamiSurvives(t *testing.T) {
+	h := newHarness(say("ok"))
+	env := baseEnvelope("what is on?")
+	env.DisabledTools = []string{"get_plan", "diff_runs", "whoami"}
+	h.run(t, env)
+
+	offered := offeredTools(h.prov.recorded()[0])
+	for _, name := range []string{"get_plan", "diff_runs"} {
+		if slices.Contains(offered, name) {
+			t.Errorf("%s is offered although it is turned off: %v", name, offered)
+		}
+	}
+	if !slices.Contains(offered, "whoami") || !slices.Contains(offered, "get_run") {
+		t.Errorf("tools that are on are missing: %v", offered)
+	}
+}
+
+func TestTurnedOffLineNamesOnlyToolsTheTaskWouldHaveHad(t *testing.T) {
+	h := newHarness(say("ok"))
+	env := baseEnvelope("why did it fail?")
+	env.Task = "explain_job"
+	env.DisabledTools = []string{"get_job_versions", "get_plan"}
+	h.run(t, env)
+
+	text := requestText(h.prov.recorded()[0])
+	if !strings.Contains(text, "[Turned off by an administrator: get_job_versions]") {
+		t.Fatalf("the turned-off line is missing or wrong:\n%s", text)
+	}
+	if strings.Contains(text, "get_plan") {
+		t.Fatalf("a tool this task never had is named:\n%s", text)
+	}
+}
+
+func TestNoTurnedOffLineWhenNothingIsDisabled(t *testing.T) {
+	h := newHarness(say("ok"))
+	h.run(t, baseEnvelope("hello"))
+	if text := requestText(h.prov.recorded()[0]); strings.Contains(text, "Turned off") {
+		t.Fatalf("unexpected line:\n%s", text)
 	}
 }

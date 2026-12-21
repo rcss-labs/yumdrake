@@ -28,6 +28,8 @@ type assistantAdminView struct {
 	// Prices is what the assistant's models cost: looked up from public price lists, never typed.
 	Prices assistantPricesView `json:"prices"`
 	Access assistantAccessView `json:"access"`
+	// Catalogue is what can be switched off, so the web draws the switches from it.
+	Catalogue assistantproxy.Catalogue `json:"catalogue"`
 }
 
 // assistantAccessView is who may use the assistant: the people (not disabled) and the groups that give them
@@ -78,7 +80,7 @@ func (s *server) getAssistantSettings(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
-	view := assistantAdminView{Settings: settings, EnvKeys: []string{}}
+	view := assistantAdminView{Settings: settings, EnvKeys: []string{}, Catalogue: assistantproxy.FeatureCatalogue}
 	if info, err := s.Assistant.Info(ctx); err == nil {
 		view.EnvKeys = nonNilStrings(info.EnvKeys)
 		view.SecretsPrefix = info.SecretsPrefix

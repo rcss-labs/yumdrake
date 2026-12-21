@@ -94,7 +94,7 @@ func TestStatusWhenNotConfigured(t *testing.T) {
 		"available": false, "enabled": false, "may_use": false, "level": "",
 		"provider": "", "models": map[string]any{"fast": "", "deep": ""},
 		"day_used": float64(0), "day_cap": float64(0), "month_exhausted": false,
-		"day_resets_at": "", "month_resets_at": "",
+		"day_resets_at": "", "month_resets_at": "", "features_off": []any{},
 	}
 	if !reflect.DeepEqual(body, want) {
 		t.Fatalf("status = %v, want %v", body, want)
@@ -223,5 +223,28 @@ func TestStatusResetTimesAreInTheInstallationZone(t *testing.T) {
 		if _, offset := got.Zone(); offset != 9*3600 {
 			t.Errorf("%s = %q carries offset %d, want +09:00", field, raw, offset)
 		}
+	}
+}
+
+// features_off is always a list; it names the features an administrator switched off and those stopped
+// because a tool they need is off.
+func TestStatusListsFeaturesOffAndStopped(t *testing.T) {
+	h := newHarness(t)
+	h.withAssistant()
+	h.saveAssistant(func(*store.AssistantSettings) {})
+	alice := h.newUser("alice")
+	h.grantOnLabel(alice.ID, "use_assistant", "dev")
+	session := h.newSession(alice.ID)
+
+	if got := h.statusBySession(session)["features_off"]; !reflect.DeepEqual(got, []any{}) {
+		t.Fatalf("features_off = %#v, want an empty list", got)
+	}
+	h.saveAssistant(func(s *store.AssistantSettings) {
+		s.Features.Off = []string{"explain_sync"}
+		s.Features.ToolsOff = []string{"get_plan"}
+	})
+	got := h.statusBySession(session)["features_off"]
+	if want := []any{"explain_sync", "plan_summary"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("features_off = %#v, want %#v", got, want)
 	}
 }
