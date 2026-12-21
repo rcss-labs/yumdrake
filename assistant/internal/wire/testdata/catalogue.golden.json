@@ -13,6 +13,7 @@
         "get_run_log",
         "get_plan",
         "diff_runs",
+        "get_run_changes",
         "list_approvals",
         "get_queue",
         "list_freezes",
@@ -90,6 +91,24 @@
         "get_running_versions",
         "get_audit"
       ]
+    },
+    "what_changed": {
+      "slot": "deep",
+      "tools": [
+        "whoami",
+        "get_run",
+        "get_run_changes",
+        "diff_runs",
+        "get_plan",
+        "get_run_log",
+        "list_runs",
+        "get_job",
+        "get_service",
+        "get_audit",
+        "search_docs",
+        "read_doc",
+        "propose_action"
+      ]
     }
   },
   "tools": [
@@ -103,6 +122,7 @@
     "get_run_log",
     "get_plan",
     "diff_runs",
+    "get_run_changes",
     "list_approvals",
     "get_queue",
     "list_freezes",

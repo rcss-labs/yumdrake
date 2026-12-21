@@ -37,13 +37,14 @@ var FeatureCatalogue = Catalogue{
 		{ID: TaskPlanSummary, Needs: []string{"get_run", "get_plan"}},
 		{ID: TaskExplainJob, Needs: []string{"get_job"}},
 		{ID: TaskExplainSync, Needs: []string{"get_inventory"}},
+		{ID: TaskWhatChanged, Needs: []string{"get_run", "get_run_changes"}},
 		{ID: TaskWeeklyDigest, Needs: []string{}},
 		{ID: TaskPaletteAsk, Needs: []string{}},
 	},
 	Categories: []ToolCategory{
 		{ID: "jobs", Tools: []string{"list_jobs", "get_job", "get_job_versions", "get_job_triggers"}},
 		{ID: "runs", Tools: []string{"list_runs", "get_run", "get_run_log", "get_plan"}},
-		{ID: "run_comparison", Tools: []string{"diff_runs"}},
+		{ID: "run_comparison", Tools: []string{"diff_runs", "get_run_changes"}},
 		{ID: "approvals_queue", Tools: []string{"list_approvals", "get_queue", "list_freezes"}},
 		{ID: "schedules_overview", Tools: []string{"list_schedules", "get_schedule", "get_overview", "get_running_versions"}},
 		{ID: "inventory_audit", Tools: []string{"get_inventory", "get_service", "get_audit"}},
@@ -54,7 +55,8 @@ var FeatureCatalogue = Catalogue{
 
 // derivedTools are tools built on others: they are off when any of their base tools is.
 var derivedTools = map[string][]string{
-	"diff_runs": {"get_run", "get_plan"},
+	"diff_runs":       {"get_run", "get_plan"},
+	"get_run_changes": {"get_run"},
 }
 
 // DisabledTools returns, sorted, every tool the settings turn off: the tools listed, the tools of the categories

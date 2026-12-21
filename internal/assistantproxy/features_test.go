@@ -147,3 +147,15 @@ func TestEnvelopeCarriesDisabledToolsOnlyWhenSet(t *testing.T) {
 		t.Fatalf("envelope = %s", raw)
 	}
 }
+
+func TestWhatChangedStopsWhenTheRunToolsAreOff(t *testing.T) {
+	if got := DisabledTools(store.AssistantFeatures{ToolsOff: []string{"get_run"}}); !slices.Contains(got, "get_run_changes") {
+		t.Errorf("with get_run off, get_run_changes is still on: %v", got)
+	}
+	if on, missing := FeatureState(store.AssistantFeatures{CategoriesOff: []string{"run_comparison"}}, TaskWhatChanged); on || !slices.Equal(missing, []string{"get_run_changes"}) {
+		t.Errorf("with run_comparison off, what_changed on=%v missing=%v", on, missing)
+	}
+	if on, _ := FeatureState(store.AssistantFeatures{Off: []string{TaskWhatChanged}}, TaskWhatChanged); on {
+		t.Error("what_changed is on after being switched off")
+	}
+}

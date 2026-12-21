@@ -79,7 +79,7 @@ func catalogueGolden(t *testing.T) []byte {
 		Tasks map[string]taskEntry `json:"tasks"`
 		Tools []string             `json:"tools"`
 	}{Tasks: map[string]taskEntry{}, Tools: tools.Names}
-	for _, task := range []string{"explain_failure", "plan_summary", "ask", "explain_job", "explain_sync"} {
+	for _, task := range []string{"explain_failure", "plan_summary", "ask", "explain_job", "explain_sync", "what_changed"} {
 		plan, err := Plan(task)
 		if err != nil {
 			t.Fatalf("Plan(%q): %v", task, err)
