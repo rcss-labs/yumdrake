@@ -153,3 +153,19 @@ func TestRunHandoffFollowsTheLabelsDataPolicy(t *testing.T) {
 		t.Errorf("redact must mask the address:\n%s", prompt)
 	}
 }
+
+func TestRunHandoffRefusedWhenItsSwitchIsOff(t *testing.T) {
+	f := newRunFixture(t)
+	id := f.failedHandoffRun()
+	s := store.DefaultAssistantSettings()
+	s.Policy.Default = store.LabelPolicy{Send: store.SendAny}
+	s.Features.Off = []string{"claude_handoff"}
+	if err := store.SaveAssistantSettings(context.Background(), f.pool, s); err != nil {
+		t.Fatal(err)
+	}
+	code, body := f.get(f.adminToken, runPath(id, "/handoff"))
+	errorBody, _ := body["error"].(map[string]any)
+	if code != http.StatusForbidden || errorBody["code"] != "assistant_feature_off" {
+		t.Fatalf("switch off = %d %v, want 403 assistant_feature_off, for everyone", code, body)
+	}
+}

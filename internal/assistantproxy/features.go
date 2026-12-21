@@ -25,6 +25,10 @@ type Catalogue struct {
 	Categories []ToolCategory `json:"categories"`
 }
 
+// TaskClaudeHandoff is the feature switch of "Investigate in Claude Code". It is not a chat task and uses no tool:
+// the run's facts are handed to the person's own Claude Code.
+const TaskClaudeHandoff = "claude_handoff"
+
 // whoamiTool is always on: every answer depends on it, and it reads nothing but the person's own rights.
 const whoamiTool = "whoami"
 
@@ -40,6 +44,7 @@ var FeatureCatalogue = Catalogue{
 		{ID: TaskWhatChanged, Needs: []string{"get_run", "get_run_changes"}},
 		{ID: TaskWeeklyDigest, Needs: []string{}},
 		{ID: TaskPaletteAsk, Needs: []string{}},
+		{ID: TaskClaudeHandoff, Needs: []string{}},
 	},
 	Categories: []ToolCategory{
 		{ID: "jobs", Tools: []string{"list_jobs", "get_job", "get_job_versions", "get_job_triggers"}},

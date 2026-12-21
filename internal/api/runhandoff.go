@@ -56,6 +56,9 @@ func (s *server) getRunHandoff(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
+	if !assistantFeatureAllowed(w, settings, assistantproxy.TaskClaudeHandoff) {
+		return
+	}
 	label := assistantproxy.PolicyFor(settings.Policy, run.Label)
 	in := handoff.Input{
 		Policy:     handoff.Policy{SendNone: label.Send == store.SendNone, Redact: label.Redact},

@@ -219,6 +219,7 @@ export const S = {
         weekly_digest: 'Weekly digest summary',
         palette_ask: 'Run from words',
         what_changed: 'What changed',
+        claude_handoff: 'Investigate in Claude Code',
       } as Record<string, string>,
       featureWhere: {
         ask: 'Sidebar button and follow-ups in the panel',
@@ -229,6 +230,7 @@ export const S = {
         weekly_digest: 'Digests, the summary at the top',
         palette_ask: 'Command palette, plain words',
         what_changed: 'Run page, failed runs',
+        claude_handoff: 'Run page, failed and stuck runs',
       } as Record<string, string>,
       featureSlots: {
         ask: 'Fast',
@@ -239,6 +241,7 @@ export const S = {
         weekly_digest: 'Fast',
         palette_ask: 'Fast',
         what_changed: 'Deep',
+        claude_handoff: 'None (your own Claude Code)',
       } as Record<string, string>,
       categoryNames: {
         jobs: 'Jobs',

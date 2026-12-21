@@ -3,7 +3,11 @@ import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { adminMe, requests, runIds, server } from '../../test/server'
-import { moveStoredRun, renderRun } from './runTestUtils'
+import { renderApp } from '../../test/render'
+import { assistantStatusFixture } from '../../test/fixtures'
+import { AssistantContext } from '../assistant/context'
+import { RunActions } from './RunActions'
+import { moveStoredRun, renderRun, storedRun } from './runTestUtils'
 
 const handoff = (truncated: boolean) => ({
   headline: 'Run 105 of job roll-backends in dev-01 is failed',
@@ -105,5 +109,31 @@ describe('Investigate in Claude Code', () => {
     await open()
     await userEvent.keyboard('{Escape}')
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Investigate in Claude Code' })).not.toBeInTheDocument())
+  })
+
+  it('is hidden when an admin turned the claude_handoff feature off, and shown otherwise', async () => {
+    moveStoredRun(runIds.partiallySucceeded, 'failed')
+    const api = (featuresOff: string[]) => ({
+      status: { ...assistantStatusFixture, features_off: featuresOff },
+      visible: true,
+      open: () => {},
+      setPage: () => {},
+      focus: null,
+      setFocus: () => {},
+    })
+    const view = renderApp(
+      <AssistantContext.Provider value={api(['claude_handoff'])}>
+        <RunActions run={storedRun(runIds.partiallySucceeded)} reload={() => {}} />
+      </AssistantContext.Provider>,
+      { me: adminMe },
+    )
+    await waitFor(() => expect(screen.queryByText('Loading your session')).not.toBeInTheDocument())
+    expect(screen.queryByRole('button', { name: 'Investigate in Claude Code' })).not.toBeInTheDocument()
+    view.rerender(
+      <AssistantContext.Provider value={api([])}>
+        <RunActions run={storedRun(runIds.partiallySucceeded)} reload={() => {}} />
+      </AssistantContext.Provider>,
+    )
+    expect(await screen.findByRole('button', { name: 'Investigate in Claude Code' })).toBeInTheDocument()
   })
 })

@@ -175,7 +175,7 @@ export function RunActions({ run, reload }: RunActionsProps) {
           ))}
         </div>
       )}
-      {mayInvestigate(run) && <InvestigateInClaude run={run} />}
+      {mayInvestigate(run) && featureOn('claude_handoff') && <InvestigateInClaude run={run} />}
       {state === 'planned' && hasStartPermission && isRequester && refusals?.start && <Note>{refusals.start}</Note>}
       {rerunOffered && refusals?.rerun && <Note>{refusals.rerun}</Note>}
       {restoreOffered && refusals?.restore && <Note>{refusals.restore}</Note>}
