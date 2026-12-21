@@ -79,9 +79,9 @@ describe('FeaturesSection', () => {
   })
 
   it('draws an id the page does not know by its id', () => {
-    const view = { ...storedAdminView, catalogue: { features: [{ id: 'explain_stuck', needs: ['list_runs'] }], categories: [{ id: 'live_aws', tools: ['get_logs'] }] } }
+    const view = { ...storedAdminView, catalogue: { features: [{ id: 'check_deploy_unknown', needs: ['list_runs'] }], categories: [{ id: 'live_aws', tools: ['get_logs'] }] } }
     renderSection(none, view)
-    expect(screen.getByRole('switch', { name: S.settings.features.switchFor('explain_stuck') })).toBeInTheDocument()
+    expect(screen.getByRole('switch', { name: S.settings.features.switchFor('check_deploy_unknown') })).toBeInTheDocument()
     expect(screen.getByRole('switch', { name: S.settings.features.categorySwitch('live_aws') })).toBeInTheDocument()
   })
 })
