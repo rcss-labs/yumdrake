@@ -154,6 +154,32 @@ func TestSeveralFunctionsOneOfWhichAlreadyHoldsThePackage(t *testing.T) {
 	}
 }
 
+func TestSeveralFunctionsWithoutAnAliasSayWhichWereUpToDateAndWhichUpdated(t *testing.T) {
+	m := newMultiFixture(t)
+	for i := range m.plan.Lambdas {
+		m.plan.Lambdas[i].Alias, m.plan.Lambdas[i].AliasVersion, m.plan.Lambdas[i].Restorable = "", "", false
+	}
+	m.fn(fnA).codeSHA = zipHash(t, folderFiles)
+	out := m.run()
+	m.want(out, "succeeded")
+	log := m.log()
+	short := shortHash(zipHash(t, folderFiles))
+	for _, want := range []string{
+		"Package hash " + short + " equals the function's current CodeSha256 " + short + ": same code, upload skipped.",
+		"Package hash " + short + " differs from the function's current CodeSha256 oldsha=: updating the code.",
+		"The code of " + fnB + " is updated and a version of it is published.",
+		"The code of " + fnA + " was already up to date (same hash).",
+		"The step has no alias, so no alias was moved and nothing can be restored.",
+	} {
+		if !strings.Contains(log, want) {
+			t.Errorf("log lacks %q:\n%s", want, log)
+		}
+	}
+	if strings.Contains(log, fnA+", "+fnB+" is updated") || strings.Contains(log, "The code of "+fnA+" is updated") {
+		t.Errorf("log claims the unchanged function was updated:\n%s", log)
+	}
+}
+
 func TestAnAliasMovedSincePlanningStopsSeveralFunctionsBeforeAnyChange(t *testing.T) {
 	m := newMultiFixture(t)
 	m.fn(fnB).aliases["live"] = "6"

@@ -552,6 +552,10 @@ func (l *leg) deploy() queue.Outcome {
 	}
 	res.Version = l.version
 	if alias == "" {
+		if res.Unchanged {
+			l.env.Log("ok", fmt.Sprintf("The code of %s was already up to date (%s); version %s is the current published version. The step has no alias, so no alias was moved and nothing can be restored.", function, l.sameAs(), l.version))
+			return l.finish(res)
+		}
 		l.env.Log("ok", fmt.Sprintf("The code of %s is updated and version %s is published. The step has no alias, so no alias was moved and nothing can be restored.", function, l.version))
 		return l.finish(res)
 	}
@@ -623,10 +627,11 @@ func (l *leg) deployCode(res *Result) *queue.Outcome {
 			l.env.Log("ok", "An earlier attempt's update of the code is in place.")
 		case !l.hasOp(OpUpdateCode):
 			res.Unchanged = true
-			l.env.Log("ok", "The function already holds this package; the code was not updated.")
+			l.explainComparison(current, true)
 		}
 		l.put = aws.ToString(current.config.CodeSha256)
 	default:
+		l.explainComparison(current, false)
 		if out := l.updateCode(); out != nil {
 			return out
 		}
@@ -1605,4 +1610,37 @@ func (l *leg) end(state, short, detail string) queue.Outcome {
 		state = "unknown"
 	}
 	return queue.Outcome{State: state, FailureShort: short, FailureDetail: detail}
+}
+
+// shortHash is a hash cut to a prefix readable in a log line.
+func shortHash(h string) string {
+	if runes := []rune(h); len(runes) > 8 {
+		return string(runes[:8]) + "…"
+	}
+	return h
+}
+
+// explainComparison logs why the code is, or is not, going to be updated.
+func (l *leg) explainComparison(current state, holds bool) {
+	held := aws.ToString(current.config.CodeSha256)
+	switch {
+	case l.src.sha != "" && holds:
+		l.env.Log("ok", fmt.Sprintf("Package hash %s equals the function's current CodeSha256 %s: same code, upload skipped.", shortHash(l.src.sha), shortHash(held)))
+	case l.src.sha != "":
+		l.env.Log("info", fmt.Sprintf("Package hash %s differs from the function's current CodeSha256 %s: updating the code.", shortHash(l.src.sha), shortHash(held)))
+	case l.src.image != "" && holds:
+		l.env.Log("ok", fmt.Sprintf("The function already runs the package's image %s: same image, update skipped.", l.src.image))
+	case l.src.image != "":
+		l.env.Log("info", fmt.Sprintf("The function runs %q, not the package's image %s: updating the code.", current.imageURI, l.src.image))
+	default:
+		l.env.Log("info", "The package is in S3 and cannot be compared with the function's code: updating the code.")
+	}
+}
+
+// sameAs words what matched when the function already held the package.
+func (l *leg) sameAs() string {
+	if l.src.image != "" {
+		return "same image"
+	}
+	return "same hash"
 }

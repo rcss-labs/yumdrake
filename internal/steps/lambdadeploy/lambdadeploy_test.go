@@ -345,8 +345,45 @@ func TestSameCodeAgainSkipsTheUpdateButStillPublishesAndMovesTheAlias(t *testing
 	if f.aws.called("lambda:UpdateFunctionCode") != 0 {
 		t.Error("the update was made for the code the function already holds")
 	}
-	if len(f.published()) != 1 || !f.result(out).Unchanged || !strings.Contains(f.log(), "already holds this package") {
+	if len(f.published()) != 1 || !f.result(out).Unchanged {
 		t.Errorf("published %+v, result %+v\n%s", f.published(), f.result(out), f.log())
+	}
+	short := shortHash(zipHash(t, folderFiles))
+	want := "Package hash " + short + " equals the function's current CodeSha256 " + short + ": same code, upload skipped."
+	if !strings.Contains(f.log(), want) {
+		t.Errorf("log lacks %q:\n%s", want, f.log())
+	}
+	if strings.Contains(f.log(), "was not updated") || strings.Contains(f.log(), "is updated") {
+		t.Errorf("log claims an update:\n%s", f.log())
+	}
+}
+
+func TestWithoutAnAliasUnchangedCodeIsReportedAsAlreadyUpToDate(t *testing.T) {
+	f := newFixture(t)
+	f.plan.Lambda.Alias, f.plan.Lambda.AliasVersion, f.plan.Lambda.Restorable = "", "", false
+	f.aws.codeSHA = zipHash(t, folderFiles)
+	out := f.run()
+	f.want(out, "succeeded")
+	want := "The code of " + f.plan.Lambda.Function + " was already up to date (same hash); version "
+	if !strings.Contains(f.log(), want) || !strings.Contains(f.log(), " is the current published version. The step has no alias") {
+		t.Errorf("log lacks %q:\n%s", want, f.log())
+	}
+	if strings.Contains(f.log(), "is updated") {
+		t.Errorf("log claims an update:\n%s", f.log())
+	}
+}
+
+func TestChangedCodeLogsWhyTheCodeIsUpdated(t *testing.T) {
+	f := newFixture(t)
+	f.plan.Lambda.Alias, f.plan.Lambda.AliasVersion, f.plan.Lambda.Restorable = "", "", false
+	out := f.run()
+	f.want(out, "succeeded")
+	want := "Package hash " + shortHash(zipHash(t, folderFiles)) + " differs from the function's current CodeSha256 oldsha=: updating the code."
+	if !strings.Contains(f.log(), want) {
+		t.Errorf("log lacks %q:\n%s", want, f.log())
+	}
+	if want := "The code of " + f.plan.Lambda.Function + " is updated and version "; !strings.Contains(f.log(), want) {
+		t.Errorf("log lacks %q:\n%s", want, f.log())
 	}
 }
 
