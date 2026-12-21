@@ -249,6 +249,7 @@ export const S = {
         inventory_audit: 'Inventory and audit',
         docs: 'Docs',
         actions: 'Suggested actions',
+        live_aws: 'Live AWS checks',
       } as Record<string, string>,
     },
     sectionsLabel: 'Settings sections',
