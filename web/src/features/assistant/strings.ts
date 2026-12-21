@@ -40,6 +40,7 @@ export const S = {
   // Buttons on the pages the assistant explains.
   explainFailure: 'Explain failure',
   whatChanged: 'What changed?',
+  explainStuck: 'Why is it waiting?',
   planSummary: 'Plan summary',
   summarisePlan: 'Summarise this plan',
   planSummaryNote: 'Written by the assistant from the plan and run history. It does not approve.',
@@ -94,6 +95,7 @@ export const S = {
     explain_job: 'Explain this job.',
     explain_sync: 'Explain this sync error.',
     what_changed: 'What changed since this run last worked?',
+    explain_stuck: 'Explain why this run is waiting.',
   },
 
   // Suggestions shown in the panel, by the page it was opened from.
@@ -220,6 +222,7 @@ export const S = {
         palette_ask: 'Run from words',
         what_changed: 'What changed',
         claude_handoff: 'Investigate in Claude Code',
+        explain_stuck: 'Why is it waiting',
       } as Record<string, string>,
       featureWhere: {
         ask: 'Sidebar button and follow-ups in the panel',
@@ -231,6 +234,7 @@ export const S = {
         palette_ask: 'Command palette, plain words',
         what_changed: 'Run page, failed runs',
         claude_handoff: 'Run page, failed and stuck runs',
+        explain_stuck: 'Run page, runs that have not finished',
       } as Record<string, string>,
       featureSlots: {
         ask: 'Fast',
@@ -242,6 +246,7 @@ export const S = {
         palette_ask: 'Fast',
         what_changed: 'Deep',
         claude_handoff: 'None (your own Claude Code)',
+        explain_stuck: 'Fast',
       } as Record<string, string>,
       categoryNames: {
         jobs: 'Jobs',

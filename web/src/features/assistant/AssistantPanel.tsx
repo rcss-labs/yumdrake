@@ -64,6 +64,7 @@ function Turn({ turn, onCite }: { turn: AssistantTurn; onCite(citation: Assistan
 const taskIcons: Record<string, { icon: AssistantIconName; tone: string }> = {
   explain_failure: { icon: 'alert', tone: 'bad' },
   explain_sync: { icon: 'alert', tone: 'bad' },
+  explain_stuck: { icon: 'pulse', tone: 'wait' },
   plan_summary: { icon: 'shield', tone: 'wait' },
   explain_job: { icon: 'spark', tone: 'run' },
   what_changed: { icon: 'pulse', tone: 'wait' },

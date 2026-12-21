@@ -273,6 +273,7 @@ Branches that read as versions come first, newest first, then the others by name
 | `GET /api/v1/runs/{id}/plan` | `view` | The plan. `404` until the run has one. |
 | `GET /api/v1/runs/{id}/changes` | `view` | What differs from the last successful run. |
 | `GET /api/v1/runs/{id}/log` | `view_logs` on the target | The stored log, paged. |
+| `GET /api/v1/runs/{id}/blockers` | `view` | What a run that has not finished is waiting for. |
 | `GET /api/v1/runs/{id}/events` | `view` | A live stream (Server-Sent Events). Log events need `view_logs`. |
 | `POST /api/v1/runs/{id}/start` | `run` (`restore` for a restore run) | Starts a planned run. Only its requester may; anyone else gets 403. |
 | `POST /api/v1/runs/{id}/cancel` | `cancel` | Cancels a run that is not final. |
@@ -479,6 +480,20 @@ Errors, in the usual form: `400` for a reason that is empty or longer than 300 c
  "runners": [{"id": "runner-1", "version": "v1.0.0", "concurrency": 8, "busy": 2, "started_at": "...", "last_seen_at": "..."}],
  "free_slots": 14, "queued_legs": 3, "oldest_queued_at": "...", "runner_gone_after_seconds": 120}
 ```
+
+### GET /api/v1/runs/{id}/blockers
+
+What the run is waiting for now, from what is stored. A finished run has an empty `blockers` list. `404` for an unknown run.
+
+```json
+{"run_id": 15, "state": "queued", "wait_reason": "waiting for run #14", "state_changed_at": "...", "in_state_seconds": 900,
+ "legs_ahead": 2,
+ "blockers": [{"kind": "lock", "summary": "waiting for run #14", "since": "...", "blocking_run_id": 14, "resources": ["arn:..."]}],
+ "runners": [{"id": "runner-1", "version": "v1.0.0", "concurrency": 8, "busy": 2, "started_at": "...", "last_seen_at": "..."}],
+ "free_slots": 14, "queued_legs": 3, "oldest_queued_at": "...", "runner_gone_after_seconds": 120}
+```
+
+Each blocker has a `kind`, a one-sentence `summary` and `since`, plus the fields of its kind: `lock` (`blocking_run_id`, `resources`), `approval` (`rule`, `approvers` as `{"groups", "users"}` when the job names them, `requested_at`, `expires_at`), `step_approval` (`step`, `approvers`, `required`, `expires_at`), `freeze` (`expires_at`), `change_window` (`next_opens_at`, `windows`), `capacity`, `no_runner`, `silent_step` (`leg_id`, `step`, `service`, `runner_id`, `runner_last_seen_at`, `last_log_at`, `silent_seconds`, `lease_until`, `lease_expiries`), `retry_wait` and `wave_wait` (`step`, `resumes_at`), `child_run` (`child_run_id`, only for someone who may look into the started job), `cancelling`, `needs_reconciliation` and `planned_not_started`. `silent_step` lists the longest-silent legs, at most five; Yumdrake has no limit for how long a step may run, so the answer gives the silence and leaves the judgement to the reader. `legs_ahead` counts queued legs of other runs that were queued before this run's oldest queued leg.
 
 ### GET /api/v1/analytics/overview
 

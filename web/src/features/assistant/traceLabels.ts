@@ -61,6 +61,8 @@ export function traceStepLabel(tool: TraceTool): string {
       return 'Read the approvals'
     case 'get_queue':
       return 'Read the queue'
+    case 'get_run_blockers':
+      return run === undefined ? 'Checked what a run is waiting for' : `Checked what run #${run} is waiting for`
     case 'list_freezes':
       return 'Read the freezes'
     case 'list_schedules':

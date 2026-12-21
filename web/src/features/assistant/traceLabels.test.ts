@@ -46,3 +46,10 @@ describe('answerDetail', () => {
     expect(answerDetail(undefined, 0, undefined)).toBe('')
   })
 })
+
+describe('traceStepLabel of get_run_blockers', () => {
+  it('says what it read, from the run id', () => {
+    expect(traceStepLabel({ name: 'get_run_blockers', args: '{"run_id":4821}' })).toBe('Checked what run #4821 is waiting for')
+    expect(traceStepLabel({ name: 'get_run_blockers', args: 'not json' })).toBe('Checked what a run is waiting for')
+  })
+})

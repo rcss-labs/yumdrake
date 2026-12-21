@@ -3028,7 +3028,7 @@ export interface TriggerDetail extends Trigger {
 
 // ---- Assistant ------------------------------------------------------------
 
-export type AssistantTask = "explain_failure" | "plan_summary" | "ask" | "explain_job" | "explain_sync" | "what_changed";
+export type AssistantTask = "explain_failure" | "plan_summary" | "ask" | "explain_job" | "explain_sync" | "what_changed" | "explain_stuck";
 
 /** A task as the usage ledger records it: a chat task, or one that is asked outside the chat (the weekly digest, the command palette). */
 export type AssistantLedgerTask = AssistantTask | "weekly_digest" | "palette_ask";

@@ -19,7 +19,7 @@ func TestDisabledToolsIsEmptyWhenNothingIsOff(t *testing.T) {
 
 func TestDisabledToolsCategoryOffKeepsToolsOff(t *testing.T) {
 	got := DisabledTools(store.AssistantFeatures{CategoriesOff: []string{"approvals_queue"}, ToolsOff: []string{"get_job"}})
-	want := []string{"get_job", "get_queue", "list_approvals", "list_freezes"}
+	want := []string{"get_job", "get_queue", "get_run_blockers", "list_approvals", "list_freezes"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("DisabledTools = %v, want %v", got, want)
 	}

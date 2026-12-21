@@ -64,7 +64,7 @@ func (req assistantChatRequest) problem() string {
 		return "context.environment is too long"
 	case req.Context.RunID < 0 || req.Context.JobID < 0:
 		return "context ids must be positive"
-	case (req.Task == assistantproxy.TaskExplainFailure || req.Task == assistantproxy.TaskPlanSummary || req.Task == assistantproxy.TaskWhatChanged) && req.Context.RunID == 0:
+	case (req.Task == assistantproxy.TaskExplainFailure || req.Task == assistantproxy.TaskPlanSummary || req.Task == assistantproxy.TaskWhatChanged || req.Task == assistantproxy.TaskExplainStuck) && req.Context.RunID == 0:
 		return "context.run_id is required for this task"
 	case req.Task == assistantproxy.TaskExplainJob && req.Context.JobID == 0:
 		return "context.job_id is required for this task"

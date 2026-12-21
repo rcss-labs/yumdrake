@@ -22,6 +22,7 @@ func TestPlans(t *testing.T) {
 		"explain_job":     {"deep", []string{"whoami", "list_jobs", "get_job", "get_job_versions", "get_job_triggers", "list_schedules", "get_schedule", "get_inventory", "get_service", "search_docs", "read_doc", "propose_action"}},
 		"explain_sync":    {"deep", []string{"whoami", "get_inventory", "get_service", "list_jobs", "get_job", "search_docs", "read_doc"}},
 		"what_changed":    {"deep", []string{"whoami", "get_run", "get_run_changes", "diff_runs", "get_plan", "get_run_log", "list_runs", "get_job", "get_service", "get_audit", "search_docs", "read_doc", "propose_action"}},
+		"explain_stuck":   {"fast", []string{"whoami", "get_run_blockers", "get_run", "get_run_log", "get_queue", "list_approvals", "list_freezes", "list_runs", "get_job", "search_docs", "read_doc", "propose_action"}},
 	}
 	for task, exp := range want {
 		plan, err := Plan(task)
@@ -47,7 +48,7 @@ func TestPlanSummaryHasNoLogToolAndNoCards(t *testing.T) {
 }
 
 func TestEveryPlannedToolIsInTheCatalogue(t *testing.T) {
-	for _, task := range []string{"explain_failure", "plan_summary", "ask", "explain_job", "explain_sync", "what_changed"} {
+	for _, task := range []string{"explain_failure", "plan_summary", "ask", "explain_job", "explain_sync", "what_changed", "explain_stuck"} {
 		plan, err := Plan(task)
 		if err != nil {
 			t.Fatalf("Plan(%q): %v", task, err)
@@ -79,7 +80,7 @@ func catalogueGolden(t *testing.T) []byte {
 		Tasks map[string]taskEntry `json:"tasks"`
 		Tools []string             `json:"tools"`
 	}{Tasks: map[string]taskEntry{}, Tools: tools.Names}
-	for _, task := range []string{"explain_failure", "plan_summary", "ask", "explain_job", "explain_sync", "what_changed"} {
+	for _, task := range []string{"explain_failure", "plan_summary", "ask", "explain_job", "explain_sync", "what_changed", "explain_stuck"} {
 		plan, err := Plan(task)
 		if err != nil {
 			t.Fatalf("Plan(%q): %v", task, err)

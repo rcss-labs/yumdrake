@@ -1,0 +1,20 @@
+{
+  "run_id": 4820,
+  "state": "queued",
+  "wait_reason": "waiting for run #4812",
+  "state_changed_at": "2026-12-11T09:05:00Z",
+  "in_state_seconds": 900,
+  "legs_ahead": 2,
+  "blockers": [
+    {"kind": "lock", "summary": "waiting for run #4812", "since": "2026-12-11T09:05:00Z", "blocking_run_id": 4812, "resources": ["billing-prod-db"]},
+    {"kind": "approval", "summary": "The run waits for someone to approve its plan.", "since": "2026-12-11T09:05:00Z", "rule": "Only the groups and people the job's approval.from names may approve.", "approvers": {"groups": ["release-managers"], "users": []}, "requested_at": "2026-12-11T09:05:00Z", "expires_at": "2026-12-12T09:05:00Z"},
+    {"kind": "silent_step", "summary": "Step \"deploy\" for api has written no log line for 1500 seconds; its runner was last seen 5 seconds ago.", "since": "2026-12-11T08:40:00Z", "leg_id": 9, "step": "deploy", "service": "api", "runner_id": "r1", "silent_seconds": 1500, "lease_expiries": 2}
+  ],
+  "runners": [
+    {"id": "r1", "version": "1.4.0", "concurrency": 2, "busy": 2, "started_at": "2026-12-11T01:00:00Z", "last_seen_at": "2026-12-11T09:19:55Z"}
+  ],
+  "free_slots": 0,
+  "queued_legs": 3,
+  "oldest_queued_at": "2026-12-11T09:05:00Z",
+  "runner_gone_after_seconds": 120
+}

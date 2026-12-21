@@ -128,3 +128,15 @@ func RecordEvents(ctx context.Context, db DBTX, kind string, n int, at time.Time
 	}
 	return nil
 }
+
+// QueuedLegsAhead counts the queued legs of other runs that were queued before
+// the given time: the legs a runner takes before it takes one queued then.
+func QueuedLegsAhead(ctx context.Context, db DBTX, runID int64, queuedBefore time.Time) (int, error) {
+	var n int
+	err := db.QueryRow(ctx, `SELECT count(*) FROM legs WHERE state = 'queued' AND run_id <> $1 AND queued_at < $2`,
+		runID, dbTime(queuedBefore)).Scan(&n)
+	if err != nil {
+		return 0, fmt.Errorf("queued legs ahead: %w", err)
+	}
+	return n, nil
+}

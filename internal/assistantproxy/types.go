@@ -29,6 +29,7 @@ const (
 	TaskExplainJob     = "explain_job"
 	TaskExplainSync    = "explain_sync"
 	TaskWhatChanged    = "what_changed"
+	TaskExplainStuck   = "explain_stuck"
 )
 
 // Model slots: fast for summaries and chat, deep for root cause and jobs.
@@ -58,6 +59,7 @@ var slotOfTask = map[string]string{
 	TaskExplainJob:     SlotDeep,
 	TaskExplainSync:    SlotDeep,
 	TaskWhatChanged:    SlotDeep,
+	TaskExplainStuck:   SlotFast,
 }
 
 // SlotFor returns the model slot of a task; ok is false for an unknown task.
