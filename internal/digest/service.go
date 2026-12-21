@@ -219,6 +219,9 @@ func (s *Service) askAssistant(ctx context.Context, d store.TeamDigest, send sto
 	if !settings.Enabled {
 		return "", "", "the assistant is off"
 	}
+	if on, _ := assistantproxy.FeatureState(settings.Features, assistantproxy.TaskWeeklyDigest); !on {
+		return "", "", "the weekly digest summary is turned off by an admin"
+	}
 	for _, label := range facts.Labels() {
 		if !assistantproxy.Allows(assistantproxy.PolicyFor(settings.Policy, label).Send, settings.Provider) {
 			shown := label

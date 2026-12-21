@@ -1,6 +1,9 @@
 package router
 
 import (
+	"bytes"
+	"encoding/json"
+	"os"
 	"reflect"
 	"slices"
 	"testing"
@@ -59,5 +62,54 @@ func TestEveryPlannedToolIsInTheCatalogue(t *testing.T) {
 func TestUnknownTask(t *testing.T) {
 	if _, err := Plan("no_such_task"); err == nil {
 		t.Fatal("Plan of an unknown task returned no error")
+	}
+}
+
+// catalogueGolden is what the orchestrator needs to know about this module: the slot and tools of every task and
+// every tool name. Both modules keep a copy (test/e2e checks they are one file) and the orchestrator's test
+// checks its feature catalogue against it. Run with UPDATE_CATALOGUE_GOLDEN=1 to rewrite both copies.
+func catalogueGolden(t *testing.T) []byte {
+	t.Helper()
+	type taskEntry struct {
+		Slot  string   `json:"slot"`
+		Tools []string `json:"tools"`
+	}
+	golden := struct {
+		Tasks map[string]taskEntry `json:"tasks"`
+		Tools []string             `json:"tools"`
+	}{Tasks: map[string]taskEntry{}, Tools: tools.Names}
+	for _, task := range []string{"explain_failure", "plan_summary", "ask", "explain_job", "explain_sync"} {
+		plan, err := Plan(task)
+		if err != nil {
+			t.Fatalf("Plan(%q): %v", task, err)
+		}
+		golden.Tasks[task] = taskEntry{Slot: plan.Slot, Tools: plan.Tools}
+	}
+	raw, err := json.MarshalIndent(golden, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return append(raw, '\n')
+}
+
+func TestCatalogueGoldenMatchesThePlans(t *testing.T) {
+	const own = "../wire/testdata/catalogue.golden.json"
+	const shared = "../../../test/e2e/testdata/assistant/catalogue.golden.json"
+	want := catalogueGolden(t)
+	if os.Getenv("UPDATE_CATALOGUE_GOLDEN") == "1" {
+		for _, path := range []string{own, shared} {
+			if err := os.WriteFile(path, want, 0o644); err != nil { //nolint:gosec // a golden fixture of this test
+				t.Fatal(err)
+			}
+		}
+	}
+	for _, path := range []string{own, shared} {
+		got, err := os.ReadFile(path) //nolint:gosec // a golden fixture of this test
+		if err != nil {
+			t.Fatalf("read %s: %v (UPDATE_CATALOGUE_GOLDEN=1 writes it)", path, err)
+		}
+		if !bytes.Equal(got, want) {
+			t.Errorf("%s is out of date with router.Plan and tools.Names (UPDATE_CATALOGUE_GOLDEN=1 rewrites it)", path)
+		}
 	}
 }

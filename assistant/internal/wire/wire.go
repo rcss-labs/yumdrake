@@ -42,6 +42,8 @@ type Envelope struct {
 	Policy         Policy            `json:"policy"`
 	Cards          bool              `json:"cards"`
 	Limits         Limits            `json:"limits"`
+	// DisabledTools are the tools an administrator turned off for everyone; none of them is offered to the model.
+	DisabledTools []string `json:"disabled_tools,omitempty"`
 }
 
 // User is the person the turn runs for.

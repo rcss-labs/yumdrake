@@ -2,6 +2,7 @@ package api
 
 import (
 	"fmt"
+	"reflect"
 	"testing"
 
 	"github.com/rcss-labs/yumdrake/internal/assistantproxy"
@@ -106,6 +107,29 @@ func TestCheckAssistantSettings(t *testing.T) {
 				" ci ": {Send: store.SendNone},
 			}
 		}, want: `policy: label "ci" appears twice`},
+		{name: "known feature, category and tool", change: func(s *store.AssistantSettings) {
+			s.Features = store.AssistantFeatures{Off: []string{"plan_summary"}, CategoriesOff: []string{"runs"}, ToolsOff: []string{"get_job"}}
+		}, want: ""},
+		{name: "unknown feature", change: func(s *store.AssistantSettings) {
+			s.Features.Off = []string{"explain_everything"}
+		}, want: `features.off: "explain_everything" is not a feature`},
+		{name: "unknown category", change: func(s *store.AssistantSettings) {
+			s.Features.CategoriesOff = []string{"secrets"}
+		}, want: `features.categories_off: "secrets" is not a tool category`},
+		{name: "unknown tool", change: func(s *store.AssistantSettings) {
+			s.Features.ToolsOff = []string{"delete_everything"}
+		}, want: `features.tools_off: "delete_everything" is not a tool`},
+		{name: "whoami cannot be turned off", change: func(s *store.AssistantSettings) {
+			s.Features.ToolsOff = []string{"whoami"}
+		}, want: "features.tools_off: whoami cannot be turned off"},
+		{name: "feature ids are trimmed and lower-cased", change: func(s *store.AssistantSettings) {
+			s.Features.Off = []string{" Plan_Summary "}
+		}, want: ""},
+		{name: "too many entries", change: func(s *store.AssistantSettings) {
+			for i := range 101 {
+				s.Features.Off = append(s.Features.Off, fmt.Sprintf("f%d", i))
+			}
+		}, want: "features.off: at most 100 entries"},
 		{name: "send value trimmed and lower-cased", change: func(s *store.AssistantSettings) {
 			s.Policy.Default.Send = " ANY "
 		}, want: ""},
@@ -173,5 +197,19 @@ func TestAssistantBudgetDefaults(t *testing.T) {
 	got := store.DefaultAssistantSettings().Budget
 	if want := (store.AssistantBudget{MonthlyUSD: 150, DailyUnits: 200000, TurnUnits: 60000}); got != want {
 		t.Fatalf("default budget = %+v, want %+v", got, want)
+	}
+}
+
+func TestNormalizeAssistantFeaturesSortsDedupesAndNeverReturnsNil(t *testing.T) {
+	s := validAssistantSettings()
+	s.Features = store.AssistantFeatures{
+		Off:           []string{" Plan_Summary", "ask", "ask", "PLAN_SUMMARY"},
+		ToolsOff:      []string{"get_plan", "get_job"},
+		CategoriesOff: nil,
+	}
+	got := normalizeAssistantSettings(s).Features
+	want := store.AssistantFeatures{Off: []string{"ask", "plan_summary"}, CategoriesOff: []string{}, ToolsOff: []string{"get_job", "get_plan"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("Features = %#v, want %#v", got, want)
 	}
 }

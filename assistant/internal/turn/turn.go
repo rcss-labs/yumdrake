@@ -12,6 +12,7 @@ import (
 	"io"
 	"log/slog"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -72,6 +73,7 @@ func (s *Service) Run(ctx context.Context, e wire.Envelope, emit agent.Emit) err
 		failTurn(emit, e, "bad_request", "That kind of question is not supported.")
 		return nil
 	}
+	plan, turnedOff := withoutDisabled(plan, e.DisabledTools)
 	api, err := s.API(e.DelegatedToken)
 	if err != nil {
 		s.log().Error("api client", "request_id", e.RequestID, "user_id", e.User.ID)
@@ -138,7 +140,7 @@ func (s *Service) Run(ctx context.Context, e wire.Envelope, emit agent.Emit) err
 	out := &ownerStream{emit: emit, rd: rd, restorer: NewRestorer(rd)}
 	out.send(wire.EventMeta, wire.Meta{RequestID: e.RequestID, ConversationID: conv.ID, Provider: e.Provider, Model: e.Model})
 
-	outcome := s.runLoop(ctx, e, plan, guard, api, labels, buildHistory(stored), pageLine(page)+message, out)
+	outcome := s.runLoop(ctx, e, plan, guard, api, labels, buildHistory(stored), pageLine(page)+turnedOffLine(turnedOff)+message, out)
 	s.persist(ctx, e, conv.ID, rd, message, seen.Labels(), outcome, out, started)
 	out.finish(outcome.Done)
 	s.log().Info("turn finished", "request_id", e.RequestID, "user_id", e.User.ID, "task", e.Task,
@@ -315,6 +317,30 @@ func pageLabels(ctx context.Context, labels tools.LabelLookup, page wire.PageCon
 		label = tools.UnknownLabel
 	}
 	return []string{label}
+}
+
+// withoutDisabled removes the tools an administrator turned off from the plan and returns those the task would
+// have had. whoami is never removed: every answer depends on it.
+func withoutDisabled(plan agent.TaskPlan, disabled []string) (agent.TaskPlan, []string) {
+	var kept, removed []string
+	for _, name := range plan.Tools {
+		if name != "whoami" && slices.Contains(disabled, name) {
+			removed = append(removed, name)
+			continue
+		}
+		kept = append(kept, name)
+	}
+	plan.Tools = kept
+	return plan, removed
+}
+
+// turnedOffLine tells the model which tools are off, so it does not ask for them. The system prompts are static
+// (they are cached), so the line goes into the message, like the page context.
+func turnedOffLine(removed []string) string {
+	if len(removed) == 0 {
+		return ""
+	}
+	return "[Turned off by an administrator: " + strings.Join(removed, ", ") + "]\n\n"
 }
 
 // pageLine tells the model where the person is; empty when the page says nothing.

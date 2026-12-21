@@ -27,11 +27,18 @@ The assistant is also used from the command palette (Cmd+K or Ctrl+K). A person 
 
 When **Write it with the assistant** is on for a team's [weekly digest](send-a-weekly-digest-to-each-team.md), the assistant writes that team's summary with the fast model, from the facts of the week only and with no tools. Each digest it writes counts toward the monthly budget. When the assistant is off, or a digest cannot use it, the digest uses a plain template, and **Admin, Weekly digests** says why.
 
+## Turn single features or tools off
+
+An administrator can switch off one assistant feature (explain a failure, summarise a plan, explain a job, explain an inventory sync, ask questions, write the weekly digest, run from words in the command palette) for everyone, whatever their permissions. A switched-off feature is refused with the code `assistant_feature_off`, before anything is sent to the provider. The same document holds switches for tool categories (jobs, runs, run comparison, approvals and queue, schedules and overview, inventory and audit, docs, actions) and for single tools; a category switch keeps the per-tool choices, so switching it back on restores them. `whoami` cannot be switched off.
+
+When a tool a feature needs is off, the feature is stopped too. Tools that are off are not offered to the model, and the model is told which ones, so it does not ask for them. With **Write it with the assistant** on but the weekly digest feature off, the digest is sent from the plain template and **Admin, Weekly digests** says the summary is turned off by an admin. Each change is recorded in the audit log as `assistant.settings.update`.
+
 ## Stopping it
 
 There are five ways to stop it, from the quickest:
 
 - **The switch:** turn the assistant off on **Admin > Assistant**. It stops at once, with no deploy.
+- **A feature:** switch it off under `features` in the assistant settings (the Features section on **Admin > Assistant** draws these switches).
 - **The level:** set it back to **Read and explain** to stop cards.
 - **The grant:** remove `use_assistant` from a group.
 - **The data policy:** set a label's data policy to `none`, and the assistant stops using that label's data.

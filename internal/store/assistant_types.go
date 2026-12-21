@@ -145,6 +145,15 @@ type AssistantBudget struct {
 	TurnUnits  int64   `json:"turn_units"`
 }
 
+// AssistantFeatures is what an administrator has switched off for everyone: assistant features (by id), tool
+// categories (by id) and single tools (by name). Everything not listed is on. A category switch never touches
+// ToolsOff, so switching a category back on restores the per-tool choices.
+type AssistantFeatures struct {
+	Off           []string `json:"off"`
+	CategoriesOff []string `json:"categories_off"`
+	ToolsOff      []string `json:"tools_off"`
+}
+
 // AssistantSettings is the administrator's setting of the assistant, stored in
 // instance_settings under the key "assistant".
 type AssistantSettings struct {
@@ -156,6 +165,7 @@ type AssistantSettings struct {
 	Prices    AssistantPrices    `json:"prices"`
 	Policy    AssistantPolicy    `json:"policy"`
 	Budget    AssistantBudget    `json:"budget"`
+	Features  AssistantFeatures  `json:"features"`
 }
 
 // DefaultAssistantSettings are in force until an administrator stores others:
@@ -168,7 +178,8 @@ func DefaultAssistantSettings() AssistantSettings {
 			Default: LabelPolicy{Send: SendBedrockOnly, Redact: true},
 			Labels:  map[string]LabelPolicy{},
 		},
-		Budget: AssistantBudget{MonthlyUSD: 150, DailyUnits: 200000, TurnUnits: 60000},
+		Budget:   AssistantBudget{MonthlyUSD: 150, DailyUnits: 200000, TurnUnits: 60000},
+		Features: nonNilFeatures(AssistantFeatures{}),
 	}
 }
 
@@ -190,6 +201,7 @@ func LoadAssistantSettings(ctx context.Context, db DBTX) (AssistantSettings, err
 	if s.Policy.Labels == nil {
 		s.Policy.Labels = map[string]LabelPolicy{}
 	}
+	s.Features = nonNilFeatures(s.Features)
 	return s, nil
 }
 
@@ -205,4 +217,18 @@ ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`, ass
 		return fmt.Errorf("save assistant settings: %w", err)
 	}
 	return nil
+}
+
+// nonNilFeatures makes every list a list, so the JSON of the settings never holds null.
+func nonNilFeatures(f AssistantFeatures) AssistantFeatures {
+	if f.Off == nil {
+		f.Off = []string{}
+	}
+	if f.CategoriesOff == nil {
+		f.CategoriesOff = []string{}
+	}
+	if f.ToolsOff == nil {
+		f.ToolsOff = []string{}
+	}
+	return f
 }

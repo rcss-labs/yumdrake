@@ -54,6 +54,9 @@ func (s *server) assistantPalette(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if !assistantFeatureAllowed(w, settings, assistantproxy.TaskPaletteAsk) {
+		return
+	}
 	filler, ok := s.Assistant.(assistantproxy.PaletteFiller)
 	if !ok {
 		notFound(w, "assistant")

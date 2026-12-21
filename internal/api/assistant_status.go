@@ -2,8 +2,10 @@ package api
 
 import (
 	"net/http"
+	"slices"
 	"time"
 
+	"github.com/rcss-labs/yumdrake/internal/assistantproxy"
 	"github.com/rcss-labs/yumdrake/internal/auth"
 	"github.com/rcss-labs/yumdrake/internal/store"
 )
@@ -19,6 +21,9 @@ type assistantStatusBody struct {
 	DayUsed        int64                 `json:"day_used"`
 	DayCap         int64                 `json:"day_cap"`
 	MonthExhausted bool                  `json:"month_exhausted"`
+	// FeaturesOff lists, sorted, the features an administrator switched off and those stopped because a tool they
+	// need is off. Always a list.
+	FeaturesOff []string `json:"features_off"`
 	// DayResetsAt and MonthResetsAt are the next local midnight and the first of next month in the installation's
 	// time zone (RFC 3339, with the zone's offset); empty when the assistant is not configured.
 	DayResetsAt   string `json:"day_resets_at"`
@@ -29,7 +34,7 @@ type assistantStatusBody struct {
 // assistant is not configured (then every field is zero).
 func (s *server) assistantStatus(w http.ResponseWriter, r *http.Request) {
 	if s.Assistant == nil {
-		writeJSON(w, http.StatusOK, assistantStatusBody{})
+		writeJSON(w, http.StatusOK, assistantStatusBody{FeaturesOff: []string{}})
 		return
 	}
 	ctx := r.Context()
@@ -84,6 +89,7 @@ func (s *server) assistantStatus(w http.ResponseWriter, r *http.Request) {
 		DayUsed:        usedToday,
 		DayCap:         settings.Budget.DailyUnits,
 		MonthExhausted: allow.Refusal == "month",
+		FeaturesOff:    featuresOff(settings.Features),
 		DayResetsAt:    dayReset.Format(time.RFC3339),
 		MonthResetsAt:  monthReset.Format(time.RFC3339),
 	}
@@ -92,4 +98,16 @@ func (s *server) assistantStatus(w http.ResponseWriter, r *http.Request) {
 		body.Models = settings.Models
 	}
 	writeJSON(w, http.StatusOK, body)
+}
+
+// featuresOff is the id of every feature that is off or stopped, sorted.
+func featuresOff(f store.AssistantFeatures) []string {
+	off := []string{}
+	for _, feature := range assistantproxy.FeatureCatalogue.Features {
+		if on, _ := assistantproxy.FeatureState(f, feature.ID); !on {
+			off = append(off, feature.ID)
+		}
+	}
+	slices.Sort(off)
+	return off
 }

@@ -124,6 +124,9 @@ func (s *server) assistantChat(w http.ResponseWriter, r *http.Request) {
 		invalid(w, problem)
 		return
 	}
+	if !assistantFeatureAllowed(w, settings, req.Task) {
+		return
+	}
 
 	// The target of the question decides whether the person may ask it.
 	var run *store.Run
@@ -300,6 +303,7 @@ func (s *server) assistantChat(w http.ResponseWriter, r *http.Request) {
 		Policy:         settings.Policy,
 		Cards:          settings.Level == store.LevelSuggest,
 		Limits:         assistantproxy.Limits{MaxUnits: allowed.MaxUnits, MaxToolCalls: maxAssistantToolCalls},
+		DisabledTools:  assistantproxy.DisabledTools(settings.Features),
 	}
 	if req.ConversationID != "" {
 		envelope.ConversationID = &req.ConversationID

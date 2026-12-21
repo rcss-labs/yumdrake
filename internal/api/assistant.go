@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/rcss-labs/yumdrake/internal/assistantproxy"
 	"github.com/rcss-labs/yumdrake/internal/auth"
 	"github.com/rcss-labs/yumdrake/internal/store"
 )
@@ -64,6 +65,16 @@ func (s *server) assistantEnabled(w http.ResponseWriter, r *http.Request) (store
 		return store.AssistantSettings{}, false
 	}
 	return settings, true
+}
+
+// assistantFeatureAllowed answers 403 assistant_feature_off and reports false when an administrator switched the
+// feature off, or a tool it needs: then the turn is refused before anything is booked or sent.
+func assistantFeatureAllowed(w http.ResponseWriter, settings store.AssistantSettings, feature string) bool {
+	if on, _ := assistantproxy.FeatureState(settings.Features, feature); !on {
+		writeError(w, http.StatusForbidden, codeAssistantFeatureOff, "This assistant feature is turned off by an admin.")
+		return false
+	}
+	return true
 }
 
 // sessionOnly answers 403 and reports false unless the caller signed in with a

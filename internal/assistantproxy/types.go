@@ -105,6 +105,8 @@ type Envelope struct {
 	Policy         store.AssistantPolicy `json:"policy"`
 	Cards          bool                  `json:"cards"`
 	Limits         Limits                `json:"limits"`
+	// DisabledTools are the tools an administrator has turned off for everyone; the assistant offers none of them.
+	DisabledTools []string `json:"disabled_tools,omitempty"`
 }
 
 // Event is one server-sent event of the answer; Data is its JSON payload.
