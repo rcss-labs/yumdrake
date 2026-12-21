@@ -148,7 +148,9 @@ var notAListResponse = map[string]bool{
 	"GET /api/v1/runs/{id}/handoff": true,
 	// A run's approvals need a run; TestStepApprovalsRoutesListShape checks the [].
 	"GET /api/v1/runs/{id}/step-approvals": true,
-	"GET /api/v1/runs/{id}/events":         true,
+	// A run's blockers need a run; TestRunBlockersEndpoint checks its lists with nullSlices.
+	"GET /api/v1/runs/{id}/blockers": true,
+	"GET /api/v1/runs/{id}/events":   true,
 	// A schedule's page needs a schedule; TestScheduleListsAreNeverNullAndEveryoneCanSee
 	// checks its lists with nullSlices.
 	"GET /api/v1/schedules/{id}": true,

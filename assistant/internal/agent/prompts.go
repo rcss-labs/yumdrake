@@ -21,7 +21,7 @@ var promptFiles embed.FS
 // its bytes never change between requests and the provider can cache it. It is false for an unknown task.
 func SystemPrompt(task string) (string, bool) {
 	switch task {
-	case "explain_failure", "plan_summary", "ask", "explain_job", "explain_sync", "what_changed":
+	case "explain_failure", "plan_summary", "ask", "explain_job", "explain_sync", "what_changed", "explain_stuck":
 	default:
 		return "", false
 	}

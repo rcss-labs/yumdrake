@@ -80,3 +80,26 @@ func AppendLegLine(ctx context.Context, tx DBTX, runID, legID int64, level, text
 	}
 	return nil
 }
+
+// LastLogAtByLeg returns, for each leg of the run that has written a log line,
+// the time of its newest line. A leg that has written none is not in the map.
+func LastLogAtByLeg(ctx context.Context, db DBTX, runID int64) (map[int64]time.Time, error) {
+	rows, err := db.Query(ctx, `SELECT leg_id, max(at) FROM log_lines WHERE run_id = $1 AND leg_id <> 0 GROUP BY leg_id`, runID)
+	if err != nil {
+		return nil, fmt.Errorf("last log time by leg: %w", mapError(err))
+	}
+	defer rows.Close()
+	out := map[int64]time.Time{}
+	for rows.Next() {
+		var legID int64
+		var at time.Time
+		if err := rows.Scan(&legID, &at); err != nil {
+			return nil, fmt.Errorf("last log time by leg: %w", mapError(err))
+		}
+		out[legID] = at.UTC()
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("last log time by leg: %w", mapError(err))
+	}
+	return out, nil
+}

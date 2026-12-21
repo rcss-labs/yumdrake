@@ -37,6 +37,11 @@ func Plan(task string) (agent.TaskPlan, error) {
 			"whoami", "get_run", "get_run_changes", "diff_runs", "get_plan", "get_run_log", "list_runs", "get_job",
 			"get_service", "get_audit", "search_docs", "read_doc", "propose_action",
 		}}, nil
+	case "explain_stuck":
+		return agent.TaskPlan{Task: task, Slot: "fast", Tools: []string{
+			"whoami", "get_run_blockers", "get_run", "get_run_log", "get_queue", "list_approvals", "list_freezes",
+			"list_runs", "get_job", "search_docs", "read_doc", "propose_action",
+		}}, nil
 	}
 	return agent.TaskPlan{}, fmt.Errorf("unknown task %q", task)
 }

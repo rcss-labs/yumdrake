@@ -668,3 +668,60 @@ describe('Explain failure', () => {
     })
   })
 })
+
+describe('Why is it waiting?', () => {
+  const assistant = (visible: boolean, open = vi.fn()): AssistantApi => ({
+    status: undefined,
+    visible,
+    open,
+    setPage: () => {},
+    focus: null,
+    setFocus: () => {},
+  })
+  const renderWith = async (id: number, me: Me, api: AssistantApi) => {
+    renderApp(
+      <AssistantContext.Provider value={api}>
+        <RunActions run={storedRun(id)} reload={() => {}} />
+      </AssistantContext.Provider>,
+      { me },
+    )
+    await waitFor(() => expect(screen.queryByText('Loading your session')).not.toBeInTheDocument())
+  }
+  const states = ['resolving', 'queued', 'waiting_approval', 'running', 'cancelling', 'needs_reconciliation'] as const
+
+  it.each(states)('is offered on a run in %s', async (state) => {
+    moveStoredRun(runIds.running, state)
+    await renderWith(runIds.running, adminMe, assistant(true))
+    expect(await screen.findByRole('button', { name: S.explainStuck })).toBeInTheDocument()
+  })
+
+  it.each(['planned', 'succeeded', 'failed', 'cancelled', 'rejected', 'expired'] as const)('is not offered on a run in %s', async (state) => {
+    moveStoredRun(runIds.running, state)
+    await renderWith(runIds.running, adminMe, assistant(true))
+    expect(screen.queryByRole('button', { name: S.explainStuck })).not.toBeInTheDocument()
+  })
+
+  it('draws nothing when the assistant is not visible', async () => {
+    moveStoredRun(runIds.running, 'running')
+    await renderWith(runIds.running, adminMe, assistant(false))
+    expect(screen.queryByRole('button', { name: S.explainStuck })).not.toBeInTheDocument()
+  })
+
+  it('is hidden without use_assistant on the run label', async () => {
+    moveStoredRun(runIds.running, 'running')
+    await renderWith(runIds.running, viewerMe, assistant(true))
+    expect(screen.queryByRole('button', { name: S.explainStuck })).not.toBeInTheDocument()
+  })
+
+  it('click opens explain_stuck for this run', async () => {
+    moveStoredRun(runIds.running, 'queued')
+    const open = vi.fn()
+    const run = storedRun(runIds.running)
+    await renderWith(runIds.running, adminMe, assistant(true, open))
+    await userEvent.click(await screen.findByRole('button', { name: S.explainStuck }))
+    expect(open).toHaveBeenCalledWith({
+      task: 'explain_stuck',
+      context: { page: 'run', run_id: run.id, job_id: run.job_source_id, environment: run.environment },
+    })
+  })
+})

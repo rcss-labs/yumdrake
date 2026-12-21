@@ -21,6 +21,7 @@ var assistantAllowed = map[string]bool{
 	"GET /api/v1/runs/{id}/log":             true,
 	"GET /api/v1/runs/{id}/plan":            true,
 	"GET /api/v1/runs/{id}/changes":         true,
+	"GET /api/v1/runs/{id}/blockers":        true,
 	"GET /api/v1/approvals":                 true,
 	"GET /api/v1/step-approvals":            true,
 	"GET /api/v1/runs/{id}/step-approvals":  true,

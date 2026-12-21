@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-var promptTasks = []string{"explain_failure", "plan_summary", "ask", "explain_job", "explain_sync", "what_changed"}
+var promptTasks = []string{"explain_failure", "plan_summary", "ask", "explain_job", "explain_sync", "what_changed", "explain_stuck"}
 
 // promptHashes records each prompt's sha256 so that an edit is deliberate: change the prompt, then update the hash.
 var promptHashes = map[string]string{
@@ -21,6 +21,7 @@ var promptHashes = map[string]string{
 	"explain_job":     "0650f9eae69a2b6bf59db44e584ce2ff6cf781e4a68e1f08145019a9e6639880",
 	"explain_sync":    "287c608c1e358cbe177f15d1a5664c8fe8814dc882b21a037f6dad94739567fc",
 	"what_changed":    "39a43a4d8fe9a5a429ba03c3b3e775a78352ed82ee19b89cc3b94be905d5005c",
+	"explain_stuck":   "e1efceea6d62eefe72b9fdd0463f3b50e30b1379c1030a995d3803dda948d7fe",
 }
 
 func TestSystemPromptsAreByteStable(t *testing.T) {
@@ -72,6 +73,18 @@ func TestPlanSummaryPromptDemandsTheRiskLine(t *testing.T) {
 	for _, want := range []string{"RISK: <low|medium|high>: <one sentence>", "approved", "safe to approve"} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("plan_summary prompt lacks %q", want)
+		}
+	}
+}
+
+func TestExplainStuckPromptStartsFromTheBlockersAndReportsSilenceInSeconds(t *testing.T) {
+	prompt, ok := SystemPrompt("explain_stuck")
+	if !ok {
+		t.Fatal("no prompt for explain_stuck")
+	}
+	for _, want := range []string{"get_run_blockers", "silent_seconds", "no threshold", "lock", "approval"} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("explain_stuck prompt lacks %q", want)
 		}
 	}
 }

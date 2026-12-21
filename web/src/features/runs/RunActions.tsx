@@ -34,6 +34,8 @@ export interface RunActionsProps {
 const restorable = ['succeeded', 'partially_succeeded', 'failed', 'cancelled']
 const mayRerun = ['partially_succeeded', 'failed', 'cancelled']
 const mayPlanAgain = ['invalidated', 'rejected', 'expired']
+// Every state in which a run has not finished and may be waiting for something.
+const mayBeWaiting = ['resolving', 'queued', 'waiting_approval', 'running', 'cancelling', 'needs_reconciliation']
 
 export function RunActions({ run, reload }: RunActionsProps) {
   const can = useCan()
@@ -137,6 +139,16 @@ export function RunActions({ run, reload }: RunActionsProps) {
     if (featureOn('what_changed')) {
       buttons.push({ name: S.whatChanged, onClick: () => assistant.open({ task: 'what_changed', context }) })
     }
+  }
+  if (assistant.visible && mayBeWaiting.includes(state) && can('use_assistant', target)) {
+    buttons.push({
+      name: S.explainStuck,
+      onClick: () =>
+        assistant.open({
+          task: 'explain_stuck',
+          context: { page: 'run', run_id: run.id, job_id: run.job_source_id, environment: run.environment },
+        }),
+    })
   }
   const progress = serviceProgress(run)
   const changed = changedServices(run)

@@ -204,6 +204,12 @@ func TestAssistantReachEqualsThePersons(t *testing.T) {
 	if code, _ := f.status(devToken, "GET", fmt.Sprintf("/api/v1/runs/%d", prodRun)); code != http.StatusForbidden {
 		t.Errorf("use_assistant on dev only, prod run = %d, want 403", code)
 	}
+	if code, _ := f.status(devToken, "GET", fmt.Sprintf("/api/v1/runs/%d/blockers", prodRun)); code != http.StatusForbidden {
+		t.Errorf("use_assistant on dev only, prod run blockers = %d, want 403", code)
+	}
+	if code, _ := f.status(devToken, "GET", fmt.Sprintf("/api/v1/runs/%d/blockers", devRun)); code != http.StatusOK {
+		t.Errorf("use_assistant on dev only, dev run blockers = %d, want 200", code)
+	}
 	if code, _ := f.status(devToken, "GET", "/api/v1/runs"); code != http.StatusOK {
 		t.Errorf("use_assistant on dev only, run list = %d, want 200", code)
 	}
@@ -247,7 +253,7 @@ func TestDataPolicyAtTheSource(t *testing.T) {
 	devRun := f.newRun(f.jobID, devEnvironment, "s1")
 	prodRun := f.newRun(f.jobID, prodEnvironment, "s1")
 	paths := func(id int64) []string {
-		return []string{fmt.Sprintf("/api/v1/runs/%d", id), fmt.Sprintf("/api/v1/runs/%d/log", id), fmt.Sprintf("/api/v1/runs/%d/plan", id)}
+		return []string{fmt.Sprintf("/api/v1/runs/%d", id), fmt.Sprintf("/api/v1/runs/%d/log", id), fmt.Sprintf("/api/v1/runs/%d/plan", id), fmt.Sprintf("/api/v1/runs/%d/blockers", id)}
 	}
 
 	f.setPolicy(store.SendBedrockOnly, store.SendAny)
