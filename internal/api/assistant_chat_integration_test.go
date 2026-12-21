@@ -878,7 +878,7 @@ func TestEnvelopeCarriesTheDisabledTools(t *testing.T) {
 	if status, _, _ := c.mustPost(c.adminSession(), c.runBody("explain_failure", c.devRun)); status != http.StatusOK {
 		t.Fatalf("status %d", status)
 	}
-	want := []string{"get_job", "get_queue", "list_approvals", "list_freezes"}
+	want := []string{"get_job", "get_queue", "get_run_blockers", "list_approvals", "list_freezes"}
 	if got := c.fake.envelope(0).DisabledTools; !reflect.DeepEqual(got, want) {
 		t.Fatalf("disabled_tools = %v, want %v", got, want)
 	}
