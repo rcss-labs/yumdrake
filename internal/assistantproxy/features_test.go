@@ -173,6 +173,18 @@ func TestEnvelopeCarriesDisabledToolsOnlyWhenSet(t *testing.T) {
 	}
 }
 
+func TestCheckDeployStopsWhenLiveAWSIsOff(t *testing.T) {
+	if on, missing := FeatureState(store.AssistantFeatures{CategoriesOff: []string{CategoryLiveAWS}}, TaskCheckDeploy); on || !slices.Equal(missing, []string{ToolServiceHealth}) {
+		t.Errorf("with live_aws off, check_deploy on=%v missing=%v", on, missing)
+	}
+	if on, _ := FeatureState(store.AssistantFeatures{}, TaskCheckDeploy); !on {
+		t.Error("check_deploy is off with nothing switched")
+	}
+	if on, _ := FeatureState(store.AssistantFeatures{Off: []string{TaskCheckDeploy}}, TaskCheckDeploy); on {
+		t.Error("check_deploy is on after being switched off")
+	}
+}
+
 func TestWhatChangedStopsWhenTheRunToolsAreOff(t *testing.T) {
 	if got := DisabledTools(store.AssistantFeatures{ToolsOff: []string{"get_run"}}); !slices.Contains(got, "get_run_changes") {
 		t.Errorf("with get_run off, get_run_changes is still on: %v", got)

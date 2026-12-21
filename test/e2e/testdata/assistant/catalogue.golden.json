@@ -27,6 +27,26 @@
         "get_audit",
         "search_docs",
         "read_doc",
+        "propose_action",
+        "get_service_health",
+        "get_stopped_tasks",
+        "tail_service_logs"
+      ]
+    },
+    "check_deploy": {
+      "slot": "deep",
+      "tools": [
+        "whoami",
+        "get_service_health",
+        "get_stopped_tasks",
+        "tail_service_logs",
+        "get_service",
+        "get_running_versions",
+        "get_run",
+        "get_run_log",
+        "list_runs",
+        "search_docs",
+        "read_doc",
         "propose_action"
       ]
     },
@@ -154,6 +174,9 @@
     "get_audit",
     "search_docs",
     "read_doc",
-    "propose_action"
+    "propose_action",
+    "get_service_health",
+    "get_stopped_tasks",
+    "tail_service_logs"
   ]
 }

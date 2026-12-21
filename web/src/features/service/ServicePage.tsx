@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { ApiError } from '../../api/error'
 import { useApiGet, useCan } from '../../api/hooks'
-import { useAssistant } from '../assistant/context'
+import { useAssistant, useFeatureOn } from '../assistant/context'
 import { S } from '../assistant/strings'
 import type { RunDetail, ServiceConfigItem,ServiceDeployment, ServiceEnvironmentRunning, ServicePage as ServicePageBody } from '../../api/types'
 import { NotFound } from '../../shell/NotFound'
@@ -81,7 +81,8 @@ function EnvironmentCard({ serviceName, item }: { serviceName: string; item: Ser
   const restoreAllowed = item.restore_from_run_id !== null && can('restore', { label: item.label, environment: item.environment, folderId: item.restore_from_folder_id ?? undefined })
   const mayRestore = restoreAllowed && !item.restore_refusal
   const assistant = useAssistant()
-  const mayCheck = assistant.visible && cell.state !== 'absent' && can('use_assistant', { label: item.label, environment: item.environment })
+  const featureOn = useFeatureOn()
+  const mayCheck = assistant.visible && featureOn('check_deploy') && cell.state !== 'absent' && can('use_assistant', { label: item.label, environment: item.environment })
 
   return (
     <Card>

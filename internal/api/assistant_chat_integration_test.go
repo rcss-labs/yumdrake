@@ -894,7 +894,7 @@ func (c *chatFixture) serviceBody(service, environment string) map[string]any {
 }
 
 func TestChatChecksUseAssistantOnTheContextService(t *testing.T) {
-	c := newChatFixture(t, nil, nil)
+	c := newChatFixture(t, func(s *store.AssistantSettings) { s.Features.CategoriesOff = nil }, nil)
 	_, devUser := c.userWithID("dev-user", store.Grant{Action: string(auth.UseAssistant), Label: "dev"})
 	devSession := c.newSession(devUser)
 	if status, _, _, _ := c.refusal(devSession, c.serviceBody("s1", prodEnvironment)); status != http.StatusForbidden {
@@ -921,6 +921,7 @@ func TestChatChecksUseAssistantOnTheContextService(t *testing.T) {
 
 func TestChatRefusesWhenContextServiceLabelForbidsProvider(t *testing.T) {
 	c := newChatFixture(t, func(s *store.AssistantSettings) {
+		s.Features.CategoriesOff = nil
 		s.Provider = store.ProviderOpenAI
 		s.Providers.OpenAI.KeySecret = "assistant-openai"
 		s.Policy.Labels = map[string]store.LabelPolicy{"prod": {Send: store.SendBedrockOnly, Redact: true}}
@@ -931,5 +932,14 @@ func TestChatRefusesWhenContextServiceLabelForbidsProvider(t *testing.T) {
 	}
 	if c.fake.calls() != 0 {
 		t.Fatalf("Chat was called")
+	}
+}
+
+// Live AWS checks start off, which stops check_deploy until an admin turns the category on.
+func TestChatRefusesCheckDeployWhileLiveAWSIsOff(t *testing.T) {
+	c := newChatFixture(t, nil, nil)
+	status, code, _, _ := c.refusal(c.adminSession(), c.serviceBody("s1", prodEnvironment))
+	if status != http.StatusForbidden || code != "assistant_feature_off" || c.fake.calls() != 0 {
+		t.Fatalf("status %d code %q calls %d, want 403 assistant_feature_off and no call", status, code, c.fake.calls())
 	}
 }

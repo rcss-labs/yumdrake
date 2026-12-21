@@ -777,7 +777,12 @@ describe('Check deploy', () => {
     expect(button()).toBeInTheDocument()
   })
 
-  it('is hidden when the assistant is not visible or without use_assistant', async () => {
+  it('is hidden when an admin turned check_deploy off or its tools are off', async () => {
+    await renderWith(runIds.partiallySucceeded, adminMe, assistant(true, vi.fn(), ['check_deploy']))
+    expect(button()).not.toBeInTheDocument()
+  })
+
+  it('is hidden when the assistant is not visible', async () => {
     await renderWith(runIds.partiallySucceeded, adminMe, assistant(false))
     expect(button()).not.toBeInTheDocument()
   })

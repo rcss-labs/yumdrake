@@ -7,6 +7,7 @@ import type { Me, ServicePage as ServicePageBody } from '../../api/types'
 import { runningCell, servicePageFixture } from '../../test/handlers'
 import { renderApp } from '../../test/render'
 import { adminMe, mockState, server, viewerMe } from '../../test/server'
+import { assistantStatusFixture } from '../../test/fixtures'
 import { AssistantContext, type AssistantApi } from '../assistant/context'
 import { S } from '../assistant/strings'
 import { ServicePage } from './ServicePage'
@@ -306,8 +307,8 @@ describe('a service with only Auto Scaling groups', () => {
 })
 
 describe('Check deploy on the service page', () => {
-  const assistant = (visible: boolean, open = vi.fn()): AssistantApi => ({
-    status: undefined,
+  const assistant = (visible: boolean, open = vi.fn(), featuresOff: string[] = []): AssistantApi => ({
+    status: featuresOff.length > 0 ? { ...assistantStatusFixture, features_off: featuresOff } : undefined,
     visible,
     open,
     setPage: () => {},
@@ -338,6 +339,12 @@ describe('Check deploy on the service page', () => {
 
   it('has none when the assistant is not visible', async () => {
     showWith(assistant(false))
+    await screen.findByRole('heading', { level: 1, name: 'backend-api' })
+    expect(screen.queryByRole('button', { name: S.checkDeploy })).not.toBeInTheDocument()
+  })
+
+  it('has none when an admin turned check_deploy off', async () => {
+    showWith(assistant(true, vi.fn(), ['check_deploy']))
     await screen.findByRole('heading', { level: 1, name: 'backend-api' })
     expect(screen.queryByRole('button', { name: S.checkDeploy })).not.toBeInTheDocument()
   })
