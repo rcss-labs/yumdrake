@@ -670,8 +670,8 @@ describe('Explain failure', () => {
 })
 
 describe('Why is it waiting?', () => {
-  const assistant = (visible: boolean, open = vi.fn()): AssistantApi => ({
-    status: undefined,
+  const assistant = (visible: boolean, open = vi.fn(), featuresOff: string[] = []): AssistantApi => ({
+    status: featuresOff.length > 0 ? { ...assistantStatusFixture, features_off: featuresOff } : undefined,
     visible,
     open,
     setPage: () => {},
@@ -704,6 +704,12 @@ describe('Why is it waiting?', () => {
   it('draws nothing when the assistant is not visible', async () => {
     moveStoredRun(runIds.running, 'running')
     await renderWith(runIds.running, adminMe, assistant(false))
+    expect(screen.queryByRole('button', { name: S.explainStuck })).not.toBeInTheDocument()
+  })
+
+  it('is hidden when an admin turned off explain_stuck', async () => {
+    moveStoredRun(runIds.running, 'running')
+    await renderWith(runIds.running, adminMe, assistant(true, vi.fn(), ['explain_stuck']))
     expect(screen.queryByRole('button', { name: S.explainStuck })).not.toBeInTheDocument()
   })
 

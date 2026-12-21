@@ -17,6 +17,7 @@
         "list_approvals",
         "get_queue",
         "list_freezes",
+        "get_run_blockers",
         "list_schedules",
         "get_schedule",
         "get_inventory",
@@ -59,6 +60,23 @@
         "get_schedule",
         "get_inventory",
         "get_service",
+        "search_docs",
+        "read_doc",
+        "propose_action"
+      ]
+    },
+    "explain_stuck": {
+      "slot": "fast",
+      "tools": [
+        "whoami",
+        "get_run_blockers",
+        "get_run",
+        "get_run_log",
+        "get_queue",
+        "list_approvals",
+        "list_freezes",
+        "list_runs",
+        "get_job",
         "search_docs",
         "read_doc",
         "propose_action"
@@ -126,6 +144,7 @@
     "list_approvals",
     "get_queue",
     "list_freezes",
+    "get_run_blockers",
     "list_schedules",
     "get_schedule",
     "get_inventory",

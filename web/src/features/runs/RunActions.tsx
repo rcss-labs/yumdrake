@@ -140,7 +140,7 @@ export function RunActions({ run, reload }: RunActionsProps) {
       buttons.push({ name: S.whatChanged, onClick: () => assistant.open({ task: 'what_changed', context }) })
     }
   }
-  if (assistant.visible && mayBeWaiting.includes(state) && can('use_assistant', target)) {
+  if (assistant.visible && featureOn('explain_stuck') && mayBeWaiting.includes(state) && can('use_assistant', target)) {
     buttons.push({
       name: S.explainStuck,
       onClick: () =>
