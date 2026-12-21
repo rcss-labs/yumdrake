@@ -6,6 +6,7 @@ import { adminMe, delayNext, eventSources, failNext, jobManagerMe, mockState, qa
 import type { ApprovalItem, Me } from '../../api/types'
 import { AssistantContext, type AssistantApi } from '../assistant/context'
 import { S } from '../assistant/strings'
+import { assistantStatusFixture } from '../../test/fixtures'
 import { renderApp } from '../../test/render'
 import { RunActions } from './RunActions'
 import { selectionToRepeat } from './runModel'
@@ -562,8 +563,8 @@ describe('Re-run failed after an automatic restore', () => {
 })
 
 describe('Explain failure', () => {
-  const assistant = (visible: boolean, open = vi.fn()): AssistantApi => ({
-    status: undefined,
+  const assistant = (visible: boolean, open = vi.fn(), featuresOff: string[] = []): AssistantApi => ({
+    status: featuresOff.length > 0 ? { ...assistantStatusFixture, features_off: featuresOff } : undefined,
     visible,
     open,
     setPage: () => {},
@@ -583,6 +584,12 @@ describe('Explain failure', () => {
   it('draws nothing when the assistant is not visible', async () => {
     moveStoredRun(runIds.partiallySucceeded, 'failed')
     await renderWith(runIds.partiallySucceeded, adminMe, assistant(false))
+    expect(screen.queryByRole('button', { name: S.explainFailure })).not.toBeInTheDocument()
+  })
+
+  it('hides it when an admin turned off explain_failure', async () => {
+    moveStoredRun(runIds.partiallySucceeded, 'failed')
+    await renderWith(runIds.partiallySucceeded, adminMe, assistant(true, vi.fn(), ['explain_failure']))
     expect(screen.queryByRole('button', { name: S.explainFailure })).not.toBeInTheDocument()
   })
 

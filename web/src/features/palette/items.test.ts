@@ -216,4 +216,9 @@ describe('buildItems', () => {
     })
     expect(hidden.some((item) => item.id === 'action:ask')).toBe(false)
   })
+
+  it('Ask is not offered when an admin turned off asking', () => {
+    const off = buildItems(sources({ me: adminMe, assistantVisible: true, assistantStatus: { ...assistantStatusFixture, features_off: ['ask'] } }))
+    expect(off.some((item) => item.id === 'action:ask')).toBe(false)
+  })
 })

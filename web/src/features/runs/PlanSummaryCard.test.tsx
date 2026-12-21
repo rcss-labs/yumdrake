@@ -6,6 +6,7 @@ import type { AssistantApi } from "../assistant/context";
 import { AssistantContext } from "../assistant/context";
 import type { AssistantEvent, Grant } from "../../api/types";
 import { adminMe, jobManagerMe, server } from "../../test/server";
+import { assistantStatusFixture } from "../../test/fixtures";
 import { renderApp } from "../../test/render";
 import { S } from "../assistant/strings";
 import { PlanSummaryCard } from "./PlanSummaryCard";
@@ -54,6 +55,18 @@ function renderCard(api: AssistantApi, props: Partial<{ label: string; environme
 }
 
 describe("PlanSummaryCard", () => {
+  it("draws nothing when an admin turned off plan_summary", async () => {
+    renderApp(
+      <AssistantContext.Provider value={assistantApi({ status: { ...assistantStatusFixture, features_off: ["plan_summary"] } })}>
+        <PlanSummaryCard runId={1042} environment="prod-01" label="prod" page="run" />
+        <p>ready</p>
+      </AssistantContext.Provider>,
+      { me: adminMe },
+    );
+    await screen.findByText("ready");
+    expect(screen.queryByRole("button", { name: S.summarisePlan })).not.toBeInTheDocument();
+  });
+
   it("draws nothing when the assistant is not visible", async () => {
     const requests: string[] = [];
     server.use(

@@ -68,11 +68,11 @@ async function openSettings(section = '') {
 const priceGroup = (name: string) => screen.getByRole('group', { name })
 
 describe('the Settings screen: sections', () => {
-  it('opens on Provider and lists the five sections', async () => {
+  it('opens on Provider and lists the six sections', async () => {
     serve()
     await openSettings()
     const nav = screen.getByRole('navigation', { name: 'Settings sections' })
-    expect(within(nav).getAllByRole('button').map((button) => button.textContent?.split(/(?=[A-Z][a-z]+ )/)[0])).toHaveLength(5)
+    expect(within(nav).getAllByRole('button').map((button) => button.textContent?.split(/(?=[A-Z][a-z]+ )/)[0])).toHaveLength(6)
     expect(within(nav).getByRole('button', { name: /^Provider/ })).toHaveAttribute('aria-current', 'true')
     expect(await screen.findByLabelText('AWS region')).toHaveValue('eu-central-1')
   })
@@ -85,6 +85,19 @@ describe('the Settings screen: sections', () => {
     expect(await screen.findByLabelText('Monthly cap')).toBeInTheDocument()
     expect(screen.queryByLabelText('AWS region')).not.toBeInTheDocument()
     expect(new URLSearchParams(location().search).get('section')).toBe('limits')
+  })
+
+  it('the Features section hints how many features and tools are on, and saves a switch', async () => {
+    const { saved } = serve()
+    await openSettings('features')
+    const nav = () => screen.getByRole('navigation', { name: 'Settings sections' })
+    await waitFor(() => expect(within(nav()).getByRole('button', { name: /^Features/ })).toHaveTextContent('4 of 4 features · 6 of 6 tools'))
+    await userEvent.click(await screen.findByRole('button', { name: /^Runs/ }))
+    await userEvent.click(screen.getByRole('switch', { name: 'get_plan for everyone' }))
+    expect(within(nav()).getByRole('button', { name: /^Features/ })).toHaveTextContent('3 of 4 features · 5 of 6 tools')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(saved).toHaveLength(1))
+    expect(saved[0]?.features).toEqual({ off: [], categories_off: [], tools_off: ['get_plan'] })
   })
 
   it('opens the section the address names', async () => {

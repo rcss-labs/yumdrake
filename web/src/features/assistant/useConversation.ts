@@ -19,6 +19,9 @@ function refusalMessage(error: AssistantRequestError): string {
   if (error.code === 'too_many_requests') {
     return S.tooManyTurns
   }
+  if (error.code === 'assistant_feature_off') {
+    return S.featureOffNotice
+  }
   return error.message || S.streamLost
 }
 

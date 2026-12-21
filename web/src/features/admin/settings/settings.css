@@ -422,3 +422,95 @@
     flex-wrap: wrap;
   }
 }
+
+/* Features: the feature table, then an accordion of tool categories. */
+.settings-features td:nth-child(2),
+.settings-features td:nth-child(4) {
+  color: var(--ink2);
+}
+
+.settings-feature-pill[data-state='off'] {
+  background: var(--raised);
+  color: var(--ink2);
+}
+
+.settings-feature-pill[data-state='stopped'] {
+  color: var(--bad, var(--ink));
+}
+
+.settings-categories {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+}
+
+.settings-category + .settings-category {
+  border-top: 1px solid var(--line);
+}
+
+.settings-category-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+}
+
+.settings-category-toggle {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+}
+
+.settings-category-name {
+  font-weight: 500;
+}
+
+.settings-category-chevron {
+  width: 8px;
+  height: 8px;
+  border-right: 2px solid var(--ink3);
+  border-bottom: 2px solid var(--ink3);
+  transform: rotate(-45deg);
+  transition: transform 0.15s;
+}
+
+.settings-category[data-open='true'] .settings-category-chevron {
+  transform: rotate(45deg);
+}
+
+.settings-category-note {
+  margin: 0;
+  padding: 0 16px 10px;
+}
+
+.settings-tools {
+  list-style: none;
+  margin: 0;
+  padding: 0 16px 8px 42px;
+  display: flex;
+  flex-direction: column;
+}
+
+.settings-tools li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 0;
+}
+
+/* A category that is off keeps its tool choices, drawn faded. */
+.settings-tools[data-category-off='true'] code {
+  color: var(--ink3);
+}

@@ -10,7 +10,7 @@ import {
   Note,
   ProblemList,
 } from "../../ui";
-import { useAssistant } from "../assistant/context";
+import { useAssistant, useFeatureOn } from "../assistant/context";
 import { S } from "../assistant/strings";
 import { formatAgo, shortCommit } from "./jobFormat";
 import { useSyncJob } from "./jobQueries";
@@ -72,7 +72,8 @@ export function DefinitionTab({ job, routeId, canSync }: DefinitionTabProps) {
   const sync = useSyncJob(routeId);
   const assistant = useAssistant();
   const me = useMe();
-  const canAskAssistant = assistant.visible && canSomewhere(me, "use_assistant");
+  const featureOn = useFeatureOn();
+  const canAskAssistant = assistant.visible && featureOn("explain_sync") && canSomewhere(me, "use_assistant");
   const definition = job.definition;
   const groups = definition?.groups ?? [];
   const steps = definition?.steps ?? [];

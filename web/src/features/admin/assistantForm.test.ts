@@ -17,6 +17,7 @@ const storedSettings: AssistantSettings = {
   prices: { fast: { in: 1, out: 5 }, deep: { in: 3, out: 15 } },
   policy: { default: { send: 'bedrock_only', redact: true }, labels: {} },
   budget: { monthly_usd: 0, daily_units: 1000, turn_units: 10000 },
+  features: { off: [], categories_off: [], tools_off: [] },
 }
 
 const storedView: AssistantAdminView = {
@@ -31,6 +32,7 @@ const storedView: AssistantAdminView = {
     deep: { model: '', in: 0, out: 0, source: 'none', rate: '', state: 'missing', fetched_at: null, error: '' },
   },
   access: { granted_people: 0, groups: [] },
+  catalogue: { features: [], categories: [] },
 }
 
 function withSettings(patch: Partial<AssistantSettings>, viewPatch: Partial<AssistantAdminView> = {}) {

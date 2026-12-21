@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { Inventory, Me } from '../../api/types'
 import { AssistantContext, type AssistantApi } from '../assistant/context'
 import { S } from '../assistant/strings'
+import { assistantStatusFixture } from '../../test/fixtures'
 import { renderApp } from '../../test/render'
 import {
   connectionsManagerMe,
@@ -792,8 +793,9 @@ describe('the assistant on a failed sync', () => {
     sync_error_at: '2026-11-27T09:00:00Z',
   }
 
-  function assistantVisible(open = vi.fn()): AssistantApi {
-    return { status: undefined, visible: true, open, setPage: () => {}, focus: null, setFocus: () => {} }
+  function assistantVisible(open = vi.fn(), featuresOff: string[] = []): AssistantApi {
+    const status = featuresOff.length > 0 ? { ...assistantStatusFixture, features_off: featuresOff } : undefined
+    return { status, visible: true, open, setPage: () => {}, focus: null, setFocus: () => {} }
   }
 
   function showWithAssistant(assistant: AssistantApi, me: Me = inventoryViewerMe) {
@@ -815,6 +817,13 @@ describe('the assistant on a failed sync', () => {
   it('no button without a sync error', async () => {
     showWithAssistant(assistantVisible())
     await environmentsTable()
+    expect(screen.queryByRole('button', { name: S.explainSync })).not.toBeInTheDocument()
+  })
+
+  it('no button when an admin turned off explain_sync', async () => {
+    server.use(http.get('/api/v1/inventory', () => HttpResponse.json(failedSync)))
+    showWithAssistant(assistantVisible(vi.fn(), ['explain_sync']))
+    expect(await screen.findByText('GitHub could not be reached')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: S.explainSync })).not.toBeInTheDocument()
   })
 

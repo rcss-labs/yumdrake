@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import type { AssistantCitation, AssistantStatus } from '../../api/types'
-import { Meter } from '../../ui'
-import { useAssistant, describePage } from './context'
+import { Meter, Note } from '../../ui'
+import { useAssistant, useFeatureOn, describePage } from './context'
 import { ActionCard } from './ActionCard'
 import { AnswerText } from './AnswerText'
 import { Composer } from './Composer'
@@ -95,6 +95,7 @@ function limitOf(status: AssistantStatus | undefined): { title: string; body: st
 export function AssistantPanel() {
   const panel = useAssistantPanel()
   const { setFocus } = useAssistant()
+  const featureOn = useFeatureOn()
   const navigate = useNavigate()
   const composerRef = useRef<HTMLTextAreaElement>(null)
   const panelRef = useRef<HTMLElement>(null)
@@ -136,6 +137,8 @@ export function AssistantPanel() {
   }
   const { status, page, pageLabel, conversation } = panel
   const limit = limitOf(status)
+  const askOn = featureOn('ask')
+  const suggestions = S.suggestions[page.page].filter((suggestion) => featureOn(suggestion.task))
   const inHistory = view === 'history'
   const started = conversation.turns.length > 0
 
@@ -206,7 +209,7 @@ export function AssistantPanel() {
               <p className="assistant-sub">{S.startNote}</p>
             </div>
             <ul className="assistant-suggestions">
-              {S.suggestions[page.page].map((suggestion, index) => {
+              {suggestions.map((suggestion, index) => {
                 const look = taskIcons[suggestion.task] ?? askIcons[index % askIcons.length] ?? askIcons[0]!
                 return (
                   <li key={suggestion.label}>
@@ -238,7 +241,11 @@ export function AssistantPanel() {
             </div>
           </div>
         )}
-        <Composer busy={conversation.busy} disabled={limit !== null} placeholder={placeholder} inputRef={composerRef} onSend={ask} onStop={conversation.stop} />
+        {askOn ? (
+          <Composer busy={conversation.busy} disabled={limit !== null} placeholder={placeholder} inputRef={composerRef} onSend={ask} onStop={conversation.stop} />
+        ) : (
+          <Note>{S.askOff}</Note>
+        )}
         <div className="assistant-meta">
           <span className="assistant-readonly">
             <AssistantIcon name="shield" size={13} />

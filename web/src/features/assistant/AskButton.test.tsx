@@ -1,12 +1,13 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { assistantStatusFixture } from '../../test/fixtures'
 import { AssistantContext, type AssistantApi, type AssistantOpenRequest } from './context'
 import { AskButton } from './AskButton'
 import { S } from './strings'
 
-function assistantApi(visible: boolean): AssistantApi {
+function assistantApi(visible: boolean, featuresOff: string[] = []): AssistantApi {
   return {
-    status: undefined,
+    status: featuresOff.length > 0 ? { ...assistantStatusFixture, features_off: featuresOff } : undefined,
     visible,
     open: vi.fn<(request: AssistantOpenRequest) => void>(),
     setPage: vi.fn(),
@@ -39,6 +40,11 @@ describe('the Ask Yumdrake button', () => {
     expect(screen.queryByRole('button', { name: new RegExp(S.ask) })).toBeNull()
     fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
     expect(api.open).not.toHaveBeenCalled()
+  })
+
+  it('draws nothing when an admin turned off asking', () => {
+    renderWith(assistantApi(true, ['ask']))
+    expect(screen.queryByRole('button', { name: new RegExp(S.ask) })).toBeNull()
   })
 
   it('click opens the panel with task ask', () => {

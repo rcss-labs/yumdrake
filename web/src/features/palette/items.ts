@@ -106,7 +106,7 @@ export function buildItems(sources: PaletteSources): PaletteItem[] {
     }
   }
 
-  if (assistantVisible) {
+  if (assistantVisible && !assistantStatus?.features_off.includes('ask')) {
     items.push({ id: 'action:ask', kind: 'action', title: P.askTitle, subtitle: 'Opens the assistant', target: { kind: 'ask' } })
   }
 

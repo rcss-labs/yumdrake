@@ -141,6 +141,7 @@ export function RiskNote({ level, note }: { level: 'low' | 'medium' | 'high'; no
   )
 }
 
-export function ErrorNote({ message, provider }: { code: string; message: string; provider?: string }) {
-  return <Note tone="error">{provider ? `${message} (${provider})` : message}</Note>
+export function ErrorNote({ code, message, provider }: { code: string; message: string; provider?: string }) {
+  // A feature an admin turned off is not a fault: a plain notice, not an alert.
+  return <Note tone={code === 'assistant_feature_off' ? 'info' : 'error'}>{provider ? `${message} (${provider})` : message}</Note>
 }
