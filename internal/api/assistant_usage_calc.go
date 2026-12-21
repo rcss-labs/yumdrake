@@ -89,7 +89,17 @@ func readCategory(pattern string) string {
 		return "runs"
 	case "approvals", "step-approvals", "queue":
 		return "runs"
-	case "jobs", "inventory", "folders", "services", "schedules", "freezes":
+	case "services":
+		// The live reads of a service in AWS: its logs count as logs, its
+		// health and stopped tasks as other; the service page is a definition.
+		switch {
+		case strings.HasSuffix(path, "/live/logs"):
+			return "logs"
+		case strings.Contains(path, "/live/"):
+			return "other"
+		}
+		return "definitions"
+	case "jobs", "inventory", "folders", "schedules", "freezes":
 		return "definitions"
 	default:
 		return "other"

@@ -81,6 +81,15 @@ account Yumdrake itself runs in).
   The discovery role may also list `build_bucket_names` and read the head of
   their objects, to offer the folders of a build bucket as versions.
 
+With `enable_assistant_live_checks` (default false) the **discovery** role (the orchestrator, never the
+deployment role) also reads live state for the service page and the assistant, all read-only:
+`logs:FilterLogEvents` on the groups in `log_group_names` and on `/aws/lambda/<name>` for each
+function in `lambda_function_names` (any region); `lambda:GetFunctionConfiguration` and
+`lambda:ListAliases` on those functions; and `cloudwatch:GetMetricData` with resource `*` (metrics
+take no finer resource). The ECS reads it needs (`DescribeServices`, `DescribeTaskDefinition`,
+`ListTasks`, `DescribeTasks`) the discovery role already has. Log lines can hold anything an
+application prints: name only log groups that people with `view_logs` may read.
+
 With `enable_run_location` (default false) it also creates a run location, the
 place where a `run-code` step with `run_in` starts its task inside this account
 (see `run-location.tf`): an ECS cluster `<name_prefix>-tasks` with the `FARGATE`

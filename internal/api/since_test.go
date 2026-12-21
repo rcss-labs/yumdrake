@@ -46,6 +46,7 @@ func TestAssistantAllowListNamesOnlyExistingGetRoutes(t *testing.T) {
 	// The routes the spec names are on the list and nothing is added without a decision.
 	for _, pattern := range []string{
 		"GET /api/v1/runs/{id}/log", "GET /api/v1/jobs/{id}/triggers", "GET /api/v1/jobs/{id}/triggers/{name}", "GET /api/v1/admin/audit",
+		"GET /api/v1/services/{name}/live/health", "GET /api/v1/services/{name}/live/stopped-tasks", "GET /api/v1/services/{name}/live/logs",
 	} {
 		if !assistantAllowed[pattern] {
 			t.Errorf("%q is missing from assistantAllowed", pattern)
@@ -58,7 +59,7 @@ func TestAssistantAllowListNamesOnlyExistingGetRoutes(t *testing.T) {
 			t.Errorf("%q must not be on assistantAllowed", pattern)
 		}
 	}
-	if len(assistantAllowed) != 26 {
-		t.Errorf("assistantAllowed has %d patterns, want 26", len(assistantAllowed))
+	if len(assistantAllowed) != 29 {
+		t.Errorf("assistantAllowed has %d patterns, want 29", len(assistantAllowed))
 	}
 }

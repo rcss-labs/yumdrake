@@ -220,6 +220,10 @@ var readCategoryWant = map[string]string{
 	"GET /api/v1/versions/running":          "other",
 	"GET /api/v1/settings/general":          "other",
 	"GET /api/v1/admin/audit":               "other",
+
+	"GET /api/v1/services/{name}/live/logs":          "logs",
+	"GET /api/v1/services/{name}/live/health":        "other",
+	"GET /api/v1/services/{name}/live/stopped-tasks": "other",
 }
 
 func TestReadCategory(t *testing.T) {

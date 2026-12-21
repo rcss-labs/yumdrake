@@ -32,6 +32,14 @@ const TaskClaudeHandoff = "claude_handoff"
 // whoamiTool is always on: every answer depends on it, and it reads nothing but the person's own rights.
 const whoamiTool = "whoami"
 
+// CategoryLiveAWS and its tools. The orchestrator's live routes are gated on these tools.
+const (
+	CategoryLiveAWS   = "live_aws"
+	ToolServiceHealth = "get_service_health"
+	ToolStoppedTasks  = "get_stopped_tasks"
+	ToolServiceLogs   = "tail_service_logs"
+)
+
 // FeatureCatalogue is the switchable features and tool categories. The assistant module keeps its own list of
 // tools; test/e2e/testdata/assistant/catalogue.golden.json keeps the two in step.
 var FeatureCatalogue = Catalogue{
@@ -55,6 +63,8 @@ var FeatureCatalogue = Catalogue{
 		{ID: "inventory_audit", Tools: []string{"get_inventory", "get_service", "get_audit"}},
 		{ID: "docs", Tools: []string{"search_docs", "read_doc"}},
 		{ID: "actions", Tools: []string{"propose_action"}},
+		// Reads the customer's AWS account live (logs, ECS and Lambda state). Off by default: store.DefaultAssistantSettings lists it (the store cannot import this package).
+		{ID: CategoryLiveAWS, Tools: []string{ToolServiceHealth, ToolStoppedTasks, ToolServiceLogs}},
 	},
 }
 

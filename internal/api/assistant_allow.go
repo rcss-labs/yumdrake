@@ -31,6 +31,10 @@ var assistantAllowed = map[string]bool{
 	"GET /api/v1/analytics/overview":        true,
 	"GET /api/v1/versions/running":          true,
 	"GET /api/v1/services/{name}":           true,
-	"GET /api/v1/settings/general":          true,
-	"GET /api/v1/admin/audit":               true,
+	// The live reads of one service in one environment (assistantServiceEnvPatterns).
+	"GET /api/v1/services/{name}/live/health":        true,
+	"GET /api/v1/services/{name}/live/stopped-tasks": true,
+	"GET /api/v1/services/{name}/live/logs":          true,
+	"GET /api/v1/settings/general":                   true,
+	"GET /api/v1/admin/audit":                        true,
 }

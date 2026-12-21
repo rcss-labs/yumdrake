@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 
 	"github.com/rcss-labs/yumdrake/internal/assistantproxy"
@@ -38,6 +39,23 @@ var assistantJobPatterns = map[string]bool{
 	"GET /api/v1/jobs/{id}/triggers/{name}": true,
 }
 
+// assistantServiceEnvPatterns are the allowed live reads of one service in one
+// environment (the environment query parameter): the person's reach is checked
+// against the environment and its label, and the data policy against the label.
+var assistantServiceEnvPatterns = map[string]bool{
+	"GET /api/v1/services/{name}/live/health":        true,
+	"GET /api/v1/services/{name}/live/stopped-tasks": true,
+	"GET /api/v1/services/{name}/live/logs":          true,
+}
+
+// assistantLiveTools names the assistant tool behind each live route: the route is refused for the assistant
+// while an administrator has that tool (or its category) switched off.
+var assistantLiveTools = map[string]string{
+	"GET /api/v1/services/{name}/live/health":        assistantproxy.ToolServiceHealth,
+	"GET /api/v1/services/{name}/live/stopped-tasks": assistantproxy.ToolStoppedTasks,
+	"GET /api/v1/services/{name}/live/logs":          assistantproxy.ToolServiceLogs,
+}
+
 // assistantGate is the one place that decides what the assistant's delegated
 // token may read. Every route handler is wrapped with it, so a route added
 // later is refused unless it is on assistantAllowed, and no handler learns
@@ -45,7 +63,7 @@ var assistantJobPatterns = map[string]bool{
 //
 // For an assistant principal, in order: the pattern must be allow-listed; the
 // assistant request must be open; the person must hold use_assistant on the
-// run or job asked about; the data policy of the run's label must allow the
+// run, job, or service environment asked about (view_logs too for the logs); the data policy of the run's label must allow the
 // request's provider; the read is audited (a failed write answers 500, so
 // nothing is served unrecorded). The method (GET and HEAD only) is checked
 // earlier, in authenticate.
@@ -119,6 +137,37 @@ func (s *server) assistantGate(pattern string, next http.Handler) http.Handler {
 			}
 			detail["job_id"] = job.ID
 			targetType, targetID = "job", fmt.Sprint(job.ID)
+		case assistantServiceEnvPatterns[pattern]:
+			scope, refusal := s.liveScope(r)
+			if refusal != nil {
+				refusal.write(w, s, r)
+				return
+			}
+			target := auth.Target{Label: scope.env.Label, Environment: scope.env.Name}
+			if !principal.Can(auth.UseAssistant, target) {
+				forbidden(w)
+				return
+			}
+			if pattern == "GET /api/v1/services/{name}/live/logs" && !principal.Can(auth.ViewLogs, target) {
+				forbidden(w)
+				return
+			}
+			settings, err := store.LoadAssistantSettings(ctx, s.Pool)
+			if err != nil {
+				s.internalError(w, r, err)
+				return
+			}
+			if slices.Contains(assistantproxy.DisabledTools(settings.Features), assistantLiveTools[pattern]) {
+				writeError(w, http.StatusForbidden, codeAssistantFeatureOff, "This assistant feature is turned off by an admin.")
+				return
+			}
+			send := assistantproxy.PolicyFor(settings.Policy, scope.env.Label).Send
+			if !assistantproxy.Allows(send, request.Provider) {
+				writeError(w, http.StatusForbidden, codeDataPolicy, assistantproxy.Refusal(scope.env.Label, send, request.Provider))
+				return
+			}
+			detail["service"], detail["environment"], detail["label"] = scope.name, scope.env.Name, scope.env.Label
+			targetType, targetID = "service", scope.name
 		}
 
 		event := audit.Event{Action: actionAssistantRead, TargetType: targetType, TargetID: targetID, Detail: detail}

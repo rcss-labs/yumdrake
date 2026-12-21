@@ -203,7 +203,7 @@ func TestAssistantAdminViewServesTheCatalogue(t *testing.T) {
 	if string(body.Catalogue) != string(want) {
 		t.Fatalf("catalogue = %s, want %s", body.Catalogue, want)
 	}
-	if string(body.Settings.Features) != `{"off":[],"categories_off":[],"tools_off":[]}` {
+	if string(body.Settings.Features) != `{"off":[],"categories_off":["live_aws"],"tools_off":[]}` { // live_aws starts off
 		t.Fatalf("features = %s", body.Settings.Features)
 	}
 }

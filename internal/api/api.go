@@ -23,6 +23,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/awsx"
 	"github.com/rcss-labs/yumdrake/internal/awsx/discovery"
 	"github.com/rcss-labs/yumdrake/internal/engine"
+	"github.com/rcss-labs/yumdrake/internal/livecheck"
 	"github.com/rcss-labs/yumdrake/internal/logs"
 	"github.com/rcss-labs/yumdrake/internal/notify"
 	"github.com/rcss-labs/yumdrake/internal/running"
@@ -177,6 +178,10 @@ type Deps struct {
 	// Running reads the versions running in ECS. Optional: New builds one from
 	// the default Discovery, the pool and Valkey.
 	Running RunningReader
+	// LiveChecks reads the live AWS state of one service (health, stopped
+	// tasks, logs). Optional: New builds one from the default Discovery; the
+	// routes answer 503 when there is none.
+	LiveChecks LiveChecker
 	// RunnerGoneAfter is how long a runner may stay silent before the queue
 	// and the health page stop counting it (default store.RunnerGoneAfter).
 	RunnerGoneAfter time.Duration
@@ -310,6 +315,11 @@ func New(deps Deps) http.Handler {
 			deps.Running = running.New(running.Config{
 				Discovery: provider, Valkey: deps.Valkey, KeyPrefix: deps.KeyPrefix, AWS: deps.AWSOptions, DB: deps.Pool,
 				Checks: connectionChecks{pool: deps.Pool, log: deps.Log}})
+		}
+	}
+	if deps.LiveChecks == nil {
+		if provider, ok := deps.Discovery.(livecheck.Discovery); ok {
+			deps.LiveChecks = livecheck.New(livecheck.Config{Discovery: provider})
 		}
 	}
 	if deps.RunnerGoneAfter <= 0 {
