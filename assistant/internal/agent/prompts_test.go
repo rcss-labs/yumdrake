@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-var promptTasks = []string{"explain_failure", "plan_summary", "ask", "explain_job", "explain_sync"}
+var promptTasks = []string{"explain_failure", "plan_summary", "ask", "explain_job", "explain_sync", "what_changed"}
 
 // promptHashes records each prompt's sha256 so that an edit is deliberate: change the prompt, then update the hash.
 var promptHashes = map[string]string{
@@ -20,6 +20,7 @@ var promptHashes = map[string]string{
 	"ask":             "5a8df9e7f8cd9e963dfbb65531a08decdcbc7a6bf4c57bb26252c38398506af0",
 	"explain_job":     "0650f9eae69a2b6bf59db44e584ce2ff6cf781e4a68e1f08145019a9e6639880",
 	"explain_sync":    "287c608c1e358cbe177f15d1a5664c8fe8814dc882b21a037f6dad94739567fc",
+	"what_changed":    "39a43a4d8fe9a5a429ba03c3b3e775a78352ed82ee19b89cc3b94be905d5005c",
 }
 
 func TestSystemPromptsAreByteStable(t *testing.T) {
@@ -39,6 +40,15 @@ func TestSystemPromptsAreByteStable(t *testing.T) {
 	}
 	if _, ok := SystemPrompt("nope"); ok {
 		t.Error("an unknown task must have no prompt")
+	}
+}
+
+func TestWhatChangedPromptSaysWhatToCompareAndNotToBlame(t *testing.T) {
+	prompt, _ := SystemPrompt("what_changed")
+	for _, want := range []string{"get_run_changes", "last successful run", "commits_error", "Do not blame a person", "partially_succeeded"} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("what_changed prompt lacks %q", want)
+		}
 	}
 }
 

@@ -39,6 +39,7 @@ export const S = {
 
   // Buttons on the pages the assistant explains.
   explainFailure: 'Explain failure',
+  whatChanged: 'What changed?',
   planSummary: 'Plan summary',
   summarisePlan: 'Summarise this plan',
   planSummaryNote: 'Written by the assistant from the plan and run history. It does not approve.',
@@ -92,6 +93,7 @@ export const S = {
     plan_summary: 'Summarise this plan.',
     explain_job: 'Explain this job.',
     explain_sync: 'Explain this sync error.',
+    what_changed: 'What changed since this run last worked?',
   },
 
   // Suggestions shown in the panel, by the page it was opened from.

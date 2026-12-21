@@ -128,15 +128,14 @@ export function RunActions({ run, reload }: RunActionsProps) {
   if ((state === 'waiting_approval' || state === 'queued' || state === 'running') && mayCancel) {
     buttons.push({ name: 'Cancel', onClick: () => setConfirming('cancel') })
   }
-  if (assistant.visible && featureOn('explain_failure') && (state === 'failed' || state === 'partially_succeeded') && can('use_assistant', target)) {
-    buttons.push({
-      name: S.explainFailure,
-      onClick: () =>
-        assistant.open({
-          task: 'explain_failure',
-          context: { page: 'run', run_id: run.id, job_id: run.job_source_id, environment: run.environment },
-        }),
-    })
+  if (assistant.visible && (state === 'failed' || state === 'partially_succeeded') && can('use_assistant', target)) {
+    const context = { page: 'run' as const, run_id: run.id, job_id: run.job_source_id, environment: run.environment }
+    if (featureOn('explain_failure')) {
+      buttons.push({ name: S.explainFailure, onClick: () => assistant.open({ task: 'explain_failure', context }) })
+    }
+    if (featureOn('what_changed')) {
+      buttons.push({ name: S.whatChanged, onClick: () => assistant.open({ task: 'what_changed', context }) })
+    }
   }
   const progress = serviceProgress(run)
   const changed = changedServices(run)

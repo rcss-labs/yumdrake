@@ -247,6 +247,57 @@ func (c *Client) ReadFile(ctx context.Context, repo, commit, path string) ([]byt
 	return data, nil
 }
 
+// Commit is one commit of a repository's history.
+type Commit struct {
+	SHA     string
+	Author  string
+	Date    time.Time
+	Message string
+}
+
+// ListCommits returns up to limit commits that touched path, newest first, reachable from sha (a branch, tag or
+// commit), made at or after since (a zero since asks for no lower bound).
+func (c *Client) ListCommits(ctx context.Context, repo, path, sha string, since time.Time, limit int) ([]Commit, error) {
+	rp, err := repoPath(repo)
+	if err != nil {
+		return nil, err
+	}
+	if err := validFilePath(path); err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	query.Set("path", strings.TrimLeft(path, "/"))
+	if sha != "" {
+		query.Set("sha", sha)
+	}
+	if !since.IsZero() {
+		query.Set("since", since.UTC().Format(time.RFC3339))
+	}
+	query.Set("per_page", strconv.Itoa(max(1, min(limit, 100))))
+	body, err := c.get(ctx, rp+"/commits?"+query.Encode(), "")
+	if err != nil {
+		return nil, err
+	}
+	var resp []struct {
+		SHA    string `json:"sha"`
+		Commit struct {
+			Message string `json:"message"`
+			Author  struct {
+				Name string    `json:"name"`
+				Date time.Time `json:"date"`
+			} `json:"author"`
+		} `json:"commit"`
+	}
+	if err := json.Unmarshal(body, &resp); err != nil {
+		return nil, errors.New("github: commits response could not be decoded")
+	}
+	commits := make([]Commit, 0, len(resp))
+	for _, item := range resp {
+		commits = append(commits, Commit{SHA: item.SHA, Author: item.Commit.Author.Name, Date: item.Commit.Author.Date, Message: item.Commit.Message})
+	}
+	return commits, nil
+}
+
 // get performs an authenticated GET. A non-empty etagFamily enables the ETag
 // cache; the cache keeps only the latest entry per family (for example one
 // tree per repository), which bounds memory as new commits arrive. A repeat

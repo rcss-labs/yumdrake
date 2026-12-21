@@ -1,0 +1,17 @@
+{
+  "run_id": 4812, "label": "production", "base_run_id": 4790, "base_found": true,
+  "runs_between": {"count": 2, "failed": 1},
+  "job": {
+    "commit_from": "d4e5f0", "commit_to": "d4e5f6", "repo": "acme/jobs", "path": "billing/deploy.yaml",
+    "compare_url": "https://github.com/acme/jobs/compare/d4e5f0...d4e5f6",
+    "fields": [{"path": "steps[1].retry", "from": "1", "to": "3"}],
+    "commits": [{"sha": "d4e5f6", "author": "Ada", "date": "2026-12-09T15:00:00Z", "message": "Raise retries"}]
+  },
+  "inventory": {"commit_from": "a1b2c0", "commit_to": "a1b2c3", "fields": [{"path": "services.billing.environments.prod.ecs_service", "from": "svc-old", "to": "svc-new"}]},
+  "services": [{"service": "billing", "version_from": "2.30.0", "version_to": "2.31.0", "image_digest_from": "sha256:aa", "image_digest_to": "sha256:ab12"}],
+  "config": [{"service": "billing", "kind": "env", "name": "billing.env", "sha_from": "s1", "sha_to": "s2", "branch_from": "main", "branch_to": "hotfix", "commit_from": "c1", "commit_to": "c2"}],
+  "inputs": [{"name": "release_note", "from": "Fix", "to": "Fix retries"}],
+  "selection_changed": true,
+  "people": {"base": {"requested_by": "Dana Ops", "via": "web", "approved_by": "Lee"}, "run": {"requested_by": "Sam", "via": "schedule", "approved_by": ""}},
+  "runners": {"base": ["runner-a"], "run": ["runner-b"]}
+}

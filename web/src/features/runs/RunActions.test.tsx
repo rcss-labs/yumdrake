@@ -626,4 +626,45 @@ describe('Explain failure', () => {
       context: { page: 'run', run_id: run.id, job_id: run.job_source_id, environment: run.environment },
     })
   })
+  describe('What changed', () => {
+    it('shows the button beside Explain failure on a failed run', async () => {
+      moveStoredRun(runIds.partiallySucceeded, 'failed')
+      await renderWith(runIds.partiallySucceeded, adminMe, assistant(true))
+      expect(await screen.findByRole('button', { name: S.whatChanged })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: S.explainFailure })).toBeInTheDocument()
+    })
+
+    it('shows the button on a partially succeeded run', async () => {
+      await renderWith(runIds.partiallySucceeded, adminMe, assistant(true))
+      expect(screen.getByRole('button', { name: S.whatChanged })).toBeInTheDocument()
+    })
+
+    it('hides it on a successful run', async () => {
+      await renderWith(runIds.succeeded, adminMe, assistant(true))
+      expect(screen.queryByRole('button', { name: S.whatChanged })).not.toBeInTheDocument()
+    })
+
+    it('hides it when the assistant is not visible', async () => {
+      await renderWith(runIds.partiallySucceeded, adminMe, assistant(false))
+      expect(screen.queryByRole('button', { name: S.whatChanged })).not.toBeInTheDocument()
+    })
+
+    it('hides it without use_assistant on the run label', async () => {
+      moveStoredRun(runIds.partiallySucceeded, 'failed')
+      await renderWith(runIds.partiallySucceeded, viewerMe, assistant(true))
+      expect(screen.queryByRole('button', { name: S.whatChanged })).not.toBeInTheDocument()
+    })
+
+    it('click opens what_changed for this run', async () => {
+      moveStoredRun(runIds.partiallySucceeded, 'failed')
+      const open = vi.fn()
+      const run = storedRun(runIds.partiallySucceeded)
+      await renderWith(runIds.partiallySucceeded, adminMe, assistant(true, open))
+      await userEvent.click(screen.getByRole('button', { name: S.whatChanged }))
+      expect(open).toHaveBeenCalledWith({
+        task: 'what_changed',
+        context: { page: 'run', run_id: run.id, job_id: run.job_source_id, environment: run.environment },
+      })
+    })
+  })
 })

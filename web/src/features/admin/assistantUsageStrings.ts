@@ -28,6 +28,7 @@ export const U = {
     ask: 'Question',
     explain_job: 'Explain a job',
     explain_sync: 'Explain a sync',
+    what_changed: 'What changed',
     weekly_digest: 'Weekly digest',
     palette_ask: 'Fill the run form (palette)',
   } satisfies Record<AssistantLedgerTask, string>,

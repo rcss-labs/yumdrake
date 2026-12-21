@@ -139,6 +139,13 @@ func OrchestratorExtension(cfg config.Orchestrator) func(context.Context, *slog.
 			}
 			return client, nil
 		}
+		githubCommits := func(ctx context.Context, owner string) (api.CommitLister, error) {
+			client, err := sources.client(ctx, owner)
+			if err != nil {
+				return nil, err // a fixed message that names the owner and never a credential
+			}
+			return client, nil
+		}
 		versionService := versions.New(versions.Config{
 			Discovery: discoveryProvider, Valkey: client, KeyPrefix: cfg.ValkeyKeyPrefix, AWS: cfg.AWS, GitHub: githubBranches})
 		// Spans: the exporter exists only when traces are enabled. The run's root
@@ -236,6 +243,7 @@ func OrchestratorExtension(cfg config.Orchestrator) func(context.Context, *slog.
 			WebhookSecrets:         secretsmanager.NewFromConfig(awsConfig),
 			Versions:               versionService,
 			GitHubBranches:         githubBranches,
+			GitHubCommits:          githubCommits,
 			Assistant:              assistant,
 			AssistantAllowFake:     cfg.AssistantAllowFake,
 		})

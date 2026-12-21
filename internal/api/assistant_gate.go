@@ -26,6 +26,7 @@ var assistantRunPatterns = map[string]bool{
 	"GET /api/v1/runs/{id}":                true,
 	"GET /api/v1/runs/{id}/log":            true,
 	"GET /api/v1/runs/{id}/plan":           true,
+	"GET /api/v1/runs/{id}/changes":        true,
 	"GET /api/v1/runs/{id}/step-approvals": true,
 }
 

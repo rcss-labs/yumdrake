@@ -198,6 +198,7 @@ var readCategoryWant = map[string]string{
 	"GET /api/v1/runs":                      "runs",
 	"GET /api/v1/runs/{id}":                 "runs",
 	"GET /api/v1/runs/{id}/plan":            "runs",
+	"GET /api/v1/runs/{id}/changes":         "runs",
 	"GET /api/v1/approvals":                 "runs",
 	"GET /api/v1/step-approvals":            "runs",
 	"GET /api/v1/runs/{id}/step-approvals":  "runs",

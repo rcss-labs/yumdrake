@@ -58,7 +58,7 @@ func TestAssistantAllowListNamesOnlyExistingGetRoutes(t *testing.T) {
 			t.Errorf("%q must not be on assistantAllowed", pattern)
 		}
 	}
-	if len(assistantAllowed) != 25 {
-		t.Errorf("assistantAllowed has %d patterns, want 25", len(assistantAllowed))
+	if len(assistantAllowed) != 26 {
+		t.Errorf("assistantAllowed has %d patterns, want 26", len(assistantAllowed))
 	}
 }
