@@ -22,6 +22,8 @@ Typical causes and what to do (the exact wording on the run page varies):
 | `could not reach <url>` (`http-request`) | Nothing was written to a connection: the name did not resolve, or the connection or TLS failed. The request was not sent, so running the job again is safe. |
 | `the URL resolves to …` (`http-request`, at send) | The name resolved to an address that is not allowed when the request was about to be sent. Nothing was sent. |
 
+To investigate with Claude Code, use **Investigate in Claude Code** on the run page: with the Yumdrake CLI it copies `yumdrake investigate run RUN`, which writes the evidence to a folder and starts `claude` in your repository; without it, **Copy full prompt** copies everything as one prompt to paste. See [`yumdrake investigate run`](../cli-reference.md#yumdrake-investigate-run).
+
 When the cause is fixed:
 
 - **Re-run failed** (web), or `yumdrake runs rerun-failed RUN --yes --watch`, plans a new run for the services that failed, were skipped or were cancelled, at the versions they had. It needs `run`.

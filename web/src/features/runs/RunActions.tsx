@@ -17,6 +17,7 @@ import {
   useRestoreRun,
   useStartRun,
 } from './actions'
+import { InvestigateInClaude, mayInvestigate } from './InvestigateInClaude'
 import { failedChecks } from './planModel'
 import { useApprovals, useRunPlan } from './queries'
 import { restoreDialogCopy } from './restoreCopy'
@@ -174,6 +175,7 @@ export function RunActions({ run, reload }: RunActionsProps) {
           ))}
         </div>
       )}
+      {mayInvestigate(run) && featureOn('claude_handoff') && <InvestigateInClaude run={run} />}
       {state === 'planned' && hasStartPermission && isRequester && refusals?.start && <Note>{refusals.start}</Note>}
       {rerunOffered && refusals?.rerun && <Note>{refusals.rerun}</Note>}
       {restoreOffered && refusals?.restore && <Note>{refusals.restore}</Note>}

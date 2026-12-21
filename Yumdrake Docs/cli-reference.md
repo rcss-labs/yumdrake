@@ -357,6 +357,24 @@ Asks the server to look again at a service whose outcome was not known. Needs `r
 
 The CLI has no assistant command; the [assistant](api-reference.md#the-assistant) is used in the web only. A run that a person started by confirming an assistant card is shown with `via assistant`: in the `VIA` column of `runs list`, and on the `Started by` line of `runs show`.
 
+## Investigating a run
+
+### yumdrake investigate run
+
+```
+yumdrake investigate run RUN [--print] [--dir DIR] [-o json]
+```
+
+Hands a run to [Claude Code](https://claude.com/claude-code). `RUN` is a run number or the address of a run page (`https://yumdrake.example.com/runs/4812`; the server used is still the one of your profile). The server's account of the run (summary, steps with their errors, the last 200 lines of each failed step's log, the plan, the job definition and the services involved) is written as files (`run.md`, `steps.md`, `failed-step-log.txt`, `plan.txt`, `job.yaml`, `services.md`, plus `prompt.md`) into a new private folder, and `claude` is started in the current directory, so your repository is in reach, with a prompt that lists the files by their full path and asks for the root cause and a fix. The prompt tells Claude Code not to change infrastructure.
+
+You see what you may see in the web application: logs need `view_logs`, the job definition and services need `view_inventory`, and the data policy of the environment's label applies (`send: none` gives states only; `redact` masks hosts, addresses, accounts and emails and removes credentials). The exit code is that of `claude`.
+
+- `--print` writes the files and prints the prompt; it does not start Claude Code.
+- `--dir DIR` makes the folder inside `DIR` instead of the system's temp folder.
+- If `claude` is not on `PATH`, the prompt, the folder and the command that starts it (`claude "$(cat FOLDER/prompt.md)"`) are printed.
+
+The files stay in the folder; delete it when you are done. Without the CLI, the run page's **Investigate in Claude Code** button copies the same facts as one prompt to paste.
+
 ## Triggers
 
 ### yumdrake triggers list

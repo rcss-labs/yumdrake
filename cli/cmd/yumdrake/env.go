@@ -35,6 +35,13 @@ type env struct {
 	// HideInput stops the terminal from echoing what is typed and returns what
 	// puts it back. Nil, or an error, means the terminal cannot be asked to.
 	HideInput func() (restore func(), err error)
+	// TempRoot is where investigate puts its folder; empty means the system's temp folder.
+	TempRoot string
+	// LookPath finds a program on PATH.
+	LookPath func(name string) (path string, err error)
+	// RunClaude runs Claude Code with the prompt in the current directory, wired
+	// to the terminal, and returns its exit code.
+	RunClaude func(ctx context.Context, path, prompt string, stdin io.Reader, stdout, stderr io.Writer) (int, error)
 }
 
 func defaultEnv(stdout io.Writer) env {
@@ -47,7 +54,22 @@ func defaultEnv(stdout io.Writer) env {
 		HideInput:        hideInput,
 		Wait:             sleepContext,
 		Now:              time.Now,
+		LookPath:         exec.LookPath,
+		RunClaude:        runClaude,
 	}
+}
+
+// runClaude starts Claude Code with the prompt as its first message, in the
+// current directory so the person's repository is in reach.
+func runClaude(ctx context.Context, path, prompt string, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
+	cmd := exec.CommandContext(ctx, path, prompt) //nolint:gosec // path comes from LookPath("claude"); the prompt is one argument, not a shell line
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
+	err := cmd.Run()
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		return exit.ExitCode(), nil
+	}
+	return 0, err
 }
 
 func sleepContext(ctx context.Context, d time.Duration) error {
