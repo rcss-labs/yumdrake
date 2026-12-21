@@ -23,6 +23,7 @@ export const S = {
     approval: 'What do you want to know about this plan?',
     job: 'What do you want to know about this job?',
     inventory: 'What do you want to know about the inventory?',
+    service: 'What do you want to know about this service?',
     overview: 'What do you want to know about your deployments?',
     queue: 'What do you want to know about the queue?',
     other: 'What do you want to know about Yumdrake?',
@@ -41,6 +42,7 @@ export const S = {
   explainFailure: 'Explain failure',
   whatChanged: 'What changed?',
   explainStuck: 'Why is it waiting?',
+  checkDeploy: 'Check deploy',
   planSummary: 'Plan summary',
   summarisePlan: 'Summarise this plan',
   planSummaryNote: 'Written by the assistant from the plan and run history. It does not approve.',
@@ -96,6 +98,7 @@ export const S = {
     explain_sync: 'Explain this sync error.',
     what_changed: 'What changed since this run last worked?',
     explain_stuck: 'Explain why this run is waiting.',
+    check_deploy: 'Check this deploy.',
   },
 
   // Suggestions shown in the panel, by the page it was opened from.
@@ -115,6 +118,10 @@ export const S = {
     inventory: [
       { label: 'What differs between staging and prod?', note: 'Compares versions across environments', task: 'ask' },
       { label: 'Which services have no owner label?', note: 'Checks the inventory for missing labels', task: 'ask' },
+    ],
+    service: [
+      { label: 'Is this deploy healthy?', note: 'Reads the service, its stopped tasks and its logs from AWS', task: 'check_deploy' },
+      { label: 'Who deployed here this week?', note: 'Looks at recent runs in this environment', task: 'ask' },
     ],
     overview: [
       { label: 'Any failed prod runs lately?', note: 'Looks at recent runs that failed in prod', task: 'ask' },
@@ -221,6 +228,7 @@ export const S = {
         weekly_digest: 'Weekly digest summary',
         palette_ask: 'Run from words',
         what_changed: 'What changed',
+        check_deploy: 'Check deploy',
         claude_handoff: 'Investigate in Claude Code',
         explain_stuck: 'Why is it waiting',
       } as Record<string, string>,
@@ -233,6 +241,7 @@ export const S = {
         weekly_digest: 'Digests, the summary at the top',
         palette_ask: 'Command palette, plain words',
         what_changed: 'Run page, failed runs',
+        check_deploy: 'Run page, deploy runs; service page, each environment',
         claude_handoff: 'Run page, failed and stuck runs',
         explain_stuck: 'Run page, runs that have not finished',
       } as Record<string, string>,
@@ -245,6 +254,7 @@ export const S = {
         weekly_digest: 'Fast',
         palette_ask: 'Fast',
         what_changed: 'Deep',
+        check_deploy: 'Deep',
         claude_handoff: 'None (your own Claude Code)',
         explain_stuck: 'Fast',
       } as Record<string, string>,

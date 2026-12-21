@@ -731,3 +731,75 @@ describe('Why is it waiting?', () => {
     })
   })
 })
+
+describe('Check deploy', () => {
+  const assistant = (visible: boolean, open = vi.fn(), featuresOff: string[] = []): AssistantApi => ({
+    status: featuresOff.length > 0 ? { ...assistantStatusFixture, features_off: featuresOff } : undefined,
+    visible,
+    open,
+    setPage: () => {},
+    focus: null,
+    setFocus: () => {},
+  })
+  const renderWith = async (id: number, me: Me, api: AssistantApi) => {
+    renderApp(
+      <AssistantContext.Provider value={api}>
+        <RunActions run={storedRun(id)} reload={() => {}} />
+      </AssistantContext.Provider>,
+      { me },
+    )
+    await waitFor(() => expect(screen.queryByText('Loading your session')).not.toBeInTheDocument())
+  }
+  const button = () => screen.queryByRole('button', { name: S.checkDeploy })
+
+  it.each(['running', 'failed', 'partially_succeeded', 'succeeded'] as const)('is offered on a %s deploy run', async (state) => {
+    moveStoredRun(runIds.partiallySucceeded, state)
+    await renderWith(runIds.partiallySucceeded, adminMe, assistant(true))
+    expect(button()).toBeInTheDocument()
+  })
+
+  it.each(['planned', 'waiting_approval', 'queued', 'cancelled'] as const)('is not offered on a %s run', async (state) => {
+    moveStoredRun(runIds.partiallySucceeded, state)
+    await renderWith(runIds.partiallySucceeded, adminMe, assistant(true))
+    expect(button()).not.toBeInTheDocument()
+  })
+
+  it('is not offered on a run with no ECS or Lambda deploy step', async () => {
+    moveStoredRun(runIds.partiallySucceeded, 'failed', { steps: storedRun(runIds.partiallySucceeded).steps.filter((step) => step.use === 'copy-config') })
+    await renderWith(runIds.partiallySucceeded, adminMe, assistant(true))
+    expect(button()).not.toBeInTheDocument()
+  })
+
+  it('is offered on a run with a Lambda deploy step', async () => {
+    const run = storedRun(runIds.partiallySucceeded)
+    moveStoredRun(runIds.partiallySucceeded, 'failed', { steps: run.steps.map((step) => (step.use === 'ecs-deploy' ? { ...step, use: 'lambda-deploy' } : step)) })
+    await renderWith(runIds.partiallySucceeded, adminMe, assistant(true))
+    expect(button()).toBeInTheDocument()
+  })
+
+  it('is hidden when an admin turned check_deploy off or its tools are off', async () => {
+    await renderWith(runIds.partiallySucceeded, adminMe, assistant(true, vi.fn(), ['check_deploy']))
+    expect(button()).not.toBeInTheDocument()
+  })
+
+  it('is hidden when the assistant is not visible', async () => {
+    await renderWith(runIds.partiallySucceeded, adminMe, assistant(false))
+    expect(button()).not.toBeInTheDocument()
+  })
+
+  it('is hidden without use_assistant on the run label', async () => {
+    await renderWith(runIds.partiallySucceeded, viewerMe, assistant(true))
+    expect(button()).not.toBeInTheDocument()
+  })
+
+  it('click opens check_deploy for this run', async () => {
+    const open = vi.fn()
+    const run = storedRun(runIds.partiallySucceeded)
+    await renderWith(runIds.partiallySucceeded, adminMe, assistant(true, open))
+    await userEvent.click(button()!)
+    expect(open).toHaveBeenCalledWith({
+      task: 'check_deploy',
+      context: { page: 'run', run_id: run.id, job_id: run.job_source_id, environment: run.environment },
+    })
+  })
+})

@@ -29,7 +29,7 @@ const (
 
 // assistantPages are the pages the web names in AssistantPageContext.
 var assistantPages = map[string]bool{
-	"run": true, "approval": true, "job": true, "inventory": true, "overview": true, "queue": true, "other": true,
+	"run": true, "approval": true, "job": true, "inventory": true, "service": true, "overview": true, "queue": true, "other": true,
 }
 
 type assistantChatRequest struct {
@@ -62,10 +62,16 @@ func (req assistantChatRequest) problem() string {
 		return "context.page is not a known page"
 	case len(req.Context.Environment) > 100:
 		return "context.environment is too long"
+	case len(req.Context.Service) > 200:
+		return "context.service is too long"
+	case (req.Context.Service == "") != (req.Context.Environment == "") && req.Context.Page == "service":
+		return "context.service and context.environment go together"
 	case req.Context.RunID < 0 || req.Context.JobID < 0:
 		return "context ids must be positive"
 	case (req.Task == assistantproxy.TaskExplainFailure || req.Task == assistantproxy.TaskPlanSummary || req.Task == assistantproxy.TaskWhatChanged || req.Task == assistantproxy.TaskExplainStuck) && req.Context.RunID == 0:
 		return "context.run_id is required for this task"
+	case req.Task == assistantproxy.TaskCheckDeploy && req.Context.RunID == 0 && req.Context.Service == "":
+		return "context.run_id, or context.service and context.environment, is required for this task"
 	case req.Task == assistantproxy.TaskExplainJob && req.Context.JobID == 0:
 		return "context.job_id is required for this task"
 	case req.ConversationID != "" && !uuidPattern.MatchString(req.ConversationID):
@@ -166,7 +172,20 @@ func (s *server) assistantChat(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if run == nil && req.Context.JobID == 0 && !principal.CanSomewhere(auth.UseAssistant) {
+	var serviceLabel string
+	if req.Context.Service != "" && req.Context.Environment != "" {
+		scope, refusal := s.liveScopeOf(r.Context(), req.Context.Service, req.Context.Environment)
+		if refusal != nil {
+			refusal.write(w, s, r)
+			return
+		}
+		if !principal.Can(auth.UseAssistant, auth.Target{Label: scope.env.Label, Environment: scope.env.Name}) {
+			forbidden(w)
+			return
+		}
+		serviceLabel = scope.env.Label
+	}
+	if run == nil && req.Context.JobID == 0 && serviceLabel == "" && !principal.CanSomewhere(auth.UseAssistant) {
 		forbidden(w)
 		return
 	}
@@ -176,6 +195,14 @@ func (s *server) assistantChat(w http.ResponseWriter, r *http.Request) {
 		send := assistantproxy.PolicyFor(settings.Policy, run.Label).Send
 		if !assistantproxy.Allows(send, settings.Provider) {
 			writeError(w, http.StatusForbidden, codeDataPolicy, assistantproxy.Refusal(run.Label, send, settings.Provider))
+			return
+		}
+	}
+
+	if serviceLabel != "" {
+		send := assistantproxy.PolicyFor(settings.Policy, serviceLabel).Send
+		if !assistantproxy.Allows(send, settings.Provider) {
+			writeError(w, http.StatusForbidden, codeDataPolicy, assistantproxy.Refusal(serviceLabel, send, settings.Provider))
 			return
 		}
 	}

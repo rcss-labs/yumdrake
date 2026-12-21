@@ -58,6 +58,7 @@ type PageContext struct {
 	RunID       int64  `json:"run_id,omitempty"`
 	JobID       int64  `json:"job_id,omitempty"`
 	Environment string `json:"environment,omitempty"`
+	Service     string `json:"service,omitempty"`
 }
 
 // Policy is the data policy: a default and one entry per environment label.

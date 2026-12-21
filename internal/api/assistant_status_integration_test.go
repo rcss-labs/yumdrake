@@ -236,10 +236,18 @@ func TestStatusListsFeaturesOffAndStopped(t *testing.T) {
 	h.grantOnLabel(alice.ID, "use_assistant", "dev")
 	session := h.newSession(alice.ID)
 
+	// Live AWS checks start off, so check_deploy, which needs their tools, is stopped.
+	if got := h.statusBySession(session)["features_off"]; !reflect.DeepEqual(got, []any{"check_deploy"}) {
+		t.Fatalf("features_off = %#v, want only check_deploy", got)
+	}
+	h.saveAssistant(func(s *store.AssistantSettings) {
+		s.Features.CategoriesOff = nil
+	})
 	if got := h.statusBySession(session)["features_off"]; !reflect.DeepEqual(got, []any{}) {
 		t.Fatalf("features_off = %#v, want an empty list", got)
 	}
 	h.saveAssistant(func(s *store.AssistantSettings) {
+		s.Features.CategoriesOff = nil
 		s.Features.Off = []string{"explain_sync"}
 		s.Features.ToolsOff = []string{"get_plan"}
 	})

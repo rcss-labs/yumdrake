@@ -2,6 +2,8 @@ import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { ApiError } from '../../api/error'
 import { useApiGet, useCan } from '../../api/hooks'
+import { useAssistant, useFeatureOn } from '../assistant/context'
+import { S } from '../assistant/strings'
 import type { RunDetail, ServiceConfigItem,ServiceDeployment, ServiceEnvironmentRunning, ServicePage as ServicePageBody } from '../../api/types'
 import { NotFound } from '../../shell/NotFound'
 import { Button, Card, ConfirmDialog, DataTable, ErrorState, Facts, Loading, Note, PageHeader, StatusPill, Tag, Time, relativeTime } from '../../ui'
@@ -78,6 +80,9 @@ function EnvironmentCard({ serviceName, item }: { serviceName: string; item: Ser
   const { cell } = item
   const restoreAllowed = item.restore_from_run_id !== null && can('restore', { label: item.label, environment: item.environment, folderId: item.restore_from_folder_id ?? undefined })
   const mayRestore = restoreAllowed && !item.restore_refusal
+  const assistant = useAssistant()
+  const featureOn = useFeatureOn()
+  const mayCheck = assistant.visible && featureOn('check_deploy') && cell.state !== 'absent' && can('use_assistant', { label: item.label, environment: item.environment })
 
   return (
     <Card>
@@ -107,6 +112,13 @@ function EnvironmentCard({ serviceName, item }: { serviceName: string; item: Ser
             <p className="svc-line">read {relativeTime(cell.read_at)}</p>
             {cell.by_yumdrake && cell.run_id > 0 && <p className="svc-line">Deployed by {runLink(cell.run_id)}</p>}
           </>
+        )}
+        {mayCheck && (
+          <div className="svc-actions">
+            <Button onClick={() => assistant.open({ task: 'check_deploy', context: { page: 'service', service: serviceName, environment: item.environment } })}>
+              {S.checkDeploy}
+            </Button>
+          </div>
         )}
         {mayRestore && item.restore_from_run_id !== null && (
           <div className="svc-actions">

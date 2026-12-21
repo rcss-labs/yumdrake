@@ -22,7 +22,7 @@ func goldenEnvelope() Envelope {
 		ConversationID: &conversation,
 		Task:           TaskExplainFailure,
 		Message:        "Why did run 42 fail?",
-		Context:        PageContext{Page: "run", RunID: 42, Environment: "env-a"},
+		Context:        PageContext{Page: "run", RunID: 42, Environment: "env-a", Service: "api"},
 		DelegatedToken: "golden-token-not-a-real-credential",
 		Provider:       store.ProviderFake,
 		Model:          "fast-model",

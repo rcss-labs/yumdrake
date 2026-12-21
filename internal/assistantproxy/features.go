@@ -51,6 +51,7 @@ var FeatureCatalogue = Catalogue{
 		{ID: TaskExplainSync, Needs: []string{"get_inventory"}},
 		{ID: TaskWhatChanged, Needs: []string{"get_run", "get_run_changes"}},
 		{ID: TaskExplainStuck, Needs: []string{"get_run_blockers"}},
+		{ID: TaskCheckDeploy, Needs: []string{ToolServiceHealth}},
 		{ID: TaskWeeklyDigest, Needs: []string{}},
 		{ID: TaskPaletteAsk, Needs: []string{}},
 		{ID: TaskClaudeHandoff, Needs: []string{}},

@@ -10,7 +10,8 @@
   "context": {
     "page": "run",
     "run_id": 42,
-    "environment": "env-a"
+    "environment": "env-a",
+    "service": "api"
   },
   "delegated_token": "golden-token-not-a-real-credential",
   "provider": "fake",
