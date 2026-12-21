@@ -23,8 +23,13 @@ describe('featureStatus', () => {
     expect(featureStatus(catalogue, f, catalogue.features[1]!)).toEqual({ state: 'off' })
   })
   it('is stopped, naming the tool, when a tool it needs is off, also through a category', () => {
-    expect(featureStatus(catalogue, { ...none, tools_off: ['get_plan'] }, catalogue.features[1]!)).toEqual({ state: 'stopped', missing: ['get_plan'] })
-    expect(featureStatus(catalogue, { ...none, categories_off: ['runs'] }, catalogue.features[1]!)).toEqual({ state: 'stopped', missing: ['get_run', 'get_plan'] })
+    expect(featureStatus(catalogue, { ...none, tools_off: ['get_plan'] }, catalogue.features[1]!)).toEqual({ state: 'stopped', missing: ['get_plan'], categories: [], tools: ['get_plan'] })
+    expect(featureStatus(catalogue, { ...none, categories_off: ['runs'] }, catalogue.features[1]!)).toEqual({ state: 'stopped', missing: ['get_run', 'get_plan'], categories: ['runs'], tools: [] })
+  })
+  it('names the off category once, and a tool only when its own switch is the cause', () => {
+    const f = { ...none, categories_off: ['runs'], tools_off: ['get_plan', 'get_job'] }
+    const both: AssistantCatalogue = { ...catalogue, features: [{ id: 'x', needs: ['get_run', 'get_plan', 'get_job'] }] }
+    expect(featureStatus(both, f, both.features[0]!)).toMatchObject({ state: 'stopped', categories: ['runs'], tools: ['get_job'] })
   })
 })
 

@@ -52,12 +52,20 @@ describe('FeaturesSection', () => {
     expect(within(rowOf('Plan summary')).getByText(S.settings.features.pillOff)).toBeInTheDocument()
   })
 
-  it('shows "Stopped: needs get_plan" when a tool the feature needs is off', async () => {
+  it('shows "Stopped: tool get_plan is off" when only that tool\'s own switch is off', async () => {
     const user = renderSection()
     await open(user, 'Runs')
     await user.click(screen.getByRole('switch', { name: S.settings.features.toolSwitch('get_plan') }))
-    expect(within(rowOf('Plan summary')).getByText('Stopped: needs get_plan')).toBeInTheDocument()
+    expect(within(rowOf('Plan summary')).getByText('Stopped: tool get_plan is off')).toBeInTheDocument()
     expect(within(rowOf('Explain failure')).getByText(S.settings.features.pillOn)).toBeInTheDocument()
+  })
+
+  it('names the category, not its tools, when a category the feature needs is off', async () => {
+    const user = renderSection()
+    await user.click(screen.getByRole('switch', { name: S.settings.features.categorySwitch('Runs') }))
+    expect(within(rowOf('Plan summary')).getByText('Stopped: Runs is off')).toBeInTheDocument()
+    expect(within(rowOf('Explain failure')).getByText('Stopped: Runs is off')).toBeInTheDocument()
+    expect(within(rowOf('^Ask')).getByText(S.settings.features.pillOn)).toBeInTheDocument()
   })
 
   it('a category switch keeps the per-tool choices', async () => {
