@@ -23,6 +23,9 @@ const checksumLength = 12
 func (s *server) serviceRoutes() []routeDef {
 	return []routeDef{
 		{"GET /api/v1/services/{name}", auth.View, s.getServicePage},
+		{"GET /api/v1/services/{name}/live/health", auth.View, s.getLiveHealth},
+		{"GET /api/v1/services/{name}/live/stopped-tasks", auth.View, s.getLiveStoppedTasks},
+		{"GET /api/v1/services/{name}/live/logs", auth.View, s.getLiveLogs},
 	}
 }
 

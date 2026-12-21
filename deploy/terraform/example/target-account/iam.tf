@@ -55,6 +55,13 @@ locals {
   ])
   has_lambda_functions = var.enable_lambda && length(var.lambda_function_names) > 0
 
+  # The live checks of the assistant (the orchestrator, through the discovery
+  # role): the named log groups, and the log group Lambda makes for each named
+  # function (/aws/lambda/<name>, in the function's own region).
+  has_live_logs              = var.enable_assistant_live_checks && length(var.log_group_names) > 0
+  lambda_live_log_group_arns = [for name in var.lambda_function_names : "arn:${local.partition}:logs:*:${local.account_id}:log-group:/aws/lambda/${name}:*"]
+  has_live_lambda            = var.enable_assistant_live_checks && length(var.lambda_function_names) > 0
+
   # events-rule finds rules by tag on any event bus of this account, in any region.
   events_rule_arns = ["arn:${local.partition}:events:*:${local.account_id}:rule/*"]
 
@@ -129,6 +136,40 @@ data "aws_iam_policy_document" "discovery" {
       sid       = "HeadObjectsOfNamedBuildBuckets"
       actions   = ["s3:GetObject"]
       resources = local.build_object_arns
+    }
+  }
+
+  # Live checks (enable_assistant_live_checks): what the service page and the
+  # assistant read when someone asks how a service is doing right now. All
+  # read-only. The ECS reads they need (DescribeServices, DescribeTaskDefinition,
+  # ListTasks, DescribeTasks) are already above.
+  dynamic "statement" {
+    for_each = local.has_live_logs || local.has_live_lambda ? [1] : []
+    content {
+      sid       = "LiveChecksReadNamedLogGroups"
+      actions   = ["logs:FilterLogEvents"]
+      resources = concat(local.has_live_logs ? local.log_group_arns : [], local.has_live_lambda ? local.lambda_live_log_group_arns : [])
+    }
+  }
+
+  dynamic "statement" {
+    for_each = local.has_live_lambda ? [1] : []
+    content {
+      sid       = "LiveChecksReadNamedFunctions"
+      actions   = ["lambda:GetFunctionConfiguration", "lambda:ListAliases"]
+      resources = [for name in var.lambda_function_names : "arn:${local.partition}:lambda:*:${local.account_id}:function:${name}"]
+    }
+  }
+
+  # CloudWatch metrics take no resource, so this is "*". It reads numbers
+  # (invocations, errors, throttles, duration) of the named functions only
+  # because the orchestrator asks only for those.
+  dynamic "statement" {
+    for_each = local.has_live_lambda ? [1] : []
+    content {
+      sid       = "LiveChecksReadLambdaMetrics"
+      actions   = ["cloudwatch:GetMetricData"]
+      resources = ["*"]
     }
   }
 }

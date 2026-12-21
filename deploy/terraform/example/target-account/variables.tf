@@ -270,6 +270,12 @@ variable "log_group_names" {
   default     = []
 }
 
+variable "enable_assistant_live_checks" {
+  description = "Let the discovery role (the orchestrator, read-only) answer \"how is this service doing right now\" for the service page and the assistant: filter the log events of the groups in log_group_names and of /aws/lambda/<name> for each function in lambda_function_names (logs:FilterLogEvents), read those functions' configuration and aliases (lambda:GetFunctionConfiguration, lambda:ListAliases) and, with resource *, their CloudWatch metrics (cloudwatch:GetMetricData). The ECS reads it also needs are already granted. Log lines can contain anything an application prints, so name only log groups whose content may be shown to people with view_logs (and sent to the assistant's provider, as the data policy of the environment's label allows). Leave false to keep logs and Lambda state unreadable to the orchestrator."
+  type        = bool
+  default     = false
+}
+
 variable "lambda_function_names" {
   description = "Names (not ARNs) of the Lambda functions, in any region of this account, that lambda-deploy, lambda-invoke and restore-lambda may act on when enable_lambda is true. The role may act on each function, its versions and its aliases, and on no other function. With enable_lambda true and no names, no Lambda permission is granted."
   type        = list(string)

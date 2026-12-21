@@ -32,6 +32,10 @@ passable_role_arns = [
 # enable_route53_record   = true
 
 
+# Live checks for the service page and the assistant (read-only, discovery role): recent log lines, Lambda state and metrics.
+# They read the groups in log_group_names and /aws/lambda/<name> of each function in lambda_function_names; name only logs people with view_logs may read.
+# enable_assistant_live_checks = true
+
 # Jobs that copy an image into this account's repositories, or out of them (ecr-promote); leave out what no job uses.
 # enable_ecr_promote                      = true
 # ecr_promote_destination_repository_arns = ["arn:aws:ecr:REGION:TARGET-ACCOUNT-ID:repository/REPLACE-ME"] # where this account's environments receive images
