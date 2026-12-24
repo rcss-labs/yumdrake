@@ -1111,13 +1111,18 @@ function describeAction(step: PlanStep): StepDescription {
       return { ...base, ...runTaskWords(step), unreadable };
     case "log-check":
       return { ...base, ...logCheckWords(step), unreadable };
-    case "cf-invalidation":
+    case "cf-invalidation": {
+      const paths = (step.paths ?? []).join(", ");
+      const several = step.distributions && step.distributions.length > 0 ? step.distributions : undefined;
       return {
         ...base,
-        headline: `Invalidate ${(step.paths ?? []).join(", ")} on distribution ${step.distribution ?? ""}${withAccount(distributionAccount(step.distribution), "invalidated")}`,
+        headline: several
+          ? `Invalidate ${paths} on distributions ${several.map((arn) => `${arn}${withAccount(distributionAccount(arn), "invalidated")}`).join(", ")}`
+          : `Invalidate ${paths} on distribution ${step.distribution ?? ""}${withAccount(distributionAccount(step.distribution), "invalidated")}`,
         details: [],
         unreadable,
       };
+    }
     case "cf-origin": {
       const pin = step.cf_origin;
       const group = (isGroup?: boolean) => (isGroup ? " (origin group)" : "");

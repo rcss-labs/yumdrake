@@ -221,5 +221,6 @@ A run that failed after the publish leaves the new files in place. To go back, u
 ## Other jobs
 
 - To publish a folder that already exists in S3, use `s3-action get` of the folder and `s3-publish`. See the recipe [Publish a ready-made folder](write-the-yaml-files.md#publish-a-ready-made-folder).
+- An environment with two CDNs in front of the same bucket can list both ARNs in `distributions` of the `cf-invalidation` step, instead of writing two steps.
 - To clear the CDN without publishing, use the recipe [Clear a CDN path after a deploy](write-the-yaml-files.md#clear-a-cdn-path-after-a-deploy).
 - To publish into another account, read [Working across AWS accounts](write-the-yaml-files.md#working-across-aws-accounts) first.

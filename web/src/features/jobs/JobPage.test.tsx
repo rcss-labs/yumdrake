@@ -628,6 +628,7 @@ describe("the job page", () => {
           cache_control: [{ match: "*.js", value: "max-age=31536000" }],
         },
         { name: "flush", use: "cf-invalidation", distribution: "E123", paths: ["/*"] },
+        { name: "flush-both", use: "cf-invalidation", distributions: ["E1", "E2"], paths: ["/*"] },
         { name: "probe", use: "verify", url: "https://example.org", expect_status: 200, expect_text: "ok" },
       ],
       {
@@ -641,6 +642,7 @@ describe("the job page", () => {
           "Cache-Control for *.js: max-age=31536000",
         ],
         flush: ["Invalidates: /*"],
+        "flush-both": ["Distributions: E1, E2", "Invalidates: /*"],
         probe: ["Expects status 200", "URL: https://example.org"],
       },
       [["build", /npm ci/]],

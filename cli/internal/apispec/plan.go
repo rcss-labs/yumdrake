@@ -359,8 +359,9 @@ type StepPlan struct {
 	Delete *bool    `json:"delete,omitempty"`
 	Last   []string `json:"last,omitempty"`
 
-	Distribution string   `json:"distribution,omitempty"`
-	Paths        []string `json:"paths,omitempty"`
+	Distribution  string   `json:"distribution,omitempty"`
+	Distributions []string `json:"distributions,omitempty"`
+	Paths         []string `json:"paths,omitempty"`
 
 	// URL, ExpectStatus and ExpectText of a verify step. Health says the URL
 	// came from the service's health block: the step then checks only that

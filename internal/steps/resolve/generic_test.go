@@ -609,6 +609,43 @@ func TestInvalidationChecksTheDistributionWithTheAccountInItsARN(t *testing.T) {
 	}
 }
 
+func TestInvalidationOfSeveralDistributionsChecksEachWithTheAccountInItsARN(t *testing.T) {
+	const otherAccount = "444455556666"
+	arnOf := func(account, id string) string { return "arn:aws:cloudfront::" + account + ":distribution/" + id }
+	step := spec.Step{Name: "invalidate", Use: "cf-invalidation", Group: "site", Distributions: []string{arnOf(siteAccount, "E1"), arnOf(otherAccount, "E2"), arnOf(siteAccount, "E3")}}
+	h, task := newFrontendHarness(t, []spec.Step{step})
+	h.world.distributions[siteAccount+" E1"] = true
+	h.world.distributions[otherAccount+" E2"] = true
+	h.world.distributions[siteAccount+" E3"] = true
+	out, m := h.run(t, task)
+	if out.State != "succeeded" {
+		t.Fatalf("State = %q (%s)", out.State, out.FailureDetail)
+	}
+	for id, account := range map[string]string{"E1": siteAccount, "E2": otherAccount, "E3": siteAccount} {
+		c, found := check(m, "site", "distribution exists invalidate "+id)
+		if !found || c.Status != "passed" || !strings.Contains(c.Detail, id) || !strings.Contains(c.Detail, account) {
+			t.Errorf("check for %s = %+v (found %v)", id, c, found)
+		}
+	}
+	plan := serviceOf(t, m, "site").Steps[0]
+	if !reflect.DeepEqual(plan.Distributions, step.Distributions) || plan.Distribution != "" {
+		t.Errorf("plan distributions = %v, distribution %q", plan.Distributions, plan.Distribution)
+	}
+
+	// One missing distribution fails its own check and the plan, and the others are still checked.
+	delete(h.world.distributions, otherAccount+" E2")
+	out, m = h.run(t, task)
+	missing, _ := check(m, "site", "distribution exists invalidate E2")
+	if out.State != "failed" || missing.Status != "failed" || !strings.Contains(missing.Detail, "NoSuchDistribution") {
+		t.Errorf("state %q, check %+v", out.State, missing)
+	}
+	for _, id := range []string{"E1", "E3"} {
+		if c, found := check(m, "site", "distribution exists invalidate "+id); !found || c.Status != "passed" {
+			t.Errorf("check for %s = %+v (found %v)", id, c, found)
+		}
+	}
+}
+
 const (
 	refsAccount = "123456789012"
 	npmRefARN   = "arn:aws:secretsmanager:eu-west-1:123456789012:secret:yumdrake-jobs/npm_token-AbC123"

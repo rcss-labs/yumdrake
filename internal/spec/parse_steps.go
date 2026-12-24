@@ -1185,25 +1185,62 @@ func (p *parser) glob(n *yaml.Node, context string) string {
 	return value
 }
 
-// distribution reads the required distribution ARN of cf-invalidation and cf-origin.
+// distribution reads the required distribution ARN of cf-origin.
 func (p *parser) distribution(n *yaml.Node, fields map[string]*yaml.Node, step *Step) {
 	if node := p.require(fields, n, "distribution"); node != nil {
-		step.Distribution = p.template(node, "distribution")
-		parts := strings.SplitN(step.Distribution, ":", 6)
-		if len(parts) > 4 {
-			p.refuseRunInAccount(node, "distribution account", parts[4])
+		step.Distribution = p.distributionARN(node, "distribution")
+	}
+}
+
+// distributionARN reads one distribution ARN; context names it in problems
+// ("distribution", or "distributions[1]" for an entry of the list).
+func (p *parser) distributionARN(node *yaml.Node, context string) string {
+	arn := p.template(node, context)
+	parts := strings.SplitN(arn, ":", 6)
+	if len(parts) > 4 {
+		p.refuseRunInAccount(node, context+" account", parts[4])
+	}
+	// Only the id after the account may take an input: an input before it
+	// could write the account, or the colons that place it.
+	for _, part := range parts[:min(len(parts), 4)] {
+		if names, err := TemplateNames(part); err == nil && usesInputName(names) {
+			p.add(node.Line, "%s %q: an account cannot depend on an input", context, arn)
+			break
 		}
-		// Only the id after the account may take an input: an input before it
-		// could write the account, or the colons that place it.
-		for _, part := range parts[:min(len(parts), 4)] {
-			if names, err := TemplateNames(part); err == nil && usesInputName(names) {
-				p.add(node.Line, "distribution %q: an account cannot depend on an input", step.Distribution)
-				break
-			}
+	}
+	if arn != "" && !strings.ContainsAny(arn, "{}") && !distributionPattern.MatchString(arn) {
+		p.add(node.Line, "%s %q is invalid: expected arn:aws:cloudfront::<account>:distribution/<id>", context, arn)
+	}
+	return arn
+}
+
+// invalidationDistributions reads the distribution or the distributions of
+// cf-invalidation: exactly one of the two.
+func (p *parser) invalidationDistributions(n *yaml.Node, fields map[string]*yaml.Node, step *Step) {
+	single, list := fields["distribution"], fields["distributions"]
+	switch {
+	case single != nil && list != nil:
+		p.add(list.Line, "use either distribution or distributions, not both")
+	case single == nil && list == nil:
+		p.add(n.Line, `missing required field "distribution" (or "distributions" for a list)`)
+	}
+	if single != nil {
+		step.Distribution = p.distributionARN(single, "distribution")
+	}
+	if list == nil {
+		return
+	}
+	items := p.sequence(list, "distributions")
+	p.limitEntries(list, len(items), "distributions", maxListEntries)
+	seen := map[string]bool{}
+	for i, item := range items {
+		context := fmt.Sprintf("distributions[%d]", i)
+		arn := p.distributionARN(item, context)
+		if arn != "" && seen[arn] {
+			p.add(item.Line, "%s %q is listed twice", context, arn)
 		}
-		if step.Distribution != "" && !strings.ContainsAny(step.Distribution, "{}") && !distributionPattern.MatchString(step.Distribution) {
-			p.add(node.Line, "distribution %q is invalid: expected arn:aws:cloudfront::<account>:distribution/<id>", step.Distribution)
-		}
+		seen[arn] = true
+		step.Distributions = append(step.Distributions, arn)
 	}
 }
 
@@ -1229,7 +1266,7 @@ func (p *parser) cfOriginStep(n *yaml.Node, fields map[string]*yaml.Node, step *
 }
 
 func (p *parser) cfInvalidationStep(n *yaml.Node, fields map[string]*yaml.Node, step *Step) {
-	p.distribution(n, fields, step)
+	p.invalidationDistributions(n, fields, step)
 	if node := fields["paths"]; node != nil {
 		items := p.sequence(node, "paths")
 		if len(items) > maxListEntries {

@@ -183,6 +183,8 @@ function actionFacts(step: JobStep): string[] {
   if (step.allow_shrink) facts.push("May publish a much smaller tree");
   if (step.replace_all) facts.push("Uploads every file, changed or not");
   if (step.distribution) facts.push(`Distribution: ${step.distribution}`);
+  if (step.distributions && step.distributions.length > 0)
+    facts.push(`Distributions: ${list(step.distributions)}`);
   if (step.behaviour) facts.push(`Behaviour: ${step.behaviour}`);
   if (step.origin) facts.push(`Switches to origin: ${step.origin}`);
   if (step.zone) facts.push(`Zone: ${step.zone}${account(step.zone_account)}`);

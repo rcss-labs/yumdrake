@@ -151,8 +151,11 @@ type StepPlan struct {
 	AllowShrink  bool          `json:"allow_shrink,omitempty"`
 	ReplaceAll   bool          `json:"replace_all,omitempty"`
 
-	Distribution string   `json:"distribution,omitempty"`
-	Paths        []string `json:"paths,omitempty"`
+	// Distributions is set instead of Distribution when a cf-invalidation step
+	// names a list; Paths applies to each of them.
+	Distribution  string   `json:"distribution,omitempty"`
+	Distributions []string `json:"distributions,omitempty"`
+	Paths         []string `json:"paths,omitempty"`
 
 	// URL, ExpectStatus and ExpectText of a verify step. Health says the URL
 	// came from the service's health block: the step then checks only that

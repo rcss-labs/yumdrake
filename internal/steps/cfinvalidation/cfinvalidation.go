@@ -13,6 +13,19 @@
 // it). The same reference with other paths is refused by CloudFront
 // (InvalidationBatchAlreadyExists); the step fails with a clear reason.
 //
+// A step may name one distribution, or a list of them (several CDNs, possibly
+// in several accounts). The step then signs in once per account, asks for the
+// invalidation on every distribution first, and then waits for all of them in
+// the same rounds, under one timeout counted from the first start. Each
+// distribution has its own operation key (from its account and id, not its
+// place in the list), so a takeover or a retried try adopts the invalidations
+// already made and creates only the missing ones. One distribution failing
+// does not stop the others. The leg is unknown if any distribution is unknown
+// (its locks must stay), else failed if any failed, else cancelled if a person
+// cancelled, else succeeded; the failure text names every distribution that did
+// not succeed. A cancel while asking stops further requests, and a cancel while
+// waiting stops the waiting: invalidations already made carry on in CloudFront.
+//
 // IAM actions called: cloudfront:CreateInvalidation and
 // cloudfront:GetInvalidation on the distribution. Failure text carries the AWS
 // error code and request id only.
@@ -42,6 +55,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/runner"
 	"github.com/rcss-labs/yumdrake/internal/spec"
 	"github.com/rcss-labs/yumdrake/internal/steps/resolve"
+	"github.com/rcss-labs/yumdrake/internal/store"
 )
 
 const (
@@ -98,9 +112,16 @@ type Deps struct {
 
 // Result is the leg's result.
 type Result struct {
-	InvalidationID string   `json:"invalidation_id"`
-	Distribution   string   `json:"distribution"`
-	Paths          []string `json:"paths"`
+	InvalidationID string         `json:"invalidation_id,omitempty"`
+	Distribution   string         `json:"distribution,omitempty"`
+	Invalidations  []Invalidation `json:"invalidations,omitempty"`
+	Paths          []string       `json:"paths"`
+}
+
+// Invalidation is one invalidation of a list of distributions.
+type Invalidation struct {
+	ID           string `json:"invalidation_id"`
+	Distribution string `json:"distribution"`
 }
 
 type executor struct{ d Deps }
@@ -181,11 +202,14 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 		env.Log("error", "The plan could not read what this step works on.")
 		return end("failed", "the plan could not read what this step works on", "see the plan's failed checks")
 	}
-	account, ok := spec.DistributionAccount(plan.Distribution)
-	id, _ := spec.DistributionID(plan.Distribution)
-	if !ok || len(plan.Paths) == 0 {
-		return end("failed", "the plan's distribution or paths are not usable", plan.Distribution)
+	targets, bad := planTargets(plan)
+	if bad != "" || len(plan.Paths) == 0 {
+		if bad == "" {
+			bad = plan.Distribution
+		}
+		return end("failed", "the plan's distribution or paths are not usable", bad)
 	}
+	multi := len(plan.Distributions) > 0
 
 	timeout := x.d.DefaultTimeout
 	if task.Step.Timeout > 0 {
@@ -222,18 +246,34 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 			return end(outcome, "could not save progress", resolve.ErrorDetail("saving progress", err))
 		}
 	}
-	deadline := st.Started.Add(timeout)
-	cfg, err := x.d.AWS(ctx, account, region, sessionPrefix+strconv.FormatInt(task.Run.ID, 10))
-	if err != nil {
-		env.Log("error", "Could not get credentials for account "+account+".")
-		return end("failed", "could not get credentials for account "+account, resolve.ErrorDetail("sign-in", err))
+	l := &leg{x: x, ctx: ctx, env: env, task: task, targets: targets, multi: multi, paths: sortedPaths(plan.Paths), deadline: st.Started.Add(timeout), timeout: timeout}
+	l.signIn(ops)
+	if l.askForAll(ops) {
+		l.waitForAll()
 	}
-	l := &leg{x: x, ctx: ctx, env: env, task: task, api: x.d.API(cfg), distribution: id, paths: sortedPaths(plan.Paths), deadline: deadline, timeout: timeout}
-	invalidationID, out := l.create()
-	if out != nil {
-		return *out
+	return l.outcome()
+}
+
+// planTargets lists what the plan names: the distributions of the list, or the
+// single one. bad is the entry that cannot be used ("" when all can).
+func planTargets(plan manifest.StepPlan) (targets []*target, bad string) {
+	arns := plan.Distributions
+	if len(arns) == 0 {
+		arns = []string{plan.Distribution}
+	} else if plan.Distribution != "" {
+		return nil, plan.Distribution
 	}
-	return l.wait(invalidationID)
+	seen := map[string]bool{}
+	for _, arn := range arns {
+		account, ok := spec.DistributionAccount(arn)
+		id, _ := spec.DistributionID(arn)
+		if !ok || seen[arn] {
+			return nil, arn
+		}
+		seen[arn] = true
+		targets = append(targets, &target{arn: arn, account: account, id: id})
+	}
+	return targets, ""
 }
 
 // state is what the leg checkpoints: when the step first started.
@@ -241,20 +281,180 @@ type state struct {
 	Started time.Time `json:"started"`
 }
 
-type leg struct {
-	x            *executor
-	ctx          context.Context
-	env          runner.Env
-	task         queue.Claimed
-	api          API
-	distribution string
-	paths        []string
-	deadline     time.Time
-	timeout      time.Duration
+// target is one distribution of the step and how far it has come.
+type target struct {
+	arn, account, id string
+	api              API
+	invalidationID   string // set once CloudFront has the invalidation
+	lastStatus       string // last status logged while waiting
+	// outcome is "" while the distribution is still being worked on, then
+	// succeeded, failed, unknown or cancelled, with the reason for the last three.
+	outcome, short, detail string
 }
 
-func (l *leg) reference() string {
-	return callerReference(l.task.Run.ID, l.task.Step.Name, l.task.Leg.Service, l.distribution, l.paths)
+func (t *target) finish(state, short, detail string) {
+	t.outcome, t.short, t.detail = state, short, detail
+}
+
+func (t *target) finishWith(out queue.Outcome) {
+	t.finish(out.State, out.FailureShort, out.FailureDetail)
+}
+
+type leg struct {
+	x        *executor
+	ctx      context.Context
+	env      runner.Env
+	task     queue.Claimed
+	targets  []*target
+	multi    bool // the plan lists distributions: texts say which one they are about
+	paths    []string
+	deadline time.Time
+	timeout  time.Duration
+}
+
+// log writes a line; for a list it says which distribution it is about.
+func (l *leg) log(t *target, level, text string) {
+	if l.multi {
+		text = t.id + ": " + text
+	}
+	l.env.Log(level, text)
+}
+
+// signIn gets the deployment credentials of each distinct account once. A
+// failure fails the distributions of that account only; one an earlier attempt
+// may have asked for is unknown, as nothing can settle that request now.
+func (l *leg) signIn(ops []store.Op) {
+	type signedIn struct {
+		api API
+		err error
+	}
+	byAccount := map[string]signedIn{}
+	for _, t := range l.targets {
+		got, ok := byAccount[t.account]
+		if !ok {
+			cfg, err := l.x.d.AWS(l.ctx, t.account, region, sessionPrefix+strconv.FormatInt(l.task.Run.ID, 10))
+			got = signedIn{err: err}
+			if err == nil {
+				got.api = l.x.d.API(cfg)
+			}
+			byAccount[t.account] = got
+		}
+		if got.err != nil {
+			l.log(t, "error", "Could not get credentials for account "+t.account+".")
+			outcome := "failed"
+			if l.requestOpen(t, ops) {
+				outcome = "unknown"
+			}
+			t.finish(outcome, "could not get credentials for account "+t.account, resolve.ErrorDetail("sign-in", got.err))
+			continue
+		}
+		t.api = got.api
+	}
+}
+
+func (l *leg) reference(t *target) string {
+	return callerReference(l.task.Run.ID, l.task.Step.Name, l.task.Leg.Service, t.id, l.paths)
+}
+
+// operationKey names the create operation. The single distribution keeps the
+// key it always had; a list's keys come from the distribution, so they do not
+// depend on the order of the list.
+func (l *leg) operationKey(t *target) string {
+	key := opCreate + ":" + strconv.FormatInt(l.task.Leg.ID, 10)
+	if l.multi {
+		key += ":" + t.account + ":" + t.id
+	}
+	return key
+}
+
+// retryKey names the operation that asks again after an unanswered one.
+func retryKey(key string, attempt int) string {
+	return fmt.Sprintf("%s:retry-%d", key, attempt)
+}
+
+// requestOpen says whether the last request recorded for the distribution has
+// no recorded answer, so CloudFront may have the invalidation.
+func (l *leg) requestOpen(t *target, ops []store.Op) bool {
+	key, open := l.operationKey(t), false
+	for _, op := range ops {
+		if op.Key == key || strings.HasPrefix(op.Key, key+":retry-") {
+			open = op.State == "intended"
+		}
+	}
+	return open
+}
+
+// callContext bounds one AWS call. In a list a call also gets no more than the
+// step's time left, but always long enough for a normal answer.
+func (l *leg) callContext() (context.Context, context.CancelFunc) {
+	limit := resolve.CallTimeout
+	if l.multi {
+		limit = min(limit, max(l.deadline.Sub(l.x.d.Clock.Now()), minCallTimeout))
+	}
+	return context.WithTimeout(l.ctx, limit)
+}
+
+// askForAll asks CloudFront for every distribution's invalidation before any
+// is waited for. It reports whether to go on to wait: false when a cancel
+// stopped the asking.
+func (l *leg) askForAll(ops []store.Op) bool {
+	// What an earlier attempt recorded is settled even after a cancel: it may
+	// have made the invalidation.
+	recorded := map[string]bool{}
+	for _, op := range ops {
+		recorded[op.Key] = true
+	}
+	cancelled := false
+	for i, t := range l.targets {
+		if t.outcome != "" {
+			continue
+		}
+		fresh := l.multi && !recorded[l.operationKey(t)]
+		if fresh && !cancelled && l.env.CancelRequested(l.ctx) {
+			cancelled = true
+			l.env.Log("warn", "Cancelled while asking for the invalidations; no further one is asked for. Those already made carry on in CloudFront.")
+		}
+		if fresh && cancelled {
+			t.finish("cancelled", "cancelled before the invalidation was asked for", "no invalidation was made for this distribution")
+			continue
+		}
+		if fresh && i > 0 && !l.x.d.Clock.Now().Before(l.deadline) {
+			l.log(t, "error", "The step's time was used up before the invalidation was asked for.")
+			t.finish("failed", "the step's time ("+l.timeout.String()+") was used up before the invalidation was asked for", "no invalidation was made for this distribution")
+			continue
+		}
+		// Each distribution may retry a busy CloudFront for an equal share of
+		// the time left, so one that stays busy cannot use it all up before the
+		// others have been asked. In a long list the share is still long enough
+		// for one more try.
+		waiting := 0
+		for _, later := range l.targets[i:] {
+			if later.outcome == "" {
+				waiting++
+			}
+		}
+		until := l.deadline
+		if now := l.x.d.Clock.Now(); waiting > 1 && until.After(now) {
+			share := max(until.Sub(now)/time.Duration(waiting), 2*firstBackoff)
+			if shared := now.Add(share); shared.Before(until) {
+				until = shared
+			}
+		}
+		id, out := l.create(t, until)
+		if out != nil {
+			t.finishWith(*out)
+			continue
+		}
+		t.invalidationID = id
+	}
+	if cancelled {
+		for _, t := range l.targets {
+			if t.outcome == "" {
+				t.finish("cancelled", "cancelled; invalidation "+t.invalidationID+" was already made", "the invalidation was already made and is not stopped")
+			}
+		}
+	}
+	return !cancelled
 }
 
 // created is what the create operation records.
@@ -264,16 +464,17 @@ type created struct {
 
 // create asks CloudFront for the invalidation, through Env.Do. Asking again
 // with the same reference is safe, so an interrupted attempt simply asks again.
-func (l *leg) create() (string, *queue.Outcome) {
-	key := opCreate + ":" + strconv.FormatInt(l.task.Leg.ID, 10)
-	intent := map[string]any{"distribution": l.distribution, "paths": l.paths, "reference": l.reference()}
+// A busy CloudFront is retried until until.
+func (l *leg) create(t *target, until time.Time) (string, *queue.Outcome) {
+	key := l.operationKey(t)
+	intent := map[string]any{"distribution": t.id, "paths": l.paths, "reference": l.reference(t)}
 	var fnErr error
 	fnRan, refused := false, false
 	run := func(key string) (string, error) {
 		fnRan, refused, fnErr = false, false, nil
 		op, err := l.env.Do(l.ctx, opCreate, key, intent, func() (any, error) {
 			fnRan = true
-			id, err := l.request()
+			id, err := l.request(t, until)
 			switch {
 			case err == nil:
 				return created{ID: id}, nil
@@ -298,48 +499,48 @@ func (l *leg) create() (string, *queue.Outcome) {
 	}
 	id, err := run(key)
 	if errors.Is(err, runner.ErrAmbiguous) {
-		l.env.Log("warn", "An earlier attempt may have asked for the invalidation; asking again with the same reference, which returns the same invalidation.")
-		id, err = run(fmt.Sprintf("%s:retry-%d", key, l.task.Leg.Attempt))
+		l.log(t, "warn", "An earlier attempt may have asked for the invalidation; asking again with the same reference, which returns the same invalidation.")
+		id, err = run(retryKey(key, l.task.Leg.Attempt))
 	}
 	switch {
 	case err == nil:
 		return id, nil
 	case errors.Is(err, runner.ErrPreviouslyFailed):
-		l.env.Log("error", "An earlier attempt's request was refused and is not repeated.")
+		l.log(t, "error", "An earlier attempt's request was refused and is not repeated.")
 		out := end("failed", "an earlier attempt's request was refused", "")
 		return "", &out
 	case refused:
 		code := resolve.ErrorCode(fnErr)
 		if code == "InvalidationBatchAlreadyExists" {
-			l.env.Log("error", "CloudFront already has an invalidation with this reference for other paths; nothing was created.")
+			l.log(t, "error", "CloudFront already has an invalidation with this reference for other paths; nothing was created.")
 			out := end("failed", "CloudFront already has an invalidation with this reference but different paths (InvalidationBatchAlreadyExists); nothing was created", resolve.ErrorDetail("cloudfront:CreateInvalidation", fnErr))
 			return "", &out
 		}
-		l.env.Log("error", "CloudFront refused the invalidation ("+code+"); nothing was created.")
+		l.log(t, "error", "CloudFront refused the invalidation ("+code+"); nothing was created.")
 		out := end("failed", code+" from CloudFront: the invalidation was refused", resolve.ErrorDetail("cloudfront:CreateInvalidation", fnErr))
 		return "", &out
 	case !fnRan:
-		l.env.Log("error", "The request could not be recorded.")
+		l.log(t, "error", "The request could not be recorded.")
 		out := end("unknown", "could not record the request", resolve.ErrorDetail("recording the request", err))
 		return "", &out
 	}
-	l.env.Log("error", "It is not known whether CloudFront made the invalidation.")
+	l.log(t, "error", "It is not known whether CloudFront made the invalidation.")
 	out := end("unknown", "could not confirm the invalidation", resolve.ErrorDetail("cloudfront:CreateInvalidation", fnErr))
 	return "", &out
 }
 
 // request makes the CreateInvalidation call. TooManyInvalidationsInProgress
 // means nothing was created: it is asked again after a growing wait until the
-// deadline.
-func (l *leg) request() (string, error) {
+// given time.
+func (l *leg) request(t *target, until time.Time) (string, error) {
 	clock := l.x.d.Clock
 	backoff := firstBackoff
 	for {
-		callCtx, cancel := context.WithTimeout(l.ctx, resolve.CallTimeout)
-		out, err := l.api.CreateInvalidation(callCtx, &cloudfront.CreateInvalidationInput{
-			DistributionId: aws.String(l.distribution),
+		callCtx, cancel := l.callContext()
+		out, err := t.api.CreateInvalidation(callCtx, &cloudfront.CreateInvalidationInput{
+			DistributionId: aws.String(t.id),
 			InvalidationBatch: &cftypes.InvalidationBatch{
-				CallerReference: aws.String(l.reference()),
+				CallerReference: aws.String(l.reference(t)),
 				Paths:           &cftypes.Paths{Quantity: aws.Int32(int32(len(l.paths))), Items: l.paths}, //nolint:gosec // bounded by the parser's list limit
 			},
 		})
@@ -348,18 +549,18 @@ func (l *leg) request() (string, error) {
 			if out.Invalidation == nil || aws.ToString(out.Invalidation.Id) == "" {
 				return "", fmt.Errorf("%w: CloudFront answered without an invalidation id", runner.ErrMaybeApplied)
 			}
-			l.env.Log("info", fmt.Sprintf("CloudFront has invalidation %s for %d paths on distribution %s.", aws.ToString(out.Invalidation.Id), len(l.paths), l.distribution))
+			l.log(t, "info", fmt.Sprintf("CloudFront has invalidation %s for %d paths on distribution %s.", aws.ToString(out.Invalidation.Id), len(l.paths), t.id))
 			return aws.ToString(out.Invalidation.Id), nil
 		}
 		tooMany := resolve.ErrorCode(err) == "TooManyInvalidationsInProgress"
 		lost := !tooMany && !isRefusal(err) && !errors.Is(err, runner.ErrMaybeApplied) && l.ctx.Err() == nil
-		if (!tooMany && !lost) || !clock.Now().Add(backoff).Before(l.deadline) {
+		if (!tooMany && !lost) || !clock.Now().Add(backoff).Before(until) {
 			return "", err
 		}
 		if tooMany {
-			l.env.Log("warn", fmt.Sprintf("CloudFront has too many invalidations in progress; trying again in %s.", backoff))
+			l.log(t, "warn", fmt.Sprintf("CloudFront has too many invalidations in progress; trying again in %s.", backoff))
 		} else {
-			l.env.Log("warn", fmt.Sprintf("CloudFront did not answer (%s); asking again with the same reference in %s.", resolve.ErrorCode(err), backoff))
+			l.log(t, "warn", fmt.Sprintf("CloudFront did not answer (%s); asking again with the same reference in %s.", resolve.ErrorCode(err), backoff))
 		}
 		if err := clock.Sleep(l.ctx, backoff); err != nil {
 			return "", err
@@ -368,42 +569,155 @@ func (l *leg) request() (string, error) {
 	}
 }
 
-// wait polls the invalidation until it is Completed.
-func (l *leg) wait(id string) queue.Outcome {
-	clock := l.x.d.Clock
-	last := ""
-	for {
-		callCtx, cancel := context.WithTimeout(l.ctx, resolve.CallTimeout)
-		out, err := l.api.GetInvalidation(callCtx, &cloudfront.GetInvalidationInput{DistributionId: aws.String(l.distribution), Id: aws.String(id)})
-		cancel()
-		switch {
-		case err != nil && isRefusal(err):
-			l.env.Log("error", "The invalidation "+id+" was created, but CloudFront refused to say how it is doing ("+resolve.ErrorCode(err)+").")
-			return end("failed", "invalidation "+id+" was created but its status cannot be read", resolve.ErrorDetail("cloudfront:GetInvalidation", err))
-		case err != nil:
-			l.env.Log("warn", "Could not read invalidation "+id+" ("+resolve.ErrorCode(err)+"); trying again.")
-		case out.Invalidation != nil && aws.ToString(out.Invalidation.Status) == "Completed":
-			l.env.Log("ok", fmt.Sprintf("Invalidation %s of %s is complete.", id, strings.Join(l.paths, ", ")))
-			raw, _ := json.Marshal(Result{InvalidationID: id, Distribution: l.distribution, Paths: l.paths}) // plain strings cannot fail to encode
-			return queue.Outcome{State: "succeeded", Result: raw}
-		case out.Invalidation != nil:
-			if status := aws.ToString(out.Invalidation.Status); status != last {
-				last = status
-				l.env.Log("info", "Invalidation "+id+" is "+status+"; waiting for it to complete.")
-			}
-		}
-		if l.env.CancelRequested(l.ctx) {
-			l.env.Log("warn", "Cancelled while waiting; invalidation "+id+" carries on in CloudFront.")
-			return end("cancelled", "cancelled while waiting for invalidation "+id, "the invalidation was already made and is not stopped")
-		}
-		if !clock.Now().Add(l.x.d.PollEvery).Before(l.deadline) || l.ctx.Err() != nil {
-			l.env.Log("error", "Invalidation "+id+" did not complete in time.")
-			return end("failed", "the invalidation did not complete within "+l.timeout.String(), "it may still complete: invalidation "+id+" was made and CloudFront has not finished it")
-		}
-		if err := clock.Sleep(l.ctx, l.x.d.PollEvery); err != nil {
-			return end("failed", "stopped before the invalidation completed", "invalidation "+id+" was made and may still complete")
+// pending lists the distributions whose invalidation is made and not finished.
+func (l *leg) pending() []*target {
+	var out []*target
+	for _, t := range l.targets {
+		if t.outcome == "" {
+			out = append(out, t)
 		}
 	}
+	return out
+}
+
+// waitForAll polls every unfinished invalidation each round and sleeps once
+// per round, so the waits of several distributions do not add up.
+func (l *leg) waitForAll() {
+	clock := l.x.d.Clock
+	for {
+		l.pollRound()
+		pending := l.pending()
+		if len(pending) == 0 {
+			return
+		}
+		if l.env.CancelRequested(l.ctx) {
+			ids := make([]string, len(pending))
+			for i, t := range pending {
+				ids[i] = t.invalidationID
+				t.finish("cancelled", "cancelled while waiting for invalidation "+t.invalidationID, "the invalidation was already made and is not stopped")
+			}
+			if l.multi {
+				l.env.Log("warn", "Cancelled while waiting; invalidations "+strings.Join(ids, ", ")+" carry on in CloudFront.")
+			} else {
+				l.env.Log("warn", "Cancelled while waiting; invalidation "+ids[0]+" carries on in CloudFront.")
+			}
+			return
+		}
+		if !clock.Now().Add(l.x.d.PollEvery).Before(l.deadline) || l.ctx.Err() != nil {
+			for _, t := range pending {
+				l.log(t, "error", "Invalidation "+t.invalidationID+" did not complete in time.")
+				t.finish("failed", "the invalidation did not complete within "+l.timeout.String(), "it may still complete: invalidation "+t.invalidationID+" was made and CloudFront has not finished it")
+			}
+			return
+		}
+		if err := clock.Sleep(l.ctx, l.x.d.PollEvery); err != nil {
+			for _, t := range pending {
+				t.finish("failed", "stopped before the invalidation completed", "invalidation "+t.invalidationID+" was made and may still complete")
+			}
+			return
+		}
+	}
+}
+
+// pollRound reads every unfinished invalidation once. Slow reads end the round
+// early when the deadline passes or the run is cancelled. A round that starts
+// after the deadline (a takeover) still reads each one, as it may be complete.
+func (l *leg) pollRound() {
+	clock := l.x.d.Clock
+	checked := clock.Now()
+	inTime := checked.Before(l.deadline)
+	for _, t := range l.pending() {
+		l.poll(t)
+		now := clock.Now()
+		if inTime && !now.Before(l.deadline) {
+			return
+		}
+		if now.Sub(checked) >= l.x.d.PollEvery {
+			checked = now
+			if l.env.CancelRequested(l.ctx) {
+				return
+			}
+		}
+	}
+}
+
+// poll reads one invalidation once.
+func (l *leg) poll(t *target) {
+	id := t.invalidationID
+	callCtx, cancel := l.callContext()
+	out, err := t.api.GetInvalidation(callCtx, &cloudfront.GetInvalidationInput{DistributionId: aws.String(t.id), Id: aws.String(id)})
+	cancel()
+	switch {
+	case err != nil && isRefusal(err):
+		l.log(t, "error", "The invalidation "+id+" was created, but CloudFront refused to say how it is doing ("+resolve.ErrorCode(err)+").")
+		t.finish("failed", "invalidation "+id+" was created but its status cannot be read", resolve.ErrorDetail("cloudfront:GetInvalidation", err))
+	case err != nil:
+		l.log(t, "warn", "Could not read invalidation "+id+" ("+resolve.ErrorCode(err)+"); trying again.")
+	case out.Invalidation != nil && aws.ToString(out.Invalidation.Status) == "Completed":
+		l.log(t, "ok", fmt.Sprintf("Invalidation %s of %s is complete.", id, strings.Join(l.paths, ", ")))
+		t.outcome = "succeeded"
+	case out.Invalidation != nil:
+		if status := aws.ToString(out.Invalidation.Status); status != t.lastStatus {
+			t.lastStatus = status
+			l.log(t, "info", "Invalidation "+id+" is "+status+"; waiting for it to complete.")
+		}
+	}
+}
+
+// minCallTimeout is the least time a call of a list gets near the deadline.
+const minCallTimeout = 10 * time.Second
+
+// maxNamed is how many distributions FailureShort names; FailureDetail names all.
+const maxNamed = 3
+
+// outcome is the leg's outcome over all distributions: unknown if any is
+// unknown (a failed leg would release the run's locks while a change may be in
+// place), else failed if any failed, else cancelled if any was, else succeeded.
+func (l *leg) outcome() queue.Outcome {
+	state := "succeeded"
+	rank := map[string]int{"succeeded": 0, "cancelled": 1, "failed": 2, "unknown": 3}
+	for _, t := range l.targets {
+		if rank[t.outcome] > rank[state] {
+			state = t.outcome
+		}
+	}
+	if !l.multi {
+		t := l.targets[0]
+		if state != "succeeded" {
+			return end(state, t.short, t.detail)
+		}
+		raw, _ := json.Marshal(Result{InvalidationID: t.invalidationID, Distribution: t.id, Paths: l.paths}) // plain strings cannot fail to encode
+		return queue.Outcome{State: "succeeded", Result: raw}
+	}
+	if state == "succeeded" {
+		result := Result{Paths: l.paths}
+		for _, t := range l.targets {
+			result.Invalidations = append(result.Invalidations, Invalidation{ID: t.invalidationID, Distribution: t.id})
+		}
+		raw, _ := json.Marshal(result) // plain strings cannot fail to encode
+		return queue.Outcome{State: "succeeded", Result: raw}
+	}
+	var named, details []string
+	notSucceeded := 0
+	for _, t := range l.targets {
+		if t.outcome == "succeeded" {
+			continue
+		}
+		notSucceeded++
+		if len(named) < maxNamed {
+			named = append(named, t.id+" ("+t.short+")")
+		}
+		line := t.id + ": " + t.short
+		if t.detail != "" {
+			line += " - " + t.detail
+		}
+		details = append(details, line)
+	}
+	short := fmt.Sprintf("%d of %d distributions did not succeed: %s", notSucceeded, len(l.targets), strings.Join(named, "; "))
+	if notSucceeded > len(named) {
+		short += fmt.Sprintf("; and %d more", notSucceeded-len(named))
+	}
+	return end(state, short, strings.Join(details, "\n"))
 }
 
 // isRefusal reports whether err is an HTTP 4xx answer.

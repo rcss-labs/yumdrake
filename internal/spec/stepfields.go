@@ -96,6 +96,7 @@ var stepFieldUses = map[string][]string{
 	"allow_shrink":            {"s3-publish"},
 	"replace_all":             {"s3-publish"},
 	"distribution":            {"cf-invalidation", "cf-origin"},
+	"distributions":           {"cf-invalidation"},
 	"zone":                    {"route53-record"},
 	"zone_account":            {"route53-record"},
 	"record":                  {"route53-record"},
@@ -623,6 +624,9 @@ func (s *Step) templateFields() []templateField {
 		add("to_account", &s.ToAccount)
 	case "cf-invalidation":
 		add("distribution", &s.Distribution)
+		for i := range s.Distributions {
+			add(fmt.Sprintf("distributions[%d]", i), &s.Distributions[i])
+		}
 		for i := range s.Paths {
 			add(fmt.Sprintf("paths[%d]", i), &s.Paths[i])
 		}
@@ -735,6 +739,7 @@ func (s Step) expandWith(cache *templateCache, values map[string]string) (Step, 
 		out.EKS = &eks
 	}
 	out.Paths = append([]string(nil), s.Paths...)
+	out.Distributions = append([]string(nil), s.Distributions...)
 	out.Command = append([]string(nil), s.Command...)
 	out.Entrypoint = append([]string(nil), s.Entrypoint...)
 	var problems []string
@@ -863,8 +868,17 @@ func (s Step) CheckExpanded() []string {
 		location("to", s.To, true, true)
 		account("to_account", s.ToAccount)
 	case "cf-invalidation":
-		if !distributionPattern.MatchString(s.Distribution) {
+		if len(s.Distributions) == 0 && !distributionPattern.MatchString(s.Distribution) {
 			problems = append(problems, fmt.Sprintf("distribution %q is not a CloudFront distribution ARN (arn:aws:cloudfront::<account>:distribution/<id>) once the placeholders are filled in", s.Distribution))
+		}
+		seen := map[string]bool{}
+		for i, arn := range s.Distributions {
+			if !distributionPattern.MatchString(arn) {
+				problems = append(problems, fmt.Sprintf("distributions[%d] %q is not a CloudFront distribution ARN (arn:aws:cloudfront::<account>:distribution/<id>) once the placeholders are filled in", i, arn))
+			} else if seen[arn] {
+				problems = append(problems, fmt.Sprintf("distributions[%d] %q is listed twice once the placeholders are filled in", i, arn))
+			}
+			seen[arn] = true
 		}
 		for _, p := range s.Paths {
 			if !strings.HasPrefix(p, "/") {
@@ -1089,6 +1103,18 @@ func (s Step) checkGroupSizes() []string {
 	return problems
 }
 
+// InvalidationDistributions lists the distribution ARNs a cf-invalidation step
+// names, whether it wrote distribution or distributions.
+func (s Step) InvalidationDistributions() []string {
+	if len(s.Distributions) > 0 {
+		return s.Distributions
+	}
+	if s.Distribution == "" {
+		return nil
+	}
+	return []string{s.Distribution}
+}
+
 // DistributionAccount returns the account id inside a filled-in distribution ARN.
 func DistributionAccount(arn string) (string, bool) {
 	m := distributionPattern.FindStringSubmatch(arn)
@@ -1136,7 +1162,18 @@ func (s Step) appendAccountFields(list []accountField) []accountField {
 		add("from_account", s.FromAccount)
 	case "s3-publish":
 		add("to_account", s.ToAccount)
-	case "cf-invalidation", "cf-origin", "restore-cf-origin":
+	case "cf-invalidation":
+		if s.Distribution != "" {
+			if account, ok := DistributionAccount(s.Distribution); ok {
+				add("distribution", account)
+			}
+		}
+		for i, arn := range s.Distributions {
+			if account, ok := DistributionAccount(arn); ok {
+				add(fmt.Sprintf("distributions[%d]", i), account)
+			}
+		}
+	case "cf-origin", "restore-cf-origin":
 		if account, ok := DistributionAccount(s.Distribution); ok {
 			add("distribution", account)
 		}
