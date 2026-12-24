@@ -247,7 +247,7 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 		}
 	}
 	l := &leg{x: x, ctx: ctx, env: env, task: task, targets: targets, multi: multi, paths: sortedPaths(plan.Paths), deadline: st.Started.Add(timeout), timeout: timeout}
-	l.signIn()
+	l.signIn(ops)
 	if l.askForAll(ops) {
 		l.waitForAll()
 	}
@@ -321,8 +321,9 @@ func (l *leg) log(t *target, level, text string) {
 }
 
 // signIn gets the deployment credentials of each distinct account once. A
-// failure fails the distributions of that account only.
-func (l *leg) signIn() {
+// failure fails the distributions of that account only; one an earlier attempt
+// may have asked for is unknown, as nothing can settle that request now.
+func (l *leg) signIn(ops []store.Op) {
 	type signedIn struct {
 		api API
 		err error
@@ -340,7 +341,11 @@ func (l *leg) signIn() {
 		}
 		if got.err != nil {
 			l.log(t, "error", "Could not get credentials for account "+t.account+".")
-			t.finish("failed", "could not get credentials for account "+t.account, resolve.ErrorDetail("sign-in", got.err))
+			outcome := "failed"
+			if l.requestOpen(t, ops) {
+				outcome = "unknown"
+			}
+			t.finish(outcome, "could not get credentials for account "+t.account, resolve.ErrorDetail("sign-in", got.err))
 			continue
 		}
 		t.api = got.api
@@ -360,6 +365,33 @@ func (l *leg) operationKey(t *target) string {
 		key += ":" + t.account + ":" + t.id
 	}
 	return key
+}
+
+// retryKey names the operation that asks again after an unanswered one.
+func retryKey(key string, attempt int) string {
+	return fmt.Sprintf("%s:retry-%d", key, attempt)
+}
+
+// requestOpen says whether the last request recorded for the distribution has
+// no recorded answer, so CloudFront may have the invalidation.
+func (l *leg) requestOpen(t *target, ops []store.Op) bool {
+	key, open := l.operationKey(t), false
+	for _, op := range ops {
+		if op.Key == key || strings.HasPrefix(op.Key, key+":retry-") {
+			open = op.State == "intended"
+		}
+	}
+	return open
+}
+
+// callContext bounds one AWS call. In a list a call also gets no more than the
+// step's time left, but always long enough for a normal answer.
+func (l *leg) callContext() (context.Context, context.CancelFunc) {
+	limit := resolve.CallTimeout
+	if l.multi {
+		limit = min(limit, max(l.deadline.Sub(l.x.d.Clock.Now()), minCallTimeout))
+	}
+	return context.WithTimeout(l.ctx, limit)
 }
 
 // askForAll asks CloudFront for every distribution's invalidation before any
@@ -384,6 +416,11 @@ func (l *leg) askForAll(ops []store.Op) bool {
 		}
 		if fresh && cancelled {
 			t.finish("cancelled", "cancelled before the invalidation was asked for", "no invalidation was made for this distribution")
+			continue
+		}
+		if fresh && i > 0 && !l.x.d.Clock.Now().Before(l.deadline) {
+			l.log(t, "error", "The step's time was used up before the invalidation was asked for.")
+			t.finish("failed", "the step's time ("+l.timeout.String()+") was used up before the invalidation was asked for", "no invalidation was made for this distribution")
 			continue
 		}
 		// Each distribution may retry a busy CloudFront for an equal share of
@@ -463,7 +500,7 @@ func (l *leg) create(t *target, until time.Time) (string, *queue.Outcome) {
 	id, err := run(key)
 	if errors.Is(err, runner.ErrAmbiguous) {
 		l.log(t, "warn", "An earlier attempt may have asked for the invalidation; asking again with the same reference, which returns the same invalidation.")
-		id, err = run(fmt.Sprintf("%s:retry-%d", key, l.task.Leg.Attempt))
+		id, err = run(retryKey(key, l.task.Leg.Attempt))
 	}
 	switch {
 	case err == nil:
@@ -499,7 +536,7 @@ func (l *leg) request(t *target, until time.Time) (string, error) {
 	clock := l.x.d.Clock
 	backoff := firstBackoff
 	for {
-		callCtx, cancel := context.WithTimeout(l.ctx, resolve.CallTimeout)
+		callCtx, cancel := l.callContext()
 		out, err := t.api.CreateInvalidation(callCtx, &cloudfront.CreateInvalidationInput{
 			DistributionId: aws.String(t.id),
 			InvalidationBatch: &cftypes.InvalidationBatch{
@@ -548,9 +585,7 @@ func (l *leg) pending() []*target {
 func (l *leg) waitForAll() {
 	clock := l.x.d.Clock
 	for {
-		for _, t := range l.pending() {
-			l.poll(t)
-		}
+		l.pollRound()
 		pending := l.pending()
 		if len(pending) == 0 {
 			return
@@ -584,10 +619,32 @@ func (l *leg) waitForAll() {
 	}
 }
 
+// pollRound reads every unfinished invalidation once. Slow reads end the round
+// early when the deadline passes or the run is cancelled. A round that starts
+// after the deadline (a takeover) still reads each one, as it may be complete.
+func (l *leg) pollRound() {
+	clock := l.x.d.Clock
+	checked := clock.Now()
+	inTime := checked.Before(l.deadline)
+	for _, t := range l.pending() {
+		l.poll(t)
+		now := clock.Now()
+		if inTime && !now.Before(l.deadline) {
+			return
+		}
+		if now.Sub(checked) >= l.x.d.PollEvery {
+			checked = now
+			if l.env.CancelRequested(l.ctx) {
+				return
+			}
+		}
+	}
+}
+
 // poll reads one invalidation once.
 func (l *leg) poll(t *target) {
 	id := t.invalidationID
-	callCtx, cancel := context.WithTimeout(l.ctx, resolve.CallTimeout)
+	callCtx, cancel := l.callContext()
 	out, err := t.api.GetInvalidation(callCtx, &cloudfront.GetInvalidationInput{DistributionId: aws.String(t.id), Id: aws.String(id)})
 	cancel()
 	switch {
@@ -606,6 +663,9 @@ func (l *leg) poll(t *target) {
 		}
 	}
 }
+
+// minCallTimeout is the least time a call of a list gets near the deadline.
+const minCallTimeout = 10 * time.Second
 
 // maxNamed is how many distributions FailureShort names; FailureDetail names all.
 const maxNamed = 3

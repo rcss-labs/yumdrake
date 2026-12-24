@@ -60,6 +60,8 @@ type fakeCloudFront struct {
 	// dropReplies makes that many further creates store the invalidation and then fail with errDropped.
 	dropReplies int
 	getErr      error
+	// onCall runs at the start of every call, such as to let time pass.
+	onCall func(call string)
 }
 
 func newFake() *fakeCloudFront {
@@ -90,6 +92,9 @@ func (c *fakeCloudFront) CreateInvalidation(_ context.Context, in *cloudfront.Cr
 	defer c.mu.Unlock()
 	batch := in.InvalidationBatch
 	c.calls = append(c.calls, "Create "+aws.ToString(in.DistributionId)+" "+aws.ToString(batch.CallerReference))
+	if c.onCall != nil {
+		c.onCall("Create")
+	}
 	if errs := c.createErrsByDist[aws.ToString(in.DistributionId)]; len(errs) > 0 {
 		c.createErrsByDist[aws.ToString(in.DistributionId)] = errs[1:]
 		return nil, errs[0]
@@ -124,6 +129,9 @@ func (c *fakeCloudFront) GetInvalidation(_ context.Context, in *cloudfront.GetIn
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.calls = append(c.calls, "Get "+aws.ToString(in.DistributionId)+" "+aws.ToString(in.Id))
+	if c.onCall != nil {
+		c.onCall("Get")
+	}
 	if c.getErr != nil {
 		return nil, c.getErr
 	}
@@ -173,8 +181,10 @@ type fixture struct {
 	clock *clock
 	plan  manifest.StepPlan
 	// asked are the (account, region) credentials were asked for.
-	asked   []string
-	timeout time.Duration
+	asked []string
+	// signInErrs are returned for the credentials of that account.
+	signInErrs map[string]error
+	timeout    time.Duration
 	// service is the service of the leg; "web" when empty.
 	service string
 	// try is which try of a retried step the leg is on; 0 is the first.
@@ -209,6 +219,9 @@ func (f *fixture) run(legID int64) queue.Outcome {
 			f.asked = append(f.asked, account+" "+region)
 			if !strings.HasPrefix(session, "yumdrake-runner-run-") {
 				f.t.Errorf("session %q", session)
+			}
+			if err := f.signInErrs[account]; err != nil {
+				return aws.Config{}, err
 			}
 			return aws.Config{AppID: account, Region: region}, nil
 		},
@@ -697,4 +710,80 @@ func TestALostReplyIsAskedAgainHoweverLongTheListIs(t *testing.T) {
 	f.several(arns...)
 	f.cf.createErrsByDist["E0"] = []error{errDropped}
 	f.want(f.run(1), "succeeded")
+}
+
+// A failed leg releases the run's locks, so a request that may have been made
+// must stay unknown when the takeover cannot sign in to settle it.
+func TestATakeoverThatCannotSignInKeepsAnOpenRequestUnknown(t *testing.T) {
+	const single, listed = "create-invalidation:1", "create-invalidation:1:" + cfAccountB + ":E3GHIJKL"
+	for name, tc := range map[string]struct {
+		arns []string
+		ops  []store.Op
+		want string
+	}{
+		"list, open":            {[]string{distribution, distributionB}, []store.Op{{Key: listed, State: "intended"}}, "unknown"},
+		"list, open retry":      {[]string{distribution, distributionB}, []store.Op{{Key: listed, State: "intended"}, {Key: listed + ":retry-2", State: "intended"}}, "unknown"},
+		"list, settled retry":   {[]string{distribution, distributionB}, []store.Op{{Key: listed, State: "intended"}, {Key: listed + ":retry-2", State: "done", Result: []byte(`{"invalidation_id":"I9"}`)}}, "failed"},
+		"list, never asked for": {[]string{distribution, distributionB}, nil, "failed"},
+		"single, open":          {nil, []store.Op{{Key: single, State: "intended"}}, "unknown"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.signInErrs = map[string]error{cfAccountB: errDropped}
+			if tc.arns == nil {
+				f.plan.Distribution = distributionB
+			} else {
+				f.several(tc.arns...)
+			}
+			f.env.Attempt = 3
+			for i, op := range tc.ops {
+				op.ID, op.Seq, op.Name = int64(i+1), i+1, opCreate
+				f.env.PresetOps = append(f.env.PresetOps, op)
+			}
+			out := f.run(1)
+			f.want(out, tc.want)
+			f.noRawText(out)
+		})
+	}
+}
+
+func TestSlowAnswersDoNotCarryALongListPastTheTimeout(t *testing.T) {
+	var arns []string
+	for i := range 20 {
+		arns = append(arns, fmt.Sprintf("arn:aws:cloudfront::%s:distribution/E%d", cfAccount, i))
+	}
+	for _, slow := range []string{"Create", "Get"} {
+		t.Run(slow, func(t *testing.T) {
+			f := newFixture(t)
+			f.timeout = time.Minute
+			f.several(arns...)
+			f.cf.pollsToComplete = 1000
+			start := f.clock.now
+			f.cf.onCall = func(call string) {
+				if call == slow {
+					f.clock.now = f.clock.now.Add(25 * time.Second)
+				}
+			}
+			f.want(f.run(1), "failed")
+			if took := f.clock.now.Sub(start); took > 90*time.Second {
+				t.Errorf("took %s, want at most the timeout and one slow call", took)
+			}
+		})
+	}
+}
+
+func TestACancelIsSeenDuringARoundOfSlowReads(t *testing.T) {
+	f := newFixture(t)
+	f.several(distribution, distributionB, distributionC)
+	f.cf.pollsToComplete = 1000
+	f.cf.onCall = func(call string) {
+		if call == "Get" {
+			f.env.Cancel = true
+			f.clock.now = f.clock.now.Add(25 * time.Second)
+		}
+	}
+	f.want(f.run(1), "cancelled")
+	if got := f.cf.count("Get "); got != 1 {
+		t.Errorf("%d reads, want none after the cancel", got)
+	}
 }
