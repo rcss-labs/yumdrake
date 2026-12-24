@@ -77,7 +77,7 @@ var (
 		"repo", "ref", "fallback_ref", "from_region", "tag", "to_regions", "scan", "signed_by", "workflow", "inputs",
 		"image", "code", "path", "keep", "env", "secrets", "cpu", "memory", "retries_on_interruption", "cache", "outputs",
 		"delete", "last", "cache_control", "allow_shrink", "replace_all",
-		"distribution", "paths", "behaviour", "origin",
+		"distribution", "distributions", "paths", "behaviour", "origin",
 		"zone", "zone_account", "record", "type", "weights", "alias_target",
 		"url", "expect_status", "expect_text", "health",
 		"min", "max", "desired",

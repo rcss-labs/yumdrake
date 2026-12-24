@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -342,7 +343,7 @@ func (s *serviceRun) stepPlanOf(step spec.Step) manifest.StepPlan {
 			plan.CacheControl = append(plan.CacheControl, manifest.CacheHeader{Match: rule.Match, Value: rule.Value})
 		}
 	case "cf-invalidation":
-		plan.Distribution, plan.Paths = step.Distribution, step.EffectiveInvalidationPaths()
+		plan.Distribution, plan.Distributions, plan.Paths = step.Distribution, slices.Clone(step.Distributions), step.EffectiveInvalidationPaths()
 	case "cf-origin":
 		plan.Distribution = step.Distribution
 	case "route53-record":
@@ -792,12 +793,24 @@ func (s *serviceRun) planPublish(ctx context.Context, step spec.Step, plan *mani
 // cloudFrontRegion is where the CloudFront API is signed.
 const cloudFrontRegion = "us-east-1"
 
-// planInvalidation checks, with the credential of the account in the
-// distribution's ARN, that the distribution exists.
+// planInvalidation checks, with the credential of the account in each
+// distribution's ARN, that the distribution exists. A failure of one does not
+// stop the check of the others.
 func (s *serviceRun) planInvalidation(ctx context.Context, step spec.Step, plan *manifest.StepPlan) {
-	name := checkDistributionExists + " " + step.Name
-	account, _ := spec.DistributionAccount(step.Distribution)
-	id, _ := spec.DistributionID(step.Distribution)
+	distributions := step.InvalidationDistributions()
+	for _, distribution := range distributions {
+		name := checkDistributionExists + " " + step.Name
+		if len(step.Distributions) > 0 {
+			id, _ := spec.DistributionID(distribution)
+			name += " " + id
+		}
+		s.checkInvalidationDistribution(ctx, name, distribution, plan)
+	}
+}
+
+func (s *serviceRun) checkInvalidationDistribution(ctx context.Context, name, distribution string, plan *manifest.StepPlan) {
+	account, _ := spec.DistributionAccount(distribution)
+	id, _ := spec.DistributionID(distribution)
 	clients, err := s.r.clientsForAccount(ctx, account, cloudFrontRegion)
 	if err != nil {
 		plan.Unreadable = true

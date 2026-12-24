@@ -482,7 +482,11 @@ func describeAction(step apispec.StepPlan) string {
 		text := fmt.Sprintf("put the site at %s back as run #%d found it (written with account %s)", step.To, step.Restore.SourceRun, orDash(step.ToAccount))
 		return text + fmt.Sprintf(": %d files put back, %d removed, %d left alone because they changed since; the files it replaces or removes are saved first", step.Restore.PutBack, step.Restore.Remove, step.Restore.LeftAlone)
 	case "cf-invalidation":
-		return fmt.Sprintf("invalidate %s on %s", strings.Join(step.Paths, ", "), step.Distribution)
+		target := step.Distribution
+		if len(step.Distributions) > 0 {
+			target = strings.Join(step.Distributions, ", ")
+		}
+		return fmt.Sprintf("invalidate %s on %s", strings.Join(step.Paths, ", "), target)
 	case "cf-origin":
 		return describeOrigin(step)
 	case "route53-record":

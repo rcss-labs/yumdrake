@@ -452,9 +452,11 @@ type Step struct {
 	AllowShrink  *bool              `json:"allow_shrink,omitempty"`
 	ReplaceAll   *bool              `json:"replace_all,omitempty"`
 
-	// cf-invalidation
-	Distribution string   `json:"distribution,omitempty"`
-	Paths        []string `json:"paths,omitempty"`
+	// cf-invalidation: exactly one of Distribution and Distributions is set;
+	// Paths applies to every distribution.
+	Distribution  string   `json:"distribution,omitempty"`
+	Distributions []string `json:"distributions,omitempty"`
+	Paths         []string `json:"paths,omitempty"`
 
 	// cf-origin (Distribution is shared with cf-invalidation): the behaviour
 	// whose target origin is switched, "default" or an exact path pattern, and

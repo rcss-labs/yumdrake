@@ -77,7 +77,7 @@ func (s Step) ChangeClass() (ChangeClass, error) {
 
 // ChangedAccounts lists the account ids a filled-in step changes, as opposed
 // to reads: an s3-action put (to_account) or delete (account), an s3-publish
-// (to_account) and the account inside a cf-invalidation's distribution ARN.
+// (to_account) and the account inside each distribution ARN of a cf-invalidation.
 // An account left out names the environment's own account and is not listed.
 func (s Step) ChangedAccounts() []string {
 	if class, err := s.ChangeClass(); err != nil || class != MayChangeNamedAccount {
@@ -85,6 +85,14 @@ func (s Step) ChangedAccounts() []string {
 	}
 	var account string
 	switch s.Use {
+	case "cf-invalidation":
+		var accounts []string
+		for _, arn := range s.InvalidationDistributions() {
+			if a, ok := DistributionAccount(arn); ok && !contains(accounts, a) {
+				accounts = append(accounts, a)
+			}
+		}
+		return accounts
 	case "s3-action":
 		switch s.Do {
 		case "put":
@@ -94,7 +102,7 @@ func (s Step) ChangedAccounts() []string {
 		}
 	case "s3-publish", "restore-publish":
 		account = s.ToAccount
-	case "cf-invalidation", "cf-origin", "restore-cf-origin":
+	case "cf-origin", "restore-cf-origin":
 		account, _ = DistributionAccount(s.Distribution)
 	case "route53-record", "restore-route53-record":
 		account = s.ZoneAccount

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -28,7 +29,11 @@ const (
 	envAccount   = "111122223333"
 	cfAccount    = "666677778888"
 	distribution = "arn:aws:cloudfront::" + cfAccount + ":distribution/E2ABCDEF"
-	runNumber    = 77
+	// distributionB is in another account, distributionC in the first one's.
+	cfAccountB    = "999900001111"
+	distributionB = "arn:aws:cloudfront::" + cfAccountB + ":distribution/E3GHIJKL"
+	distributionC = "arn:aws:cloudfront::" + cfAccount + ":distribution/E4MNOPQR"
+	runNumber     = 77
 )
 
 type invalidation struct {
@@ -48,6 +53,8 @@ type fakeCloudFront struct {
 	pollsToComplete int
 	// createErrs are returned, one per CreateInvalidation call, before it works.
 	createErrs []error
+	// createErrsByDist are returned for creates on that distribution id only.
+	createErrsByDist map[string][]error
 	// dropReply makes the next create store the invalidation and then fail with errDropped.
 	dropReply bool
 	// dropReplies makes that many further creates store the invalidation and then fail with errDropped.
@@ -56,7 +63,7 @@ type fakeCloudFront struct {
 }
 
 func newFake() *fakeCloudFront {
-	return &fakeCloudFront{byRef: map[string]*invalidation{}, byID: map[string]*invalidation{}}
+	return &fakeCloudFront{byRef: map[string]*invalidation{}, byID: map[string]*invalidation{}, createErrsByDist: map[string][]error{}}
 }
 
 type apiError struct {
@@ -83,6 +90,10 @@ func (c *fakeCloudFront) CreateInvalidation(_ context.Context, in *cloudfront.Cr
 	defer c.mu.Unlock()
 	batch := in.InvalidationBatch
 	c.calls = append(c.calls, "Create "+aws.ToString(in.DistributionId)+" "+aws.ToString(batch.CallerReference))
+	if errs := c.createErrsByDist[aws.ToString(in.DistributionId)]; len(errs) > 0 {
+		c.createErrsByDist[aws.ToString(in.DistributionId)] = errs[1:]
+		return nil, errs[0]
+	}
 	if len(c.createErrs) > 0 {
 		err := c.createErrs[0]
 		c.createErrs = c.createErrs[1:]
@@ -459,4 +470,231 @@ func TestATakeoverKeepsTheDeadlineOfTheFirstAttempt(t *testing.T) {
 	if end := start.Add(time.Minute); f.clock.now.After(end) {
 		t.Errorf("the takeover ran until %s, past the first attempt's deadline %s", f.clock.now.Sub(start), time.Minute)
 	}
+}
+
+// --- several distributions ---
+
+func (f *fixture) several(arns ...string) {
+	f.plan.Distribution, f.plan.Distributions = "", arns
+}
+
+// firstIndex returns the index of the first call with the prefix, or -1.
+func (c *fakeCloudFront) firstIndex(prefix string) int {
+	for i, call := range c.calls {
+		if strings.HasPrefix(call, prefix) {
+			return i
+		}
+	}
+	return -1
+}
+
+func (c *fakeCloudFront) lastIndex(prefix string) int {
+	last := -1
+	for i, call := range c.calls {
+		if strings.HasPrefix(call, prefix) {
+			last = i
+		}
+	}
+	return last
+}
+
+func TestEveryDistributionIsAskedForBeforeAnyIsPolled(t *testing.T) {
+	f := newFixture(t)
+	f.several(distribution, distributionB)
+	f.cf.pollsToComplete = 1
+	out := f.run(1)
+	f.want(out, "succeeded")
+	if f.cf.count("Create ") != 2 || f.cf.lastIndex("Create ") > f.cf.firstIndex("Get ") {
+		t.Errorf("calls = %v, want both creates before the first poll", f.cf.calls)
+	}
+	var res Result
+	if err := json.Unmarshal(out.Result, &res); err != nil {
+		t.Fatal(err)
+	}
+	want := []Invalidation{{ID: "I001", Distribution: "E2ABCDEF"}, {ID: "I002", Distribution: "E3GHIJKL"}}
+	if fmt.Sprint(res.Invalidations) != fmt.Sprint(want) || res.InvalidationID != "" || res.Distribution != "" || len(res.Paths) != 2 {
+		t.Errorf("result = %s", out.Result)
+	}
+	// Both are polled in the same round and the wait is slept once per round.
+	if len(f.clock.sleeps) != 1 {
+		t.Errorf("waits = %v, want one wait for both", f.clock.sleeps)
+	}
+}
+
+func TestEachAccountIsSignedInOnceAndKeysDoNotDependOnTheListOrder(t *testing.T) {
+	f := newFixture(t)
+	f.several(distribution, distributionB, distributionC)
+	f.want(f.run(1), "succeeded")
+	asked := strings.Join(f.asked, ",")
+	if len(f.asked) != 2 || !strings.Contains(asked, cfAccount+" us-east-1") || !strings.Contains(asked, cfAccountB+" us-east-1") {
+		t.Errorf("credentials asked for %v, want each account once", f.asked)
+	}
+	keys := f.env.DoKeys()
+	f2 := newFixture(t)
+	f2.several(distributionC, distribution, distributionB)
+	f2.want(f2.run(1), "succeeded")
+	sorted := func(k []string) string {
+		k = append([]string(nil), k...)
+		sort.Strings(k)
+		return strings.Join(k, "\n")
+	}
+	if sorted(keys) != sorted(f2.env.DoKeys()) || len(keys) != 3 || keys[0] == keys[1] {
+		t.Errorf("keys %v and %v must be the same set and distinct", keys, f2.env.DoKeys())
+	}
+}
+
+func TestAListWithAnUnusableEntryCreatesNothing(t *testing.T) {
+	f := newFixture(t)
+	f.several(distribution, "arn:aws:cloudfront::123:not-a-distribution")
+	out := f.run(1)
+	f.want(out, "failed")
+	if f.cf.count("Create ") != 0 || len(f.asked) != 0 || !strings.Contains(out.FailureDetail, "not-a-distribution") {
+		t.Errorf("creates=%d asked=%v detail=%q", f.cf.count("Create "), f.asked, out.FailureDetail)
+	}
+}
+
+func TestOneRefusedDistributionDoesNotStopTheOtherFromCompleting(t *testing.T) {
+	f := newFixture(t)
+	f.several(distribution, distributionB)
+	f.cf.createErrsByDist["E2ABCDEF"] = []error{refusal(403)}
+	out := f.run(1)
+	f.want(out, "failed")
+	if !strings.Contains(out.FailureShort, "E2ABCDEF") || strings.Contains(out.FailureShort, "E3GHIJKL") {
+		t.Errorf("short = %q, want only the refused distribution named", out.FailureShort)
+	}
+	if f.cf.count("Get "+"E3GHIJKL") == 0 || !strings.Contains(f.log(), "E3GHIJKL: Invalidation") {
+		t.Errorf("the other distribution was not waited for:\n%s", f.log())
+	}
+	f.noRawText(out)
+}
+
+func TestUnknownOnOneDistributionWinsOverFailedOnAnother(t *testing.T) {
+	f := newFixture(t)
+	f.timeout = time.Minute
+	f.several(distribution, distributionB)
+	for i := 0; i < 1000; i++ {
+		f.cf.createErrsByDist["E2ABCDEF"] = append(f.cf.createErrsByDist["E2ABCDEF"], errDropped)
+	}
+	f.cf.createErrsByDist["E3GHIJKL"] = []error{refusal(403)}
+	out := f.run(1)
+	f.want(out, "unknown")
+	if !strings.Contains(out.FailureShort, "E2ABCDEF") || !strings.Contains(out.FailureShort, "E3GHIJKL") {
+		t.Errorf("short = %q, want both named", out.FailureShort)
+	}
+	f.noRawText(out)
+}
+
+func TestATakeoverAdoptsTheFirstInvalidationAndCreatesOnlyTheMissingOne(t *testing.T) {
+	f := newFixture(t)
+	f.timeout = time.Minute
+	f.several(distribution, distributionB)
+	for i := 0; i < 1000; i++ {
+		f.cf.createErrsByDist["E3GHIJKL"] = append(f.cf.createErrsByDist["E3GHIJKL"], errDropped)
+	}
+	f.want(f.run(1), "unknown") // the first was made, the second never answered
+	f.cf.createErrsByDist["E3GHIJKL"] = nil
+	f.env.Attempt = 2
+	f.want(f.run(1), "succeeded")
+	if f.cf.count("Create E2ABCDEF") != 1 {
+		t.Errorf("the first distribution was asked for again: %v", f.cf.calls)
+	}
+	if len(f.cf.byID) != 2 {
+		t.Errorf("%d invalidations, want 2", len(f.cf.byID))
+	}
+}
+
+func TestSeveralDistributionsShareOneDeadlineAndTheWaitsDoNotAddUp(t *testing.T) {
+	f := newFixture(t)
+	f.timeout = time.Minute
+	f.several(distribution, distributionB)
+	f.cf.pollsToComplete = 1000
+	start := f.clock.now
+	out := f.run(1)
+	f.want(out, "failed")
+	if f.clock.now.Sub(start) > time.Minute {
+		t.Errorf("waited %s, more than the one timeout", f.clock.now.Sub(start))
+	}
+	if rounds := len(f.clock.sleeps) + 1; f.cf.count("Get ") != 2*rounds {
+		t.Errorf("%d polls over %d rounds, want both polled every round", f.cf.count("Get "), rounds)
+	}
+	if !strings.Contains(out.FailureShort, "E2ABCDEF") || !strings.Contains(out.FailureShort, "E3GHIJKL") || !strings.Contains(out.FailureDetail, "may still complete") {
+		t.Errorf("failure = %q / %q", out.FailureShort, out.FailureDetail)
+	}
+}
+
+func TestTooManyInvalidationsOnTheFirstDistributionStillLetsTheSecondBeAsked(t *testing.T) {
+	f := newFixture(t)
+	f.timeout = time.Minute
+	f.several(distribution, distributionB)
+	for i := 0; i < 100; i++ {
+		f.cf.createErrsByDist["E2ABCDEF"] = append(f.cf.createErrsByDist["E2ABCDEF"], &apiError{code: "TooManyInvalidationsInProgress", status: 429})
+	}
+	out := f.run(1)
+	f.want(out, "failed")
+	if f.cf.count("Create E3GHIJKL") == 0 || f.cf.count("Get ") == 0 {
+		t.Errorf("the second distribution was not asked for and waited for: %v", f.cf.calls)
+	}
+	if !strings.Contains(out.FailureShort, "E2ABCDEF") || strings.Contains(out.FailureShort, "E3GHIJKL") {
+		t.Errorf("short = %q", out.FailureShort)
+	}
+}
+
+func TestACancelWhileWaitingStopsWaitingForAllAndSaysTheMadeOnesCarryOn(t *testing.T) {
+	f := newFixture(t)
+	f.several(distribution, distributionB)
+	f.cf.pollsToComplete = 1000
+	f.env.AfterDo = func(e *runnertest.Env) {
+		if len(e.DoKeys()) == 2 {
+			e.SetCancel(true)
+		}
+	}
+	out := f.run(1)
+	f.want(out, "cancelled")
+	if f.cf.count("Get ") != 2 || !strings.Contains(f.log(), "carry on in CloudFront") {
+		t.Errorf("calls = %v\n%s", f.cf.calls, f.log())
+	}
+}
+
+func TestACancelWhileCreatingStartsNoFurtherCreateAndIsCancelled(t *testing.T) {
+	f := newFixture(t)
+	f.several(distribution, distributionB)
+	f.env.AfterDo = func(e *runnertest.Env) { e.SetCancel(true) }
+	out := f.run(1)
+	f.want(out, "cancelled")
+	if f.cf.count("Create ") != 1 || f.cf.count("Get ") != 0 {
+		t.Errorf("calls = %v, want one create and no waiting", f.cf.calls)
+	}
+	if !strings.Contains(out.FailureShort+out.FailureDetail, "E3GHIJKL") || !strings.Contains(f.log(), "carry on") {
+		t.Errorf("failure = %q / %q\n%s", out.FailureShort, out.FailureDetail, f.log())
+	}
+}
+
+// A cancelled takeover must not say "nothing was made" of a distribution an
+// earlier attempt may have asked for, wherever it is in the list.
+func TestACancelledTakeoverStillSettlesTheRequestAnEarlierAttemptLeftOpen(t *testing.T) {
+	f := newFixture(t)
+	f.several(distribution, distributionB)
+	f.env.Attempt = 2
+	f.env.Cancel = true
+	f.env.PresetOps = []store.Op{{ID: 1, Seq: 1, Name: opCreate, Key: "create-invalidation:1:" + cfAccountB + ":E3GHIJKL", State: "intended"}}
+	out := f.run(1)
+	f.want(out, "cancelled")
+	if f.cf.count("Create E2ABCDEF") != 0 || f.cf.count("Create E3GHIJKL") != 1 {
+		t.Errorf("calls = %v, want only the open request asked again", f.cf.calls)
+	}
+	if !strings.Contains(out.FailureDetail, "E3GHIJKL: cancelled; invalidation I001 was already made") {
+		t.Errorf("detail = %q", out.FailureDetail)
+	}
+}
+
+func TestALostReplyIsAskedAgainHoweverLongTheListIs(t *testing.T) {
+	f := newFixture(t)
+	f.timeout = time.Minute
+	var arns []string
+	for i := range 20 {
+		arns = append(arns, fmt.Sprintf("arn:aws:cloudfront::%s:distribution/E%d", cfAccount, i))
+	}
+	f.several(arns...)
+	f.cf.createErrsByDist["E0"] = []error{errDropped}
+	f.want(f.run(1), "succeeded")
 }

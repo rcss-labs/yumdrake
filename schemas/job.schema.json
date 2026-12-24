@@ -894,7 +894,15 @@
         },
         "distribution": {
           "type": "string",
-          "description": "cf-invalidation and cf-origin only: the distribution ARN, arn:aws:cloudfront::<account>:distribution/<id>. Placeholders are allowed."
+          "description": "cf-invalidation and cf-origin only: the distribution ARN, arn:aws:cloudfront::<account>:distribution/<id>. Placeholders are allowed. On cf-invalidation give this or distributions, not both; cf-origin needs this."
+        },
+        "distributions": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 100,
+          "uniqueItems": true,
+          "items": { "type": "string" },
+          "description": "cf-invalidation only: several distribution ARNs, each arn:aws:cloudfront::<account>:distribution/<id>, that get the same paths. Use this or distribution, not both. Placeholders are allowed in each; the same ARN twice is refused. Every account named here counts for the cross-account rule."
         },
         "behaviour": {
           "type": "string",

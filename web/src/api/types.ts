@@ -384,6 +384,8 @@ export interface JobStep {
   replace_all?: boolean;
   /** cf-invalidation and cf-origin (the distribution). */
   distribution?: string;
+  /** cf-invalidation: several distributions instead of `distribution`. */
+  distributions?: string[];
   paths?: string[];
   /** verify: true checks the service's health block instead of the ECS service. */
   health?: boolean;
@@ -1656,6 +1658,8 @@ export interface PlanStep {
   allow_shrink?: boolean;
   replace_all?: boolean;
   distribution?: string;
+  /** cf-invalidation: the list, when the step wrote one. */
+  distributions?: string[];
   paths?: string[];
   /** verify: the address asked, with the placeholders filled in; health says it came from the service's health block. */
   url?: string;

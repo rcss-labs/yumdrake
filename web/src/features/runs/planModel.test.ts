@@ -708,6 +708,17 @@ describe("describeStep", () => {
       describeStep(step({ use: "cf-invalidation", distribution: "arn:aws:cloudfront::999999999999:distribution/E1", paths: ["/*"] })).headline,
     ).toBe("Invalidate /* on distribution arn:aws:cloudfront::999999999999:distribution/E1 (invalidated with account 999999999999)");
     expect(describeStep(step({ use: "cf-invalidation", distribution: "E1", paths: ["/a", "/b"] })).headline).toBe("Invalidate /a, /b on distribution E1");
+    expect(
+      describeStep(
+        step({
+          use: "cf-invalidation",
+          distributions: ["arn:aws:cloudfront::999999999999:distribution/E1", "arn:aws:cloudfront::111111111111:distribution/E2", "E3"],
+          paths: ["/*"],
+        }),
+      ).headline,
+    ).toBe(
+      "Invalidate /* on distributions arn:aws:cloudfront::999999999999:distribution/E1 (invalidated with account 999999999999), arn:aws:cloudfront::111111111111:distribution/E2 (invalidated with account 111111111111), E3",
+    );
     expect(describeStep(step({ use: "verify", url: "https://example.org", expect_status: 200, expect_text: "ok" })).headline).toBe(
       'Check that https://example.org answers 200 and contains "ok"',
     );

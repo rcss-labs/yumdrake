@@ -680,7 +680,7 @@ Placeholders work in these fields, and only in these:
 | `log-check` | `pattern`. A JSON filter pattern writes its braces doubled, `'{{ $.level = "ERROR" }}'`; a single brace is a placeholder. |
 | `run-code` | The values of `env`. |
 | `s3-publish` | `to` and `to_account`. |
-| `cf-invalidation` | `distribution` and every item of `paths`. |
+| `cf-invalidation` | `distribution`, every item of `distributions` and every item of `paths`. |
 | `cf-origin` | `distribution`, `behaviour` and `origin`. |
 | `route53-record` | `zone`, `zone_account`, `record`, the `name` of `alias_target` and each weight. |
 | `verify` | `url`. The `url` of a service's `health` block takes only `{env}`, `{label}`, `{service}`, `{account}` and the service's vars (not `{input.x}`, `{version}`, `{run}`, `{steps.x}` or `{param.x}`). The plan still checks that the service's ECS service exists when it has one, also for a job with only health steps. |
@@ -1703,7 +1703,8 @@ steps:
 | Line | Meaning |
 | --- | --- |
 | `distribution:` | The ARN of the distribution: `arn:aws:cloudfront::<account>:distribution/<id>`. The account in it decides which connection is used. Placeholders work. |
-| `paths:` | Optional. The paths to invalidate, each starting with `/`. Up to 100. Default `["/*"]`, which is everything. |
+| `distributions:` | Instead of `distribution:`. A list of 1 to 100 ARNs, with no duplicates. Give exactly one of the two. |
+| `paths:` | Optional. The paths to invalidate, each starting with `/`. Up to 100. Default `["/*"]`, which is everything. With `distributions:`, the same paths are invalidated on each one. |
 
 What happens for each service:
 
@@ -1712,6 +1713,30 @@ What happens for each service:
 3. It waits until CloudFront says the invalidation is complete, or until the `timeout` passes (15 minutes when you do not set one). A timeout does not stop the invalidation: CloudFront may still finish it.
 
 Use it right after `s3-publish`, so that nobody sees an old copy.
+
+An environment with two CDNs can name both in one step:
+
+```yaml
+groups:
+  site:
+    label: The site
+    services: [site]
+
+steps:
+  - name: clear
+    use: cf-invalidation
+    group: site
+    distributions:
+      - "arn:aws:cloudfront::{account}:distribution/{distribution_id}"
+      - "arn:aws:cloudfront::{account}:distribution/E2EXAMPLE0000"
+    paths: ["/index.html", "/assets/*"]
+```
+
+With `distributions`, what happens for each service changes in three places:
+
+1. When the run is planned, Yumdrake checks every distribution. A missing one fails its own check, which names it.
+2. The step asks CloudFront for an invalidation on every distribution first, then waits for all of them within one `timeout`.
+3. One failure does not stop the others. The step fails and names the distributions that failed. Each account in the list counts as a changed account.
 
 A distribution in another account is a change to that account, with [the same rule](#working-across-aws-accounts) as `put`. A `cf-invalidation` step is not restorable.
 
@@ -2212,7 +2237,7 @@ Everything so far happens in the account of the environment the run is in. Some 
 | `from_account` | `s3-action` with `do: get` | The account that reads the objects. |
 | `to_account` | `s3-action` with `do: put`, and `s3-publish` | The account that writes. |
 | `account` | `s3-action` with `do: delete` | The account that deletes. |
-| The account in `distribution` | `cf-invalidation`, `cf-origin` | The account that asks CloudFront. |
+| The account in `distribution`, or in each item of `distributions` | `cf-invalidation`, `cf-origin` (`distribution` only) | The account that asks CloudFront. |
 | `zone_account` | `route53-record` | The account of the hosted zone. Left out: the environment's account. |
 
 Write an account as 12 digits in quotes, or as a placeholder that gives them, such as `"{account}"`. Leave it out, and it is the account of the environment. Each account must be listed in `accounts.yaml`: Yumdrake says `from_account "333333333333" is not an account in accounts.yaml` when it is not.
@@ -2855,7 +2880,8 @@ If a pushed file has a problem, Yumdrake keeps using the last good version and s
 | `steps[].cache_control` | No | On `s3-publish`. A list of `match` and `value`. |
 | `steps[].allow_shrink` | No | On `s3-publish`. `true` or `false`. Default `false`. |
 | `steps[].replace_all` | No | On `s3-publish`. `true` or `false`. Default `false`. |
-| `steps[].distribution` | With `cf-invalidation` | A CloudFront distribution ARN. |
+| `steps[].distribution` | With `cf-invalidation` or `cf-origin` | A CloudFront distribution ARN. On `cf-invalidation`, give exactly one of `distribution` and `distributions`. |
+| `steps[].distributions` | With `cf-invalidation`, instead of `distribution` | A list of 1 to 100 distribution ARNs, no duplicates. |
 | `steps[].paths` | No | On `cf-invalidation`. Up to 100 paths starting with `/`. Default `["/*"]`. |
 | `steps[].url` | No | On `verify`. An `http://` or `https://` address. |
 | `steps[].expect_status` | No | On `verify`, with `url`, and on `http-request`. 100 to 599. Default 200. |
