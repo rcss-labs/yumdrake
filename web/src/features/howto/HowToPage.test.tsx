@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from '../../App'
 import { groups, guides } from '../../docs/catalog'
 import { guideDocs } from '../../docs/documents'
+import { searchGuides } from '../../docs/search'
 import { renderApp } from '../../test/render'
 import { HowToPage } from './HowToPage'
 
@@ -105,7 +106,15 @@ describe('the how-to home', () => {
     expect(location().search).toBe('?q=restore')
     expect(screen.getByRole('status')).toHaveTextContent(/\d+ guides? and \d+ (step or block|steps and blocks) match "restore"/)
     expect(groupCard('When a run goes wrong').getByRole('link', { name: /Restore a previous version/ })).toBeInTheDocument()
-    expect(screen.queryByRole('region', { name: 'Set up' })).not.toBeInTheDocument()
+    // Which guides mention the word changes with their text, so the expected ones come from the search itself.
+    const hits = searchGuides('restore').map((hit) => hit.guide)
+    expect(hits.length).toBeLessThan(guideDocs.length)
+    for (const group of groups) {
+      const expected = hits.filter((guide) => guide.group === group.id).map((guide) => `/how-to/${guide.slug}`)
+      const region = screen.queryByRole('region', { name: group.name })
+      const shown = region ? within(region).getAllByRole('link').map((link) => link.getAttribute('href')) : []
+      expect(shown.sort(), group.name).toEqual(expected.sort())
+    }
   })
 
   it('offers matching steps and blocks, each linking to its entry on the reference screen', async () => {
