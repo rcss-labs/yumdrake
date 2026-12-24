@@ -809,7 +809,8 @@ What happens for each service:
 
 1. Yumdrake reads the service from ECS. The service is healthy when it is active, its desired count is above 0, as many tasks run as it wants, its one deployment is complete, and no task has stopped since the step began. When the service has a load balancer, every target must also be healthy.
 2. If the service is healthy, the step starts a clock. If it stops being healthy, the clock starts again from zero.
-3. When the service has stayed healthy for `stable_for` (30 seconds when you do not set one), the step succeeds. If that has not happened by the `timeout` (15 minutes when you do not set one), the step fails and says what was wrong at the last look.
+3. If a task crashes, the clock also starts again. At the third crash the step fails at once with `tasks keep stopping (3 crashed)` and says why the last one stopped. A crash is a container that exited, a task that could not start, or a task that failed its health checks. Crashes of the same deployment from before the step count too, such as those during the rollout, for as long as ECS lists the stopped tasks (about an hour). Old crashes alone never fail the step: one must happen while it looks.
+4. When the service has stayed healthy for `stable_for` (30 seconds when you do not set one), the step succeeds. If that has not happened by the `timeout` (15 minutes when you do not set one), the step fails and says what was wrong at the last look.
 
 Use it after a rollout, so that a deployment is only called a success when the service is really up. Use it on its own to find out whether an environment is in good shape.
 
@@ -2126,7 +2127,7 @@ Run a step only in some environments, or only for some services. The step runs f
 
 How long a service, or an address, must stay healthy, without a single break, before `verify` succeeds. From 1 second to 1 hour. Without it the time is 30 seconds. `stable_for` is allowed only on `verify` steps.
 
-> **Why wait at all?** A service can look healthy for a moment and then crash. Waiting a little catches the service that starts, serves for ten seconds and stops. A longer time is more certain and slower.
+> **Why wait at all?** A service can look healthy for a moment and then crash. Waiting a little catches the service that starts, serves for ten seconds and stops. A longer time is more certain and slower: a crash that comes after the step has ended is not seen, so for a service that takes two minutes to fail, use more than two minutes.
 
 ### Optional: count (on asg-action)
 

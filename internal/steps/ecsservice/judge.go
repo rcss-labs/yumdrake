@@ -138,11 +138,41 @@ func replacedByDeployment(t ecstypes.Task) bool {
 	return strings.Contains(strings.ToLower(aws.ToString(t.StoppedReason)), "deployment")
 }
 
-// describeStop is "<stopped reason>; container <name> exited with <code>".
+// crashes keeps the stopped tasks of the service's current deployment that
+// failed: a container exited, the task could not start, or it failed its health
+// checks. A task that a person, a deployment, a scaling or the infrastructure
+// stopped did not crash.
+func crashes(h Health) []ecstypes.Task {
+	_, primary := find(h.Service, Target{})
+	if primary == nil {
+		return nil
+	}
+	var out []ecstypes.Task
+	for _, t := range h.Stopped {
+		if aws.ToString(t.StartedBy) != aws.ToString(primary.Id) {
+			continue
+		}
+		switch t.StopCode {
+		case ecstypes.TaskStopCodeEssentialContainerExited, ecstypes.TaskStopCodeTaskFailedToStart:
+			out = append(out, t)
+		case ecstypes.TaskStopCodeServiceSchedulerInitiated:
+			if strings.Contains(strings.ToLower(aws.ToString(t.StoppedReason)), "health checks") {
+				out = append(out, t)
+			}
+		}
+	}
+	return out
+}
+
+// describeStop is "<stopped reason>; container <name> exited with <code>", with
+// the container's own reason (such as out of memory) when ECS gives one.
 func describeStop(t ecstypes.Task) string {
 	text := aws.ToString(t.StoppedReason)
 	if c := exitedContainer(t); c != nil {
 		text += fmt.Sprintf("; container %s exited with %d", aws.ToString(c.Name), *c.ExitCode)
+		if reason := aws.ToString(c.Reason); reason != "" {
+			text += " (" + reason + ")"
+		}
 	}
 	return text
 }
@@ -190,7 +220,9 @@ type TargetGroup struct {
 // Health is what one poll of the verify step saw.
 type Health struct {
 	Service ecstypes.Service
-	// NewStops are the service's tasks that stopped since the step began.
+	// Stopped are all the service's stopped tasks ECS still lists.
+	Stopped []ecstypes.Task
+	// NewStops are the ones not listed at an earlier look; none on the first.
 	NewStops []ecstypes.Task
 	Targets  []TargetGroup
 }

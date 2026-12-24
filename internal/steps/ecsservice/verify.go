@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	ecstypes "github.com/aws/aws-sdk-go-v2/service/ecs/types"
 	elb "github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2"
 	elbtypes "github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2/types"
 
@@ -13,9 +14,11 @@ import (
 )
 
 // verify polls until the service has been healthy without a break for
-// stable_for, and fails at the step's timeout with the last reason. It only
-// reads: it makes no change, so it never calls Env.Do, and since nothing can
-// have been applied it never ends unknown.
+// stable_for, and fails at the step's timeout with the last reason. The
+// third crash of the service's deployment fails it at once: ECS replaces a
+// crashed task, so a service that keeps crashing looks healthy in between. It
+// only reads: it makes no change, so it never calls Env.Do, and since nothing
+// can have been applied it never ends unknown.
 func (l *leg) verify() queue.Outcome {
 	clock := l.x.d.Clock
 	stableFor := l.step.StableFor
@@ -23,8 +26,9 @@ func (l *leg) verify() queue.Outcome {
 		stableFor = verifyStableIn
 	}
 	start := clock.Now()
-	baseline := map[string]bool{} // tasks that had stopped before the first read
+	baseline := map[string]bool{} // the stopped tasks seen; true when stopped before the first read
 	baselined := false
+	crashesSeen := map[string]bool{}
 	var stableSince time.Time
 	var lastReason, lastDetail, urlNote string
 
@@ -52,6 +56,11 @@ func (l *leg) verify() queue.Outcome {
 					return l.end("failed", verdict.Reason, lastDetail)
 				}
 			} else {
+				if last, count := l.newCrash(h, baseline, crashesSeen); last != nil && count >= stoppedTaskLimit {
+					short, detail := fmt.Sprintf("tasks keep stopping (%d crashed)", count), describeStop(*last)
+					l.env.Log("error", short+": "+detail)
+					return l.end("failed", short, detail)
+				}
 				verdict = CheckHealth(h)
 				lastDetail = ""
 			}
@@ -112,6 +121,25 @@ func (l *leg) verify() queue.Outcome {
 	}
 }
 
+// newCrash notes the crashes of h and returns the last one that happened since
+// the step began and was not seen before, or nil. count is how many crashes the
+// service's current deployment has, those from before the step included.
+func (l *leg) newCrash(h Health, baseline, seen map[string]bool) (last *ecstypes.Task, count int) {
+	crashed := crashes(h)
+	for _, t := range crashed { // newest first
+		arn := aws.ToString(t.TaskArn)
+		if seen[arn] || baseline[arn] {
+			continue
+		}
+		seen[arn] = true
+		if last == nil {
+			last = &t
+		}
+		l.env.Log("warn", fmt.Sprintf("A task crashed (%d of this deployment; %d fail the step): %s", len(crashed), stoppedTaskLimit, describeStop(t)))
+	}
+	return last, len(crashed)
+}
+
 // readHealth reads everything CheckHealth judges. The first successful read
 // records the tasks that had already stopped, so only later stops count.
 func (l *leg) readHealth(baseline map[string]bool, baselined *bool) (Health, error) {
@@ -127,12 +155,16 @@ func (l *leg) readHealth(baseline map[string]bool, baselined *bool) (Health, err
 	if cause != nil {
 		return Health{}, cause // the original error, so its code and status are kept
 	}
+	h.Stopped = stopped
 	for _, t := range stopped {
 		arn := aws.ToString(t.TaskArn)
-		if *baselined && !baseline[arn] {
+		if _, known := baseline[arn]; known {
+			continue
+		}
+		if *baselined {
 			h.NewStops = append(h.NewStops, t)
 		}
-		baseline[arn] = true
+		baseline[arn] = !*baselined
 	}
 	*baselined = true
 
