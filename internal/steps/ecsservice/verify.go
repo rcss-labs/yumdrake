@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	ecstypes "github.com/aws/aws-sdk-go-v2/service/ecs/types"
 	elb "github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2"
 	elbtypes "github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2/types"
 
@@ -13,9 +14,11 @@ import (
 )
 
 // verify polls until the service has been healthy without a break for
-// stable_for, and fails at the step's timeout with the last reason. It only
-// reads: it makes no change, so it never calls Env.Do, and since nothing can
-// have been applied it never ends unknown.
+// stable_for, and fails at the step's timeout with the last reason. The
+// third crash of the service's deployment fails it at once: ECS replaces a
+// crashed task, so a service that keeps crashing looks healthy in between. It
+// only reads: it makes no change, so it never calls Env.Do, and since nothing
+// can have been applied it never ends unknown.
 func (l *leg) verify() queue.Outcome {
 	clock := l.x.d.Clock
 	stableFor := l.step.StableFor
@@ -25,6 +28,7 @@ func (l *leg) verify() queue.Outcome {
 	start := clock.Now()
 	baseline := map[string]bool{} // tasks that had stopped before the first read
 	baselined := false
+	var crashed map[string]bool // the crashed tasks seen; nil before the first read
 	var stableSince time.Time
 	var lastReason, lastDetail, urlNote string
 
@@ -52,6 +56,11 @@ func (l *leg) verify() queue.Outcome {
 					return l.end("failed", verdict.Reason, lastDetail)
 				}
 			} else {
+				if newest := l.newCrash(h, &crashed); newest != nil && len(crashed) >= stoppedTaskLimit {
+					short, detail := fmt.Sprintf("tasks keep stopping (%d crashed)", len(crashed)), describeStop(*newest)
+					l.env.Log("error", short+": "+detail)
+					return l.end("failed", short, detail)
+				}
 				verdict = CheckHealth(h)
 				lastDetail = ""
 			}
@@ -112,6 +121,29 @@ func (l *leg) verify() queue.Outcome {
 	}
 }
 
+// newCrash adds the crashes of h to the ones seen and returns one that is new,
+// or nil. The crashes of the first look are from before the step: they count
+// towards the limit, but are not new.
+func (l *leg) newCrash(h Health, seen *map[string]bool) *ecstypes.Task {
+	first := *seen == nil
+	if first {
+		*seen = map[string]bool{}
+	}
+	var found *ecstypes.Task
+	for _, t := range crashes(h) {
+		arn := aws.ToString(t.TaskArn)
+		if (*seen)[arn] {
+			continue
+		}
+		(*seen)[arn] = true
+		if !first {
+			found = &t
+			l.env.Log("warn", fmt.Sprintf("A task crashed (%d; %d fail the step): %s", len(*seen), stoppedTaskLimit, describeStop(t)))
+		}
+	}
+	return found
+}
+
 // readHealth reads everything CheckHealth judges. The first successful read
 // records the tasks that had already stopped, so only later stops count.
 func (l *leg) readHealth(baseline map[string]bool, baselined *bool) (Health, error) {
@@ -127,6 +159,7 @@ func (l *leg) readHealth(baseline map[string]bool, baselined *bool) (Health, err
 	if cause != nil {
 		return Health{}, cause // the original error, so its code and status are kept
 	}
+	h.Stopped = stopped
 	for _, t := range stopped {
 		arn := aws.ToString(t.TaskArn)
 		if *baselined && !baseline[arn] {
