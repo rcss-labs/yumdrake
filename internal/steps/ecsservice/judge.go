@@ -148,7 +148,10 @@ func crashes(h Health) []ecstypes.Task {
 		return nil
 	}
 	var out []ecstypes.Task
-	for _, t := range unreplacedStops(h.Stopped, aws.ToString(primary.Id)) {
+	for _, t := range h.Stopped {
+		if aws.ToString(t.StartedBy) != aws.ToString(primary.Id) {
+			continue
+		}
 		switch t.StopCode {
 		case ecstypes.TaskStopCodeEssentialContainerExited, ecstypes.TaskStopCodeTaskFailedToStart:
 			out = append(out, t)

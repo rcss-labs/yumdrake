@@ -241,6 +241,81 @@ func TestVerifyCountsACrashWhoseReasonECSGivesLater(t *testing.T) {
 	f.want(f.run("verify"), "failed")
 }
 
+func TestVerifyCountsAHealthCheckCrashWhateverTheTargetGroupIsCalled(t *testing.T) {
+	f := newFixture(t)
+	f.aws.stopped = []ecstypes.Task{named(exited, -1), named(exited, -2)}
+	stopTaskAt(f, stoppedTask("ecs-svc/old", ecstypes.TaskStopCodeServiceSchedulerInitiated, "Task failed ELB health checks in (target-group api-deployment)"), 2)
+	f.want(f.run("verify"), "failed")
+}
+
+func TestVerifyCountsOnlyTheCrashesOfTheCurrentDeployment(t *testing.T) {
+	f := newFixture(t)
+	f.aws.stopped = []ecstypes.Task{named(exited, -1), named(exited, -2)}
+	ofNew := exited
+	ofNew.StartedBy = aws.String("ecs-svc/new")
+	stopTaskAt(f, ofNew, 4)
+	inner, looks := f.aws.onCall, 0
+	f.aws.onCall = func(api string) {
+		inner(api)
+		if api != "ecs:DescribeServices" {
+			return
+		}
+		if looks++; looks == 3 {
+			f.aws.svc.Deployments[0].Id = aws.String("ecs-svc/new")
+		}
+	}
+	f.want(f.run("verify"), "succeeded")
+}
+
+func TestVerifySeesACrashAfterAFirstLookWhoseLoadBalancerReadFailed(t *testing.T) {
+	f := newFixture(t)
+	f.aws.svc.LoadBalancers = []ecstypes.LoadBalancer{{TargetGroupArn: aws.String("tg-1")}}
+	f.aws.groups["tg-1"] = []elbtypes.TargetHealthStateEnum{elbtypes.TargetHealthStateEnumHealthy, elbtypes.TargetHealthStateEnumHealthy}
+	f.aws.failNext["elb:DescribeTargetHealth"] = []error{errDropped}
+	f.aws.stopped = []ecstypes.Task{named(exited, -1), named(exited, -2)}
+	stopTaskAt(f, exited, 2)
+	f.want(f.run("verify"), "failed")
+}
+
+func TestVerifyAnOldCrashWhoseReasonComesLateIsNotNew(t *testing.T) {
+	f := newFixture(t)
+	f.aws.stopped = []ecstypes.Task{named(exited, -1), named(exited, -2), named(stoppedTask("ecs-svc/old", "", ""), -3)}
+	looks := 0
+	f.aws.onCall = func(api string) {
+		if api != "ecs:DescribeServices" {
+			return
+		}
+		if looks++; looks == 2 {
+			f.aws.stopped[2] = named(exited, -3)
+		}
+	}
+	f.want(f.run("verify"), "succeeded")
+}
+
+func TestVerifyNamesTheLastOfSeveralNewCrashes(t *testing.T) {
+	f := newFixture(t)
+	f.aws.stopped = []ecstypes.Task{named(exited, -1)}
+	crash := func(n int, at time.Duration, reason string) ecstypes.Task {
+		task := named(stoppedTask("ecs-svc/old", ecstypes.TaskStopCodeEssentialContainerExited, reason), n)
+		task.StoppedAt = aws.Time(t0.Add(at))
+		return task
+	}
+	looks := 0
+	f.aws.onCall = func(api string) {
+		if api != "ecs:DescribeServices" {
+			return
+		}
+		if looks++; looks == 2 {
+			f.aws.stopped = append(f.aws.stopped, crash(1, 1*time.Second, "earlier"), crash(2, 3*time.Second, "later"))
+		}
+	}
+	out := f.run("verify")
+	f.want(out, "failed")
+	if out.FailureDetail != "later" {
+		t.Errorf("detail = %q, want the last crash", out.FailureDetail)
+	}
+}
+
 func TestVerifyAStopThatIsNotTheThirdCrashOnlyRestartsTheWindow(t *testing.T) {
 	cases := []struct {
 		name   string

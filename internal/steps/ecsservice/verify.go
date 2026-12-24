@@ -26,9 +26,9 @@ func (l *leg) verify() queue.Outcome {
 		stableFor = verifyStableIn
 	}
 	start := clock.Now()
-	baseline := map[string]bool{} // tasks that had stopped before the first read
+	baseline := map[string]bool{} // the stopped tasks seen; true when stopped before the first read
 	baselined := false
-	var crashed map[string]bool // the crashed tasks seen; nil before the first read
+	crashesSeen := map[string]bool{}
 	var stableSince time.Time
 	var lastReason, lastDetail, urlNote string
 
@@ -56,8 +56,8 @@ func (l *leg) verify() queue.Outcome {
 					return l.end("failed", verdict.Reason, lastDetail)
 				}
 			} else {
-				if newest := l.newCrash(h, &crashed); newest != nil && len(crashed) >= stoppedTaskLimit {
-					short, detail := fmt.Sprintf("tasks keep stopping (%d crashed)", len(crashed)), describeStop(*newest)
+				if last, count := l.newCrash(h, baseline, crashesSeen); last != nil && count >= stoppedTaskLimit {
+					short, detail := fmt.Sprintf("tasks keep stopping (%d crashed)", count), describeStop(*last)
 					l.env.Log("error", short+": "+detail)
 					return l.end("failed", short, detail)
 				}
@@ -121,27 +121,23 @@ func (l *leg) verify() queue.Outcome {
 	}
 }
 
-// newCrash adds the crashes of h to the ones seen and returns one that is new,
-// or nil. The crashes of the first look are from before the step: they count
-// towards the limit, but are not new.
-func (l *leg) newCrash(h Health, seen *map[string]bool) *ecstypes.Task {
-	first := *seen == nil
-	if first {
-		*seen = map[string]bool{}
-	}
-	var found *ecstypes.Task
-	for _, t := range crashes(h) {
+// newCrash notes the crashes of h and returns the last one that happened since
+// the step began and was not seen before, or nil. count is how many crashes the
+// service's current deployment has, those from before the step included.
+func (l *leg) newCrash(h Health, baseline, seen map[string]bool) (last *ecstypes.Task, count int) {
+	crashed := crashes(h)
+	for _, t := range crashed { // newest first
 		arn := aws.ToString(t.TaskArn)
-		if (*seen)[arn] {
+		if seen[arn] || baseline[arn] {
 			continue
 		}
-		(*seen)[arn] = true
-		if !first {
-			found = &t
-			l.env.Log("warn", fmt.Sprintf("A task crashed (%d; %d fail the step): %s", len(*seen), stoppedTaskLimit, describeStop(t)))
+		seen[arn] = true
+		if last == nil {
+			last = &t
 		}
+		l.env.Log("warn", fmt.Sprintf("A task crashed (%d of this deployment; %d fail the step): %s", len(crashed), stoppedTaskLimit, describeStop(t)))
 	}
-	return found
+	return last, len(crashed)
 }
 
 // readHealth reads everything CheckHealth judges. The first successful read
@@ -162,10 +158,13 @@ func (l *leg) readHealth(baseline map[string]bool, baselined *bool) (Health, err
 	h.Stopped = stopped
 	for _, t := range stopped {
 		arn := aws.ToString(t.TaskArn)
-		if *baselined && !baseline[arn] {
+		if _, known := baseline[arn]; known {
+			continue
+		}
+		if *baselined {
 			h.NewStops = append(h.NewStops, t)
 		}
-		baseline[arn] = true
+		baseline[arn] = !*baselined
 	}
 	*baselined = true
 
