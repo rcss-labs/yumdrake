@@ -93,9 +93,9 @@ async function ask(page: Page, question: string) {
   await composer.press('Enter')
 }
 
-/** The administrator's Assistant page: sets one budget field and saves. */
+/** The administrator's Assistant page, section Limits: sets one budget field and saves. */
 async function saveBudgetField(page: Page, label: string, value: string) {
-  await page.goto(`${baseURL}/admin/assistant?tab=settings`)
+  await page.goto(`${baseURL}/admin/assistant?tab=settings&section=limits`)
   const field = page.getByLabel(label, { exact: true })
   await expect(field).toBeVisible()
   await field.fill(value)
