@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { ApiError } from '../../api/error'
 import { useApiGet, useCan } from '../../api/hooks'
@@ -6,7 +6,7 @@ import { useAssistant, useFeatureOn } from '../assistant/context'
 import { S } from '../assistant/strings'
 import type { RunDetail, ServiceConfigItem,ServiceDeployment, ServiceEnvironmentRunning, ServicePage as ServicePageBody } from '../../api/types'
 import { NotFound } from '../../shell/NotFound'
-import { Button, Card, ConfirmDialog, DataTable, ErrorState, Facts, FilterBar, Loading, Note, PageHeader, StatusPill, Tag, Time, relativeTime, statusRank, useListView } from '../../ui'
+import { Button, Card, ConfirmDialog, DataTable, ErrorState, Facts, FilterBar, Loading, Note, PageHeader, StatusPill, Tag, Time, relativeTime, statusLabel, statusRank, useListView, usualOrder, usualSort } from '../../ui'
 import type { DataColumn, ListField } from '../../ui'
 import { ServiceInventoryBlock } from '../inventory/ServiceInventoryBlock'
 import { useRestoreRun } from '../runs/actions'
@@ -26,7 +26,7 @@ const deploymentFields: ListField<ServiceDeployment>[] = [
   { key: 'run', label: 'Run', kind: 'number', sort: (row) => row.run_id },
   { key: 'environment', label: 'Environment', values: (row) => row.environment, sort: (row) => row.environment },
   { key: 'version', label: 'Version', values: (row) => row.version, sort: (row) => row.version },
-  { key: 'state', label: 'State', kind: 'status', values: (row) => row.state, valueLabel: (value) => value.charAt(0).toUpperCase() + value.slice(1), sort: (row) => statusRank(row.state) },
+  { key: 'state', label: 'State', kind: 'status', values: (row) => row.state, valueLabel: (value) => statusLabel(value as ServiceDeployment['state']), sort: (row) => statusRank(row.state) },
   { key: 'at', label: 'When', kind: 'time', time: (row) => row.at, sort: (row) => row.at },
   { key: 'by', label: 'By', values: (row) => row.by, sort: (row) => row.by },
 ]
@@ -160,7 +160,10 @@ export function ServicePage() {
   const { name = '' } = useParams()
   const mayViewInventory = useCan()('view_inventory')
   const query = useApiGet<ServicePageBody>(['services', name], `/api/v1/services/${encodeURIComponent(name)}`, { enabled: name !== '' })
-  const deploymentList = useListView({ fields: deploymentFields, defaultSort: { key: 'at', direction: 'desc' }, prefix: 'deploys-', text: (row) => `#${row.run_id}` })
+  // The server sends the deployments in the order it means them; that stays the order until a person sorts.
+  const sentDeployments = query.data?.deployments
+  const deploymentListFields = useMemo(() => [usualOrder(sentDeployments ?? []), ...deploymentFields], [sentDeployments])
+  const deploymentList = useListView({ fields: deploymentListFields, defaultSort: usualSort, prefix: 'deploys-', text: (row) => `#${row.run_id}` })
   const configList = useListView({ fields: configFields, defaultSort: { key: 'run', direction: 'desc' }, prefix: 'config-', text: (row) => `#${row.run_id} ${row.destination}` })
 
   if (query.isPending) return <Loading />

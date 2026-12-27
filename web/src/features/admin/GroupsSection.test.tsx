@@ -62,6 +62,17 @@ describe('the groups and permissions section', () => {
     expect(screen.getByRole('region', { name: 'Administrators' })).toBeInTheDocument()
   })
 
+  it('keeps the administrator groups when a permission is chosen, since they can do everything', async () => {
+    const user = userEvent.setup()
+    await openGroups()
+    const bar = within(screen.getByRole('group', { name: 'Filter and sort' }))
+    await user.click(bar.getByRole('button', { name: 'Permission' }))
+    const dialog = within(screen.getByRole('dialog', { name: 'Permission' }))
+    const boxes = () => dialog.getAllByRole('checkbox')
+    await user.click(boxes().find((box) => !/^No grants/.test(box.closest('label')?.textContent ?? ''))!)
+    expect(screen.getByRole('region', { name: 'Administrators' })).toBeInTheDocument()
+  })
+
   it('sorts the grants of a group from a column header', async () => {
     const user = userEvent.setup()
     await openGroups()

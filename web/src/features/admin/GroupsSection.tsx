@@ -115,7 +115,7 @@ const groupFields: ListField<GroupRow>[] = [
     valueLabel: (value) => (value === 'admin' ? 'Administrator group' : 'Regular group'),
     sort: (group) => (group.admin ? 'Administrator group' : 'Regular group'),
   },
-  { key: 'permission', label: 'Permission', values: (group) => group.actions, valueLabel: (value) => ACTION_WORDS[value as Action] ?? value, empty: 'No grants' },
+  { key: 'permission', label: 'Permission', values: (group) => group.actions, valueLabel: (value) => ACTION_WORDS[value as Action] ?? value, empty: 'No grants', always: (group) => group.admin },
 ]
 
 const folderScopeText = (row: GrantRow, folders: Folder[]) => {

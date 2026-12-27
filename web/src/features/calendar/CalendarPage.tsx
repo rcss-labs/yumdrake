@@ -54,7 +54,7 @@ export function CalendarPage() {
   // Environment and label are narrowed above, so they have options and no values. No field sorts: the dates give the order.
   const fields: ListField<CalendarRow>[] = [
     { key: 'type', label: 'Type', values: (row) => row.type, valueLabel: (type) => entryTypeLabels[type] ?? type },
-    { key: 'job', label: 'Job', values: (row) => row.jobs, valueLabel: (id) => jobTitles.get(id) ?? id, empty: 'No specific job' },
+    { key: 'job', label: 'Job', values: (row) => row.jobs, valueLabel: (id) => jobTitles.get(id) ?? id, always: (row) => row.jobs.length === 0 },
     { key: 'environment', label: 'Environment', options: environments.map((item) => ({ value: item.name, label: item.name })) },
     { key: 'label', label: 'Label', options: labels.map((name) => ({ value: name, label: name })) },
   ]

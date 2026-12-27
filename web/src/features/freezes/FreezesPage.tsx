@@ -380,6 +380,7 @@ export function FreezesPage() {
     {
       key: "account",
       label: "Account",
+      empty: "Unknown",
       values: (freeze) =>
         accountOfEnvironment(environments, accounts, freeze.environment)
           ?.aws_account,
@@ -428,7 +429,8 @@ export function FreezesPage() {
     defaultSort: usualSort,
     text: (freeze) => `${freeze.reason} ${jobsText(freeze, titles)}`,
   });
-  const chosenAccounts = list.view.filters.account ?? [];
+  // The form offers real accounts only; "Unknown" (an empty value) names no account to narrow it by.
+  const chosenAccounts = (list.view.filters.account ?? []).filter((account) => account !== "");
   const onlyAccountChosen =
     list.view.q === "" &&
     Object.keys(list.view.filters).every((key) => key === "account");

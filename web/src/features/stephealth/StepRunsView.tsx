@@ -226,9 +226,11 @@ export function StepRunsView({ nav, use, by, group, onlyProblems }: { nav: Navig
               onChange={(value) => nav.go({ show: value === 'problems' ? 'problems' : null }, true)}
             />
           </SectionHeader>
-          <div className="sh-bar">
-            <FilterBar list={list} rows={problems} shown={shown.length} noun={['run', 'runs']} searchLabel="Search runs" />
-          </div>
+          {(problems.length > 0 || list.filtered) && (
+            <div className="sh-bar">
+              <FilterBar list={list} rows={problems} shown={shown.length} noun={['run', 'runs']} searchLabel="Search runs" />
+            </div>
+          )}
           <DataTable
             sorting={list.sorting}
             columns={columns}

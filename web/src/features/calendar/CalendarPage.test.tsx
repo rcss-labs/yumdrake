@@ -123,6 +123,30 @@ describe('the Calendar page', () => {
     expect(screen.getAllByRole('link', { name: /^Weekday evening backend scheduled/ })[0]).toBeInTheDocument()
   })
 
+  it('keeps a freeze on every job and the change windows when a job is chosen, since they apply to it', async () => {
+    mockState().calendar.change_windows = [
+      {
+        window_id: 9,
+        name: 'Patch window',
+        environment: 'prod-01',
+        label: 'prod',
+        description: 'Patching',
+        starts_at: new Date(2026, 10, 24, 9).toISOString(),
+        ends_at: new Date(2026, 10, 24, 16).toISOString(),
+      },
+    ]
+    await open()
+    expect(screen.getAllByRole('link', { name: /^Freeze: Quarter-end/ })[0]).toBeInTheDocument()
+    expect(screen.getAllByText(/Patch window/)[0]).toBeInTheDocument()
+    await choose('Job', /deploy-backend|Backend/)
+    expect(screen.queryByRole('link', { name: /^Run #105 / })).not.toBeInTheDocument()
+    expect(screen.getAllByRole('link', { name: /^Freeze: Quarter-end/ })[0]).toBeInTheDocument()
+    expect(screen.getAllByText(/Patch window/)[0]).toBeInTheDocument()
+    // Nothing is left to choose for "no job": every entry without one applies to the chosen job.
+    await userEvent.click(bar().getByRole('button', { name: /^Job/ }))
+    expect(within(screen.getByRole('dialog', { name: 'Job' })).queryByRole('checkbox', { name: /No specific job/ })).not.toBeInTheDocument()
+  })
+
   it('shows several environments at once, asks the server for none of them, and says the subscribe link cannot follow them', async () => {
     await open()
     await choose('Environment', 'prod-01')

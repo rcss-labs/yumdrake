@@ -24,6 +24,19 @@ function rowOfRun(runId: number): HTMLElement {
 }
 
 describe('one step type on one service', () => {
+  it('has no filter bar above a list with nothing in it', async () => {
+    server.use(
+      http.get(runsPath, () => {
+        const fixture = stepRunsFixture('verify')
+        const passed = fixture.runs.filter((item) => item.outcome === 'passed')
+        return HttpResponse.json({ ...fixture, runs: passed })
+      }),
+    )
+    renderRuns('use=verify&by=service&group=backend-api&show=problems')
+    expect(await screen.findByText('No failures or retries in this period')).toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: 'Filter and sort' })).not.toBeInTheDocument()
+  })
+
   it('filters the runs by outcome and sorts them from the bar', async () => {
     const user = userEvent.setup()
     renderRuns()
@@ -36,8 +49,11 @@ describe('one step type on one service', () => {
     expect(ids().length).toBeLessThan(all.length)
     expect(screen.getByRole('status')).toHaveTextContent(/of \d+ runs/)
     await user.click(screen.getByRole('button', { name: 'Reset' }))
+    // The first click sorts the highest run first, which is the default order too; the second reverses it.
     await user.click(within(table).getByRole('button', { name: 'Run' }))
-    expect(ids()).toEqual([...all].sort((a, b) => b!.localeCompare(a!, undefined, { numeric: true })))
+    await user.click(within(table).getByRole('button', { name: 'Run' }))
+    expect(ids()).not.toEqual(all)
+    expect(ids()).toEqual([...all].sort((a, b) => a!.localeCompare(b!, undefined, { numeric: true })))
   })
 
   it('has a breadcrumb through the step type and a title naming the service', async () => {

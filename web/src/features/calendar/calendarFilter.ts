@@ -12,7 +12,7 @@ export const entryTypeLabels: Record<string, string> = {
 /** One thing on the calendar in the shape the filter bar works on; `source` is what goes back into the grid. */
 export interface CalendarRow {
   type: EntryType
-  /** Job ids; none for a window, or for a freeze that covers every job. */
+  /** Job ids; none for a window, or for a freeze that covers every job: those apply to whichever job is chosen. */
   jobs: string[]
   environment: string
   label: string

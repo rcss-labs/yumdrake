@@ -202,10 +202,11 @@ export function AssistantUsageTab({ usage, period, onOpenActivity, onOpenSetting
     return <EmptyState title={U.usage.empty} />
   }
 
-  const person = usage.people.find((row) => row.user_id === personId) ?? usage.people[0]
   const group = usage.groups.find((row) => row.group_id === groupId) ?? usage.groups[0]
   const totalCost = usage.totals.cost_usd
   const shownPeople = list.apply(usage.people)
+  // The details are of a person the table shows; when the filter hides the chosen one, the first one shown stands in.
+  const person = shownPeople.find((row) => row.user_id === personId) ?? shownPeople[0]
   const notUsed = usage.totals.granted_people - usage.totals.active_people
 
   const personColumns: DataColumn<AssistantPersonRow>[] = [
@@ -272,7 +273,7 @@ export function AssistantUsageTab({ usage, period, onOpenActivity, onOpenSetting
         </div>
       </div>
 
-      {view === 'people' && person && (
+      {view === 'people' && usage.people.length > 0 && (
         <div className="usage-grid">
           <Card flush className="usage-table-card">
             <FilterBar list={list} rows={usage.people} shown={shownPeople.length} noun={['person', 'people']} searchLabel="Search people" />
@@ -282,27 +283,29 @@ export function AssistantUsageTab({ usage, period, onOpenActivity, onOpenSetting
               rows={shownPeople}
               sorting={list.sorting}
               rowKey={(row) => row.user_id}
-              rowKind={(row) => (row.user_id === person.user_id ? 'selected' : undefined)}
+              rowKind={(row) => (row.user_id === person?.user_id ? 'selected' : undefined)}
               minWidth={880}
               empty={list.filtered ? <EmptyState title="No people match" /> : null}
             />
             {notUsed > 0 && <p className="usage-table-note">{U.usage.notUsed(notUsed)}</p>}
           </Card>
-          <PersonCard
-            panelId={panelId}
-            view="people"
-            subject={{
-              id: person.user_id,
-              name: person.name,
-              answers: person.answers,
-              cost_usd: person.cost_usd,
-              limit_hits: person.limit_hits,
-              sub: person.groups.join(', ') || person.email,
-            }}
-            usage={usage}
-            period={period}
-            onOpenActivity={onOpenActivity}
-          />
+          {person && (
+            <PersonCard
+              panelId={panelId}
+              view="people"
+              subject={{
+                id: person.user_id,
+                name: person.name,
+                answers: person.answers,
+                cost_usd: person.cost_usd,
+                limit_hits: person.limit_hits,
+                sub: person.groups.join(', ') || person.email,
+              }}
+              usage={usage}
+              period={period}
+              onOpenActivity={onOpenActivity}
+            />
+          )}
         </div>
       )}
 

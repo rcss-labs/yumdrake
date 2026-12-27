@@ -74,6 +74,23 @@ describe('the queue page', () => {
     expect(within(waiting).getByText('2m 14s')).toBeInTheDocument()
   })
 
+  it('sorts Waited by how long a run waited, longest first on the first click', async () => {
+    answer((queue) => {
+      // Run 41 entered the state later but has waited less in all; sorting by the time it started would put it first.
+      queue.runs[0]!.waiting_since = '2026-11-28T11:59:00Z'
+      queue.runs[0]!.waited_seconds = 10
+      queue.runs[1]!.waiting_since = '2026-11-28T11:50:00Z'
+      queue.runs[1]!.waited_seconds = 500
+    })
+    show()
+    const table = await screen.findByRole('table', { name: 'Active and waiting runs' })
+    const runs = () => within(table).getAllByRole('row').slice(1).map((row) => within(row).getAllByRole('cell')[0]?.textContent)
+    await userEvent.click(within(table).getByRole('button', { name: 'Waited' }))
+    expect(runs()).toEqual(['#42', '#41'])
+    await userEvent.click(within(table).getByRole('button', { name: 'Waited' }))
+    expect(runs()).toEqual(['#41', '#42'])
+  })
+
   it('links a waiting reason to the run that blocks it', async () => {
     show()
     const table = await screen.findByRole('table', { name: 'Active and waiting runs' })

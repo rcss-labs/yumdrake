@@ -88,6 +88,7 @@ const queueFields: ListField<QueueRow>[] = [
     valueLabel: (state) => statusLabel(state as QueueRun['state']),
     sort: (row) => (row.state === '' ? null : statusRank(row.state)),
   },
+  { key: 'waited', label: 'Waited', kind: 'duration', sort: (row) => row.run?.waited_seconds ?? null },
   {
     key: 'since',
     label: 'Waiting or held since',
@@ -125,7 +126,7 @@ const runColumns: DataColumn<QueueRow>[] = [
   {
     key: 'waited',
     header: 'Waited',
-    sortKey: 'since',
+    sortKey: 'waited',
     render: (row) => formatDuration(row.run!.waited_seconds * 1000),
   },
 ]

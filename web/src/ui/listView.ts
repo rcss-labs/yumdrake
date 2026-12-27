@@ -27,6 +27,8 @@ export interface ListField<Row> {
   /** The row's value or values to filter by. */
   values?: (row: Row) => OneOrMany
   valueLabel?: (value: string) => string
+  /** Rows that every choice of this field keeps, for example a freeze on all jobs when a job is chosen. */
+  always?: (row: Row) => boolean
   /** Names the choice "has no value", for example "No folder". Without it such rows have no choice of their own. */
   empty?: string
   /** An ISO time to filter by age ("Last 7 days"). */
@@ -84,7 +86,7 @@ function matchesField<Row>(field: ListField<Row>, row: Row, chosen: string[], no
     const at = Date.parse(field.time(row) ?? '')
     return !Number.isNaN(at) && at <= now && now - at <= span
   }
-  if (!field.values) return true
+  if (!field.values || field.always?.(row)) return true
   return valuesOf(field, row).some((value) => chosen.includes(value))
 }
 

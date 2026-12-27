@@ -383,6 +383,20 @@ describe("the freezes page", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("names the chosen Unknown account Unknown, and keeps the accounts of the form while it is chosen", async () => {
+    mockState().freezes.push(freezeIn("retired-env", [], "Old freeze", true));
+    await openSection();
+    await chooseInBar("Account", /^Unknown/);
+    expect(bar().getByRole("button", { name: /^Account/ })).toHaveTextContent(
+      "Unknown",
+    );
+    expect(bar().getByRole("button", { name: /^Account/ })).not.toHaveTextContent(
+      "None",
+    );
+    expect(screen.getByRole("row", { name: /Old freeze/ })).toBeInTheDocument();
+    expect(await environmentOptions()).toContain("prod-01");
+  });
+
   it("groups the environment choices by account", async () => {
     await openSection();
     const groups = await groupHeadings(

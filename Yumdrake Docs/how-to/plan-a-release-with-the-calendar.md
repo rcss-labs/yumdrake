@@ -25,7 +25,7 @@ Days are shown in your browser's time zone, and a week starts on Monday.
 
 ## Filter the calendar
 
-Choose one or more values under **Environment** to see only what belongs to them, and under **Label** to see only the environments that carry it. **Type** keeps runs, scheduled runs, freezes or change windows, and **Job** keeps the entries of a job. The filters combine. The cross on a filter removes it, and **Reset** removes them all.
+Choose one or more values under **Environment** to see only what belongs to them, and under **Label** to see only the environments that carry it. **Type** keeps runs, scheduled runs, freezes or change windows, and **Job** keeps the entries of a job. A freeze on all jobs and the change windows apply to every job, so they stay on the calendar whichever job you choose. The filters combine. The cross on a filter removes it, and **Reset** removes them all.
 
 A freeze on an environment that has since left the inventory has no label, so it shows only when no label is chosen.
 

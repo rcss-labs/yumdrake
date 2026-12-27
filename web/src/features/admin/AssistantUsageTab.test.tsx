@@ -68,6 +68,22 @@ describe('AssistantUsageTab', () => {
     expect(screen.getByRole('heading', { name: 'Noa Ben-David' })).toBeInTheDocument()
   })
 
+  it('shows the details of the first person the filter leaves, never one it hides', async () => {
+    const { requested, user } = await renderTab()
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Dana Levi' })).toBeInTheDocument())
+    await user.click(within(screen.getByRole('group', { name: 'Filter and sort' })).getByRole('button', { name: 'Group' }))
+    await user.click(within(screen.getByRole('dialog', { name: 'Group' })).getByRole('checkbox', { name: /^Web/ }))
+    await user.keyboard('{Escape}')
+    expect(await screen.findByRole('heading', { name: 'Maya Cohen' })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Dana Levi' })).not.toBeInTheDocument()
+    await waitFor(() => expect(requested.at(-1)).toMatch(/usage\/people\/\d+\?/))
+    expect(requested.at(-1)).not.toContain('/people/11?')
+    await user.type(screen.getByRole('searchbox', { name: 'Search people' }), 'nobody-here')
+    expect(await screen.findByText('No people match')).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Maya Cohen' })).not.toBeInTheDocument()
+    expect(screen.getByRole('searchbox', { name: 'Search people' })).toBeInTheDocument()
+  })
+
   it('measures used-today against the daily limit: full at 100%, warning from 80%', async () => {
     await renderTab({
       ...assistantUsageFixture,
