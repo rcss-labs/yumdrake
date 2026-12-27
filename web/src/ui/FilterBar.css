@@ -16,6 +16,11 @@
   gap: 8px 12px;
   min-height: 36px;
 }
+/* With nothing on the right the count needs no row of its own: it follows the filters. */
+.ui-filterbar-end:not(:has(.ui-filterbar-right > *)) {
+  flex: 0 1 auto;
+  margin-left: 4px;
+}
 .ui-filterbar-right,
 .ui-section-controls {
   display: flex;

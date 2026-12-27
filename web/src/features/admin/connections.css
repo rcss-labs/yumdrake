@@ -6,6 +6,10 @@
   gap: 12px;
   margin-bottom: 16px;
 }
+/* The tab's parts are not in a column with a gap, so the bar keeps its own distance from the table. */
+#admin-section-panel > .ui-filterbar {
+  margin-bottom: 16px;
+}
 .conn-intro p {
   margin: 0;
   max-width: 76ch;

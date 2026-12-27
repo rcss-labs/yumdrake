@@ -51,7 +51,7 @@ test('a person sees a freeze on the calendar, switches to the week view and open
 
     const bar = page.getByRole('group', { name: 'Filter and sort' })
     await bar.getByRole('button', { name: 'Environment' }).click()
-    await page.getByRole('dialog', { name: 'Environment' }).getByRole('checkbox', { name: 'prod-01' }).check()
+    await page.getByRole('dialog', { name: 'Environment' }).getByRole('checkbox', { name: 'prod-01', exact: true }).check()
     await page.keyboard.press('Escape')
     await expect(band).toHaveCount(0)
     await bar.getByRole('button', { name: 'Remove the filter Environment' }).click()
