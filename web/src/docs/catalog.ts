@@ -60,6 +60,7 @@ export const guides: GuideEntry[] = [
   { file: 'deploy-from-the-web.md', group: 'start', summary: 'Pick a job, choose versions, read the plan, run.', added: '2026-11-28' },
   { file: 'deploy-from-the-cli-or-a-pipeline.md', group: 'start', summary: 'The same run, started by a command or a token.', added: '2026-11-28' },
   { file: 'find-anything-with-the-keyboard.md', group: 'start', summary: 'Cmd+K or Ctrl+K: jump to a page, job, service, run or environment, or fill a run form from plain words.', added: '2026-12-12' },
+  { file: 'filter-and-sort-a-list.md', group: 'start', summary: 'Search, filter and sort any list, and share the address of what you see.', added: '2026-12-27' },
   { file: 'deploy-a-frontend.md', group: 'deploy', summary: 'Build, publish to S3 and clear or switch the CDN.', added: '2026-12-01' },
   { file: 'deploy-a-lambda-function.md', group: 'deploy', summary: 'Publish a version, move the alias, call it.', added: '2026-12-03' },
   { file: 'shift-lambda-traffic-gradually.md', group: 'deploy', summary: 'Canary: move an alias to a new version in steps, checked by CloudWatch, back to the old one on a failure.', added: '2026-12-19' },
