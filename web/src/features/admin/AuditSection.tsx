@@ -124,7 +124,15 @@ export function AuditSection() {
     return <Loading />
   }
   if (log.isError && !log.data) {
-    return <ErrorState error={log.error} onRetry={() => void log.refetch()} />
+    const error = <ErrorState error={log.error} onRetry={() => void log.refetch()} />
+    // With a filter or a search on, the bar stays so that a person can change or reset it.
+    if (!list.filtered) return error
+    return (
+      <>
+        <FilterBar list={list} shown={0} total={null} noun={['entry', 'entries']} searchLabel="Search the audit log" />
+        {error}
+      </>
+    )
   }
   const entries = log.data?.entries ?? []
   const total = log.data?.total ?? entries.length

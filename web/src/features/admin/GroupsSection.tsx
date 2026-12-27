@@ -180,7 +180,7 @@ export function GroupsSection() {
           <EmptyState title="No groups yet">Create a group above, then add grants to it.</EmptyState>
         </Card>
       )}
-      {groupRows.length > 0 && <FilterBar list={list} rows={groupRows} shown={shownGroups.length} noun={['group', 'groups']} searchLabel="Search groups" />}
+      {(groupRows.length > 0 || list.filtered) && <FilterBar list={list} rows={groupRows} shown={shownGroups.length} noun={['group', 'groups']} searchLabel="Search groups" />}
       {groupRows.length > 0 && shownGroups.length === 0 && (
         <Card>
           <EmptyState title="No groups match" />

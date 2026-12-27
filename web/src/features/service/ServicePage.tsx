@@ -215,7 +215,7 @@ export function ServicePage() {
       </div>
       <Card flush className="svc-section">
         <h2 className="svc-title">Deployments</h2>
-        {page.deployments.length > 0 && (
+        {(page.deployments.length > 0 || deploymentList.filtered) && (
           <div className="svc-bar">
             <FilterBar list={deploymentList} rows={page.deployments} shown={shownDeployments.length} noun={['deployment', 'deployments']} searchLabel="Search deployments" />
           </div>
@@ -233,7 +233,7 @@ export function ServicePage() {
       </Card>
       <Card flush className="svc-section">
         <h2 className="svc-title">Config history</h2>
-        {configRows.length > 0 && (
+        {(configRows.length > 0 || configList.filtered) && (
           <div className="svc-bar">
             <FilterBar list={configList} rows={configRows} shown={shownConfig.length} noun={['change', 'changes']} searchLabel="Search config history" />
           </div>

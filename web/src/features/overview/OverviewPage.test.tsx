@@ -172,7 +172,8 @@ describe('the filters', () => {
     for (const request of runRequests) {
       expect(request.getAll('environment')).toEqual(['prod-01'])
       expect(request.getAll('job')).toEqual(['2'])
-      expect(request.getAll('by')).toEqual(['3'])
+      // Needs attention reads every person's runs: a success by anyone clears a failure. The page narrows the rows afterwards.
+      expect(request.getAll('by')).toEqual(request.getAll('state').includes('succeeded') ? [] : ['3'])
       expect(request.has('total')).toBe(false)
     }
     expect(location().search).toBe('?environment=prod-01&job=2&by=3')
@@ -472,6 +473,37 @@ describe('needs attention', () => {
     const rows = await rowsOf()
     expect(rows).toHaveLength(1)
     expect(rows[0]).toHaveTextContent('hetzner-01')
+  })
+})
+
+describe('needs attention with people and labels chosen', () => {
+  it("still lets someone else's later success clear a failure of the chosen person", async () => {
+    answerRuns(() => [
+      run({ id: 41, state: 'failed', requested_by: 1, finished_at: ago(10 * minute) }),
+      run({ id: 42, state: 'succeeded', requested_by: 2, finished_at: ago(2 * minute) }),
+    ])
+    renderWithJob('/?by=1')
+    expect(await screen.findByText('Nothing needs attention')).toBeInTheDocument()
+  })
+
+  it('still lets a later success under another label clear a failure of the chosen label', async () => {
+    answerRuns(() => [
+      run({ id: 41, state: 'failed', label: 'prod', finished_at: ago(10 * minute) }),
+      run({ id: 42, state: 'succeeded', label: 'dev', finished_at: ago(2 * minute) }),
+    ])
+    renderWithJob('/?label=prod')
+    expect(await screen.findByText('Nothing needs attention')).toBeInTheDocument()
+  })
+
+  it("keeps a failure of the chosen person that nobody's success cleared, and hides another person's", async () => {
+    answerRuns(() => [
+      run({ id: 41, state: 'failed', requested_by: 1, environment: 'a-env', finished_at: ago(10 * minute) }),
+      run({ id: 43, state: 'failed', requested_by: 2, environment: 'b-env', finished_at: ago(10 * minute) }),
+    ])
+    renderWithJob('/?by=1')
+    const rows = within(await screen.findByRole('table', { name: 'Needs attention' })).getAllByRole('row').slice(1)
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toHaveTextContent('a-env')
   })
 })
 

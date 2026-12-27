@@ -104,6 +104,10 @@ describe('the steps and blocks screen', () => {
     await user.keyboard('{Escape}')
     const names = list.getAllByRole('link').map((link) => link.textContent!.replace(/New$/, ''))
     const firstCategory = steps.filter((entry) => entry.category === steps.find((candidate) => candidate.id === names[0])?.category).map((entry) => entry.id).sort((a, b) => b.localeCompare(a, undefined, { sensitivity: 'base', numeric: true }))
+    // Empty lists would make the comparison below hold for nothing.
+    expect(steps.length).toBeGreaterThan(0)
+    expect(names.length).toBe(steps.length)
+    expect(firstCategory.length).toBeGreaterThan(0)
     expect(names.slice(0, firstCategory.length)).toEqual(firstCategory)
   })
 

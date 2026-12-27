@@ -68,10 +68,12 @@ export function HowToPage() {
   const guideHits = searching ? searchGuides(text) : []
   const referenceHits = searching ? searchReference(text) : []
   const tierOf = new Map(guideHits.map((hit) => [hit.guide.slug, hit.tier]))
+  // The guides the group and the search leave: what the filters narrow, and what their choices are counted in.
+  const inScope = guideDocs.filter((guide) => (chosen === undefined || guide.group === chosen) && (!searching || tierOf.has(guide.slug)))
   const visibleGroups = groups
     .filter((group) => chosen === undefined || group.id === chosen)
     .map((group) => {
-      const inGroup = guideDocs.filter((guide) => guide.group === group.id && (!searching || tierOf.has(guide.slug)))
+      const inGroup = inScope.filter((guide) => guide.group === group.id)
       const narrowed = applyListView(inGroup, guideFields, { q: '', filters: list.view.filters, sort: list.view.sort })
       // Within a group the better matches come first unless a sort is chosen; ties keep catalog order.
       return { group, guides: searching && !ownSort ? [...narrowed].sort((a, b) => (tierOf.get(a.slug) ?? 0) - (tierOf.get(b.slug) ?? 0)) : narrowed }
@@ -85,7 +87,8 @@ export function HowToPage() {
   const newest = [...guideDocs].sort((a, b) => b.added.localeCompare(a.added)).slice(0, newestLimit)
   const startGuides = guideDocs.filter((guide) => guide.group === 'start')
   const showIntro = !searching && chosen === undefined
-  const nothing = searching && shownCount === 0 && referenceHits.length === 0
+  // The search found nothing (in this group); the filters did not remove anything.
+  const nothing = searching && inScope.length === 0 && referenceHits.length === 0
   const filteredOut = !nothing && narrowedBy && shownCount === 0
   const groupButtons = [{ id: undefined, name: 'Everything', count: guideDocs.length }, ...groups.map((group) => ({ ...group, count: guideDocs.filter((guide) => guide.group === group.id).length }))]
 
@@ -112,7 +115,7 @@ export function HowToPage() {
           <SectionControls
             name="guides"
             fields={guideFields}
-            rows={guideDocs}
+            rows={inScope}
             choice={choice}
             onChange={(next) => list.setView({ q: '', filters: next?.filters ?? {}, sort: next?.sort ?? catalogOrder })}
           />

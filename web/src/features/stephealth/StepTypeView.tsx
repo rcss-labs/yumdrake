@@ -156,7 +156,7 @@ export function StepTypeView({ nav, use, by }: { nav: Navigation; use: string; b
           <SectionHeader title={`${use} by ${kind}`} count={groups.length}>
             <Segmented label="Group by" options={groupOptions} value={by} onChange={(value) => nav.go({ by: value as StepBreakdownBy, group: null, show: null })} />
           </SectionHeader>
-          {groups.length > 0 && (
+          {(groups.length > 0 || list.filtered) && (
             <div className="sh-bar">
               <FilterBar list={list} rows={groups} shown={shown.length} noun={[kind, `${kind}s`]} searchLabel={`Search ${kind}s`} />
             </div>

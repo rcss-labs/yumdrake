@@ -7,6 +7,15 @@ const EDGE_PX = 8
 const GAP_PX = 6
 const FOCUSABLE = 'input, button, select, textarea, a[href], [tabindex]:not([tabindex="-1"])'
 
+/** The controls Tab stops at: a group of radios is one stop, its checked radio (else its first). */
+function tabStops(controls: HTMLElement[]): HTMLElement[] {
+  return controls.filter((control) => {
+    if (!(control instanceof HTMLInputElement) || control.type !== 'radio' || control.name === '') return true
+    const group = controls.filter((other): other is HTMLInputElement => other instanceof HTMLInputElement && other.type === 'radio' && other.name === control.name)
+    return (group.find((radio) => radio.checked) ?? group[0]) === control
+  })
+}
+
 export interface PopoverProps {
   /** Accessible name of the opened menu, also its heading. */
   title: string
@@ -39,9 +48,13 @@ export function Popover({ title, label, trigger, className, children }: PopoverP
       setPlace({ top, left: Math.max(EDGE_PX, Math.min(box.left, window.innerWidth - menu.width - EDGE_PX)) })
     }
     update()
+    // A menu that grows or shrinks (a shorter list after a search) may no longer fit where it was put.
+    const observer = typeof ResizeObserver === 'undefined' || !menuRef.current ? null : new ResizeObserver(update)
+    if (menuRef.current) observer?.observe(menuRef.current)
     window.addEventListener('resize', update)
     window.addEventListener('scroll', update, true)
     return () => {
+      observer?.disconnect()
       window.removeEventListener('resize', update)
       window.removeEventListener('scroll', update, true)
     }
@@ -57,7 +70,7 @@ export function Popover({ title, label, trigger, className, children }: PopoverP
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Tab') {
         // The menu sits at the end of the page, so Tab past its edge would leave the screen: close it and go back to the button.
-        const controls = [...(menuRef.current?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])].filter((control) => !control.hasAttribute('disabled'))
+        const controls = tabStops([...(menuRef.current?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])].filter((control) => !control.hasAttribute('disabled')))
         const edge = event.shiftKey ? controls[0] : controls.at(-1)
         if (menuRef.current?.contains(document.activeElement) && (controls.length === 0 || document.activeElement === edge)) {
           event.preventDefault()

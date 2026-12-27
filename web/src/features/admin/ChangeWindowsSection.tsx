@@ -287,7 +287,7 @@ export function ChangeWindowsSection() {
       {remove.error && <Note tone="error">{errorMessage(remove.error)}</Note>}
       {windows.isPending && <Loading />}
       {windows.error && <ErrorState error={windows.error} onRetry={() => void windows.refetch()} />}
-      {windows.data && all.length > 0 && <FilterBar list={list} rows={all} shown={shown.length} noun={['window', 'windows']} searchLabel="Search change windows" />}
+      {windows.data && (all.length > 0 || list.filtered) && <FilterBar list={list} rows={all} shown={shown.length} noun={['window', 'windows']} searchLabel="Search change windows" />}
       {windows.data && (
         <Card flush>
           <DataTable

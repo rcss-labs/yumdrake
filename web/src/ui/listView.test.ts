@@ -33,6 +33,19 @@ describe('applyListView', () => {
     expect(names({ sort: { key: 'size', direction: 'desc' } })).toEqual(['search', 'billing', 'Accounts'])
   })
 
+  it('sorts times by the instant they name, and keeps empty or unreadable ones last in both directions', () => {
+    const stamps: Row[] = [
+      { name: 'late', env: [], state: 'x', at: '2026-12-27T10:00:00+02:00', size: null },
+      { name: 'none', env: [], state: 'x', at: '', size: null },
+      { name: 'early', env: [], state: 'x', at: '2026-12-27T09:00:00Z', size: null },
+      { name: 'odd', env: [], state: 'x', at: 'not a time', size: null },
+    ]
+    const order = (direction: 'asc' | 'desc') => applyListView(stamps, fields, { ...base, sort: { key: 'at', direction } }, { now }).map((row) => row.name)
+    // 10:00+02:00 is 08:00Z, before 09:00Z, although its text sorts after.
+    expect(order('asc')).toEqual(['late', 'early', 'none', 'odd'])
+    expect(order('desc')).toEqual(['early', 'late', 'none', 'odd'])
+  })
+
   it('keeps a row that has any chosen value of a filter, and needs every filter to match', () => {
     expect(names({ filters: { env: ['prod-eu', 'staging'] } })).toEqual(['Accounts', 'billing'])
     expect(names({ filters: { env: ['prod-eu', 'staging'], status: ['failed'] } })).toEqual(['billing'])

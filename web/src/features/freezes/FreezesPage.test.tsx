@@ -304,6 +304,17 @@ describe("the freezes page", () => {
     expect(new URLSearchParams(view.location().search).get("sort")).toBe("env");
   });
 
+  it("keeps a freeze on every job when one job is chosen, because it blocks that job too", async () => {
+    await openSection();
+    await chooseInBar("Jobs", /Billing service only/);
+    expect(
+      screen.getByRole("row", { name: /Quarter-end change freeze/ }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("row", { name: /Database migration/ }),
+    ).toBeInTheDocument();
+  });
+
   it("keeps the active freezes in the order they were made until a header is clicked", async () => {
     const [first] = mockState().freezes;
     const later = new Date(Date.parse(first!.created_at) + 60_000).toISOString();

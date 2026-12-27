@@ -1,7 +1,7 @@
 import type { AccountSummary, EnvironmentSummary, Inventory } from '../../api/types'
 import { Card, CodeBlock, DataTable, FilterBar, Tag, useListView } from '../../ui'
 import type { DataColumn, ListField } from '../../ui'
-import { AccountGroup, SEPARATOR } from './AccountGroup'
+import { AccountGroup, orderAccounts, SEPARATOR } from './AccountGroup'
 
 // One table holds every account: a group row per account, then its environments.
 type Row =
@@ -94,7 +94,7 @@ export function AccountsTab({ inventory }: { inventory: Inventory }) {
   })
   // Filter and sort every environment, then lay the result out under its account: accounts keep their order, and a filter hides an account without a match.
   const shown = list.apply(environmentRows)
-  const rows: Row[] = inventory.accounts.flatMap((account) => {
+  const rows: Row[] = orderAccounts(inventory.accounts, list.view.sort).flatMap((account) => {
     const own = shown.filter((row) => row.account === account)
     return own.length === 0 && list.filtered
       ? []

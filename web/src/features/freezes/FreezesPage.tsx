@@ -403,6 +403,8 @@ export function FreezesPage() {
       values: (freeze) => freeze.jobs,
       valueLabel: (id) => titles.get(id) || id,
       empty: "All jobs",
+      // A freeze on every job blocks the chosen one as well.
+      always: (freeze) => freeze.jobs.length === 0,
       sort: (freeze) => jobsText(freeze, titles),
     },
     {

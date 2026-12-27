@@ -79,6 +79,14 @@ describe('the CLI tokens page', () => {
     expect(screen.queryByRole('table', { name: 'Your CLI tokens' })).not.toBeInTheDocument()
   })
 
+  it('keeps the filter bar while a search is on although the list is empty, so it can be reset', async () => {
+    mockState().tokens[1] = []
+    renderApp(<App />, { route: '/cli?q=ci' })
+    expect(await screen.findByText('No token matches the filters.')).toBeInTheDocument()
+    await userEvent.click(within(screen.getByRole('group', { name: 'Filter and sort' })).getByRole('button', { name: 'Reset' }))
+    expect(await screen.findByText('You have no CLI tokens')).toBeInTheDocument()
+  })
+
   it('shows a loading state, then an error with retry', async () => {
     delayNext('GET', '/api/v1/tokens', 200)
     renderApp(<App />, { route: '/cli' })

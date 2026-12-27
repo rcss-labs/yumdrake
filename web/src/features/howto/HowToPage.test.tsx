@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from '../../App'
 import { groups, guides } from '../../docs/catalog'
 import { guideDocs } from '../../docs/documents'
-import { searchGuides } from '../../docs/search'
+import { searchGuides, searchReference } from '../../docs/search'
 import { renderApp } from '../../test/render'
 import { HowToPage } from './HowToPage'
 
@@ -149,6 +149,28 @@ describe('the how-to home', () => {
     await user.click(screen.getByRole('button', { name: 'Clear the search' }))
     expect(location().search).toBe('')
     expect(screen.getByRole('region', { name: 'Set up' })).toBeInTheDocument()
+  })
+
+  // A word some guide holds but no step or block does, so only the guides can answer the search.
+  const guideOnlyWord = () => ['restore', 'previous version', 'rollback', 'freeze', 'approval', 'schedule', 'token', 'first run', 'monitor', 'notify', 'secret', 'webhook', 'repository'].find((word) => searchGuides(word).length > 0 && searchReference(word).length === 0)
+
+  it('says the filter removed the guides, not that the search found nothing, and counts the choices within the search', async () => {
+    const word = guideOnlyWord()
+    expect(word).toBeDefined()
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    renderApp(<App />, { route: `/how-to?q=${encodeURIComponent(word!)}&guides-added=24h` })
+    expect(await screen.findByText('No guide matches the filters')).toBeInTheDocument()
+    expect(screen.queryByText(/Nothing matches/)).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /^Filter guides/ }))
+    // The counts are of the guides the search found, not of every guide.
+    const now = Date.now()
+    const within30Days = (added: string) => Date.parse(added) <= now && now - Date.parse(added) <= 30 * 24 * 3_600_000
+    const inSearch = searchGuides(word!).filter((hit) => within30Days(hit.guide.added)).length
+    const inCatalog = guideDocs.filter((guide) => within30Days(guide.added)).length
+    expect(inSearch).toBeLessThan(inCatalog)
+    const month = within(screen.getByRole('group', { name: 'Added' })).getByRole('checkbox', { name: /^Last 30 days/ })
+    const count = Number(month.closest('label')?.textContent?.match(/(\d+)$/)?.[1])
+    expect(count).toBe(inSearch)
   })
 
   it.each(['.*', '(', '[a', '\\'])('treats %j as text: no error and no pattern', async (text) => {

@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { useId, useMemo, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { errorMessage } from '../../api/client'
 import type { DigestSend, TeamDigest, TeamDigestInput } from '../../api/types'
@@ -44,10 +44,20 @@ const scheduleState = (team: TeamDigest): ScheduleState => (!team.configured ? '
 const scheduleStateWords: Record<ScheduleState, string> = { not_set: 'Not set', off: 'Off', on: 'On' }
 const lastStateWords: Record<string, string> = { failed: 'Failed', building: 'Building', queued: 'Queued', none: 'None yet' }
 
-const teamFields: ListField<TeamDigest>[] = [
+/** Who writes a team's digest, as the "Written by" cell shows it: the assistant only while it is available. */
+const writerOf = (team: TeamDigest, assistantAvailable: boolean) => (team.use_assistant && assistantAvailable ? 'assistant' : 'template')
+
+const teamFieldsFor = (assistantAvailable: boolean): ListField<TeamDigest>[] => [
   { key: 'channel', label: 'Channel', sort: (team) => team.channel },
   { key: 'schedule', label: 'Schedule', values: scheduleState, valueLabel: (value) => scheduleStateWords[value as ScheduleState] ?? value, sort: (team) => scheduleStateWords[scheduleState(team)] },
-  { key: 'writer', label: 'Written by', values: (team) => (team.configured ? (team.use_assistant ? 'assistant' : 'template') : ''), valueLabel: (value) => (value === 'assistant' ? 'Assistant' : 'Template'), empty: 'Not set', sort: (team) => (team.configured ? (team.use_assistant ? 'Assistant' : 'Template') : null) },
+  {
+    key: 'writer',
+    label: 'Written by',
+    values: (team) => (team.configured ? writerOf(team, assistantAvailable) : ''),
+    valueLabel: (value) => (value === 'assistant' ? 'Assistant' : 'Template'),
+    empty: 'Not set',
+    sort: (team) => (team.configured ? (writerOf(team, assistantAvailable) === 'assistant' ? 'Assistant' : 'Template') : null),
+  },
   { key: 'last', label: 'Last digest', values: (team) => team.last_send?.state ?? 'none', valueLabel: (value) => lastStateWords[value] ?? value, kind: 'time', sort: (team) => team.last_send?.due_at },
   { key: 'next', label: 'Next', kind: 'due', sort: (team) => team.next_at },
 ]
@@ -187,6 +197,7 @@ export function DigestsSection() {
   const digests = useTeamDigests()
   const [editing, setEditing] = useState<string | null>(null)
   const assistantAvailable = digests.data?.assistant_available ?? false
+  const teamFields = useMemo(() => teamFieldsFor(assistantAvailable), [assistantAvailable])
   const list = useListView({ fields: teamFields, defaultSort: { key: 'channel', direction: 'asc' }, text: (team: TeamDigest) => team.channel })
   const all = digests.data?.teams ?? []
   const shown = list.apply(all)
@@ -202,7 +213,7 @@ export function DigestsSection() {
       </div>
       {digests.isPending && <Loading />}
       {digests.error && <ErrorState error={digests.error} onRetry={() => void digests.refetch()} />}
-      {digests.data && all.length > 0 && <FilterBar list={list} rows={all} shown={shown.length} noun={['team', 'teams']} searchLabel="Search teams" />}
+      {digests.data && (all.length > 0 || list.filtered) && <FilterBar list={list} rows={all} shown={shown.length} noun={['team', 'teams']} searchLabel="Search teams" />}
       {digests.data && (
         <Card>
           <div className="ui-table-scroll">

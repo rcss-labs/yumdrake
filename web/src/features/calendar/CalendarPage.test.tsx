@@ -184,6 +184,18 @@ describe('the Calendar page', () => {
     expect(screen.getAllByText(/Label window/)[0]).toBeInTheDocument()
   })
 
+  it('keeps entries whose environment or label it cannot tell when several are chosen and the inventory cannot be read', async () => {
+    failNext('GET', '/api/v1/inventory', 403, 'forbidden', 'No access')
+    const span = { starts_at: new Date(2026, 10, 24, 9).toISOString(), ends_at: new Date(2026, 10, 24, 16).toISOString(), description: '' }
+    mockState().calendar.change_windows = [
+      { window_id: 9, name: 'Label window', environment: '', label: 'prod', ...span },
+      { window_id: 10, name: 'Environment window', environment: 'prod-01', label: '', ...span },
+    ]
+    await open('/calendar?environment=prod-01&environment=hetzner-01&label=prod&label=dev')
+    expect(screen.getAllByText(/Label window/)[0]).toBeInTheDocument()
+    expect(screen.getAllByText(/Environment window/)[0]).toBeInTheDocument()
+  })
+
   it('says so when the filters leave nothing in the range', async () => {
     await open()
     await userEvent.type(screen.getByRole('searchbox', { name: 'Search the calendar' }), 'zzzz')

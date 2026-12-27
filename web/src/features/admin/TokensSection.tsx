@@ -230,7 +230,7 @@ export function TokensSection() {
 
   return (
     <div className="admin-tokens">
-      {all.length > 0 && <FilterBar list={list} rows={all} shown={rows.length} noun={['token', 'tokens']} searchLabel="Search tokens" />}
+      {(all.length > 0 || list.filtered) && <FilterBar list={list} rows={all} shown={rows.length} noun={['token', 'tokens']} searchLabel="Search tokens" />}
       {revoke.isError && <Note tone="error">{errorMessage(revoke.error)}</Note>}
       {editing && (
         <TokenPermissionsEditor

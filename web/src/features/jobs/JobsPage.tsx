@@ -27,8 +27,8 @@ const byName = (a: Folder, b: Folder) => a.name.localeCompare(b.name)
 const DEFAULT_SORT: ListSort = { key: 'folder', direction: 'asc' }
 const hasProblems = (job: JobSummary) => !job.runnable || job.problem_count > 0
 
-/** The filters and sorts of the page. `lastRun` finds a job's newest run. */
-function jobFields(lastRun: (job: JobSummary) => RunSummary | undefined): ListField<JobSummary>[] {
+/** The filters and sorts of the page. `lastRun` finds a job's newest run; `noRunWords` says what a job without one has, as its row does. */
+function jobFields(lastRun: (job: JobSummary) => RunSummary | undefined, noRunWords: string): ListField<JobSummary>[] {
   const runTime = (job: JobSummary) => {
     const run = lastRun(job)
     return run ? (run.started_at ?? run.created_at) : null
@@ -45,7 +45,7 @@ function jobFields(lastRun: (job: JobSummary) => RunSummary | undefined): ListFi
       kind: 'status',
       values: (job) => lastRun(job)?.state,
       valueLabel: (value) => statusLabel(value as StatusKey),
-      empty: 'No runs',
+      empty: noRunWords,
       sort: (job) => {
         const run = lastRun(job)
         return run ? statusRank(run.state) : null
@@ -120,6 +120,9 @@ function ProblemIcon({ job }: { job: JobSummary }) {
 // The most the server returns for one request.
 const LAST_RUNS_LIMIT = 100
 
+/** A full page of runs means older ones exist that this page did not reach: then a job without a run here may still have run. */
+const noRunWords = (runsQuery: ReturnType<typeof useRuns>) => (runsQuery.data && runsQuery.data.next_before === null ? 'No runs yet' : 'No recent runs')
+
 function LastRun({ run, runsQuery }: { run: RunSummary | undefined; runsQuery: ReturnType<typeof useRuns> }) {
   if (run) {
     return (
@@ -134,7 +137,7 @@ function LastRun({ run, runsQuery }: { run: RunSummary | undefined; runsQuery: R
   if (runsQuery.isError) return <span className="jobs-quiet">Not available</span>
   if (!runsQuery.data) return <span className="jobs-quiet">—</span>
   // A full page means older runs exist that this page did not reach.
-  return <span className="jobs-quiet">{runsQuery.data.next_before === null ? 'No runs yet' : 'No recent runs'}</span>
+  return <span className="jobs-quiet">{noRunWords(runsQuery)}</span>
 }
 
 function FolderIcon() {
@@ -271,7 +274,7 @@ export function JobsPage() {
     if (!newestRunByJob.has(run.job_source_id)) newestRunByJob.set(run.job_source_id, run)
   }
 
-  const fields = jobFields((job) => newestRunByJob.get(job.id))
+  const fields = jobFields((job) => newestRunByJob.get(job.id), noRunWords(runsQuery))
   const list = useListView({ fields, defaultSort: DEFAULT_SORT, text: (job) => `${job.job_id} ${job.title} ${job.folder} ${job.path}` })
   const listParams = writeListView(new URLSearchParams(), list.view, fields, DEFAULT_SORT).toString()
 

@@ -142,7 +142,7 @@ function JobSources() {
       </div>
       {jobs.isPending && <Loading />}
       {jobs.error && <ErrorState error={jobs.error} onRetry={() => void jobs.refetch()} />}
-      {jobs.data && all.length > 0 && <FilterBar list={list} rows={all} shown={shown.length} noun={['job', 'jobs']} searchLabel="Search job sources" />}
+      {jobs.data && (all.length > 0 || list.filtered) && <FilterBar list={list} rows={all} shown={shown.length} noun={['job', 'jobs']} searchLabel="Search job sources" />}
       {jobs.data && (
         <DataTable
           label="Job sources"
