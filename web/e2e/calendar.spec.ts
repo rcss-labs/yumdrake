@@ -51,7 +51,10 @@ test('a person sees a freeze on the calendar, switches to the week view and open
 
     const bar = page.getByRole('group', { name: 'Filter and sort' })
     await bar.getByRole('button', { name: 'Environment' }).click()
-    await page.getByRole('dialog', { name: 'Environment' }).getByRole('checkbox', { name: 'prod-01', exact: true }).check()
+    // The choice goes through the address, so the box is ticked a moment after the click: check() does not wait for that.
+    const choice = page.getByRole('dialog', { name: 'Environment' }).getByRole('checkbox', { name: 'prod-01', exact: true })
+    await choice.click()
+    await expect(choice).toBeChecked()
     await page.keyboard.press('Escape')
     await expect(band).toHaveCount(0)
     await bar.getByRole('button', { name: 'Remove the filter Environment' }).click()
