@@ -1931,14 +1931,36 @@ export const handlers: HttpHandler[] = [
   }),
 
   // Audit log
+  route('GET', '/api/v1/admin/audit/filters', { action: 'view_audit' }, () => {
+    const sorted = (values: string[]) => [...new Set(values.filter((value) => value !== ''))].sort((a, b) => a.localeCompare(b))
+    return json({ actors: sorted(state.audit.map((entry) => entry.actor)), target_types: sorted(state.audit.map((entry) => entry.target_type)) })
+  }),
+
   route('GET', '/api/v1/admin/audit', { action: 'view_audit' }, ({ url }) => {
-    const before = Number(url.searchParams.get('before') ?? '')
-    const requested = Number(url.searchParams.get('limit') ?? '')
+    const params = url.searchParams
+    const before = Number(params.get('before') ?? '')
+    const after = Number(params.get('after') ?? '')
+    const oldest = params.get('dir') === 'asc'
+    const requested = Number(params.get('limit') ?? '')
     const limit = Number.isFinite(requested) && requested > 0 ? Math.min(requested, 200) : 50
-    const newestFirst = [...state.audit].sort((a, b) => b.id - a.id).filter((entry) => !(before > 0) || entry.id < before)
-    const page = newestFirst.slice(0, limit)
-    const hasMore = newestFirst.length > page.length
-    return json({ entries: page, next_before: hasMore ? (page[page.length - 1]?.id ?? null) : null })
+    const actors = params.getAll('actor')
+    const types = params.getAll('target_type')
+    const needle = (params.get('q') ?? '').trim().toLowerCase()
+    const matching = [...state.audit]
+      .filter((entry) => actors.length === 0 || actors.includes(entry.actor))
+      .filter((entry) => types.length === 0 || types.includes(entry.target_type))
+      .filter((entry) => needle === '' || [entry.actor, entry.action, entry.target_type, entry.target_id].some((part) => part.toLowerCase().includes(needle)))
+      .sort((a, b) => (oldest ? a.id - b.id : b.id - a.id))
+    const rest = matching.filter((entry) => (oldest ? !(after > 0) || entry.id > after : !(before > 0) || entry.id < before))
+    const page = rest.slice(0, limit)
+    const hasMore = rest.length > page.length
+    const lastId = page[page.length - 1]?.id ?? null
+    return json({
+      entries: page,
+      next_before: hasMore && !oldest ? lastId : null,
+      next_after: hasMore && oldest ? lastId : null,
+      total: matching.length,
+    })
   }),
 
   // Single sign-on settings
@@ -2161,7 +2183,19 @@ export const handlers: HttpHandler[] = [
 
   // ---- Runs ----
 
-  route('GET', '/api/v1/runs', view, ({ me, url }) => {
+  route('GET', '/api/v1/runs/filters', view, () => {
+    const names = (values: string[]) => [...new Set(values.filter((value) => value !== ''))].sort((a, b) => a.localeCompare(b))
+    const jobs = new Map(state.runs.map((run) => [run.job_source_id, run.job_name || run.job_id]))
+    const people = new Map(state.runs.map((run) => [String(run.requested_by), run.requested_by_name]))
+    return json({
+      environments: names(state.runs.map((run) => run.environment)),
+      labels: names(state.runs.map((run) => run.label)),
+      jobs: [...jobs].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name)),
+      people: [...people].map(([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label)),
+    })
+  }),
+
+  route('GET', '/api/v1/runs', view, ({ url }) => {
     const params = url.searchParams
     const wanted = params.getAll('state')
     const unknown = wanted.find((name) => !runStateNames.includes(name as RunState))
@@ -2172,30 +2206,71 @@ export const handlers: HttpHandler[] = [
       const raw = params.get(name)
       return raw === null || raw === '' ? undefined : Number(raw)
     }
-    const job = number('job')
+    const jobs = params.getAll('job').map(Number)
+    const people = params.getAll('by').map(Number)
     const before = number('before')
+    const offset = number('offset')
     const limit = Math.min(number('limit') ?? 50, 200)
-    if ([job, before, limit].some((value) => value !== undefined && (!Number.isInteger(value) || value < 1))) {
-      return invalid('job, before and limit must be integers of at least 1')
+    if ([...jobs, ...people, before, limit].some((value) => value !== undefined && (!Number.isInteger(value) || value < 1))) {
+      return invalid('job, by, before and limit must be integers of at least 1')
     }
-    const environment = params.get('environment') ?? ''
+    const sort = params.get('sort') ?? 'started'
+    const direction = params.get('dir') ?? (['started', 'run', 'duration'].includes(sort) ? 'desc' : 'asc')
+    const defaultOrder = sort === 'started' && direction === 'desc'
+    if (before !== undefined && !defaultOrder) {
+      return invalid('before pages the default order only')
+    }
+    const environments = params.getAll('environment')
+    const labels = params.getAll('label')
     const query = (params.get('q') ?? '').trim().toLowerCase()
+    const problems = ['failed', 'partially_succeeded', 'needs_reconciliation']
+    const statusRank = (run: RunDetail) => (problems.includes(run.state) ? 0 : run.state === 'succeeded' ? 9 : run.state === 'running' ? 5 : 3)
+    const duration = (run: RunDetail) => (run.started_at && run.finished_at ? Date.parse(run.finished_at) - Date.parse(run.started_at) : null)
+    const key = (run: RunDetail): string | number | null => {
+      switch (sort) {
+        case 'status':
+          return statusRank(run)
+        case 'job':
+          return run.job_name || run.job_id
+        case 'environment':
+          return run.environment
+        case 'duration':
+          return duration(run)
+        case 'by':
+          return run.requested_by_name
+        default:
+          return run.id
+      }
+    }
+    const sign = direction === 'asc' ? 1 : -1
     const matching = state.runs
-      .filter((run) => job === undefined || run.job_source_id === job)
-      .filter((run) => environment === '' || run.environment === environment)
+      .filter((run) => jobs.length === 0 || jobs.includes(run.job_source_id))
+      .filter((run) => people.length === 0 || people.includes(run.requested_by))
+      .filter((run) => environments.length === 0 || environments.includes(run.environment))
+      .filter((run) => labels.length === 0 || labels.includes(run.label))
       .filter((run) => wanted.length === 0 || wanted.includes(run.state))
-      .filter((run) => before === undefined || run.id < before)
       .filter(
         (run) =>
           query === '' ||
           [String(run.id), run.job_id, run.label, run.environment, run.manifest_id].some((part) => part.toLowerCase().includes(query)),
       )
-      .sort((a, b) => b.id - a.id)
-      .slice(0, limit)
-    void me
-    const last = matching[matching.length - 1]
-    const nextBefore = matching.length === limit && last ? last.id : null
-    return json({ runs: matching.map(runRow), next_before: nextBefore })
+      .sort((a, b) => {
+        const x = key(a)
+        const y = key(b)
+        if (x === null || y === null) return Number(x === null) - Number(y === null) || b.id - a.id
+        const order = typeof x === 'string' && typeof y === 'string' ? x.localeCompare(y) : Number(x) - Number(y)
+        return order * sign || b.id - a.id
+      })
+    const start = defaultOrder ? 0 : (offset ?? 0)
+    const page = matching.filter((run) => before === undefined || run.id < before).slice(start, start + limit)
+    const last = page[page.length - 1]
+    const more = defaultOrder ? matching.filter((run) => before === undefined || run.id < before).length > limit : start + limit < matching.length
+    return json({
+      runs: page.map(runRow),
+      next_before: defaultOrder && more && last ? last.id : null,
+      next_offset: !defaultOrder && more ? start + limit : null,
+      total: matching.length,
+    })
   }),
 
   route('POST', '/api/v1/jobs/:id/runs', 'session', ({ me, params, body }) => {

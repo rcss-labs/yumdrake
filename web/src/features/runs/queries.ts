@@ -10,6 +10,7 @@ import type {
   JobVersions,
   Plan,
   RunsFilter,
+  RunsFilterValues,
   RunsResponse,
   SlackSettings,
 } from '../../api/types'
@@ -26,11 +27,19 @@ export const slackKey = ['admin', 'slack'] as const
 /** "/api/v1/runs?job=3&state=failed&state=cancelled": the filters that are set, in a fixed order. */
 export function runsPath(filter: RunsFilter = {}): string {
   const params = new URLSearchParams()
-  if (filter.job !== undefined) params.set('job', String(filter.job))
-  if (filter.environment) params.set('environment', filter.environment)
+  const each = (name: string, value: string | number | (string | number)[] | undefined) => {
+    for (const one of Array.isArray(value) ? value : value === undefined ? [] : [value]) if (one !== '') params.append(name, String(one))
+  }
+  each('job', filter.job)
+  each('environment', filter.environment)
+  each('label', filter.label)
+  each('by', filter.by)
   if (filter.q) params.set('q', filter.q)
-  for (const state of filter.state ?? []) params.append('state', state)
+  each('state', filter.state)
+  if (filter.sort) params.set('sort', filter.sort)
+  if (filter.dir) params.set('dir', filter.dir)
   if (filter.before !== undefined) params.set('before', String(filter.before))
+  if (filter.offset !== undefined) params.set('offset', String(filter.offset))
   if (filter.limit !== undefined) params.set('limit', String(filter.limit))
   const query = params.toString()
   return query === '' ? '/api/v1/runs' : `/api/v1/runs?${query}`
@@ -47,6 +56,11 @@ interface QueryOptions {
 /** GET /api/v1/runs with the filters (the newest runs first; `next_before` pages back). */
 export function useRuns(filter: RunsFilter = {}, options: QueryOptions = {}) {
   return useApiGet<RunsResponse>(runsListKey(filter), runsPath(filter), options)
+}
+
+/** GET /api/v1/runs/filters: the environments, labels, jobs and people that occur in runs. */
+export function useRunFilterValues() {
+  return useApiGet<RunsFilterValues>(['runs', 'filters'], '/api/v1/runs/filters')
 }
 
 /** GET /api/v1/runs/{id}/plan: the redacted manifest. 404 until the run has been planned. */

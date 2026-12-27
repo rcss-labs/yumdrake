@@ -28,3 +28,11 @@ describe('runsPath', () => {
     )
   })
 })
+
+describe('runsPath with several values and an order', () => {
+  it('repeats environment, label, job, by and state, and writes the order and the offset', () => {
+    expect(
+      runsPath({ job: [3, 4], environment: ['a', 'b'], label: ['dev'], by: [7], state: ['failed'], sort: 'duration', dir: 'asc', offset: 50, limit: 25 }),
+    ).toBe('/api/v1/runs?job=3&job=4&environment=a&environment=b&label=dev&by=7&state=failed&sort=duration&dir=asc&offset=50&limit=25')
+  })
+})

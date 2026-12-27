@@ -18,7 +18,8 @@ export interface FilterBarProps<Row> {
   total?: number | null
   /** One and many: ['run', 'runs']. */
   noun: [string, string]
-  searchLabel: string
+  /** Left out, the bar has no search box: for a page whose data cannot be searched by text. */
+  searchLabel?: string
   /** More controls, before the sort button, such as a Table or Tiles switch. */
   children?: ReactNode
   /** More to reset than this list, such as the choices of its sections. */
@@ -33,7 +34,9 @@ export function FilterBar<Row>({ list, rows = [], shown, total = rows.length, no
   const count = total === null || total === shown ? name(shown) : `${shown.toLocaleString('en-US')} of ${name(total)}`
   return (
     <div className="ui-filterbar" role="group" aria-label="Filter and sort">
-      <SearchBox className="ui-filterbar-search" label={searchLabel} value={view.q} onChange={(q) => setView({ ...view, q })} />
+      {searchLabel !== undefined && (
+        <SearchBox className="ui-filterbar-search" label={searchLabel} value={view.q} onChange={(q) => setView({ ...view, q })} />
+      )}
       {fields.filter(isFilterable).map((field) => {
         const chosen = view.filters[field.key] ?? []
         const on = chosen.length > 0

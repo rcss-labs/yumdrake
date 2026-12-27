@@ -4,7 +4,6 @@ import { describe, expect, it } from 'vitest'
 import { failNext, mockState, requests } from '../../test/server'
 import { renderApp } from '../../test/render'
 import { RunsPage } from './RunsPage'
-import { chooseOption, selectedValue } from '../../test/select'
 
 const runLinks = () => screen.queryAllByRole('link', { name: /^#\d+$/ }).map((link) => link.textContent)
 const listRequests = () => requests.filter((request) => request.method === 'GET' && request.path === '/api/v1/runs')
@@ -26,42 +25,61 @@ describe('the Runs page', () => {
     expect(screen.getByRole('columnheader', { name: 'Job' })).toBeInTheDocument()
   })
 
-  it('filters by status: the segment asks for its states and is kept in the URL', async () => {
+  const bar = () => within(screen.getByRole('group', { name: 'Filter and sort' }))
+  const header = (name: string) => within(screen.getByRole('table', { name: 'Runs' })).getByRole('button', { name })
+  async function choose(filter: string, option: string | RegExp) {
+    await userEvent.click(bar().getByRole('button', { name: new RegExp(`^${filter}`) }))
+    await userEvent.click(within(screen.getByRole('dialog', { name: filter })).getByRole('checkbox', { name: option }))
+    await userEvent.keyboard('{Escape}')
+  }
+
+  it('filters by status: the choices send their states and are kept in the URL', async () => {
     const view = renderApp(<RunsPage />, { route: '/runs' })
     await screen.findByRole('link', { name: '#109' })
-    await userEvent.click(screen.getByRole('button', { name: 'Failed' }))
+    await choose('Status', 'Failed')
     await waitFor(() => expect(runLinks()).toEqual(['#106', '#105']))
     expect(lastSearch().getAll('state')).toEqual(['failed', 'partially_succeeded', 'needs_reconciliation'])
     expect(view.location().search).toBe('?status=failed')
-    expect(screen.getByRole('button', { name: 'Failed' })).toHaveAttribute('aria-pressed', 'true')
-    await userEvent.click(screen.getByRole('button', { name: 'Waiting' }))
-    await waitFor(() => expect(runLinks()).toEqual(['#103', '#102', '#101']))
-    expect(lastSearch().getAll('state')).toEqual(['planned', 'waiting_approval', 'resolving'])
-    await userEvent.click(screen.getByRole('button', { name: 'Running' }))
-    await waitFor(() => expect(runLinks()).toEqual(['#104']))
-    expect(lastSearch().getAll('state')).toEqual(['queued', 'running', 'cancelling'])
-    await userEvent.click(screen.getByRole('button', { name: 'Succeeded' }))
-    await waitFor(() => expect(runLinks()).toEqual(['#109', '#108']))
-    await userEvent.click(screen.getByRole('button', { name: 'All' }))
-    await waitFor(() => expect(runLinks()).toHaveLength(9))
-    expect(view.location().search).toBe('')
+    expect(screen.getByRole('status')).toHaveTextContent('2 runs')
+    await choose('Status', 'Waiting')
+    await waitFor(() => expect(runLinks()).toEqual(['#106', '#105', '#103', '#102', '#101']))
+    expect(lastSearch().getAll('state')).toEqual(['failed', 'partially_succeeded', 'needs_reconciliation', 'planned', 'waiting_approval', 'resolving'])
+    await userEvent.click(screen.getByRole('button', { name: 'Reset' }))
+    await choose('Status', 'Cancelled or stopped')
+    await waitFor(() => expect(runLinks()).toEqual(['#107']))
+    expect(lastSearch().getAll('state')).toEqual(['cancelled', 'rejected', 'expired', 'invalidated'])
+    expect(view.location().search).toBe('?status=stopped')
   })
 
-  it('filters by environment and keeps it in the URL', async () => {
+  it('filters by environment, label, job and who started the run, from the choices the server lists', async () => {
     const view = renderApp(<RunsPage />, { route: '/runs' })
     await screen.findByRole('link', { name: '#109' })
-    await chooseOption(userEvent, await screen.findByRole('combobox', { name: 'Filter by environment' }), 'preprod-01')
+    await choose('Environment', 'preprod-01')
     await waitFor(() => expect(runLinks()).toEqual(['#106', '#101']))
-    expect(lastSearch().get('environment')).toBe('preprod-01')
+    expect(lastSearch().getAll('environment')).toEqual(['preprod-01'])
     expect(view.location().search).toBe('?environment=preprod-01')
+    await userEvent.click(screen.getByRole('button', { name: 'Reset' }))
+    await choose('Label', 'dev')
+    await waitFor(() => expect(lastSearch().getAll('label')).toEqual(['dev']))
+    await userEvent.click(screen.getByRole('button', { name: 'Reset' }))
+    await choose('Job', 'Billing service only')
+    await waitFor(() => expect(runLinks()).toEqual(['#107', '#102']))
+    expect(lastSearch().getAll('job')).toEqual(['2'])
+    expect(view.location().search).toBe('?job=2')
+    await userEvent.click(screen.getByRole('button', { name: 'Reset' }))
+    await choose('Started by', 'Omer Katz')
+    await waitFor(() => expect(runLinks()).toEqual(['#107', '#104', '#102']))
+    expect(lastSearch().getAll('by')).toEqual(['3'])
+    expect(view.location().search).toBe('?by=3')
   })
 
   it('starts from the filters in the address', async () => {
-    renderApp(<RunsPage />, { route: '/runs?status=succeeded&environment=hetzner-01&q=deploy' })
+    renderApp(<RunsPage />, { route: '/runs?status=succeeded&environment=hetzner-01&q=deploy&job=1' })
     await screen.findByRole('link', { name: '#109' })
     expect(runLinks()).toEqual(['#109', '#108'])
-    expect(screen.getByRole('button', { name: 'Succeeded' })).toHaveAttribute('aria-pressed', 'true')
-    expect(selectedValue(screen.getByRole('combobox', { name: 'Filter by environment' }))).toBe('hetzner-01')
+    expect(lastSearch().getAll('job')).toEqual(['1'])
+    expect(bar().getByRole('button', { name: 'Status Succeeded' })).toBeInTheDocument()
+    expect(bar().getByRole('button', { name: 'Environment hetzner-01' })).toBeInTheDocument()
     expect(screen.getByRole('searchbox', { name: 'Job, label, environment, manifest or run id' })).toHaveValue('deploy')
   })
 
@@ -70,6 +88,29 @@ describe('the Runs page', () => {
     await screen.findByRole('link', { name: '#109' })
     await userEvent.type(screen.getByRole('searchbox', { name: 'Job, label, environment, manifest or run id' }), 'nobody-here')
     expect(await screen.findByText('No runs match these filters')).toBeInTheDocument()
+    expect(bar().getByRole('button', { name: 'Reset' })).toBeInTheDocument()
+  })
+
+  it('sorts from a column header and the Sort menu, always sending the direction', async () => {
+    const view = renderApp(<RunsPage />, { route: '/runs' })
+    await screen.findByRole('link', { name: '#109' })
+    expect(lastSearch().get('sort')).toBe('started')
+    expect(lastSearch().get('dir')).toBe('desc')
+    await userEvent.click(header('Environment'))
+    await waitFor(() => expect(lastSearch().get('sort')).toBe('environment'))
+    expect(lastSearch().get('dir')).toBe('asc')
+    await waitFor(() => expect(runLinks().slice(0, 2)).toEqual(['#109', '#108']))
+    expect(view.location().search).toBe('?sort=environment&dir=asc')
+    await userEvent.click(header('Environment'))
+    await waitFor(() => expect(lastSearch().get('dir')).toBe('desc'))
+    await userEvent.click(bar().getByRole('button', { name: /^Sort:/ }))
+    await userEvent.click(screen.getByRole('radio', { name: 'Started by' }))
+    await waitFor(() => expect(lastSearch().get('sort')).toBe('by'))
+    expect(lastSearch().get('dir')).toBe('asc')
+    await userEvent.keyboard('{Escape}')
+    await userEvent.click(header('Started'))
+    await waitFor(() => expect(lastSearch().get('sort')).toBe('started'))
+    expect(lastSearch().get('dir')).toBe('desc')
   })
 
   it('says so when nothing has run yet', async () => {
@@ -94,13 +135,30 @@ describe('the Runs page', () => {
     expect(screen.queryByRole('button', { name: 'Load older' })).not.toBeInTheDocument()
   })
 
+  it('pages with offset in any other order, and starts again when the order changes', async () => {
+    addRuns(55)
+    renderApp(<RunsPage />, { route: '/runs?sort=run&dir=asc' })
+    await screen.findByRole('link', { name: '#101' })
+    expect(runLinks()).toHaveLength(50)
+    await userEvent.click(screen.getByRole('button', { name: 'Load more' }))
+    await waitFor(() => expect(runLinks()).toHaveLength(64))
+    const next = listRequests().find((request) => new URLSearchParams(request.search).has('offset'))
+    expect(new URLSearchParams(next?.search).get('offset')).toBe('50')
+    expect(new URLSearchParams(next?.search).has('before')).toBe(false)
+    expect(runLinks()[63]).toBe('#254')
+    expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument()
+    await userEvent.click(header('Run'))
+    await waitFor(() => expect(runLinks()).toHaveLength(50))
+    expect(runLinks()[0]).toBe('#254')
+  })
+
   it('starts again from the newest page when a filter changes', async () => {
     addRuns(55)
     renderApp(<RunsPage />, { route: '/runs' })
     await screen.findByRole('link', { name: '#254' })
     await userEvent.click(screen.getByRole('button', { name: 'Load older' }))
     await waitFor(() => expect(runLinks()).toHaveLength(64))
-    await userEvent.click(screen.getByRole('button', { name: 'Succeeded' }))
+    await choose('Status', 'Succeeded')
     // 57 runs succeeded: only the newest page of them is shown, with Load older offered again.
     await waitFor(() => expect(runLinks()).toHaveLength(50))
     expect(screen.getByRole('button', { name: 'Load older' })).toBeInTheDocument()

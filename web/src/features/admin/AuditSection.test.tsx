@@ -143,4 +143,51 @@ describe('the audit log section', () => {
     expect(screen.getByRole('button', { name: 'Load older' })).toBeInTheDocument()
   })
 
+  const bar = () => within(screen.getByRole('group', { name: 'Filter and sort' }))
+  const shownActors = () => within(screen.getByRole('table', { name: 'Audit log' })).getAllByRole('row').slice(1).map((row) => within(row).getAllByRole('cell')[1]?.textContent)
+
+  it('filters by who and on what, from the values in the log, and by a search', async () => {
+    mockState().audit = manyEntries(30).map((entry, index) => ({ ...entry, actor: index % 2 === 0 ? 'even@example.com' : 'odd@example.com', target_type: index < 10 ? 'user' : 'folder' }))
+    const view = renderApp(<App />, { route: '/admin/audit', me: auditorMe })
+    await screen.findByRole('table', { name: 'Audit log' })
+    expect(screen.getByRole('status')).toHaveTextContent('30 entries')
+    await userEvent.click(bar().getByRole('button', { name: 'Who' }))
+    await userEvent.click(within(screen.getByRole('dialog', { name: 'Who' })).getByRole('checkbox', { name: 'odd@example.com' }))
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('15 entries'))
+    expect(new Set(shownActors())).toEqual(new Set(['odd@example.com']))
+    expect(auditRequests().at(-1)?.search).toContain('actor=odd%40example.com')
+    expect(view.location().search).toBe('?actor=odd%40example.com')
+    await userEvent.click(bar().getByRole('button', { name: /^On what/ }))
+    await userEvent.click(within(screen.getByRole('dialog', { name: 'On what' })).getByRole('checkbox', { name: 'user' }))
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('5 entries'))
+    expect(auditRequests().at(-1)?.search).toContain('target_type=user')
+    await userEvent.click(screen.getByRole('button', { name: 'Reset' }))
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Search the audit log' }), '105')
+    await waitFor(() => expect(shownActors()).toHaveLength(1))
+    expect(auditRequests().at(-1)?.search).toContain('q=105')
+  })
+
+  it('shows the filters of the address, and says so when nothing matches', async () => {
+    renderApp(<App />, { route: '/admin/audit?actor=nobody%40example.com', me: auditorMe })
+    expect(await screen.findByText('No entries match these filters')).toBeInTheDocument()
+    expect(bar().getByRole('button', { name: /^Who/ })).toBeInTheDocument()
+  })
+
+  it('lists the oldest first on request and pages on with after, under a fitting button', async () => {
+    mockState().audit = manyEntries(30)
+    renderApp(<App />, { route: '/admin/audit', me: auditorMe })
+    const table = await screen.findByRole('table', { name: 'Audit log' })
+    await userEvent.click(within(table).getByRole('button', { name: 'When' }))
+    await waitFor(() => expect(auditRequests().at(-1)?.search).toContain('dir=asc'))
+    await waitFor(() => expect(within(table).getAllByRole('row')[1]).toHaveTextContent('person100@example.com'))
+    expect(screen.queryByRole('button', { name: 'Load older' })).not.toBeInTheDocument()
+    const firstPage = within(table).getAllByRole('row').length - 1
+    await userEvent.click(screen.getByRole('button', { name: 'Load newer' }))
+    await waitFor(() => expect(within(table).getAllByRole('row')).toHaveLength(31))
+    expect(auditRequests().at(-1)?.search).toContain(`after=${100 + firstPage - 1}`)
+    expect(auditRequests().at(-1)?.search).not.toContain('before=')
+  })
+
 })

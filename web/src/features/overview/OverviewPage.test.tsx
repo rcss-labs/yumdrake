@@ -12,6 +12,7 @@ import { chooseOption, selectedValue } from '../../test/select'
 import { AssistantContext } from '../assistant/context'
 
 const path = '/api/v1/analytics/overview'
+const bar = () => screen.getByRole('group', { name: 'Filter and sort' })
 
 function answer(over: Partial<Overview>, days = 14) {
   server.use(http.get(path, () => HttpResponse.json({ ...overviewFixture(days), ...over })))
@@ -134,18 +135,60 @@ describe('the filters', () => {
     await screen.findByRole('table', { name: 'Runs per day' })
     expect(requests.find((r) => r.path === path)?.search).toBe('?days=14')
     expect(location().search).toBe('')
-    expect(screen.getByRole('button', { name: 'All environments' })).toHaveAttribute('aria-pressed', 'true')
+    expect(within(bar()).queryByRole('button', { name: /^Label / })).not.toBeInTheDocument()
   })
 
   it('offers one option per label in the inventory and sends the choice in the request and the URL', async () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
     const { location } = renderApp(<OverviewPage />)
-    const group = await screen.findByRole('group', { name: 'Environment label' })
-    await waitFor(() => expect(within(group).getAllByRole('button')).toHaveLength(4))
-    expect(within(group).getAllByRole('button').map((b) => b.textContent)).toEqual(['All environments', 'dev', 'preprod', 'prod'])
-    await user.click(within(group).getByRole('button', { name: 'prod' }))
+    await screen.findByRole('table', { name: 'Runs per day' })
+    await user.click(within(bar()).getByRole('button', { name: 'Label' }))
+    const menu = within(screen.getByRole('dialog', { name: 'Label' }))
+    await waitFor(() => expect(menu.getAllByRole('checkbox').map((box) => box.closest('label')?.textContent?.trim())).toEqual(['dev', 'preprod', 'prod']))
+    await user.click(menu.getByRole('checkbox', { name: 'prod' }))
     await waitFor(() => expect(requests.some((r) => r.path === path && r.search.includes('label=prod'))).toBe(true))
     expect(location().search).toContain('label=prod')
+  })
+
+  it('narrows the tiles, the chart, the services and the three run tables by environment, job and who started the run', async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    const { location } = renderApp(<OverviewPage />)
+    await screen.findByRole('table', { name: 'Runs per day' })
+    const choose = async (filter: string, option: string) => {
+      await user.click(within(bar()).getByRole('button', { name: new RegExp(`^${filter}`) }))
+      await user.click(within(screen.getByRole('dialog', { name: filter })).getByRole('checkbox', { name: option }))
+      await user.keyboard('{Escape}')
+    }
+    await choose('Environment', 'prod-01')
+    await choose('Job', 'Billing service only')
+    await choose('Started by', 'Omer Katz')
+    await waitFor(() => expect(requests.some((r) => r.path === path && r.search.includes('by=3'))).toBe(true))
+    const asked = new URLSearchParams(requests.filter((r) => r.path === path).at(-1)!.search)
+    expect(asked.getAll('environment')).toEqual(['prod-01'])
+    expect(asked.getAll('job')).toEqual(['2'])
+    expect(asked.getAll('by')).toEqual(['3'])
+    expect(asked.get('days')).toBe('14')
+    const runRequests = requests.filter((r) => r.path === '/api/v1/runs').slice(-3).map((r) => new URLSearchParams(r.search))
+    for (const request of runRequests) {
+      expect(request.getAll('environment')).toEqual(['prod-01'])
+      expect(request.getAll('job')).toEqual(['2'])
+      expect(request.getAll('by')).toEqual(['3'])
+    }
+    expect(location().search).toBe('?environment=prod-01&job=2&by=3')
+  })
+
+  it('shows the number of runs in the bar and keeps the layout, with no sort menu and no search box', async () => {
+    answer({ runs: 36 })
+    renderApp(<OverviewPage />)
+    await screen.findByRole('table', { name: 'Runs per day' })
+    await waitFor(() => expect(within(bar()).getByRole('status')).toHaveTextContent('36 runs'))
+    expect(within(bar()).queryByRole('button', { name: /^Sort:/ })).not.toBeInTheDocument()
+    expect(within(bar()).queryByRole('searchbox')).not.toBeInTheDocument()
+    expect(screen.getByRole('group', { name: 'Filter and sort' }).compareDocumentPosition(tile('Runs')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    for (const heading of ['Runs per day', 'Job history', 'Running now', 'Needs attention', 'Services that failed most']) {
+      expect(screen.getByRole('heading', { name: heading })).toBeInTheDocument()
+    }
+    expect(screen.getByLabelText('Period')).toBeInTheDocument()
   })
 
   it('sends the period in the request and the URL', async () => {
@@ -213,15 +256,23 @@ function run(over: Partial<RunSummary> & { state: RunState }): RunSummary {
   }
 }
 
+const asked: URLSearchParams[] = []
+beforeEach(() => {
+  asked.length = 0
+})
+
 function answerRuns(rows: () => RunSummary[]) {
   server.use(
     http.get('/api/v1/runs', ({ request }) => {
       const params = new URL(request.url).searchParams
+      asked.push(params)
       const wanted = params.getAll('state')
       const before = Number(params.get('before') ?? Infinity)
       const limit = Math.min(Number(params.get('limit') ?? 50), 100)
+      const matches = (name: string, value: string | number) => params.getAll(name).length === 0 || params.getAll(name).includes(String(value))
       const runs = rows()
         .filter((r) => wanted.length === 0 || wanted.includes(r.state))
+        .filter((r) => matches('label', r.label) && matches('environment', r.environment) && matches('job', r.job_source_id) && matches('by', r.requested_by))
         .filter((r) => r.id < before)
         .sort((a, b) => b.id - a.id)
         .slice(0, limit)
@@ -466,6 +517,85 @@ describe('job history', () => {
     answerRuns(() => [])
     renderWithJob()
     expect(await screen.findByText('No runs yet')).toBeInTheDocument()
+  })
+})
+
+describe('the status filter', () => {
+  const runRequests = () => asked
+
+  it('sends the states of the chosen status to the overview and to Job history, and keeps only running runs in Running now', async () => {
+    answerRuns(() => [run({ id: 1, state: 'running' }), run({ id: 2, state: 'queued', environment: 'q-env' }), run({ id: 3, state: 'failed', finished_at: ago(minute) })])
+    renderWithJob('/?status=running')
+    const table = within(await screen.findByRole('table', { name: 'Running now' }))
+    expect(table.getAllByRole('row')).toHaveLength(2)
+    expect(table.queryByText('q-env')).not.toBeInTheDocument()
+    expect(new URLSearchParams(requests.find((r) => r.path === path)!.search).getAll('state')).toEqual(['queued', 'running', 'cancelling'])
+    await waitFor(() => expect(runRequests().some((request) => request.get('limit') === '30')).toBe(true))
+    const history = runRequests().find((request) => request.get('limit') === '30')!
+    expect(history.getAll('state')).toEqual(['queued', 'running', 'cancelling'])
+    const running = runRequests().find((request) => request.getAll('state').join() === 'running,cancelling')
+    expect(running).toBeDefined()
+  })
+
+  it('applies the status after the rule that a later success clears a failure', async () => {
+    answerRuns(() => [run({ id: 41, state: 'failed', finished_at: ago(10 * minute) }), run({ id: 42, state: 'succeeded', finished_at: ago(2 * minute) })])
+    renderWithJob('/?status=failed')
+    expect(await screen.findByText('Nothing needs attention')).toBeInTheDocument()
+    // The success is still read, so that it can clear the failure.
+    await waitFor(() => expect(runRequests().some((request) => request.getAll('state').includes('succeeded'))).toBe(true))
+    const attention = runRequests().find((request) => request.getAll('state').includes('succeeded') && request.getAll('state').includes('failed'))
+    expect(attention).toBeDefined()
+    expect(attention!.getAll('state')).toContain('succeeded')
+  })
+
+  it('keeps a failure that nothing cleared when the status is Failed, and hides it for another status', async () => {
+    answerRuns(() => [run({ id: 41, state: 'failed', finished_at: ago(10 * minute) })])
+    const failed = renderWithJob('/?status=failed')
+    expect(within(await screen.findByRole('table', { name: 'Needs attention' })).getAllByRole('row')).toHaveLength(2)
+    failed.unmount()
+    renderWithJob('/?status=succeeded')
+    expect(await screen.findByText('Nothing needs attention')).toBeInTheDocument()
+  })
+})
+
+describe('sorting the run tables', () => {
+  const rowsOf = (name: string) => within(screen.getByRole('table', { name })).getAllByRole('row').slice(1)
+  const header = (table: string, name: string) => within(screen.getByRole('table', { name: table })).getByRole('button', { name })
+
+  it('keeps the usual order until a header is clicked, then sorts the loaded rows without asking the server again', async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    answerRuns(() => [
+      run({ id: 1, state: 'failed', environment: 'b-env', finished_at: ago(5 * minute) }),
+      run({ id: 2, state: 'failed', environment: 'c-env', finished_at: ago(3 * minute) }),
+      run({ id: 3, state: 'failed', environment: 'a-env', finished_at: ago(4 * minute) }),
+    ])
+    renderWithJob()
+    await screen.findByRole('table', { name: 'Needs attention' })
+    await waitFor(() => expect(rowsOf('Needs attention')).toHaveLength(3))
+    expect(rowsOf('Needs attention').map((row) => row.textContent)).toEqual([expect.stringContaining('c-env'), expect.stringContaining('a-env'), expect.stringContaining('b-env')])
+    const before = asked.length
+    await user.click(header('Needs attention', 'Environment'))
+    expect(rowsOf('Needs attention').map((row) => row.textContent)).toEqual([expect.stringContaining('a-env'), expect.stringContaining('b-env'), expect.stringContaining('c-env')])
+    expect(within(screen.getByRole('table', { name: 'Needs attention' })).getByRole('columnheader', { name: 'Environment' })).toHaveAttribute('aria-sort', 'ascending')
+    await user.click(header('Needs attention', 'Environment'))
+    expect(rowsOf('Needs attention').map((row) => row.textContent)).toEqual([expect.stringContaining('c-env'), expect.stringContaining('b-env'), expect.stringContaining('a-env')])
+    expect(asked.length).toBe(before)
+  })
+
+  it('sorts Running now and Job history from their own headers', async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    answerRuns(() => [
+      run({ id: 1, state: 'running', environment: 'b-env', started_at: ago(2 * minute) }),
+      run({ id: 2, state: 'running', environment: 'a-env', started_at: ago(9 * minute) }),
+    ])
+    renderWithJob()
+    await waitFor(() => expect(rowsOf('Running now')).toHaveLength(2))
+    await user.click(header('Running now', 'Environment'))
+    expect(rowsOf('Running now')[0]).toHaveTextContent('a-env')
+    await user.click(header('Running now', 'Running for'))
+    expect(rowsOf('Running now')[0]).toHaveTextContent('a-env')
+    await user.click(header('Job history', 'Environment'))
+    expect(rowsOf('Job history')[0]).toHaveTextContent('a-env')
   })
 })
 

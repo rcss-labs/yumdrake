@@ -142,3 +142,6 @@
   color: var(--ink3);
   font-size: 14px;
 }
+.ov-bar {
+  flex: none;
+}

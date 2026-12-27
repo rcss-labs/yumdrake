@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom'
 import type { RunSummary } from '../../api/types'
 import { DataTable, legStatusLabels, ServiceStrip, Tag, Time, formatDuration } from '../../ui'
-import type { DataColumn } from '../../ui'
+import type { DataColumn, DataTableProps } from '../../ui'
 import { jobAddress } from '../jobs/folderPaths'
 import { RunStatusPill } from './RunStatusPill'
 import './runs.css'
@@ -56,11 +56,12 @@ function duration(run: RunSummary): string {
 }
 
 /** The runs of a job or of everything, one row each. `showJob` is false on a job's own history. */
-export function RunsTable({ runs, showJob }: { runs: RunSummary[]; showJob: boolean }) {
+export function RunsTable({ runs, showJob, sorting }: { runs: RunSummary[]; showJob: boolean; sorting?: DataTableProps<RunSummary>['sorting'] }) {
   const columns: DataColumn<RunSummary>[] = [
     {
       key: 'run',
       header: 'Run',
+      sortKey: 'run',
       render: (run) => (
         <>
           <Link to={`/runs/${run.id}`} className="mono">{`#${run.id}`}</Link>
@@ -73,12 +74,13 @@ export function RunsTable({ runs, showJob }: { runs: RunSummary[]; showJob: bool
         </>
       ),
     },
-    { key: 'status', header: 'Status', render: (run) => <RunStatusPill run={run} /> },
+    { key: 'status', header: 'Status', sortKey: 'status', render: (run) => <RunStatusPill run={run} /> },
   ]
   if (showJob) {
     columns.push({
       key: 'job',
       header: 'Job',
+      sortKey: 'job',
       render: (run) => <Link to={jobAddress(run.job_id)}>{run.job_name || run.job_id}</Link>,
     })
   }
@@ -86,6 +88,7 @@ export function RunsTable({ runs, showJob }: { runs: RunSummary[]; showJob: bool
     {
       key: 'environment',
       header: 'Environment',
+      sortKey: 'environment',
       className: 'runs-nowrap',
       render: (run) => (
         <>
@@ -97,6 +100,7 @@ export function RunsTable({ runs, showJob }: { runs: RunSummary[]; showJob: bool
     {
       key: 'started',
       header: 'Started',
+      sortKey: 'started',
       className: 'runs-nowrap',
       render: (run) => (
         <>
@@ -108,8 +112,8 @@ export function RunsTable({ runs, showJob }: { runs: RunSummary[]; showJob: bool
         </>
       ),
     },
-    { key: 'duration', header: 'Duration', className: 'runs-nowrap', render: duration },
+    { key: 'duration', header: 'Duration', sortKey: 'duration', className: 'runs-nowrap', render: duration },
     { key: 'failed', header: 'What failed', className: 'runs-failed-cell', render: (run) => <WhatFailed run={run} /> },
   )
-  return <DataTable label="Runs" columns={columns} rows={runs} rowKey={(run) => run.id} minWidth={showJob ? 1080 : 960} empty={null} />
+  return <DataTable label="Runs" columns={columns} rows={runs} sorting={sorting} rowKey={(run) => run.id} minWidth={showJob ? 1080 : 960} empty={null} />
 }
