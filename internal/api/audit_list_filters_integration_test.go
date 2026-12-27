@@ -92,6 +92,9 @@ func TestAuditListFiltersSearchesAndTotals(t *testing.T) {
 		t.Errorf("asc page 1: next_after = %v next_before = %v, want %d and null", page["next_after"], page["next_before"], id[1])
 	}
 	page = want(fmt.Sprintf("?dir=asc&limit=2&after=%d", id[1]), id[2], id[3])
+	if page["next_after"] != float64(id[3]) {
+		t.Errorf("asc page 2: next_after = %v, want %d", page["next_after"], id[3])
+	}
 	page = want(fmt.Sprintf("?dir=asc&limit=2&after=%d", id[3]), id[4])
 	if page["next_after"] != nil {
 		t.Errorf("asc last page next_after = %v, want null", page["next_after"])
