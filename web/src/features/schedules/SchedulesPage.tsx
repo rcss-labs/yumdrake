@@ -134,7 +134,7 @@ export function SchedulesPage() {
           )}
         </div>
       </div>
-      {all.length > 0 && (
+      {(all.length > 0 || list.filtered) && (
         <FilterBar list={list} rows={all} shown={rows.length} noun={['schedule', 'schedules']} searchLabel="Search by name, job or environment" />
       )}
       {failure && <Note tone="error">{failure}</Note>}

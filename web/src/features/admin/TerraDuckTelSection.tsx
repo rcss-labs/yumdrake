@@ -287,7 +287,7 @@ export function TerraDuckTelSection() {
       {remove.error && <Note tone="error">{errorMessage(remove.error)}</Note>}
       {connections.isPending && <Loading />}
       {connections.error && <ErrorState error={connections.error} onRetry={() => void connections.refetch()} />}
-      {connections.data && all.length > 0 && <FilterBar list={list} rows={all} shown={shown.length} noun={['connection', 'connections']} searchLabel="Search TerraDuckTel connections" />}
+      {connections.data && (all.length > 0 || list.filtered) && <FilterBar list={list} rows={all} shown={shown.length} noun={['connection', 'connections']} searchLabel="Search TerraDuckTel connections" />}
       {connections.data && (
         <Card flush>
           <DataTable

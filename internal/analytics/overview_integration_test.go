@@ -84,6 +84,7 @@ func (f *fixture) load(label string, days int) Overview {
 // started or has not finished; created defaults to started.
 type seed struct {
 	kind, state, job, env, label, endReason string
+	requester                               int64 // 0 for the fixture's own user
 	created                                 time.Time
 	started, finished, changed              *time.Time
 	legs                                    []seedLeg
@@ -114,10 +115,13 @@ func (f *fixture) add(s seed) int64 {
 	if s.created.IsZero() {
 		s.created = *s.started
 	}
+	if s.requester == 0 {
+		s.requester = f.userID
+	}
 	run := store.Run{
 		Kind: s.kind, JobSourceID: f.sourceID, JobID: s.job, JobSnapshot: []byte(`{}`), InventorySnapshotID: f.snapshotID,
 		Environment: s.env, Label: s.label, FolderID: f.folderID, Selection: []byte(`{}`),
-		State: "planned", RequestedBy: f.userID, Via: "web", CreatedAt: s.created,
+		State: "planned", RequestedBy: s.requester, Via: "web", CreatedAt: s.created,
 	}
 	var steps []store.RunStep
 	var legs []store.Leg
@@ -420,6 +424,45 @@ func TestAttentionExcludesFailuresFixedByALaterRun(t *testing.T) {
 	}
 	if !reflect.DeepEqual(summary, want) {
 		t.Errorf("Attention:\n got %q\nwant %q", summary, want)
+	}
+}
+
+func TestAttentionLetsALaterSuccessClearAFailureWhateverTheFilter(t *testing.T) {
+	f := newFixture(t, prodAndStaging...)
+	eve, err := store.CreateLocalUser(context.Background(), f.pool, "eve@example.com", "Eve", "local", "")
+	if err != nil {
+		t.Fatalf("CreateLocalUser: %v", err)
+	}
+	// deploy-api in prod-eu: Dana's failure, then Eve's success: cleared.
+	f.finished("failed", day(15, 9, 0), time.Minute, nil)
+	f.finished("succeeded", day(16, 9, 0), time.Minute, func(s *seed) { s.requester = eve.ID })
+	// deploy-web in prod-eu: Dana's failure that nothing cleared.
+	f.finished("failed", day(16, 10, 0), time.Minute, func(s *seed) { s.job = "deploy-web" })
+	// deploy-db in prod-eu: Eve's failure, not Dana's.
+	f.finished("failed", day(16, 11, 0), time.Minute, func(s *seed) { s.job, s.requester = "deploy-db", eve.ID })
+
+	failures := func(filter Filter) []string {
+		got, err := Load(context.Background(), f.pool, auth.Principal{}, filter, 7, now)
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		var jobs []string
+		for _, item := range got.Attention {
+			jobs = append(jobs, item.Job)
+		}
+		return jobs
+	}
+	bothOpen := []string{"deploy-db", "deploy-web"}
+	for name, filter := range map[string]Filter{
+		"a failed status": {States: []string{"failed"}},
+		"a label":         {Labels: []string{"prod"}},
+	} {
+		if got := failures(filter); !reflect.DeepEqual(got, bothOpen) {
+			t.Errorf("%s: Attention jobs = %q, want %q (the failure Eve's success cleared must stay cleared)", name, got, bothOpen)
+		}
+	}
+	if got, want := failures(Filter{RequestedBy: []int64{f.userID}}), []string{"deploy-web"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("started by Dana: Attention jobs = %q, want %q (the failure Eve's success cleared must stay cleared)", got, want)
 	}
 }
 

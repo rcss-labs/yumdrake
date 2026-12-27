@@ -108,11 +108,20 @@ function filterRows<Row>(rows: readonly Row[], fields: ListField<Row>[], view: L
 /** The rows a view shows, in its order. Rows that compare equal keep the order they came in. */
 export function applyListView<Row>(rows: readonly Row[], fields: ListField<Row>[], view: ListView, options: ApplyOptions<Row> = {}): Row[] {
   const left = filterRows(rows, fields, view, options)
-  const valueOf = fields.find((field) => field.key === view.sort.key)?.sort
+  const sortField = fields.find((field) => field.key === view.sort.key)
+  const valueOf = sortField?.sort
   if (!valueOf) return left
   const sign = view.sort.direction === 'asc' ? 1 : -1
+  const isInstant = sortField.kind === 'time' || sortField.kind === 'due'
+  // Times written with different offsets or precision do not sort as text; an empty or unreadable one has no place.
+  const sortValue = (row: Row) => {
+    const value = valueOf(row) ?? null
+    if (!isInstant || typeof value !== 'string') return value
+    const instant = Date.parse(value)
+    return Number.isNaN(instant) ? null : instant
+  }
   return left
-    .map((row) => ({ row, value: valueOf(row) ?? null }))
+    .map((row) => ({ row, value: sortValue(row) }))
     .sort((a, b) => {
       if (a.value === null || b.value === null) return Number(a.value === null) - Number(b.value === null)
       const order =

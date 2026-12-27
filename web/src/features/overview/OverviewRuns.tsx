@@ -184,8 +184,11 @@ export function RunningNow({ filter }: { filter: OverviewFilter }) {
 export function NeedsAttention({ filter }: { filter: OverviewFilter }) {
   const now = useNow()
   const query = useFinishedRuns(filter)
-  // The status is applied after the rule that a later success clears a failure, which needs the successes the status would hide.
-  const rows = needsAttention(query.data ?? [], now).filter((run) => filter.states.length === 0 || filter.states.includes(run.state))
+  // The people, labels and status are applied after the rule that a later success clears a failure, which needs the successes they would hide.
+  const rows = needsAttention(query.data ?? [], now)
+    .filter((run) => filter.people.length === 0 || filter.people.includes(run.requested_by))
+    .filter((run) => filter.labels.length === 0 || filter.labels.includes(run.label))
+    .filter((run) => filter.states.length === 0 || filter.states.includes(run.state))
   return (
     <Card flush className="ov-panel">
       <h2 className="ov-flush-title">Needs attention</h2>

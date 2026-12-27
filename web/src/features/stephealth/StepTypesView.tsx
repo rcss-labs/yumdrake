@@ -134,7 +134,7 @@ export function StepTypesView({ nav }: { nav: Navigation }) {
           <SectionHeader title="Step types" count={types.length}>
             <span className="sh-hint">Open a step type to see it per service or per job</span>
           </SectionHeader>
-          {types.length > 0 && (
+          {(types.length > 0 || list.filtered) && (
             <div className="sh-bar">
               <FilterBar list={list} rows={types} shown={rows.length} noun={['step type', 'step types']} searchLabel="Search step types" />
             </div>

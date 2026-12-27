@@ -225,7 +225,7 @@ export function ApprovalsPage() {
       {failure && <Note tone="error">{failure}</Note>}
       {approvals.isPending && <Loading />}
       {approvals.error && <ErrorState error={approvals.error} onRetry={() => void approvals.refetch()} />}
-      {rows.length > 0 && <FilterBar list={list} rows={rows} shown={shown.length} noun={['approval', 'approvals']} searchLabel="Search approvals" />}
+      {(rows.length > 0 || list.filtered) && <FilterBar list={list} rows={rows} shown={shown.length} noun={['approval', 'approvals']} searchLabel="Search approvals" />}
       {shownRuns.map((row) => (
         <ApprovalCard key={row.id} item={row.item!} onReject={setRejecting} />
       ))}

@@ -182,6 +182,29 @@ describe('JobsPage', () => {
     expect(within(jobRowOf('Backend and microservices')).getByText('Succeeded')).toBeInTheDocument()
   })
 
+  const lastRunChoices = async () => {
+    await userEvent.click(within(screen.getByRole('group', { name: 'Filter and sort' })).getByRole('button', { name: 'Last run' }))
+    return within(screen.getByRole('dialog', { name: 'Last run' })).getAllByRole('checkbox').map((box) => box.closest('label')?.textContent ?? '')
+  }
+
+  it('words the filter choice for jobs without a run like their rows: "No runs yet"', async () => {
+    renderJobs()
+    await openAllGroups()
+    await screen.findAllByText('No runs yet')
+    expect((await lastRunChoices()).filter((text) => text.startsWith('No '))).toEqual([expect.stringMatching(/^No runs yet/)])
+  })
+
+  it('words that choice "No recent runs" when older runs exist', async () => {
+    const template = mockState().runs.find((run) => run.id === 109)!
+    for (let index = 0; index < 100; index += 1) {
+      mockState().runs.push({ ...template, id: 400 + index })
+    }
+    renderJobs()
+    await openAllGroups()
+    await screen.findAllByText('No recent runs')
+    expect((await lastRunChoices()).filter((text) => text.startsWith('No '))).toEqual([expect.stringMatching(/^No recent runs/)])
+  })
+
   it('still lists the jobs when the runs cannot be loaded', async () => {
     failNext('GET', '/api/v1/runs', 500, 'internal')
     renderJobs()

@@ -385,7 +385,7 @@ export function AWSAccountsSection() {
       {editing && <EditForm key={editing.id} account={editing} onClose={() => setEditing(null)} />}
       {accounts.isPending && <Loading />}
       {accounts.error && <ErrorState error={accounts.error} onRetry={() => void accounts.refetch()} />}
-      {accounts.data && all.length > 0 && <FilterBar list={list} rows={all} shown={shown.length} noun={['account', 'accounts']} searchLabel="Search AWS accounts" />}
+      {accounts.data && (all.length > 0 || list.filtered) && <FilterBar list={list} rows={all} shown={shown.length} noun={['account', 'accounts']} searchLabel="Search AWS accounts" />}
       {accounts.data && (
         <Card flush>
           <DataTable

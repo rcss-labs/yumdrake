@@ -273,7 +273,7 @@ export function AssistantUsageTab({ usage, period, onOpenActivity, onOpenSetting
         </div>
       </div>
 
-      {view === 'people' && usage.people.length > 0 && (
+      {view === 'people' && (usage.people.length > 0 || list.filtered) && (
         <div className="usage-grid">
           <Card flush className="usage-table-card">
             <FilterBar list={list} rows={usage.people} shown={shownPeople.length} noun={['person', 'people']} searchLabel="Search people" />

@@ -256,7 +256,7 @@ function TokenList() {
           <p>{errorMessage(revoke.error)}</p>
         </div>
       )}
-      {tokens.data.tokens.length > 0 && (
+      {(tokens.data.tokens.length > 0 || list.filtered) && (
         <div className="tokens-bar">
           <FilterBar list={list} rows={tokens.data.tokens} shown={shown.length} noun={['token', 'tokens']} searchLabel="Search tokens" />
         </div>

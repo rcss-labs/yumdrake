@@ -169,6 +169,16 @@ describe('the audit log section', () => {
     expect(auditRequests().at(-1)?.search).toContain('q=105')
   })
 
+  it('keeps the bar, with the error under it, when a filtered request fails, so the filter can be reset', async () => {
+    mockState().audit = manyEntries(30)
+    failNext('GET', '/api/v1/admin/audit', 500, 'internal', 'The log is unavailable.')
+    renderApp(<App />, { route: '/admin/audit?actor=person1%40example.com', me: auditorMe })
+    expect(await screen.findByText('The log is unavailable.')).toBeInTheDocument()
+    expect(screen.getByRole('group', { name: 'Filter and sort' })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Reset' }))
+    expect(await screen.findByRole('table', { name: 'Audit log' })).toBeInTheDocument()
+  })
+
   it('keeps the search box, and its focus, while a search that matched nothing is cleared', async () => {
     renderApp(<App />, { route: '/admin/audit', me: auditorMe })
     await screen.findByRole('table', { name: 'Audit log' })

@@ -1,4 +1,5 @@
 import type { AccountSummary } from '../../api/types'
+import type { ListSort } from '../../ui'
 
 export const SEPARATOR = ' · '
 
@@ -16,4 +17,12 @@ export function AccountGroup({ account }: { account: AccountSummary }) {
       </span>
     </span>
   )
+}
+
+/** The accounts in the order their groups are laid out: the inventory's own, unless the list is sorted by Account. */
+export function orderAccounts<Account extends AccountSummary>(accounts: readonly Account[], sort: ListSort): Account[] {
+  if (sort.key !== 'account') return [...accounts]
+  const sign = sort.direction === 'asc' ? 1 : -1
+  const name = (account: Account) => account.name ?? account.aws_account
+  return [...accounts].sort((a, b) => sign * name(a).localeCompare(name(b), undefined, { sensitivity: 'base', numeric: true }))
 }

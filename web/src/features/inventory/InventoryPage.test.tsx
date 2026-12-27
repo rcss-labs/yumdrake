@@ -124,6 +124,14 @@ describe('the accounts tab', () => {
     expect(bodyRows(table).map((row) => within(row).getAllByRole('cell')[0]?.textContent).slice(1)).toEqual(['hetzner-03', 'hetzner-02', 'hetzner-01'])
   })
 
+  it('orders the account groups when sorted by Account', async () => {
+    showInventory('/inventory?accounts-sort=account&accounts-dir=desc')
+    const table = await environmentsTable()
+    const groups = () => bodyRows(table).map((row) => within(row).getAllByRole('cell')[0]?.textContent?.slice(0, 12)).filter((text) => /^\d{12}$/.test(text ?? ''))
+    // demo-prod, demo-dev, then the account without a name, which is shown by its id.
+    expect(groups()).toEqual(['333333333333', '111111111111', '222222222222'])
+  })
+
   it('keeps an account that has no environments, until a filter is on', async () => {
     const empty = { ...inventoryFixture.accounts[0]!, aws_account: '999999999999', name: 'demo-empty', environments: [] }
     server.use(http.get('/api/v1/inventory', () => HttpResponse.json({ ...inventoryFixture, accounts: [...inventoryFixture.accounts, empty] })))
@@ -586,6 +594,14 @@ describe('the services tab', () => {
     await user.keyboard('{Escape}')
     const rows = bodyRows(table).map((row) => within(row).getAllByRole('cell')[0]?.textContent)
     expect(rows).toEqual(['111111111111 · demo-dev · 3 environments', 'backend-api'])
+  })
+
+  it('orders the account groups when sorted by Account', async () => {
+    const { table } = await servicesTable('/inventory?tab=services&services-sort=account&services-dir=desc')
+    const groups = bodyRows(table)
+      .map((row) => within(row).getAllByRole('cell')[0]?.textContent?.slice(0, 12))
+      .filter((text) => /^\d{12}$/.test(text ?? ''))
+    expect(groups).toEqual(['333333333333', '111111111111', '222222222222'])
   })
 
   it('hides the group of an account none of whose environments has a service', async () => {

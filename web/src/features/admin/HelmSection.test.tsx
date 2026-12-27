@@ -170,6 +170,7 @@ describe('the Helm section: private repositories', () => {
     ]
     const user = userEvent.setup()
     await openSection()
+    await screen.findByRole('table', { name: 'Helm repositories' })
     const repoNames = () => within(screen.getByRole('table', { name: 'Helm repositories' })).getAllByRole('row').slice(1).map((row) => within(row).getAllByRole('cell')[0]?.textContent)
     expect(repoNames()).toEqual(['charts-internal', 'registry'])
     await user.click(within(screen.getByRole('group', { name: 'Filter and sort' })).getByRole('button', { name: 'Type' }))

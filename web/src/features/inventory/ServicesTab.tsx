@@ -5,7 +5,7 @@ import { Card, CodeBlock, FilterBar, SortHeader, useListView } from '../../ui'
 import type { ListField } from '../../ui'
 import { cx } from '../../ui/classnames'
 import { servicePath } from '../service/servicePath'
-import { AccountGroup, SEPARATOR } from './AccountGroup'
+import { AccountGroup, orderAccounts, SEPARATOR } from './AccountGroup'
 import { healthText, lambdaText, selectorText } from './ServiceInventoryBlock'
 import { environmentBlock } from './serviceYaml'
 import '../../ui/DataTable.css'
@@ -240,7 +240,7 @@ export function ServicesTab({ inventory }: { inventory: Inventory }) {
     row.position = position
   })
   const shownServices = list.apply(everyService)
-  const groups: AccountServices[] = inventory.accounts.flatMap((account) => {
+  const groups: AccountServices[] = orderAccounts(inventory.accounts, list.view.sort).flatMap((account) => {
     const services = shownServices.filter((row) => row.account === account)
     return services.length === 0 ? [] : [{ account, services }]
   })

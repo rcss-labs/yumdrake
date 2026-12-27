@@ -245,7 +245,7 @@ export function QueuePage() {
       <RefreshNote failed={query.isError} fetchedAt={query.dataUpdatedAt} />
       <Capacity queue={queue} />
       <Backlog queue={queue} asOf={query.dataUpdatedAt} />
-      {runRows.length + lockRows.length > 0 && (
+      {(runRows.length + lockRows.length > 0 || list.filtered) && (
         <FilterBar
           list={list}
           rows={[...runRows, ...lockRows]}

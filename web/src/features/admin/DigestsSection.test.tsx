@@ -51,6 +51,18 @@ describe('the weekly digests section', () => {
     expect(channels()).toEqual([...all].sort().reverse())
   })
 
+  it('filters and sorts by the writer the cell shows: the template while the assistant is off', async () => {
+    mockState().digests.assistant_available = false
+    const user = userEvent.setup()
+    await openSection()
+    expect(writtenByOf('#payments')).toBe('Template')
+    await user.click(within(screen.getByRole('group', { name: 'Filter and sort' })).getByRole('button', { name: 'Written by' }))
+    const menu = within(screen.getByRole('dialog', { name: 'Written by' }))
+    expect(menu.queryByRole('checkbox', { name: /^Assistant/ })).not.toBeInTheDocument()
+    await user.click(menu.getByRole('checkbox', { name: /^Template/ }))
+    expect(within(screen.getByRole('table', { name: 'Team digests' })).getByText('#payments')).toBeInTheDocument()
+  })
+
   it('saves a team\'s day, time and time zone', async () => {
     await openSection()
     await openEditor('#web')

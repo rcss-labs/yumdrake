@@ -41,6 +41,12 @@ const runsScope = (filter: OverviewFilter): RunsFilter => ({
   ...(filter.people.length > 0 ? { by: filter.people } : {}),
 })
 
+/** Only the job and the environment: they decide which later run clears a failure, so no one else's success may be left out. */
+const ruleScope = (filter: OverviewFilter): RunsFilter => ({
+  ...(filter.jobs.length > 0 ? { job: filter.jobs } : {}),
+  ...(filter.environments.length > 0 ? { environment: filter.environments } : {}),
+})
+
 /** The overview for a filter and a period in days. Keeps the old numbers while a new filter loads. */
 export function useOverview(filter: OverviewFilter, days: number) {
   const query = new URLSearchParams({ days: String(days) })
@@ -92,13 +98,14 @@ export function useRunningRuns(filter: OverviewFilter) {
 
 /**
  * The recent runs that ended badly or succeeded: pages back until a page ends before the 30-minute window.
- * The status filter is not sent: a later success must be read to clear a failure, and the page applies the status afterwards.
+ * Only the job and the environment are sent: a later success, by anyone, under any label or status, clears a failure,
+ * so the page applies the people, the labels and the status to the rows after that rule.
  */
 export function useFinishedRuns(filter: OverviewFilter) {
   return useQuery<RunSummary[], ApiError>({
-    queryKey: ['runs', 'overview', 'finished', { ...filter, states: [] }],
+    queryKey: ['runs', 'overview', 'finished', ruleScope(filter)],
     queryFn: () =>
-      readRuns(runsScope(filter), attentionStates, (page) => {
+      readRuns(ruleScope(filter), attentionStates, (page) => {
         const oldest = page[page.length - 1]
         return oldest === undefined || Date.now() - Date.parse(endedAt(oldest)) > attentionWindowMs
       }),

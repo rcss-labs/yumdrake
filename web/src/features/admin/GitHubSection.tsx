@@ -298,7 +298,7 @@ export function GitHubSection() {
       {editing && <EditForm key={editing.id} connection={editing} onClose={() => setEditing(null)} />}
       {connections.isPending && <Loading />}
       {connections.error && <ErrorState error={connections.error} onRetry={() => void connections.refetch()} />}
-      {connections.data && all.length > 0 && <FilterBar list={list} rows={all} shown={shown.length} noun={['connection', 'connections']} searchLabel="Search GitHub connections" />}
+      {connections.data && (all.length > 0 || list.filtered) && <FilterBar list={list} rows={all} shown={shown.length} noun={['connection', 'connections']} searchLabel="Search GitHub connections" />}
       {connections.data && (
         <Card flush>
           <DataTable

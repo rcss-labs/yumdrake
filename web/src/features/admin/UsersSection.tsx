@@ -56,7 +56,7 @@ export function UsersSection() {
   return (
     <div className="users-section">
       <Checkbox label="Show disabled users" checked={showDisabled} onChange={(event) => setShowDisabled(event.target.checked)} />
-      {visible.length > 0 && <FilterBar list={list} rows={visible} shown={shown.length} noun={['user', 'users']} searchLabel="Search users" />}
+      {(visible.length > 0 || list.filtered) && <FilterBar list={list} rows={visible} shown={shown.length} noun={['user', 'users']} searchLabel="Search users" />}
       <UsersTable users={shown} list={list} canCreate={me.admin} onEditGroups={setEditingId} />
       {editing && <GroupEditor key={editing.id} user={editing} onClose={() => setEditingId(null)} />}
       {me.admin && <CreateUserForm />}

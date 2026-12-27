@@ -64,15 +64,22 @@ export function calendarRows(data: CalendarResponse): CalendarRow[] {
   ]
 }
 
-/** Keeps the rows of the chosen environments and labels. A change window that names a label reaches every environment with it. */
-export function keepChosen(rows: CalendarRow[], environments: string[], labels: string[], inventory: EnvironmentSummary[]): CalendarRow[] {
-  const labelOfEnvironment = new Map(inventory.map((item) => [item.name, item.label]))
-  const environmentsOfLabel = (label: string) => inventory.filter((item) => item.label === label).map((item) => item.name)
+/**
+ * Keeps the rows of the chosen environments and labels. A change window that names a label reaches every environment with it.
+ * Without the inventory (`null`: it could not be read) the environment of a window that names only a label, and the label of an
+ * entry that names only an environment, cannot be told: such an entry stays rather than being dropped on a guess.
+ */
+export function keepChosen(rows: CalendarRow[], environments: string[], labels: string[], inventory: EnvironmentSummary[] | null): CalendarRow[] {
+  const known = inventory ?? []
+  const labelOfEnvironment = new Map(known.map((item) => [item.name, item.label]))
+  const environmentsOfLabel = (label: string) => known.filter((item) => item.label === label).map((item) => item.name)
   return rows.filter((row) => {
+    const envsUnknown = inventory === null && row.environment === ''
+    const labelsUnknown = inventory === null && row.label === ''
     const envs = row.environment === '' ? environmentsOfLabel(row.label) : [row.environment]
     const labelsOfRow = row.label === '' ? [labelOfEnvironment.get(row.environment) ?? ''] : [row.label]
-    if (environments.length > 0 && !envs.some((name) => environments.includes(name))) return false
-    return labels.length === 0 || labelsOfRow.some((name) => labels.includes(name))
+    if (environments.length > 0 && !envsUnknown && !envs.some((name) => environments.includes(name))) return false
+    return labels.length === 0 || labelsUnknown || labelsOfRow.some((name) => labels.includes(name))
   })
 }
 

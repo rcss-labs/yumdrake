@@ -324,7 +324,7 @@ function RepositoriesCard() {
       {remove.error && <Note tone="error">{errorMessage(remove.error)}</Note>}
       {repositories.isPending && <Loading />}
       {repositories.error && <ErrorState error={repositories.error} onRetry={() => void repositories.refetch()} />}
-      {repositories.data && all.length > 0 && <FilterBar list={list} rows={all} shown={shown.length} noun={['repository', 'repositories']} searchLabel="Search Helm repositories" />}
+      {repositories.data && (all.length > 0 || list.filtered) && <FilterBar list={list} rows={all} shown={shown.length} noun={['repository', 'repositories']} searchLabel="Search Helm repositories" />}
       {repositories.data && (
         <Card flush>
           <DataTable

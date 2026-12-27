@@ -329,7 +329,7 @@ export function SecretsSection({ readOnly = false }: { readOnly?: boolean }) {
         </Card>
       )}
       <Card>
-        {secrets.data.secrets.length > 0 && (
+        {(secrets.data.secrets.length > 0 || list.filtered) && (
           <div className="secrets-bar">
             <FilterBar list={list} rows={secrets.data.secrets} shown={shown.length} noun={['secret', 'secrets']} searchLabel="Search secrets" />
           </div>

@@ -22,7 +22,7 @@ export const statusOptions: ListOption[] = [
 ]
 
 /** The states of the chosen statuses together; a value that is no status is ignored. */
-export const statesOfStatuses = (chosen: string[] | undefined): RunState[] => (chosen ?? []).flatMap((value) => statesByStatus[value] ?? [])
+export const statesOfStatuses = (chosen: string[] | undefined): RunState[] => (chosen ?? []).flatMap((value) => (Object.hasOwn(statesByStatus, value) ? statesByStatus[value]! : []))
 
 export const defaultRunSort = { key: 'started', direction: 'desc' } as const
 

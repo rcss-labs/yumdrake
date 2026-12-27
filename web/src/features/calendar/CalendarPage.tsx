@@ -43,7 +43,7 @@ export function CalendarPage() {
   const environments = inventory.data?.environments ?? []
   const labels = [...new Set(environments.map((item) => item.label))].sort()
   const loaded = calendar.data
-  const rows = loaded ? keepChosen(calendarRows(loaded), severalOf(chosenEnvironments), severalOf(chosenLabels), environments) : []
+  const rows = loaded ? keepChosen(calendarRows(loaded), severalOf(chosenEnvironments), severalOf(chosenLabels), inventory.isError ? null : environments) : []
   const jobTitles = new Map(
     rows.flatMap((row) =>
       row.source.type === 'run' || row.source.type === 'occurrence'
