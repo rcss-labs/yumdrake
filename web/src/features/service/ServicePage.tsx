@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { ApiError } from '../../api/error'
 import { useApiGet, useCan } from '../../api/hooks'
@@ -6,8 +6,8 @@ import { useAssistant, useFeatureOn } from '../assistant/context'
 import { S } from '../assistant/strings'
 import type { RunDetail, ServiceConfigItem,ServiceDeployment, ServiceEnvironmentRunning, ServicePage as ServicePageBody } from '../../api/types'
 import { NotFound } from '../../shell/NotFound'
-import { Button, Card, ConfirmDialog, DataTable, ErrorState, Facts, Loading, Note, PageHeader, StatusPill, Tag, Time, relativeTime } from '../../ui'
-import type { DataColumn } from '../../ui'
+import { Button, Card, ConfirmDialog, DataTable, ErrorState, Facts, FilterBar, Loading, Note, PageHeader, StatusPill, Tag, Time, relativeTime, statusLabel, statusRank, useListView, usualOrder, usualSort } from '../../ui'
+import type { DataColumn, ListField } from '../../ui'
 import { ServiceInventoryBlock } from '../inventory/ServiceInventoryBlock'
 import { useRestoreRun } from '../runs/actions'
 import { restoreDialogCopy } from '../runs/restoreCopy'
@@ -19,22 +19,43 @@ interface ConfigRow extends ServiceConfigItem {
   environment: string
 }
 
+/** The most the server sends of each history (internal/api/services.go). */
+const historyLimit = 50
+
+const deploymentFields: ListField<ServiceDeployment>[] = [
+  { key: 'run', label: 'Run', kind: 'number', sort: (row) => row.run_id },
+  { key: 'environment', label: 'Environment', values: (row) => row.environment, sort: (row) => row.environment },
+  { key: 'version', label: 'Version', values: (row) => row.version, sort: (row) => row.version },
+  { key: 'state', label: 'State', kind: 'status', values: (row) => row.state, valueLabel: (value) => statusLabel(value as ServiceDeployment['state']), sort: (row) => statusRank(row.state) },
+  { key: 'at', label: 'When', kind: 'time', time: (row) => row.at, sort: (row) => row.at },
+  { key: 'by', label: 'By', values: (row) => row.by, sort: (row) => row.by },
+]
+
+const configFields: ListField<ConfigRow>[] = [
+  { key: 'run', label: 'Run', kind: 'number', sort: (row) => row.run_id },
+  { key: 'environment', label: 'Environment', values: (row) => row.environment, sort: (row) => row.environment },
+  { key: 'file', label: 'File', sort: (row) => row.name },
+  { key: 'kind', label: 'Kind', values: (row) => row.kind, sort: (row) => row.kind },
+  { key: 'checksum', label: 'Checksum', sort: (row) => row.checksum },
+]
+
 const runLink = (runId: number) => <Link to={`/runs/${runId}`}>#{runId}</Link>
 
 const deploymentColumns: DataColumn<ServiceDeployment>[] = [
-  { key: 'run', header: 'Run', render: (row) => runLink(row.run_id) },
-  { key: 'environment', header: 'Environment', render: (row) => <span className="mono">{row.environment}</span> },
-  { key: 'version', header: 'Version', render: (row) => <span className="mono">{row.version}</span> },
-  { key: 'state', header: 'State', render: (row) => <StatusPill status={row.state} /> },
-  { key: 'at', header: 'When', className: 'svc-nowrap', render: (row) => <Time iso={row.at} /> },
-  { key: 'by', header: 'By', render: (row) => row.by },
+  { key: 'run', sortKey: 'run', header: 'Run', render: (row) => runLink(row.run_id) },
+  { key: 'environment', sortKey: 'environment', header: 'Environment', render: (row) => <span className="mono">{row.environment}</span> },
+  { key: 'version', sortKey: 'version', header: 'Version', render: (row) => <span className="mono">{row.version}</span> },
+  { key: 'state', sortKey: 'state', header: 'State', render: (row) => <StatusPill status={row.state} /> },
+  { key: 'at', sortKey: 'at', header: 'When', className: 'svc-nowrap', render: (row) => <Time iso={row.at} /> },
+  { key: 'by', sortKey: 'by', header: 'By', render: (row) => row.by },
 ]
 
 const configColumns: DataColumn<ConfigRow>[] = [
-  { key: 'run', header: 'Run', render: (row) => runLink(row.run_id) },
-  { key: 'environment', header: 'Environment', render: (row) => <span className="mono">{row.environment}</span> },
+  { key: 'run', sortKey: 'run', header: 'Run', render: (row) => runLink(row.run_id) },
+  { key: 'environment', sortKey: 'environment', header: 'Environment', render: (row) => <span className="mono">{row.environment}</span> },
   {
     key: 'file',
+    sortKey: 'file',
     header: 'File',
     render: (row) => (
       <span className="mono" title={row.destination}>
@@ -42,7 +63,7 @@ const configColumns: DataColumn<ConfigRow>[] = [
       </span>
     ),
   },
-  { key: 'checksum', header: 'Checksum', render: (row) => <span className="mono">{row.checksum}</span> },
+  { key: 'checksum', sortKey: 'checksum', header: 'Checksum', render: (row) => <span className="mono">{row.checksum}</span> },
 ]
 
 function Restore({ serviceName, runId }: { serviceName: string; runId: number }) {
@@ -139,6 +160,11 @@ export function ServicePage() {
   const { name = '' } = useParams()
   const mayViewInventory = useCan()('view_inventory')
   const query = useApiGet<ServicePageBody>(['services', name], `/api/v1/services/${encodeURIComponent(name)}`, { enabled: name !== '' })
+  // The server sends the deployments in the order it means them; that stays the order until a person sorts.
+  const sentDeployments = query.data?.deployments
+  const deploymentListFields = useMemo(() => [usualOrder(sentDeployments ?? []), ...deploymentFields], [sentDeployments])
+  const deploymentList = useListView({ fields: deploymentListFields, defaultSort: usualSort, prefix: 'deploys-', text: (row) => `#${row.run_id}` })
+  const configList = useListView({ fields: configFields, defaultSort: { key: 'run', direction: 'desc' }, prefix: 'config-', text: (row) => `#${row.run_id} ${row.destination}` })
 
   if (query.isPending) return <Loading />
   if (query.isError) {
@@ -151,6 +177,11 @@ export function ServicePage() {
   const configRows: ConfigRow[] = page.config.flatMap((change) =>
     change.items.map((item) => ({ ...item, run_id: change.run_id, environment: change.environment })),
   )
+
+  const shownDeployments = deploymentList.apply(page.deployments)
+  const shownConfig = configList.apply(configRows)
+  const cut = (count: number) =>
+    count >= historyLimit && <p className="svc-empty">{`Showing the newest ${historyLimit}; the search, filters and sort work on these.`}</p>
 
   return (
     <>
@@ -184,25 +215,39 @@ export function ServicePage() {
       </div>
       <Card flush className="svc-section">
         <h2 className="svc-title">Deployments</h2>
+        {page.deployments.length > 0 && (
+          <div className="svc-bar">
+            <FilterBar list={deploymentList} rows={page.deployments} shown={shownDeployments.length} noun={['deployment', 'deployments']} searchLabel="Search deployments" />
+          </div>
+        )}
         <DataTable
           label="Deployments"
+          sorting={deploymentList.sorting}
           columns={deploymentColumns}
-          rows={page.deployments}
+          rows={shownDeployments}
           rowKey={(row) => row.leg_id}
           minWidth={560}
-          empty={<p className="svc-empty">No deployments yet</p>}
+          empty={<p className="svc-empty">{deploymentList.filtered ? 'No deployment matches the filters' : 'No deployments yet'}</p>}
         />
+        {cut(page.deployments.length)}
       </Card>
       <Card flush className="svc-section">
         <h2 className="svc-title">Config history</h2>
+        {configRows.length > 0 && (
+          <div className="svc-bar">
+            <FilterBar list={configList} rows={configRows} shown={shownConfig.length} noun={['change', 'changes']} searchLabel="Search config history" />
+          </div>
+        )}
         <DataTable
           label="Config history"
+          sorting={configList.sorting}
           columns={configColumns}
-          rows={configRows}
+          rows={shownConfig}
           rowKey={(row) => `${row.run_id}:${row.environment}:${row.kind}:${row.name}:${row.destination}`}
           minWidth={560}
-          empty={<p className="svc-empty">No config changes recorded</p>}
+          empty={<p className="svc-empty">{configList.filtered ? 'No config change matches the filters' : 'No config changes recorded'}</p>}
         />
+        {cut(page.config.length)}
       </Card>
       {mayViewInventory && (
         <section className="svc-section" aria-labelledby="svc-inventory">

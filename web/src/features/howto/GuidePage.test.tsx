@@ -57,7 +57,7 @@ describe('the guide reader', () => {
   it('puts the guides of the group behind a toggle that reports whether it is open', async () => {
     const user = userEvent.setup()
     renderApp(<App />, { route: '/how-to/deploy-from-the-web' })
-    const toggle = await screen.findByRole('button', { name: 'Start here \u00b7 4 guides' })
+    const toggle = await screen.findByRole('button', { name: 'Start here \u00b7 5 guides' })
     const list = screen.getByRole('navigation', { name: 'Guides in this group' })
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
     expect(toggle).toHaveAttribute('aria-controls', list.id)
@@ -97,9 +97,9 @@ describe('the guide reader', () => {
   })
 
   it('links to the previous and the next guide in catalog order, across groups', async () => {
-    renderApp(<App />, { route: '/how-to/find-anything-with-the-keyboard' })
+    renderApp(<App />, { route: '/how-to/filter-and-sort-a-list' })
     const pager = within(await screen.findByRole('navigation', { name: 'Previous and next guide' }))
-    expect(pager.getByRole('link', { name: /Previous.*Deploy from the CLI or a pipeline/ })).toHaveAttribute('href', '/how-to/deploy-from-the-cli-or-a-pipeline')
+    expect(pager.getByRole('link', { name: /Previous.*Find anything with the keyboard/ })).toHaveAttribute('href', '/how-to/find-anything-with-the-keyboard')
     expect(pager.getByRole('link', { name: /Next.*Deploy a frontend/ })).toHaveAttribute('href', '/how-to/deploy-a-frontend')
   })
 

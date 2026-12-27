@@ -441,3 +441,10 @@
     grid-column: 1;
   }
 }
+
+/* Filter and sort of the guides, above the groups. */
+.dh-controls {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 12px;
+}

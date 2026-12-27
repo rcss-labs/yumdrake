@@ -23,6 +23,22 @@ function groupNames(table: HTMLElement) {
 }
 
 describe('one step type', () => {
+  it('drops the list filters of the groups and runs when it is grouped another way, and those of the runs when a group is opened', async () => {
+    const user = userEvent.setup()
+    const { location } = renderType('use=verify&groups-q=back&runs-q=old')
+    const table = await screen.findByRole('table', { name: 'verify by service' })
+    await user.click(within(table).getByRole('link', { name: 'backend-api' }))
+    await waitFor(() => expect(location().search).toContain('group=backend-api'))
+    expect(location().search).not.toContain('runs-q')
+    expect(location().search).toContain('groups-q=back')
+    await user.click(screen.getByRole('navigation', { name: 'Breadcrumb' }).querySelector('a[href*="use=verify"]') as HTMLElement)
+    await screen.findByRole('table', { name: 'verify by service' })
+    await user.click(within(screen.getByRole('group', { name: 'Group by' })).getByRole('button', { name: 'By job' }))
+    await waitFor(() => expect(location().search).toContain('by=job'))
+    expect(location().search).not.toContain('groups-q')
+    expect(location().search).not.toContain('runs-')
+  })
+
   it('has a breadcrumb back to the step types and a flaky tag in the title', async () => {
     renderType('use=verify&label=prod')
     await screen.findByRole('table', { name: 'verify by service' })
@@ -67,6 +83,22 @@ describe('one step type', () => {
     expect(link.searchParams.get('use')).toBe('verify')
     expect(link.searchParams.get('group')).toBe('backend-api')
     expect(link.searchParams.get('days')).toBe('7')
+  })
+
+  it('sorts the services from the bar and filters them by flaky', async () => {
+    const user = userEvent.setup()
+    renderType()
+    const table = await screen.findByRole('table', { name: 'verify by service' })
+    await user.click(screen.getByRole('button', { name: /^Sort:/ }))
+    await user.click(screen.getByRole('radio', { name: 'Service' }))
+    await user.keyboard('{Escape}')
+    expect(groupNames(table)).toEqual(['backend-api', 'worker'])
+    await user.click(within(table).getByRole('button', { name: 'Service' }))
+    expect(groupNames(table)).toEqual(['worker', 'backend-api'])
+    await user.click(screen.getByRole('button', { name: 'Flaky' }))
+    await user.click(within(screen.getByRole('dialog', { name: 'Flaky' })).getByRole('checkbox', { name: /^Flaky/ }))
+    expect(screen.getByRole('status')).toHaveTextContent(/1 of 2 services/)
+    expect(groupNames(table)).toEqual(['backend-api'])
   })
 
   it('switches between by service and by job and keeps it in the URL', async () => {

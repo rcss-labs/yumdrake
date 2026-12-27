@@ -3,8 +3,8 @@ import type { FormEvent } from 'react'
 import { errorMessage } from '../../api/client'
 import type { ApiError } from '../../api/error'
 import type { AwsAccount, AwsCredentialInput, AwsCredentialView, AwsMethod } from '../../api/types'
-import { Button, Card, DataTable, EmptyState, ErrorState, Field, Loading, Select, TextInput } from '../../ui'
-import type { DataColumn } from '../../ui'
+import { Button, Card, DataTable, EmptyState, ErrorState, Field, FilterBar, Loading, Select, TextInput, useListView } from '../../ui'
+import type { DataColumn, ListField } from '../../ui'
 import {
   fieldForMessage,
   useAwsAccounts,
@@ -22,6 +22,18 @@ const testFailureWords: Record<string, string> = {
   SignatureDoesNotMatch: 'The secret access key does not match the access key ID',
   ExpiredToken: 'The credentials have expired',
 }
+
+const methodWords: Record<string, string> = { role: 'Role', key: 'Access key' }
+
+const accountFields: ListField<AwsAccount>[] = [
+  { key: 'name', label: 'Name', sort: (account) => account.name },
+  { key: 'id', label: 'Account ID', sort: (account) => account.account_id },
+  { key: 'discovery', label: 'Discovery', values: (account) => account.discovery.method, valueLabel: (value) => methodWords[value] ?? value, sort: (account) => methodWords[account.discovery.method] },
+  { key: 'deploy', label: 'Deployment', values: (account) => account.deploy.method, valueLabel: (value) => methodWords[value] ?? value, sort: (account) => methodWords[account.deploy.method] },
+  { key: 'environment', label: 'Environment', values: (account) => account.environments, empty: 'None yet' },
+  { key: 'environmentcount', label: 'Number of environments', kind: 'number', sort: (account) => account.environments.length },
+]
+const accountText = (account: AwsAccount) => `${account.name} ${account.account_id}`
 
 function describeCredential(view: AwsCredentialView) {
   if (view.method === 'role') {
@@ -317,6 +329,9 @@ export function AWSAccountsSection() {
   const accounts = useAwsAccounts()
   const [formOpen, setFormOpen] = useState(false)
   const [editing, setEditing] = useState<AwsAccount | null>(null)
+  const list = useListView({ fields: accountFields, defaultSort: { key: 'name', direction: 'asc' }, text: accountText })
+  const all = accounts.data?.accounts ?? []
+  const shown = list.apply(all)
 
   function openEdit(account: AwsAccount) {
     setFormOpen(false)
@@ -324,15 +339,16 @@ export function AWSAccountsSection() {
   }
 
   const columns: DataColumn<AwsAccount>[] = [
-    { key: 'name', header: 'Name', render: (account) => <span className="conn-name">{account.name}</span> },
+    { key: 'name', header: 'Name', sortKey: 'name', render: (account) => <span className="conn-name">{account.name}</span> },
     // Second, so the Test action is visible without scrolling the wide table sideways.
     { key: 'test', header: 'Connection', render: (account) => <TestCell account={account} /> },
-    { key: 'id', header: 'Account ID', render: (account) => <span className="mono">{account.account_id}</span> },
-    { key: 'discovery', header: 'Discovery connects with', render: (account) => describeCredential(account.discovery) },
-    { key: 'deploy', header: 'Deployment connects with', render: (account) => describeCredential(account.deploy) },
+    { key: 'id', header: 'Account ID', sortKey: 'id', render: (account) => <span className="mono">{account.account_id}</span> },
+    { key: 'discovery', header: 'Discovery connects with', sortKey: 'discovery', render: (account) => describeCredential(account.discovery) },
+    { key: 'deploy', header: 'Deployment connects with', sortKey: 'deploy', render: (account) => describeCredential(account.deploy) },
     {
       key: 'environments',
       header: 'Used by environments',
+      sortKey: 'environmentcount',
       render: (account) => (account.environments.length === 0 ? 'None yet' : account.environments.join(', ')),
     },
     {
@@ -369,18 +385,24 @@ export function AWSAccountsSection() {
       {editing && <EditForm key={editing.id} account={editing} onClose={() => setEditing(null)} />}
       {accounts.isPending && <Loading />}
       {accounts.error && <ErrorState error={accounts.error} onRetry={() => void accounts.refetch()} />}
+      {accounts.data && all.length > 0 && <FilterBar list={list} rows={all} shown={shown.length} noun={['account', 'accounts']} searchLabel="Search AWS accounts" />}
       {accounts.data && (
         <Card flush>
           <DataTable
             label="AWS accounts"
             columns={columns}
-            rows={accounts.data.accounts}
+            rows={shown}
             rowKey={(account) => account.id}
             minWidth={880}
+            sorting={list.sorting}
             empty={
-              <EmptyState title="No AWS accounts are connected">
-                Connect an account so Yumdrake can discover and deploy services in it.
-              </EmptyState>
+              list.filtered ? (
+                <EmptyState title="No accounts match" />
+              ) : (
+                <EmptyState title="No AWS accounts are connected">
+                  Connect an account so Yumdrake can discover and deploy services in it.
+                </EmptyState>
+              )
             }
           />
         </Card>

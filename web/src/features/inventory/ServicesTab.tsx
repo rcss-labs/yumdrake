@@ -1,7 +1,8 @@
-import { Fragment, useState } from 'react'
+import { Fragment } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import type { EnvFile, Inventory, ServiceEnvironment, ServiceSummary, Toml } from '../../api/types'
-import { Card, CodeBlock, SearchBox } from '../../ui'
+import { Card, CodeBlock, FilterBar, SortHeader, useListView } from '../../ui'
+import type { ListField } from '../../ui'
 import { cx } from '../../ui/classnames'
 import { servicePath } from '../service/servicePath'
 import { AccountGroup, SEPARATOR } from './AccountGroup'
@@ -22,7 +23,39 @@ interface AccountServices {
   services: { service: ServiceSummary; environments: string[] }[]
 }
 
+/** A service in one account: what the list filters, sorts and shows one row for. */
+interface ServiceListRow {
+  account: Account
+  service: ServiceSummary
+  environments: string[]
+  position: number
+}
+
 const COLUMN_COUNT = 6
+
+const accountName = (account: Account) => account.name ?? account.aws_account
+
+/** The kinds of AWS resource a service's blocks in these environments use. */
+const resourceKinds: [string, (block: ServiceEnvironment) => boolean][] = [
+  ['ECS', (block) => block.ecs_service !== ''],
+  ['EC2', (block) => Boolean(block.ec2)],
+  ['RDS', (block) => Boolean(block.rds)],
+  ['Auto Scaling', (block) => Boolean(block.asg)],
+  ['Lambda', (block) => Boolean(block.lambda)],
+  ['EventBridge', (block) => Boolean(block.events)],
+]
+
+const resourcesOf = (row: ServiceListRow) =>
+  resourceKinds.filter(([, uses]) => row.environments.some((environment) => uses(row.service.blocks[environment]!))).map(([name]) => name)
+
+const fields: ListField<ServiceListRow>[] = [
+  { key: 'position', label: 'As in git', kind: 'order', sort: (row) => row.position },
+  { key: 'name', label: 'Service', sort: (row) => row.service.name },
+  { key: 'environment', label: 'Environment', values: (row) => row.environments, sort: (row) => row.environments[0] },
+  { key: 'account', label: 'Account', values: (row) => accountName(row.account), sort: (row) => accountName(row.account) },
+  { key: 'resource', label: 'Resource', values: resourcesOf, empty: 'None', sort: (row) => resourcesOf(row).join(', ') || null },
+  { key: 'envcount', label: 'Number of environments', kind: 'number', sort: (row) => row.environments.length },
+]
 
 function shortEcs(value: string) {
   const at = value.indexOf('service/')
@@ -189,16 +222,26 @@ function resolveAccount(groups: AccountServices[], params: URLSearchParams) {
 
 export function ServicesTab({ inventory }: { inventory: Inventory }) {
   const [params, setParams] = useSearchParams()
-  const [search, setSearch] = useState('')
-  const needle = search.trim().toLowerCase()
+  const list = useListView({
+    fields,
+    defaultSort: { key: 'position', direction: 'asc' },
+    prefix: 'services-',
+    text: (row) => row.service.name,
+  })
 
   // Per account, the services that have a block in one of its environments (environments in the account's order).
-  const groups: AccountServices[] = inventory.accounts.flatMap((account) => {
-    const services = inventory.services.flatMap((service) => {
+  const everyService: ServiceListRow[] = inventory.accounts.flatMap((account) =>
+    inventory.services.flatMap((service) => {
       const environments = account.environments.filter((environment) => service.blocks[environment])
-      if (environments.length === 0 || !service.name.toLowerCase().includes(needle)) return []
-      return [{ service, environments }]
-    })
+      return environments.length === 0 ? [] : [{ account, service, environments, position: 0 }]
+    }),
+  )
+  everyService.forEach((row, position) => {
+    row.position = position
+  })
+  const shownServices = list.apply(everyService)
+  const groups: AccountServices[] = inventory.accounts.flatMap((account) => {
+    const services = shownServices.filter((row) => row.account === account)
     return services.length === 0 ? [] : [{ account, services }]
   })
 
@@ -238,25 +281,36 @@ export function ServicesTab({ inventory }: { inventory: Inventory }) {
 
   return (
     <Card flush className="inv-services-card">
-      <div className="inv-search">
-        <SearchBox label="Find a service" value={search} onChange={setSearch} />
+      <div className="inv-bar">
+        <FilterBar list={list} rows={everyService} shown={shownServices.length} noun={['service', 'services']} searchLabel="Find a service" />
       </div>
       {groups.length === 0 ? (
         <p className="inv-empty">
           <strong>No service matches</strong>
           <br />
-          Clear the search to see every service.
+          Clear the search and the filters to see every service.
         </p>
       ) : (
         <div className="ui-table-scroll">
           <table className="ui-table inv-services-table" aria-label="Services by account" style={{ minWidth: 760 }}>
             <thead>
               <tr>
-                {['Service', 'Environment', 'ECS service', 'ECR repository', 'Env files', 'TOML files'].map((header) => (
-                  <th key={header} scope="col">
-                    {header}
-                  </th>
-                ))}
+                {[
+                  ['Service', 'name'],
+                  ['Environment', 'environment'],
+                  ['ECS service', undefined],
+                  ['ECR repository', undefined],
+                  ['Env files', undefined],
+                  ['TOML files', undefined],
+                ].map(([header, sortKey]) =>
+                  sortKey ? (
+                    <SortHeader key={header} header={header} sortKey={sortKey} sorting={list.sorting} />
+                  ) : (
+                    <th key={header} scope="col">
+                      {header}
+                    </th>
+                  ),
+                )}
               </tr>
             </thead>
             <tbody>

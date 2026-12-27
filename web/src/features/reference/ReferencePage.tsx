@@ -4,9 +4,18 @@ import { isRecent } from '../../docs/catalog'
 import { guideBySlug, guidesUsing, referenceById, referenceDocs, resolveDocLink, type ReferenceDoc, type ReferenceSection } from '../../docs/documents'
 import { DocsNotFound, NewTag, shortDate, useSlashFocus } from '../../docs/DocsParts'
 import { searchReference } from '../../docs/search'
-import { Button, SearchBox } from '../../ui'
+import { Button, SearchBox, SectionControls, applyListView, useListView, type ListField, type SectionChoice } from '../../ui'
 import { Markdown, markdownHeadings } from '../../ui/Markdown'
 import './reference.css'
+
+const referenceFields: ListField<ReferenceDoc>[] = [
+  { key: 'order', label: 'As in the docs', kind: 'order', sort: (entry) => referenceDocs.indexOf(entry) },
+  { key: 'name', label: 'Name', sort: (entry) => entry.id },
+  { key: 'kind', label: 'Kind', values: (entry) => entry.kind },
+  { key: 'category', label: 'Category', values: (entry) => entry.category },
+  { key: 'added', label: 'Added', kind: 'time', time: (entry) => entry.added, sort: (entry) => entry.added },
+]
+const docsOrder = { key: 'order', direction: 'asc' } as const
 
 const filterBoxId = 'reference-filter'
 const entryHeadingId = 'ref-entry-id'
@@ -101,11 +110,14 @@ export function ReferencePage() {
   useSlashFocus(filterBoxId)
   const [listOpen, setListOpen] = useState(false)
   const listId = useId()
+  const list = useListView({ fields: referenceFields, defaultSort: docsOrder })
 
   const text = params.get('q') ?? ''
   const filtering = text.trim() !== ''
   const hits = useMemo(() => (filtering ? new Set(searchReference(text).map((hit) => hit.entry.id)) : undefined), [filtering, text])
-  const listed = hits ? referenceDocs.filter((entry) => hits.has(entry.id)) : referenceDocs
+  const found = hits ? referenceDocs.filter((entry) => hits.has(entry.id)) : referenceDocs
+  const listed = applyListView(found, referenceFields, { q: '', filters: list.view.filters, sort: list.view.sort })
+  const choice: SectionChoice = { filters: list.view.filters, sort: list.view.sort }
   const chosen = id === undefined ? referenceDocs[0] : referenceById(id)
 
   // At phone width the list stacks above the entry, so opening an entry would seem to do nothing: take the
@@ -157,14 +169,23 @@ export function ReferencePage() {
                 value={text}
                 onChange={(value) => setText(value, true)}
               />
+              <div className="dr-controls">
+                <SectionControls
+                  name="steps and blocks"
+                  fields={referenceFields}
+                  rows={found}
+                  choice={choice}
+                  onChange={(next) => list.setView({ q: list.view.q, filters: next?.filters ?? {}, sort: next?.sort ?? docsOrder })}
+                />
+              </div>
               <p role="status" className="docs-status">
-                {filtering ? `${plural(listed.length, 'step or block', 'steps and blocks')} match "${text.trim()}"` : ''}
+                {filtering ? `${plural(listed.length, 'step or block', 'steps and blocks')} match "${text.trim()}"` : list.filtered ? plural(listed.length, 'step or block', 'steps and blocks') : ''}
               </p>
               <nav aria-label="Steps and blocks list">
                 {listed.length === 0 ? (
                   <div className="dr-none">
-                    <p>No step or block matches "{text.trim()}".</p>
-                    <Button onClick={() => setText('', false)}>Clear the filter</Button>
+                    <p>{filtering ? `No step or block matches "${text.trim()}".` : 'No step or block matches the filters.'}</p>
+                    <Button onClick={() => (filtering ? setText('', false) : list.reset())}>Clear the filter</Button>
                   </div>
                 ) : (
                   byCategory(listed).map((category) => (

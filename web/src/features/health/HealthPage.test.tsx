@@ -45,6 +45,16 @@ describe('the system health page', () => {
     expect(screen.queryByText('Everything is working')).not.toBeInTheDocument()
   })
 
+  it('sorts a table by its column header', async () => {
+    show()
+    const connections = within(await section('Connections'))
+    const names = () => connections.getAllByRole('row').slice(1).map((row) => within(row).getAllByRole('cell')[1]?.textContent?.trim())
+    expect(names()).toEqual(['homelab', 'rcss-labs'])
+    await act(async () => connections.getByRole('button', { name: 'Name' }).click())
+    await act(async () => connections.getByRole('button', { name: 'Name' }).click())
+    expect(names()).toEqual(['rcss-labs', 'homelab'])
+  })
+
   it('lists the runners with their load, and says when there are none', async () => {
     show()
     const runners = within(await section('Runners'))

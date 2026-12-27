@@ -849,8 +849,12 @@ export interface AuditEntry {
 /** GET /api/v1/admin/audit?before=&limit= (newest first, limit at most 200). */
 export interface AuditResponse {
   entries: AuditEntry[];
-  /** Pass as `before` for the next page; null on the last page. */
+  /** Pass as `before` for the next page (newest first); null on the last page. */
   next_before: number | null;
+  /** Pass as `after` for the next page (oldest first); null on the last page. */
+  next_after?: number | null;
+  /** How many entries match the filters, whatever the page. */
+  total?: number;
 }
 
 // ---- Single sign-on ---------------------------------------------------------
@@ -1312,17 +1316,46 @@ export interface RunDetail extends RunBase {
 
 export interface RunsResponse {
   runs: RunSummary[];
+  /** Pages the default order (newest first); null in any other order and on the last page. */
   next_before: number | null;
+  /** Pages every other order; null on the last page and after a `before` page. */
+  next_offset?: number | null;
+  /** How many runs match the filters, whatever the page; only there when the request has `total: true`. */
+  total?: number;
 }
 
-/** Filters of GET /api/v1/runs; `state` may repeat. */
+/** The sorts of GET /api/v1/runs. */
+export type RunsSort = "started" | "run" | "status" | "job" | "environment" | "duration" | "by";
+
+/** Filters of GET /api/v1/runs; `job` (a job source id), `environment`, `label`, `by` (a user id) and `state` may repeat. */
 export interface RunsFilter {
-  job?: number;
-  environment?: string;
+  job?: number | number[];
+  environment?: string | string[];
+  label?: string | string[];
+  by?: number | number[];
   q?: string;
   state?: RunState[];
+  sort?: RunsSort;
+  dir?: "asc" | "desc";
   before?: number;
+  offset?: number;
   limit?: number;
+  /** Ask for `total` in the answer (one more query on the server). */
+  total?: boolean;
+}
+
+/** GET /api/v1/runs/filters: what occurs in runs, to filter the list by. */
+export interface RunsFilterValues {
+  environments: string[];
+  labels: string[];
+  jobs: { id: number; name: string }[];
+  people: { value: string; label: string }[];
+}
+
+/** GET /api/v1/admin/audit/filters. */
+export interface AuditFilterValues {
+  actors: string[];
+  target_types: string[];
 }
 
 /** The body of the stream's `state` event: the changing part of a RunDetail (no steps). */

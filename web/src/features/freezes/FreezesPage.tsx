@@ -1,6 +1,6 @@
-import { useState } from "react";
-import type { FormEvent } from "react";
+import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
+import type { FormEvent } from "react";
 import { errorMessage } from "../../api/client";
 import type {
   AccountSummary,
@@ -19,6 +19,7 @@ import {
   EmptyState,
   ErrorState,
   Field,
+  FilterBar,
   Loading,
   Note,
   PageHeader,
@@ -26,8 +27,11 @@ import {
   Select,
   TextInput,
   Time,
+  useListView,
+  usualOrder,
+  usualSort,
 } from "../../ui";
-import type { DataColumn } from "../../ui";
+import type { DataColumn, ListField } from "../../ui";
 import { useInventory } from "../admin/connectionsQueries";
 import { useJobs } from "../jobs/queries";
 import { useCreateFreeze, useLiftFreeze } from "./freezeActions";
@@ -65,10 +69,11 @@ function jobsText(freeze: Freeze, titles: Map<string, string>): string {
 }
 
 function FreezeForm({
-  account,
+  accounts: chosenAccounts,
   initialEnvironment,
 }: {
-  account: string;
+  /** The accounts chosen in the filter bar; none means every account. */
+  accounts: string[];
   initialEnvironment: string;
 }) {
   const me = useMe();
@@ -90,7 +95,9 @@ function FreezeForm({
   }>({});
 
   const accounts = (inventory.data?.accounts ?? []).filter(
-    (candidate) => account === "" || candidate.aws_account === account,
+    (candidate) =>
+      chosenAccounts.length === 0 ||
+      chosenAccounts.includes(candidate.aws_account),
   );
   // Only environments the person may freeze are offered.
   const knownEnvironments = new Set(
@@ -333,8 +340,7 @@ export function FreezesPage() {
   const lift = useLiftFreeze();
   const inventory = useInventory();
   const jobsQuery = useJobs();
-  const [params, setParams] = useSearchParams();
-  const account = params.get("account") ?? "";
+  const [params] = useSearchParams();
   const initialEnvironment = params.get("environment") ?? "";
   const [lifting, setLifting] = useState<Freeze | null>(null);
   const [failure, setFailure] = useState("");
@@ -358,15 +364,76 @@ export function FreezesPage() {
   );
   const accountOf = (freeze: Freeze) =>
     accountOfEnvironment(environments, accounts, freeze.environment);
-  // A freeze whose environment left the inventory has no account and shows only under All accounts.
-  const inAccount = (freeze: Freeze) =>
-    account === "" || accountOf(freeze)?.aws_account === account;
-  const chooseAccount = (value: string) => {
-    const next = new URLSearchParams(params);
-    if (value === "") next.delete("account");
-    else next.set("account", value);
-    setParams(next);
-  };
+  const everyFreeze = useMemo(
+    () => [...(freezes.data?.active ?? []), ...(freezes.data?.ended ?? [])],
+    [freezes.data],
+  );
+  // The filter keys avoid "environment": that address parameter opens the form with an environment chosen.
+  const fields: ListField<Freeze>[] = [
+    usualOrder(everyFreeze),
+    {
+      key: "env",
+      label: "Environment",
+      values: (freeze) => freeze.environment,
+      sort: (freeze) => freeze.environment,
+    },
+    {
+      key: "account",
+      label: "Account",
+      empty: "Unknown",
+      values: (freeze) =>
+        accountOfEnvironment(environments, accounts, freeze.environment)
+          ?.aws_account,
+      options: [
+        ...accounts.map((candidate) => ({
+          value: candidate.aws_account,
+          label: accountText(candidate),
+        })),
+        ...(everyFreeze.some(
+          (freeze) =>
+            !accountOfEnvironment(environments, accounts, freeze.environment),
+        )
+          ? [{ value: "", label: "Unknown" }]
+          : []),
+      ],
+    },
+    {
+      key: "jobs",
+      label: "Jobs",
+      values: (freeze) => freeze.jobs,
+      valueLabel: (id) => titles.get(id) || id,
+      empty: "All jobs",
+      sort: (freeze) => jobsText(freeze, titles),
+    },
+    {
+      key: "by",
+      label: "Made by",
+      values: (freeze) => freeze.created_by_name,
+      sort: (freeze) => freeze.created_by_name,
+    },
+    {
+      key: "started",
+      label: "Started",
+      kind: "time",
+      sort: (freeze) => Date.parse(freeze.created_at),
+    },
+    {
+      key: "until",
+      label: "Until",
+      kind: "due",
+      sort: (freeze) => Date.parse(freeze.ended_at ?? freeze.expires_at),
+    },
+  ];
+  const list = useListView({
+    fields,
+    defaultSort: usualSort,
+    text: (freeze) => `${freeze.reason} ${jobsText(freeze, titles)}`,
+  });
+  // The form offers real accounts only; "Unknown" (an empty value) names no account to narrow it by.
+  const chosenAccounts = (list.view.filters.account ?? []).filter((account) => account !== "");
+  const onlyAccountChosen =
+    list.view.q === "" &&
+    Object.keys(list.view.filters).every((key) => key === "account");
 
   // An environment that left the inventory has no label: only an unlabelled grant matches it.
   const mayLift = (freeze: Freeze) =>
@@ -392,6 +459,7 @@ export function FreezesPage() {
   };
   const environmentColumn: DataColumn<Freeze> = {
     key: "environment",
+    sortKey: "env",
     header: "Environment",
     render: (freeze) => {
       const found = accountOf(freeze);
@@ -407,6 +475,7 @@ export function FreezesPage() {
   };
   const jobsColumn: DataColumn<Freeze> = {
     key: "jobs",
+    sortKey: "jobs",
     header: "Jobs",
     render: (freeze) => jobsText(freeze, titles),
   };
@@ -419,9 +488,10 @@ export function FreezesPage() {
     environmentColumn,
     jobsColumn,
     reasonColumn,
-    { key: "who", header: "By", render: (freeze) => freeze.created_by_name },
+    { key: "who", sortKey: "by", header: "By", render: (freeze) => freeze.created_by_name },
     {
       key: "until",
+      sortKey: "until",
       header: "Until",
       render: (freeze) => <Time iso={freeze.expires_at} />,
     },
@@ -433,6 +503,7 @@ export function FreezesPage() {
     reasonColumn,
     {
       key: "ended",
+      sortKey: "until",
       header: "Ended",
       render: (freeze) => (
         <>
@@ -444,32 +515,21 @@ export function FreezesPage() {
       ),
     },
   ];
-  const activeRows = freezes.data?.active.filter(inAccount) ?? [];
 
-  const accountFilter = (
-    <div className="freezes-filter">
-      <Field label="Account">
-        <Select
-          value={account}
-          onChange={(event) => chooseAccount(event.target.value)}
-        >
-          <option value="">All accounts</option>
-          {accounts.map((candidate) => (
-            <option key={candidate.aws_account} value={candidate.aws_account}>
-              {accountText(candidate)}
-            </option>
-          ))}
-        </Select>
-      </Field>
-    </div>
-  );
+  const activeRows = list.apply(freezes.data?.active ?? []);
+  const endedRows = list.apply(freezes.data?.ended ?? []);
+  const emptyText =
+    onlyAccountChosen && chosenAccounts.length > 0
+      ? "Deployments are open in this account."
+      : list.filtered
+        ? "No freeze matches the filters."
+        : "Deployments are open everywhere.";
 
   return (
     <>
       <PageHeader
         title="Freezes"
         lead="While a freeze lasts, no deployment of its jobs can start in its environment. Runs already going are not stopped."
-        actions={accountFilter}
       />
       {failure && <Note tone="error">{failure}</Note>}
       {freezes.isPending && <Loading />}
@@ -477,6 +537,15 @@ export function FreezesPage() {
         <ErrorState
           error={freezes.error}
           onRetry={() => void freezes.refetch()}
+        />
+      )}
+      {freezes.data && (
+        <FilterBar
+          list={list}
+          rows={everyFreeze}
+          shown={activeRows.length + endedRows.length}
+          noun={["freeze", "freezes"]}
+          searchLabel="Search freezes"
         />
       )}
       {freezes.data && (
@@ -493,6 +562,7 @@ export function FreezesPage() {
               <DataTable
                 label="Active freezes"
                 columns={activeColumns}
+                sorting={list.sorting}
                 rows={activeRows}
                 rowKey={(freeze) => freeze.id}
                 minWidth={640}
@@ -501,9 +571,7 @@ export function FreezesPage() {
                     className="freezes-empty"
                     title="No active freezes"
                   >
-                    {account === ""
-                      ? "Deployments are open everywhere."
-                      : "Deployments are open in this account."}
+                    {emptyText}
                   </EmptyState>
                 }
               />
@@ -511,7 +579,7 @@ export function FreezesPage() {
           </section>
           {canFreeze && (
             <FreezeForm
-              account={account}
+              accounts={chosenAccounts}
               initialEnvironment={initialEnvironment}
             />
           )}
@@ -521,7 +589,8 @@ export function FreezesPage() {
               <DataTable
                 label="Ended freezes"
                 columns={endedColumns}
-                rows={freezes.data.ended.filter(inAccount)}
+                sorting={list.sorting}
+                rows={endedRows}
                 rowKey={(freeze) => freeze.id}
                 minWidth={560}
                 empty={
@@ -529,7 +598,9 @@ export function FreezesPage() {
                     className="freezes-empty"
                     title="No ended freezes"
                   >
-                    Freezes appear here after they expire or are lifted.
+                    {list.filtered
+                      ? "No freeze matches the filters."
+                      : "Freezes appear here after they expire or are lifted."}
                   </EmptyState>
                 }
               />

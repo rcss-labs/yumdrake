@@ -366,3 +366,13 @@
 .token-perms-buttons .ui-btn {
   flex: 1;
 }
+
+/* The filter and sort bar above the token table. */
+.tokens-bar {
+  padding: 0 20px 12px;
+}
+.tokens-none {
+  margin: 0;
+  padding: 16px 20px;
+  color: var(--ink3);
+}

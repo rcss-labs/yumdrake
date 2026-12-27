@@ -28,6 +28,25 @@ function Back() {
 }
 
 describe('the how-to home', () => {
+  it('sorts the guides inside each group and filters them by when they were added, keeping every group', async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    renderApp(<App />, { route: '/how-to' })
+    await screen.findByRole('heading', { level: 1, name: 'What do you want to do?' })
+    const start = guideDocs.filter((guide) => guide.group === 'start')
+    const titles = () => within(screen.getByRole('region', { name: 'Start here' })).getAllByRole('link').map((link) => link.querySelector('.dh-rt')?.textContent)
+    expect(titles()).toEqual(start.map((guide) => guide.title))
+    await user.click(screen.getByRole('button', { name: /^Sort guides/ }))
+    await user.click(screen.getByRole('radio', { name: 'Title' }))
+    await user.keyboard('{Escape}')
+    expect(titles()).toEqual(start.map((guide) => guide.title).sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true })))
+    expect(screen.getByRole('region', { name: 'New to Yumdrake? Start here' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Filter guides' }))
+    await user.click(within(screen.getByRole('group', { name: 'Added' })).getByRole('checkbox', { name: /^Last 24 hours/ }))
+    await user.keyboard('{Escape}')
+    expect(screen.getByText('No guide matches the filters')).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'New this month' })).toBeInTheDocument()
+  })
+
   it('replaces the history entry while typing, so Back leaves the screen instead of undoing letters', async () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
     render(

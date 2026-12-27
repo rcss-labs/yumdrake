@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { errorMessage } from '../../api/client'
 import type { ApiToken, CreatedToken, TokenPermissions as Permissions } from '../../api/types'
 import { useMe } from '../../auth/session'
-import { Button, Card, CodeBlock, DataTable, EmptyState, ErrorState, Field, Loading, Note, PageHeader, Select, TextInput, type DataColumn } from '../../ui'
+import { Button, Card, CodeBlock, DataTable, EmptyState, ErrorState, Field, FilterBar, Loading, Note, PageHeader, Select, TextInput, useListView, type DataColumn, type ListField } from '../../ui'
 import { useFolderChoices } from '../admin/groupsQueries'
 import { TokenPermissions } from './TokenPermissions'
 import { TokenPermissionsEditor } from './TokenPermissionsEditor'
@@ -160,8 +160,22 @@ function CreateTokenCard() {
   )
 }
 
+const accessLabels: Record<string, string> = { full: 'Full access', limited: 'Limited' }
+const changeLabels: Record<string, string> = { readonly: 'Read only', changes: 'Can make changes' }
+
+const fields: ListField<ApiToken>[] = [
+  { key: 'name', label: 'Name', sort: (token) => token.name },
+  { key: 'access', label: 'Access', values: (token) => token.access, valueLabel: (value) => accessLabels[value] ?? value, sort: (token) => token.access },
+  { key: 'mode', label: 'Changes', values: (token) => (token.read_only ? 'readonly' : 'changes'), valueLabel: (value) => changeLabels[value] ?? value },
+  { key: 'created', label: 'Created', kind: 'time', time: (token) => token.created_at, sort: (token) => token.created_at },
+  { key: 'used', label: 'Last used', kind: 'time', time: (token) => token.last_used_at, sort: (token) => token.last_used_at },
+  { key: 'expires', label: 'Expires', kind: 'due', sort: (token) => token.expires_at },
+]
+
 function TokenList() {
   const tokens = useTokens()
+  // The server sends the newest token first.
+  const list = useListView({ fields, defaultSort: { key: 'created', direction: 'desc' }, text: (token) => token.name })
   const revoke = useRevokeToken()
   const update = useUpdateTokenPermissions()
   const me = useMe()
@@ -177,15 +191,16 @@ function TokenList() {
   }
 
   const columns: DataColumn<ApiToken>[] = [
-    { key: 'name', header: 'Name', render: (token) => <span className="mono">{token.name}</span> },
-    { key: 'permissions', header: 'Permissions', render: (token) => summarizeToken(token, folders) },
-    { key: 'created', header: 'Created', render: (token) => <span className="tokens-nowrap">{formatDay(token.created_at)}</span> },
+    { key: 'name', sortKey: 'name', header: 'Name', render: (token) => <span className="mono">{token.name}</span> },
+    { key: 'permissions', sortKey: 'access', header: 'Permissions', render: (token) => summarizeToken(token, folders) },
+    { key: 'created', sortKey: 'created', header: 'Created', render: (token) => <span className="tokens-nowrap">{formatDay(token.created_at)}</span> },
     {
       key: 'used',
+      sortKey: 'used',
       header: 'Last used',
       render: (token) => <span className="tokens-nowrap">{token.last_used_at ? formatWhen(token.last_used_at) : 'Never'}</span>,
     },
-    { key: 'expires', header: 'Expires', render: (token) => <span className="tokens-nowrap">{token.expires_at === null ? 'Never' : formatDay(token.expires_at)}</span> },
+    { key: 'expires', sortKey: 'expires', header: 'Expires', render: (token) => <span className="tokens-nowrap">{token.expires_at === null ? 'Never' : formatDay(token.expires_at)}</span> },
     {
       key: 'actions',
       header: <span className="ui-visually-hidden">Actions</span>,
@@ -203,6 +218,7 @@ function TokenList() {
     },
   ]
 
+  const shown = list.apply(tokens.data.tokens)
   const editing = tokens.data.tokens.find((token) => token.id === editingId)
 
   return (
@@ -240,16 +256,26 @@ function TokenList() {
           <p>{errorMessage(revoke.error)}</p>
         </div>
       )}
+      {tokens.data.tokens.length > 0 && (
+        <div className="tokens-bar">
+          <FilterBar list={list} rows={tokens.data.tokens} shown={shown.length} noun={['token', 'tokens']} searchLabel="Search tokens" />
+        </div>
+      )}
       <DataTable
         label="Your CLI tokens"
+        sorting={list.sorting}
         columns={columns}
-        rows={tokens.data.tokens}
+        rows={shown}
         rowKey={(token) => token.id}
         minWidth={820}
         empty={
-          <EmptyState title="You have no CLI tokens">
-            Run &quot;yumdrake login&quot; in a terminal, or create a token below for a script.
-          </EmptyState>
+          list.filtered ? (
+            <p className="tokens-none">No token matches the filters.</p>
+          ) : (
+            <EmptyState title="You have no CLI tokens">
+              Run &quot;yumdrake login&quot; in a terminal, or create a token below for a script.
+            </EmptyState>
+          )
         }
       />
     </>

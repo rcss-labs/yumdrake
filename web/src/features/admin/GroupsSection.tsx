@@ -3,7 +3,7 @@ import { errorMessage } from '../../api/client'
 import { ApiError } from '../../api/error'
 import type { Action, AdminGrant, AdminGroup, CreateGrantRequest, Folder, IdpMapping } from '../../api/types'
 import { folderText } from '../jobs/folderPaths'
-import { Button, Card, Checkbox, DataTable, EmptyState, ErrorState, Field, Loading, Note, Select, TextInput } from '../../ui'
+import { Button, Card, Checkbox, DataTable, EmptyState, ErrorState, Field, FilterBar, Loading, Note, Select, TextInput, applyListView, toggleSort, useListView, type ListField, type ListSort } from '../../ui'
 import {
   useAddGrants,
   useEditGrants,
@@ -100,6 +100,38 @@ function hasBothScopes(row: GrantRow, grants: Map<number, AdminGrant>): boolean 
   })
 }
 
+/** A group with the actions its grants give, for the filters above the cards. */
+interface GroupRow extends AdminGroup {
+  actions: Action[]
+}
+
+const groupFields: ListField<GroupRow>[] = [
+  { key: 'name', label: 'Name', sort: (group) => group.name },
+  { key: 'members', label: 'Members', kind: 'number', sort: (group) => group.member_count },
+  {
+    key: 'type',
+    label: 'Type',
+    values: (group) => (group.admin ? 'admin' : 'regular'),
+    valueLabel: (value) => (value === 'admin' ? 'Administrator group' : 'Regular group'),
+    sort: (group) => (group.admin ? 'Administrator group' : 'Regular group'),
+  },
+  { key: 'permission', label: 'Permission', values: (group) => group.actions, valueLabel: (value) => ACTION_WORDS[value as Action] ?? value, empty: 'No grants', always: (group) => group.admin },
+]
+
+const folderScopeText = (row: GrantRow, folders: Folder[]) => {
+  if (!hasFolderScope(row.action)) return 'Not scoped'
+  if (!row.folderId) return 'Any folder'
+  const folder = folders.find((candidate) => candidate.id === row.folderId)
+  return folder ? folderText(folder) : `Folder ${row.folderId}`
+}
+
+/** The columns of a group's grants table that sort. The table keeps its order until a header is clicked. */
+const grantFields = (grants: Map<number, AdminGrant>, folders: Folder[]): ListField<GrantRow>[] => [
+  { key: 'action', label: 'Action', sort: (row) => ACTION_WORDS[row.action] },
+  { key: 'where', label: 'Label or environment', sort: (row) => scopeText(row, grants) },
+  { key: 'folder', label: 'Folder', sort: (row) => folderScopeText(row, folders) },
+]
+
 function memberCount(count: number): string {
   return `${count} ${count === 1 ? 'member' : 'members'}`
 }
@@ -112,6 +144,7 @@ export function GroupsSection() {
   const inventory = useInventoryChoices()
   // One row is edited at a time, across all groups.
   const [editing, setEditing] = useState<{ groupId: number; key: string } | null>(null)
+  const list = useListView({ fields: groupFields, defaultSort: { key: 'name', direction: 'asc' }, text: (group: GroupRow) => group.name })
 
   if (groups.isPending || grants.isPending || mappings.isPending) {
     return <Loading />
@@ -133,6 +166,11 @@ export function GroupsSection() {
   const folderList = folders.data?.folders ?? []
   const environments = inventory.data?.environments ?? []
   const labels = [...new Set(environments.map((environment) => environment.label))].sort()
+  const groupRows: GroupRow[] = groups.data.groups.map((group) => ({
+    ...group,
+    actions: [...new Set(grants.data.grants.filter((grant) => grant.group_id === group.id).map((grant) => grant.action))],
+  }))
+  const shownGroups = list.apply(groupRows)
 
   return (
     <div className="groups-stack">
@@ -142,7 +180,13 @@ export function GroupsSection() {
           <EmptyState title="No groups yet">Create a group above, then add grants to it.</EmptyState>
         </Card>
       )}
-      {groups.data.groups.map((group) => (
+      {groupRows.length > 0 && <FilterBar list={list} rows={groupRows} shown={shownGroups.length} noun={['group', 'groups']} searchLabel="Search groups" />}
+      {groupRows.length > 0 && shownGroups.length === 0 && (
+        <Card>
+          <EmptyState title="No groups match" />
+        </Card>
+      )}
+      {shownGroups.map((group) => (
         <GroupCard
           key={group.id}
           group={group}
@@ -196,10 +240,14 @@ function GroupCard({ group, grants, folders, environmentNames, labels, editingKe
   const setAdmin = useSetGroupAdmin()
   const removeGrant = useRemoveGrant()
   const [confirming, setConfirming] = useState<number | null>(null)
+  // Today's order until a header is clicked; kept here, not in the address, because every group has its own table.
+  const [grantSort, setGrantSort] = useState<ListSort>({ key: '', direction: 'asc' })
   const headingId = `group-${group.id}-name`
-  const rows = groupGrants(grants)
+  const allRows = groupGrants(grants)
   const grantsById = new Map(grants.map((grant) => [grant.id, grant]))
-  const editingRow = editingKey === null ? undefined : rows.find((row) => row.key === editingKey)
+  const rows = applyListView(allRows, grantFields(grantsById, folders), { q: '', filters: {}, sort: grantSort })
+  const sortGrants = (key: string) => setGrantSort(toggleSort(grantFields(grantsById, folders), grantSort, key))
+  const editingRow = editingKey === null ? undefined : allRows.find((row) => row.key === editingKey)
 
   const adminError = setAdmin.error
     ? setAdmin.error.status === 409
@@ -236,6 +284,7 @@ function GroupCard({ group, grants, folders, environmentNames, labels, editingKe
         rows={rows}
         rowKey={(row) => row.key}
         minWidth={520}
+        sorting={{ sort: grantSort, onSort: sortGrants }}
         empty={
           group.admin ? (
             <EmptyState title="Nothing to grant">
@@ -249,16 +298,19 @@ function GroupCard({ group, grants, folders, environmentNames, labels, editingKe
           {
             key: 'action',
             header: 'Action',
+            sortKey: 'action',
             render: (row) => ACTION_WORDS[row.action],
           },
           {
             key: 'where',
             header: 'Label or environment',
+            sortKey: 'where',
             render: (row) => scopeText(row, grantsById),
           },
           {
             key: 'folder',
             header: 'Folder',
+            sortKey: 'folder',
             render: (row) =>
               !hasFolderScope(row.action)
                 ? 'Not scoped'

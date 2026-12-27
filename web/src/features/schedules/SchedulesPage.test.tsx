@@ -3,8 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from '../../App'
 import { renderApp } from '../../test/render'
-import { adminMe, devSchedulerMe, failNext, mockState, requests, scheduleManagerMe, viewerMe } from '../../test/server'
-import { chooseOption } from '../../test/select'
+import { adminMe, devSchedulerMe, failNext, mockState, scheduleManagerMe, viewerMe } from '../../test/server'
 
 // The fixtures' first schedule is due Fri 27 Nov 19:00Z; only the clock's date is faked, so timers and the network behave.
 beforeEach(() => {
@@ -174,6 +173,7 @@ describe('the Schedules list', () => {
     await open()
     await userEvent.type(screen.getByRole('searchbox', { name: /Search/ }), 'zzz')
     expect(screen.getByText('No schedules match')).toBeInTheDocument()
+    expect(screen.getByRole('group', { name: 'Filter and sort' })).toBeInTheDocument()
     expect(screen.queryByRole('table', { name: 'Schedules' })).not.toBeInTheDocument()
   })
 
@@ -184,39 +184,58 @@ describe('the Schedules list', () => {
     expect(screen.getByRole('group', { name: 'Next to start' })).toHaveTextContent('Nothing scheduled')
   })
 
-  it('counts the schedules in each state, and filters by state through the server', async () => {
+  const bar = () => within(screen.getByRole('group', { name: 'Filter and sort' }))
+  const names = () => screen.getAllByRole('row').slice(1).map((row) => within(row).getAllByRole('link')[0]?.textContent)
+
+  it('filters by state, job, environment and owner from the bar, with counts, and keeps the tiles as they are', async () => {
     await open()
-    const state = screen.getByRole('group', { name: 'State' })
-    expect(within(state).getByRole('button', { name: 'All 3' })).toHaveAttribute('aria-pressed', 'true')
-    expect(within(state).getByRole('button', { name: 'Active 2' })).toBeInTheDocument()
-    expect(within(state).getByRole('button', { name: 'Paused 1' })).toBeInTheDocument()
-    expect(within(state).getByRole('button', { name: 'Done 0' })).toBeInTheDocument()
-    await userEvent.click(within(state).getByRole('button', { name: 'Paused 1' }))
-    await screen.findByRole('link', { name: 'Stop dev at night' })
-    expect(screen.queryByRole('link', { name: 'Weekday evening backend' })).not.toBeInTheDocument()
-    expect(requests.some((request) => request.path === '/api/v1/schedules' && request.search.includes('state=paused'))).toBe(true)
-    // The counts and tiles stay those of the whole list.
-    expect(within(state).getByRole('button', { name: 'All 3' })).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('3 schedules')
+    await userEvent.click(bar().getByRole('button', { name: 'State' }))
+    const menu = screen.getByRole('dialog', { name: 'State' })
+    expect(within(menu).getByRole('checkbox', { name: 'Active 2' })).toBeInTheDocument()
+    await userEvent.click(within(menu).getByRole('checkbox', { name: 'Paused 1' }))
+    await userEvent.keyboard('{Escape}')
+    expect(names()).toEqual(['Stop dev at night'])
+    expect(screen.getByRole('status')).toHaveTextContent('1 of 3 schedules')
+    expect(screen.getByRole('group', { name: 'Active' })).toHaveTextContent('2')
+    await userEvent.click(screen.getByRole('button', { name: 'Reset' }))
+    await userEvent.click(bar().getByRole('button', { name: 'Environment' }))
+    await userEvent.click(within(screen.getByRole('dialog', { name: 'Environment' })).getByRole('checkbox', { name: /preprod-01/ }))
+    await userEvent.keyboard('{Escape}')
+    expect(names()).toEqual(['Thursday release'])
+    await userEvent.click(screen.getByRole('button', { name: 'Reset' }))
+    await userEvent.click(bar().getByRole('button', { name: 'Owner' }))
+    await userEvent.click(within(screen.getByRole('dialog', { name: 'Owner' })).getByRole('checkbox', { name: /Ron Shapira/ }))
+    await userEvent.keyboard('{Escape}')
+    expect(names()).toEqual(['Thursday release'])
   })
 
-  it('still filters by state from the address', async () => {
+  it('still filters from the old address parameters', async () => {
     await open(adminMe, '/schedules?state=paused')
-    expect(screen.getByRole('button', { name: 'Paused 1' })).toHaveAttribute('aria-pressed', 'true')
-    expect(screen.queryByRole('link', { name: 'Weekday evening backend' })).not.toBeInTheDocument()
+    expect(names()).toEqual(['Stop dev at night'])
+    expect(bar().getByRole('button', { name: 'State Paused' })).toBeInTheDocument()
   })
 
-  it('filters by job, environment and owner too', async () => {
+  it('still filters by job, environment and owner from the old address parameters', async () => {
+    await open(adminMe, '/schedules?job=deploy-backend&owner=1')
+    expect(names()).toEqual(['Weekday evening backend'])
+  })
+
+  it('lists the schedules in the order they were made until a header is clicked', async () => {
+    mockState().schedules.sort((a, b) => a.id - b.id)
+    const made = mockState().schedules.map((schedule) => schedule.name)
     await open()
-    await chooseOption(userEvent, screen.getByLabelText('Environment'), 'preprod-01')
-    await screen.findByRole('link', { name: 'Thursday release' })
-    expect(screen.queryByRole('link', { name: 'Weekday evening backend' })).not.toBeInTheDocument()
-    await chooseOption(userEvent, screen.getByLabelText('Environment'), '')
-    await chooseOption(userEvent, screen.getByLabelText('Job'), 'deploy-backend')
-    await screen.findByRole('link', { name: 'Weekday evening backend' })
-    expect(screen.queryByRole('link', { name: 'Thursday release' })).not.toBeInTheDocument()
-    await chooseOption(userEvent, screen.getByLabelText('Job'), '')
-    await chooseOption(userEvent, screen.getByLabelText('Owner'), '7')
-    await screen.findByRole('link', { name: 'Thursday release' })
-    expect(screen.queryByRole('link', { name: 'Stop dev at night' })).not.toBeInTheDocument()
+    expect(names()).toEqual(made)
+    await userEvent.click(screen.getByRole('button', { name: 'Schedule' }))
+    expect(names()).toEqual(['Stop dev at night', 'Thursday release', 'Weekday evening backend'])
+    expect(screen.getByRole('columnheader', { name: 'Schedule' })).toHaveAttribute('aria-sort', 'ascending')
+  })
+
+  it('sorts by the name from the Sort menu', async () => {
+    await open()
+    await userEvent.click(screen.getByRole('button', { name: /^Sort:/ }))
+    await userEvent.click(screen.getByRole('radio', { name: 'Schedule' }))
+    await userEvent.keyboard('{Escape}')
+    expect(names()).toEqual(['Stop dev at night', 'Thursday release', 'Weekday evening backend'])
   })
 })

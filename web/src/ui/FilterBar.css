@@ -1,0 +1,196 @@
+.ui-filterbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.ui-filterbar-search {
+  flex: 0 1 240px;
+  min-width: 180px;
+}
+.ui-filterbar-end {
+  display: flex;
+  flex: 1 0 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  min-height: 36px;
+}
+/* With nothing on the right the count needs no row of its own: it follows the filters. */
+.ui-filterbar-end:not(:has(.ui-filterbar-right > *)) {
+  flex: 0 1 auto;
+  margin-left: 4px;
+}
+.ui-filterbar-right,
+.ui-section-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+.ui-filterbar-count {
+  color: var(--ink3);
+}
+.ui-filterbar-reset {
+  padding: 6px 2px;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--accent);
+  cursor: pointer;
+}
+.ui-filterbar-reset:hover {
+  text-decoration: underline;
+}
+.ui-filter {
+  display: inline-flex;
+  max-width: 100%;
+  border: 1px solid var(--line2);
+  border-radius: var(--r);
+  background: var(--surface);
+}
+.ui-filter-on {
+  border-color: var(--accent);
+  background: var(--run-b);
+  color: var(--run-t);
+}
+.ui-filter-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 34px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--r);
+  background: none;
+  font: inherit;
+  color: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.ui-filter-btn b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 500;
+}
+.ui-filter-btn:hover,
+.ui-filter-clear:hover {
+  background: color-mix(in srgb, currentColor 7%, transparent);
+}
+.ui-section-controls .ui-filter-btn {
+  height: 28px;
+  font-size: 13px;
+}
+.ui-filter-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r);
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+.ui-filter-icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.ui-pop {
+  position: fixed;
+  z-index: 1000;
+  width: 264px;
+  max-width: calc(100vw - 16px);
+  padding: 6px;
+  border: 1px solid var(--line2);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-pop);
+  font-size: 14px;
+  color: var(--ink);
+}
+.ui-pop-title {
+  padding: 6px 8px;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  color: var(--ink3);
+}
+.ui-pop-find {
+  width: calc(100% - 4px);
+  height: 34px;
+  margin: 0 2px 6px;
+  padding: 0 8px;
+  border: 1px solid var(--line2);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--ink);
+}
+.ui-pop-find::placeholder {
+  color: var(--ink3);
+}
+.ui-pop-options {
+  max-height: 264px;
+  overflow-y: auto;
+}
+.ui-pop-groups {
+  max-height: min(380px, 60dvh);
+  overflow-y: auto;
+}
+.ui-pop-groups .ui-pop-options {
+  max-height: none;
+}
+.ui-pop-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 0 8px;
+  border-radius: var(--r-sm);
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.ui-pop-option:hover {
+  background: var(--raised);
+}
+.ui-pop-option-on {
+  font-weight: 500;
+}
+.ui-pop-option input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--ink);
+}
+.ui-pop-count {
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--ink3);
+}
+.ui-pop-none {
+  margin: 0;
+  padding: 8px;
+  color: var(--ink3);
+}
+.ui-pop-directions {
+  display: flex;
+  margin: 8px 2px 2px;
+}
+.ui-pop-directions button {
+  flex: 1;
+}
+/* Directly in a card without padding the bar brings its own, above the table. */
+.ui-card-flush > .ui-filterbar {
+  padding: 12px 20px;
+}

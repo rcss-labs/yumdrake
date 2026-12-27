@@ -1,3 +1,4 @@
+import { useMemo } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import type { Overview } from '../../api/types'
 import { useAssistantPage } from '../assistant/context'
@@ -7,16 +8,20 @@ import {
   ErrorState,
   Loading,
   PageHeader,
+  FilterBar,
   RankList,
-  Segmented,
   Select,
   StatTile,
   formatDuration,
   relativeTime,
+  useListView,
 } from '../../ui'
+import type { ListField } from '../../ui'
 import { useInventory } from '../inventory/queries'
 import { JobHistory, NeedsAttention, RunningNow } from './OverviewRuns'
-import { useOverview } from './queries'
+import { overviewFilterOf, useOverview } from './queries'
+import { statusOptions } from '../runs/runFilters'
+import { useRunFilterValues } from '../runs/queries'
 import './overview.css'
 
 const periods = [7, 14, 30]
@@ -98,26 +103,38 @@ function Tiles({ data, period }: { data: Overview; period: string }) {
 export function OverviewPage() {
   useAssistantPage({ page: 'overview' })
   const [params, setParams] = useSearchParams()
-  const label = params.get('label') ?? ''
   const requested = Number(params.get('days'))
   const days = periods.includes(requested) ? requested : defaultPeriod
-  const overview = useOverview(label, days)
   const inventory = useInventory()
+  const values = useRunFilterValues()
 
-  const labels = Array.from(new Set((inventory.data?.environments ?? []).map((environment) => environment.label)))
-  const options = [{ value: '', label: 'All environments' }, ...labels.map((name) => ({ value: name, label: name }))]
+  // The server filters everything on this page, so the fields hold their choices and none can sort: the tables sort themselves.
+  // The labels come from the inventory, not from the runs: the overview refuses a label that is not in it.
+  const fields = useMemo<ListField<never>[]>(() => {
+    const names = (list: string[] | undefined) => (list ?? []).map((value) => ({ value, label: value }))
+    const labels = Array.from(new Set((inventory.data?.environments ?? []).map((environment) => environment.label)))
+    return [
+      { key: 'status', label: 'Status', kind: 'status', options: statusOptions },
+      { key: 'environment', label: 'Environment', options: names(values.data?.environments) },
+      { key: 'label', label: 'Label', options: names(labels) },
+      { key: 'job', label: 'Job', options: (values.data?.jobs ?? []).map((job) => ({ value: String(job.id), label: job.name })) },
+      { key: 'by', label: 'Started by', options: values.data?.people ?? [] },
+    ]
+  }, [inventory.data, values.data])
+  const list = useListView({ fields, defaultSort: { key: '', direction: 'asc' } })
+  const filter = overviewFilterOf(list.view.filters)
+  const overview = useOverview(filter, days)
 
-  function change(name: 'label' | 'days', value: string) {
+  function changePeriod(value: string) {
     const next = new URLSearchParams(params)
-    if (value === '' || (name === 'days' && value === String(defaultPeriod))) next.delete(name)
-    else next.set(name, value)
+    if (value === String(defaultPeriod)) next.delete('days')
+    else next.set('days', value)
     setParams(next, { replace: true })
   }
 
   const filters = (
     <div className="ov-filters">
-      <Segmented label="Environment label" options={options} value={label} onChange={(value) => change('label', value)} />
-      <Select aria-label="Period" size="sm" value={String(days)} onChange={(event) => change('days', event.target.value)}>
+      <Select aria-label="Period" size="sm" value={String(days)} onChange={(event) => changePeriod(event.target.value)}>
         {periods.map((period) => (
           <option key={period} value={period}>
             {period} days
@@ -127,6 +144,12 @@ export function OverviewPage() {
     </div>
   )
   const header = <PageHeader title="Overview" actions={filters} />
+  // The count is the Runs tile's number; the figures below cannot be searched by text, so the bar has no search box.
+  const bar = (runs: number) => (
+    <div className="ov-bar">
+      <FilterBar list={list} shown={runs} total={runs} noun={['run', 'runs']} />
+    </div>
+  )
 
   if (overview.isPending) {
     return (
@@ -140,6 +163,7 @@ export function OverviewPage() {
     return (
       <div className="page-fit ov-page">
         {header}
+        {bar(0)}
         <ErrorState error={overview.error} onRetry={() => void overview.refetch()} />
       </div>
     )
@@ -161,6 +185,7 @@ export function OverviewPage() {
   return (
     <div className="page-fit ov-page">
       {header}
+      {bar(data.runs)}
       <div className={stale ? 'ov-body ov-stale' : 'ov-body'} aria-busy={stale}>
         <Tiles data={data} period={period} />
         <div className="ov-row ov-row-chart">
@@ -170,11 +195,11 @@ export function OverviewPage() {
               <BarChart caption="Runs per day" days={chartDays} series={series} />
             </div>
           </Card>
-          <JobHistory label={label} />
+          <JobHistory filter={filter} />
         </div>
         <div className="ov-row ov-row-tables">
-          <RunningNow label={label} />
-          <NeedsAttention label={label} />
+          <RunningNow filter={filter} />
+          <NeedsAttention filter={filter} />
           <Card className="ov-panel">
             <h2>Services that failed most</h2>
             <p className="ov-sub ov-lead">Failed deployments per service in the period</p>

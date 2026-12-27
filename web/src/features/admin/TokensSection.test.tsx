@@ -55,6 +55,21 @@ describe('the CLI tokens section', () => {
     expect(screen.getByText('No tokens match.')).toBeInTheDocument()
   })
 
+  it('filters by state and sorts by a column header', async () => {
+    const user = await openTokens()
+    const tokenNames = () => screen.getAllByRole('row').slice(1).map((row) => within(row).getAllByRole('cell')[1]?.textContent)
+    await user.click(within(screen.getByRole('group', { name: 'Filter and sort' })).getByRole('button', { name: 'Status' }))
+    await user.click(within(screen.getByRole('dialog', { name: 'Status' })).getByRole('checkbox', { name: /^Expired/ }))
+    expect(tokenNames()).toEqual(['old pipeline'])
+    await user.keyboard('{Escape}')
+    await user.click(screen.getByRole('button', { name: 'Reset' }))
+    await user.click(screen.getByRole('button', { name: 'Token name' }))
+    const ascending = tokenNames()
+    expect(ascending).toEqual([...ascending].sort())
+    await user.click(screen.getByRole('button', { name: 'Token name' }))
+    expect(tokenNames()).toEqual([...ascending].reverse())
+  })
+
   it('shows an empty state when there are no active tokens', async () => {
     mockState().tokens = {}
     renderApp(<App />, { route: '/admin/tokens', me: adminMe })

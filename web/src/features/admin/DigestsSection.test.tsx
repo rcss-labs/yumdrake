@@ -36,6 +36,21 @@ describe('the weekly digests section', () => {
     expect(writtenByOf('#payments')).toBe('Assistant')
   })
 
+  it('filters teams by schedule state and sorts them by a column header', async () => {
+    const user = userEvent.setup()
+    await openSection()
+    const channels = () => within(screen.getByRole('table', { name: 'Team digests' })).getAllByRole('row').slice(1).map((row) => row.querySelector('td')?.textContent)
+    const all = channels()
+    expect(all).toContain('#web')
+    await user.click(within(screen.getByRole('group', { name: 'Filter and sort' })).getByRole('button', { name: 'Schedule' }))
+    await user.click(within(screen.getByRole('dialog', { name: 'Schedule' })).getByRole('checkbox', { name: /^Not set/ }))
+    expect(channels()).toEqual(['#web'])
+    await user.keyboard('{Escape}')
+    await user.click(screen.getByRole('button', { name: 'Reset' }))
+    await user.click(screen.getByRole('button', { name: 'Channel' }))
+    expect(channels()).toEqual([...all].sort().reverse())
+  })
+
   it('saves a team\'s day, time and time zone', async () => {
     await openSection()
     await openEditor('#web')

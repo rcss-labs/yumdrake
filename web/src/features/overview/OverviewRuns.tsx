@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import type { RunState, RunSummary } from '../../api/types'
-import { Card, DataTable, ErrorState, Loading, Tag, Time, formatDuration } from '../../ui'
-import type { DataColumn } from '../../ui'
+import { Card, DataTable, ErrorState, Loading, Tag, Time, applyListView, formatDuration, statusRank, toggleSort } from '../../ui'
+import type { DataColumn, DataTableProps, ListField, ListSort } from '../../ui'
 import { jobAddress } from '../jobs/folderPaths'
 import { RunStatusPill } from '../runs/RunStatusPill'
-import { attentionWindowMs, endedAt, startedOrCreated, useFinishedRuns, useRecentRuns, useRunningRuns } from './queries'
+import { attentionWindowMs, endedAt, startedOrCreated, useFinishedRuns, useRecentRuns, useRunningRuns, type OverviewFilter } from './queries'
 
 const badStates: RunState[] = ['failed', 'partially_succeeded', 'cancelled', 'needs_reconciliation']
 
@@ -42,7 +42,38 @@ function whatHappened(run: RunSummary): string {
   return failures.map((failure) => [failure.service, failure.short].filter(Boolean).join(' ')).join('; ')
 }
 
-const inLabel = (label: string) => (run: RunSummary) => label === '' || run.label === label
+/**
+ * A table whose headers sort the rows it was given. The choice stays in the page, not the address, because these
+ * tables refresh every few seconds and the bar above them filters them all. The order stays as it is until a header is clicked.
+ */
+function SortableTable({ fields, ...table }: Omit<DataTableProps<RunSummary>, 'sorting'> & { fields: ListField<RunSummary>[] }) {
+  const [sort, setSort] = useState<ListSort>({ key: '', direction: 'asc' })
+  const rows = applyListView(table.rows, fields, { q: '', filters: {}, sort })
+  return <DataTable {...table} rows={rows} sorting={{ sort, onSort: (key) => setSort(toggleSort(fields, sort, key)) }} />
+}
+
+const stateField: ListField<RunSummary> = { key: 'state', label: 'State', kind: 'status', sort: (run) => statusRank(run.state) }
+const jobField: ListField<RunSummary> = { key: 'job', label: 'Job', sort: jobName }
+const environmentField: ListField<RunSummary> = { key: 'environment', label: 'Environment', sort: (run) => run.environment }
+const labelField: ListField<RunSummary> = { key: 'label', label: 'Label', sort: (run) => run.label }
+
+const attentionFields: ListField<RunSummary>[] = [
+  stateField,
+  jobField,
+  environmentField,
+  labelField,
+  { key: 'what', label: 'What happened', sort: whatHappened },
+  { key: 'when', label: 'When', kind: 'time', sort: endedAt },
+]
+
+const historyFields: ListField<RunSummary>[] = [stateField, jobField, environmentField, labelField, { key: 'when', label: 'When', kind: 'time', sort: startedOrCreated }]
+
+const runningFields = (now: number): ListField<RunSummary>[] => [
+  environmentField,
+  labelField,
+  jobField,
+  { key: 'time', label: 'Running for', kind: 'duration', sort: (run) => (run.started_at ? ageOf(run.started_at, now) : null) },
+]
 
 /** Stretched link: the whole table row is one click target and one tab stop. */
 function RowLink({ run, children }: { run: RunSummary; children: string }) {
@@ -54,12 +85,13 @@ function RowLink({ run, children }: { run: RunSummary; children: string }) {
 }
 
 const runningColumns = (now: number): DataColumn<RunSummary>[] => [
-  { key: 'environment', header: 'Environment', className: 'ov-nowrap', render: (run) => <span className="mono">{run.environment}</span> },
-  { key: 'label', header: 'Label', render: (run) => (run.label ? <Tag>{run.label}</Tag> : null) },
-  { key: 'job', header: 'Job', render: (run) => <RowLink run={run}>{jobName(run)}</RowLink> },
+  { key: 'environment', header: 'Environment', sortKey: 'environment', className: 'ov-nowrap', render: (run) => <span className="mono">{run.environment}</span> },
+  { key: 'label', header: 'Label', sortKey: 'label', render: (run) => (run.label ? <Tag>{run.label}</Tag> : null) },
+  { key: 'job', header: 'Job', sortKey: 'job', render: (run) => <RowLink run={run}>{jobName(run)}</RowLink> },
   {
     key: 'time',
     header: 'Running for',
+    sortKey: 'time',
     className: 'ov-nowrap',
     render: (run) => (run.started_at ? formatDuration(ageOf(run.started_at, now)) : '—'),
   },
@@ -69,6 +101,7 @@ const attentionColumns: DataColumn<RunSummary>[] = [
   {
     key: 'state',
     header: 'State',
+    sortKey: 'state',
     className: 'ov-nowrap',
     render: (run) => (
       <span className="ov-state">
@@ -79,11 +112,11 @@ const attentionColumns: DataColumn<RunSummary>[] = [
       </span>
     ),
   },
-  { key: 'job', header: 'Job', render: (run) => <RowLink run={run}>{jobName(run)}</RowLink> },
-  { key: 'environment', header: 'Environment', className: 'ov-nowrap', render: (run) => <span className="mono">{run.environment}</span> },
-  { key: 'label', header: 'Label', render: (run) => (run.label ? <Tag>{run.label}</Tag> : null) },
-  { key: 'what', header: 'What happened', render: whatHappened },
-  { key: 'when', header: 'When', className: 'ov-nowrap', render: (run) => <Time iso={endedAt(run)} /> },
+  { key: 'job', header: 'Job', sortKey: 'job', render: (run) => <RowLink run={run}>{jobName(run)}</RowLink> },
+  { key: 'environment', header: 'Environment', sortKey: 'environment', className: 'ov-nowrap', render: (run) => <span className="mono">{run.environment}</span> },
+  { key: 'label', header: 'Label', sortKey: 'label', render: (run) => (run.label ? <Tag>{run.label}</Tag> : null) },
+  { key: 'what', header: 'What happened', sortKey: 'what', render: whatHappened },
+  { key: 'when', header: 'When', sortKey: 'when', className: 'ov-nowrap', render: (run) => <Time iso={endedAt(run)} /> },
 ]
 
 const historyColumns: DataColumn<RunSummary>[] = [
@@ -91,11 +124,11 @@ const historyColumns: DataColumn<RunSummary>[] = [
   attentionColumns[1]!,
   attentionColumns[2]!,
   attentionColumns[3]!,
-  { key: 'when', header: 'When', className: 'ov-nowrap', render: (run) => <Time iso={startedOrCreated(run)} /> },
+  { key: 'when', header: 'When', sortKey: 'when', className: 'ov-nowrap', render: (run) => <Time iso={startedOrCreated(run)} /> },
 ]
 
-export function JobHistory({ label }: { label: string }) {
-  const query = useRecentRuns(label)
+export function JobHistory({ filter }: { filter: OverviewFilter }) {
+  const query = useRecentRuns(filter)
   return (
     <Card flush className="ov-panel">
       <h2 className="ov-flush-title">Job history</h2>
@@ -104,7 +137,8 @@ export function JobHistory({ label }: { label: string }) {
       ) : query.isError ? (
         <ErrorState error={query.error} onRetry={() => void query.refetch()} />
       ) : (
-        <DataTable
+        <SortableTable
+          fields={historyFields}
           className="ov-panel-body ov-rowlinks"
           label="Job history"
           columns={historyColumns}
@@ -118,12 +152,11 @@ export function JobHistory({ label }: { label: string }) {
   )
 }
 
-export function RunningNow({ label }: { label: string }) {
+export function RunningNow({ filter }: { filter: OverviewFilter }) {
   const now = useNow()
-  const query = useRunningRuns()
+  const query = useRunningRuns(filter)
   const rows = (query.data ?? [])
     .filter((run) => run.state === 'running' || run.state === 'cancelling')
-    .filter(inLabel(label))
     .sort((a, b) => Date.parse(b.started_at ?? b.created_at) - Date.parse(a.started_at ?? a.created_at))
   return (
     <Card flush className="ov-panel">
@@ -133,7 +166,8 @@ export function RunningNow({ label }: { label: string }) {
       ) : query.isError ? (
         <ErrorState error={query.error} onRetry={() => void query.refetch()} />
       ) : (
-        <DataTable
+        <SortableTable
+          fields={runningFields(now)}
           className="ov-panel-body ov-rowlinks"
           label="Running now"
           columns={runningColumns(now)}
@@ -147,10 +181,11 @@ export function RunningNow({ label }: { label: string }) {
   )
 }
 
-export function NeedsAttention({ label }: { label: string }) {
+export function NeedsAttention({ filter }: { filter: OverviewFilter }) {
   const now = useNow()
-  const query = useFinishedRuns()
-  const rows = needsAttention(query.data ?? [], now).filter(inLabel(label))
+  const query = useFinishedRuns(filter)
+  // The status is applied after the rule that a later success clears a failure, which needs the successes the status would hide.
+  const rows = needsAttention(query.data ?? [], now).filter((run) => filter.states.length === 0 || filter.states.includes(run.state))
   return (
     <Card flush className="ov-panel">
       <h2 className="ov-flush-title">Needs attention</h2>
@@ -159,7 +194,8 @@ export function NeedsAttention({ label }: { label: string }) {
       ) : query.isError ? (
         <ErrorState error={query.error} onRetry={() => void query.refetch()} />
       ) : (
-        <DataTable
+        <SortableTable
+          fields={attentionFields}
           className="ov-panel-body ov-rowlinks"
           label="Needs attention"
           columns={attentionColumns}

@@ -36,6 +36,20 @@ describe('the Secrets section', () => {
     expect(screen.getByRole('row', { name: /slack_webhook/ })).toBeInTheDocument()
   })
 
+  it('filters the secrets by rotation and sorts them from the header', async () => {
+    const user = userEvent.setup()
+    await openSection()
+    const names = () => within(screen.getByRole('table', { name: 'Secrets' })).getAllByRole('row').slice(1).map((row) => within(row).getAllByRole('cell')[1]?.textContent)
+    expect(names()).toEqual(['db_password', 'slack_webhook'])
+    await user.click(within(screen.getByRole('table', { name: 'Secrets' })).getByRole('button', { name: 'Name' }))
+    expect(names()).toEqual(['slack_webhook', 'db_password'])
+    const bar = within(screen.getByRole('group', { name: 'Filter and sort' }))
+    await user.click(bar.getByRole('button', { name: 'Rotation' }))
+    await user.click(within(screen.getByRole('dialog', { name: 'Rotation' })).getByRole('checkbox', { name: /^Overdue/ }))
+    expect(names()).toEqual(['db_password'])
+    expect(screen.getByRole('status')).toHaveTextContent('1 of 2 secrets')
+  })
+
   it('says that only the reference is stored and where the value goes', async () => {
     await openSection()
     expect(

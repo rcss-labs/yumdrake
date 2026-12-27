@@ -141,6 +141,24 @@ describe('the Change windows section', () => {
     expect(screen.getByText(/Runs in these environments start only while a window is open/)).toBeInTheDocument()
   })
 
+  it('filters by state and sorts by a column header', async () => {
+    windows = [
+      windowFixture({ id: 1, name: 'Weekday prod window', open_now: true }),
+      windowFixture({ id: 2, name: 'Alpha window', enabled: false }),
+    ]
+    const user = userEvent.setup()
+    await openSection()
+    const windowNames = () => screen.getAllByRole('row').slice(1).map((row) => within(row).getAllByRole('cell')[0]?.textContent)
+    expect(windowNames()).toEqual(['Alpha window', 'Weekday prod window'])
+    await user.click(within(screen.getByRole('group', { name: 'Filter and sort' })).getByRole('button', { name: 'State' }))
+    await user.click(within(screen.getByRole('dialog', { name: 'State' })).getByRole('checkbox', { name: /^Open now/ }))
+    expect(windowNames()).toEqual(['Weekday prod window'])
+    await user.keyboard('{Escape}')
+    await user.click(screen.getByRole('button', { name: 'Reset' }))
+    await user.click(screen.getByRole('button', { name: 'Name' }))
+    expect(windowNames()).toEqual(['Weekday prod window', 'Alpha window'])
+  })
+
   it('says so when there are no windows', async () => {
     windows = []
     await openSection()

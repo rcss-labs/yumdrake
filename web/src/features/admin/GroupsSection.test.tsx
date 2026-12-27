@@ -47,6 +47,41 @@ async function startGrant(user: ReturnType<typeof userEvent.setup>, groupName: s
 }
 
 describe('the groups and permissions section', () => {
+
+  it('filters the group cards by a permission and sorts them by members', async () => {
+    const user = userEvent.setup()
+    await openGroups()
+    await user.click(screen.getByRole('button', { name: 'Sort: Name, A to Z' }))
+    await user.click(screen.getByRole('radio', { name: 'Members' }))
+    await user.keyboard('{Escape}')
+    const order = screen.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent)
+    expect(order.indexOf('QA')).toBeLessThan(order.indexOf('Administrators'))
+    await user.click(within(screen.getByRole('group', { name: 'Filter and sort' })).getByRole('button', { name: 'Type' }))
+    await user.click(within(screen.getByRole('dialog', { name: 'Type' })).getByRole('checkbox', { name: /^Administrator/ }))
+    expect(screen.queryByRole('region', { name: 'QA' })).not.toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'Administrators' })).toBeInTheDocument()
+  })
+
+  it('keeps the administrator groups when a permission is chosen, since they can do everything', async () => {
+    const user = userEvent.setup()
+    await openGroups()
+    const bar = within(screen.getByRole('group', { name: 'Filter and sort' }))
+    await user.click(bar.getByRole('button', { name: 'Permission' }))
+    const dialog = within(screen.getByRole('dialog', { name: 'Permission' }))
+    const boxes = () => dialog.getAllByRole('checkbox')
+    await user.click(boxes().find((box) => !/^No grants/.test(box.closest('label')?.textContent ?? ''))!)
+    expect(screen.getByRole('region', { name: 'Administrators' })).toBeInTheDocument()
+  })
+
+  it('sorts the grants of a group from a column header', async () => {
+    const user = userEvent.setup()
+    await openGroups()
+    const actions = () => within(group('QA')).getAllByRole('row').slice(1).map((row) => within(row).getAllByRole('cell')[0]?.textContent)
+    const before = actions()
+    await user.click(within(group('QA')).getByRole('button', { name: 'Action' }))
+    const after = actions()
+    expect(after).toEqual([...before].sort((a, b) => (a ?? '').localeCompare(b ?? '')))
+  })
   it('lists each group with its member count, admin switch and grants in words', async () => {
     await openGroups()
     const qa = within(group('QA'))

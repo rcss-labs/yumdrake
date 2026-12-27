@@ -1,7 +1,9 @@
-import { Button, Card, DataTable, EmptyState, ErrorState, Loading, type DataColumn } from '../../ui'
+import { useMemo } from 'react'
+import { Button, Card, DataTable, EmptyState, ErrorState, FilterBar, Loading, useListView, type DataColumn, type ListField } from '../../ui'
 import type { AuditEntry } from '../../api/types'
 import { errorMessage } from '../../api/client'
-import { useAuditLog } from './auditQueries'
+import { useDebounced } from '../runs/useDebounced'
+import { auditQueryOf, useAuditFilterValues, useAuditLog } from './auditQueries'
 import './audit.css'
 
 function formatWhen(iso: string): string {
@@ -81,7 +83,7 @@ function Detail({ detail }: { detail: Record<string, unknown> | undefined }) {
 }
 
 const columns: DataColumn<AuditEntry>[] = [
-  { key: 'when', header: 'When', render: (entry) => <span className="audit-nowrap">{formatWhen(entry.at)}</span> },
+  { key: 'when', header: 'When', sortKey: 'when', render: (entry) => <span className="audit-nowrap">{formatWhen(entry.at)}</span> },
   { key: 'who', header: 'Who', render: (entry) => <span className="audit-who audit-nowrap">{entry.actor}</span> },
   {
     key: 'what',
@@ -100,8 +102,23 @@ const columns: DataColumn<AuditEntry>[] = [
   },
 ]
 
+const defaultAuditSort = { key: 'when', direction: 'desc' } as const
+
 export function AuditSection() {
-  const log = useAuditLog()
+  const values = useAuditFilterValues()
+  // The server filters; only the time can be sorted by, and only in the two directions.
+  const fields = useMemo<ListField<AuditEntry>[]>(
+    () => [
+      { key: 'actor', label: 'Who', options: (values.data?.actors ?? []).map((actor) => ({ value: actor, label: actor })) },
+      { key: 'target_type', label: 'On what', options: (values.data?.target_types ?? []).map((type) => ({ value: type, label: type })) },
+      { key: 'when', label: 'When', kind: 'time', sort: (entry) => entry.at },
+    ],
+    [values.data],
+  )
+  const list = useListView({ fields, defaultSort: defaultAuditSort })
+  const searched = useDebounced(list.view.q.trim())
+  const query = auditQueryOf(list.view, searched)
+  const log = useAuditLog(query)
 
   if (log.isPending) {
     return <Loading />
@@ -110,33 +127,44 @@ export function AuditSection() {
     return <ErrorState error={log.error} onRetry={() => void log.refetch()} />
   }
   const entries = log.data?.entries ?? []
+  const total = log.data?.total ?? entries.length
+  // The bar goes only when nothing was asked for: not while a search that matched nothing is being cleared.
+  const empty = entries.length === 0 && !list.filtered && searched === '' && !log.isPlaceholderData
 
   return (
-    <Card flush>
-      <DataTable
-        label="Audit log"
-        columns={columns}
-        rows={entries}
-        rowKey={(entry) => entry.id}
-        minWidth={720}
-        empty={
-          <EmptyState title="Nothing has been recorded yet">
-            Sign-ins and changes to access, connections and jobs appear here as they happen.
-          </EmptyState>
-        }
-      />
-      {(log.hasNextPage || log.isFetchNextPageError) && (
-        <div className="audit-actions">
-          <Button loading={log.isFetchingNextPage} onClick={() => void log.fetchNextPage()}>
-            Load older
-          </Button>
-          {log.isFetchNextPageError && (
-            <span className="audit-error" role="alert">
-              {errorMessage(log.error)}
-            </span>
-          )}
-        </div>
-      )}
-    </Card>
+    <>
+      {!empty && <FilterBar list={list} shown={total} total={total} noun={['entry', 'entries']} searchLabel="Search the audit log" />}
+      <Card flush>
+        <DataTable
+          label="Audit log"
+          columns={columns}
+          rows={entries}
+          rowKey={(entry) => entry.id}
+          minWidth={720}
+          sorting={list.sorting}
+          empty={
+            list.filtered ? (
+              <EmptyState title="No entries match these filters" />
+            ) : (
+              <EmptyState title="Nothing has been recorded yet">
+                Sign-ins and changes to access, connections and jobs appear here as they happen.
+              </EmptyState>
+            )
+          }
+        />
+        {(log.hasNextPage || log.isFetchNextPageError) && (
+          <div className="audit-actions">
+            <Button loading={log.isFetchingNextPage} onClick={() => void log.fetchNextPage()}>
+              {query.oldestFirst ? 'Load newer' : 'Load older'}
+            </Button>
+            {log.isFetchNextPageError && (
+              <span className="audit-error" role="alert">
+                {errorMessage(log.error)}
+              </span>
+            )}
+          </div>
+        )}
+      </Card>
+    </>
   )
 }

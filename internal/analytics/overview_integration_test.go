@@ -69,7 +69,11 @@ func newFixture(t *testing.T, environments ...spec.Environment) *fixture {
 
 func (f *fixture) load(label string, days int) Overview {
 	f.t.Helper()
-	got, err := Load(context.Background(), f.pool, auth.Principal{}, label, days, now)
+	var filter Filter
+	if label != "" {
+		filter.Labels = []string{label}
+	}
+	got, err := Load(context.Background(), f.pool, auth.Principal{}, filter, days, now)
 	if err != nil {
 		f.t.Fatalf("Load: %v", err)
 	}

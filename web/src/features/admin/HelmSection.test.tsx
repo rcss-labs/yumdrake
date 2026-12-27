@@ -163,6 +163,24 @@ describe('the Helm section: private repositories', () => {
     updated_at: '2026-11-20T10:00:00Z',
   }
 
+  it('filters repositories by type and sorts them by a column header', async () => {
+    mockState().helmRepositories = [
+      { ...stored, id: 1, name: 'charts-internal' },
+      { ...stored, id: 2, name: 'registry', url: 'oci://registry.example.com/helm' },
+    ]
+    const user = userEvent.setup()
+    await openSection()
+    const repoNames = () => within(screen.getByRole('table', { name: 'Helm repositories' })).getAllByRole('row').slice(1).map((row) => within(row).getAllByRole('cell')[0]?.textContent)
+    expect(repoNames()).toEqual(['charts-internal', 'registry'])
+    await user.click(within(screen.getByRole('group', { name: 'Filter and sort' })).getByRole('button', { name: 'Type' }))
+    await user.click(within(screen.getByRole('dialog', { name: 'Type' })).getByRole('checkbox', { name: /^OCI registry/ }))
+    expect(repoNames()).toEqual(['registry'])
+    await user.keyboard('{Escape}')
+    await user.click(screen.getByRole('button', { name: 'Reset' }))
+    await user.click(screen.getByRole('button', { name: 'Name' }))
+    expect(repoNames()).toEqual(['registry', 'charts-internal'])
+  })
+
   it('lists each repository with its masked password, never the password itself', async () => {
     mockState().helmRepositories = [stored]
     await openSection()

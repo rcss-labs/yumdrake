@@ -23,11 +23,11 @@ The view, the day it is anchored on and the filters are kept in the address of t
 
 Days are shown in your browser's time zone, and a week starts on Monday.
 
-## Filter by environment and label
+## Filter the calendar
 
-Choose an **environment** to see only what belongs to it, and a **label** to see only the environments that carry it. The two filters combine. Choose **All environments** or **All labels** to remove a filter.
+Choose one or more values under **Environment** to see only what belongs to them, and under **Label** to see only the environments that carry it. **Type** keeps runs, scheduled runs, freezes or change windows, and **Job** keeps the entries of a job. A freeze on all jobs and the change windows apply to every job, so they stay on the calendar whichever job you choose. The filters combine. The cross on a filter removes it, and **Reset** removes them all.
 
-A freeze on an environment that has since left the inventory has no label, so it shows only when the label filter is **All labels**.
+A freeze on an environment that has since left the inventory has no label, so it shows only when no label is chosen.
 
 ## Read a busy day
 

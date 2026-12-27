@@ -145,26 +145,6 @@
   font-size: 13px;
   color: var(--ink2);
 }
-.schedules-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: 10px;
-  margin-bottom: 16px;
-}
-.schedules-toolbar .ui-search {
-  align-self: flex-end;
-}
-.schedules-inline-field {
-  flex-direction: row;
-  align-items: center;
-  gap: 8px;
-}
-.schedules-inline-field .ui-field-label {
-  color: var(--ink2);
-  font-size: 13px;
-  font-weight: 400;
-}
 .schedules-table {
   min-width: 900px;
 }

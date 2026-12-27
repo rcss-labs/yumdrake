@@ -24,6 +24,38 @@ function rowOfRun(runId: number): HTMLElement {
 }
 
 describe('one step type on one service', () => {
+  it('has no filter bar above a list with nothing in it', async () => {
+    server.use(
+      http.get(runsPath, () => {
+        const fixture = stepRunsFixture('verify')
+        const passed = fixture.runs.filter((item) => item.outcome === 'passed')
+        return HttpResponse.json({ ...fixture, runs: passed })
+      }),
+    )
+    renderRuns('use=verify&by=service&group=backend-api&show=problems')
+    expect(await screen.findByText('No failures or retries in this period')).toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: 'Filter and sort' })).not.toBeInTheDocument()
+  })
+
+  it('filters the runs by outcome and sorts them from the bar', async () => {
+    const user = userEvent.setup()
+    renderRuns()
+    const table = await runsTable()
+    const ids = () => within(table).getAllByRole('row').slice(1).map((row) => within(row).getAllByRole('cell')[0]?.textContent)
+    const all = ids()
+    await user.click(within(screen.getByRole('group', { name: 'Filter and sort' })).getByRole('button', { name: 'Outcome' }))
+    await user.click(within(screen.getByRole('dialog', { name: 'Outcome' })).getByRole('checkbox', { name: /^Failed/ }))
+    await user.keyboard('{Escape}')
+    expect(ids().length).toBeLessThan(all.length)
+    expect(screen.getByRole('status')).toHaveTextContent(/of \d+ runs/)
+    await user.click(screen.getByRole('button', { name: 'Reset' }))
+    // The first click sorts the highest run first, which is the default order too; the second reverses it.
+    await user.click(within(table).getByRole('button', { name: 'Run' }))
+    await user.click(within(table).getByRole('button', { name: 'Run' }))
+    expect(ids()).not.toEqual(all)
+    expect(ids()).toEqual([...all].sort((a, b) => a!.localeCompare(b!, undefined, { numeric: true })))
+  })
+
   it('has a breadcrumb through the step type and a title naming the service', async () => {
     renderRuns('use=verify&by=service&group=backend-api&days=7')
     await runsTable()

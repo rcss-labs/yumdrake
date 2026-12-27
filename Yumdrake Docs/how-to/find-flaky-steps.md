@@ -23,7 +23,7 @@ The first level of the page shows the whole period at a glance:
   - **Time lost**: the time the failures and retries cost. See [How time lost is counted](#how-time-lost-is-counted).
   - A small chart of the failures of each day.
 
-Click the **Step type**, **Attempts**, **Failure rate** or **Time lost** header to sort by it. The default is **Time lost**, most first.
+Click a column header to sort by it. The default is **Time lost**, most first. The bar above the table also filters it, for example to the flaky step types. See [Filter and sort a list](filter-and-sort-a-list.md).
 
 ## What counts as flaky
 

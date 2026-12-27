@@ -182,3 +182,9 @@ a.sh-open:hover {
   color: var(--bad-t);
   background: var(--bad-b);
 }
+
+/* The filter and sort bar between a section's heading and its table. */
+.sh-bar {
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--line);
+}

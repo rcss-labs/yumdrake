@@ -44,6 +44,20 @@ describe('the TerraDuckTel section', () => {
     expect(within(lab).getByText('None')).toBeInTheDocument()
   })
 
+  it('filters by allowed label and sorts by a column header', async () => {
+    const user = userEvent.setup()
+    await openList()
+    const connectionNames = () => screen.getAllByRole('row').slice(1).map((row) => within(row).getAllByRole('cell')[0]?.textContent)
+    expect(connectionNames()).toEqual(['tdt-lab', 'tdt-prod'])
+    await user.click(within(screen.getByRole('group', { name: 'Filter and sort' })).getByRole('button', { name: 'Label' }))
+    await user.click(within(screen.getByRole('dialog', { name: 'Label' })).getByRole('checkbox', { name: /^prod/ }))
+    expect(connectionNames()).toEqual(['tdt-prod'])
+    await user.keyboard('{Escape}')
+    await user.click(screen.getByRole('button', { name: 'Reset' }))
+    await user.click(screen.getByRole('button', { name: 'Name' }))
+    expect(connectionNames()).toEqual(['tdt-prod', 'tdt-lab'])
+  })
+
   it('shows an empty state that says how to connect', async () => {
     mockState().terraDuckTelConnections.length = 0
     renderApp(<App />, { route, me: connectionsManagerMe })

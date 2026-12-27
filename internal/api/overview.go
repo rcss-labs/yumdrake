@@ -1,6 +1,7 @@
 package api
 
 import (
+	"fmt"
 	"math"
 	"net/http"
 	"strconv"
@@ -76,7 +77,8 @@ func roundedSeconds(d *time.Duration) *int64 {
 	return &seconds
 }
 
-// getOverview answers GET /api/v1/analytics/overview?label=&days=.
+// getOverview answers GET /api/v1/analytics/overview?days=. label, environment, job (a job source id), by (a
+// requester's user id) and state may each repeat, several values meaning any of them; they narrow every figure.
 func (s *server) getOverview(w http.ResponseWriter, r *http.Request) {
 	principal, ok := s.principal(w, r)
 	if !ok {
@@ -92,25 +94,49 @@ func (s *server) getOverview(w http.ResponseWriter, r *http.Request) {
 		}
 		days = n
 	}
-	label := query.Get("label")
-	if label != "" {
+	var filter analytics.Filter
+	if filter.Environments, ok = multiParam(w, r, "environment"); !ok {
+		return
+	}
+	if filter.JobSourceIDs, ok = multiIDParam(w, r, "job"); !ok {
+		return
+	}
+	if filter.RequestedBy, ok = multiIDParam(w, r, "by"); !ok {
+		return
+	}
+	if filter.States, ok = multiParam(w, r, "state"); !ok {
+		return
+	}
+	knownStates := knownState(runStates)
+	for _, state := range filter.States {
+		if !knownStates[state] {
+			invalid(w, fmt.Sprintf("unknown state %q", state))
+			return
+		}
+	}
+	if filter.Labels, ok = multiParam(w, r, "label"); !ok {
+		return
+	}
+	if len(filter.Labels) > 0 {
 		_, inventory, _, active, err := s.inventoryView(r.Context())
 		if err != nil {
 			s.internalError(w, r, err)
 			return
 		}
-		known := false
+		known := map[string]bool{}
 		if active {
 			for _, environment := range inventory.Environments {
-				known = known || environment.Label == label
+				known[environment.Label] = true
 			}
 		}
-		if !known {
-			invalid(w, "unknown label")
-			return
+		for _, label := range filter.Labels {
+			if !known[label] {
+				invalid(w, "unknown label")
+				return
+			}
 		}
 	}
-	overview, err := analytics.Load(r.Context(), s.Pool, principal, label, days, s.Now())
+	overview, err := analytics.Load(r.Context(), s.Pool, principal, filter, days, s.Now())
 	if err != nil {
 		s.internalError(w, r, err)
 		return

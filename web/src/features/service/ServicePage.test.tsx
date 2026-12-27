@@ -124,6 +124,57 @@ describe('deployments and config history', () => {
     expect(within(row).getByText('Ada')).toBeInTheDocument()
   })
 
+  it('filters the deployments by state and sorts them from the header', async () => {
+    const user = userEvent.setup()
+    answer((page) => {
+      const first = page.deployments[0]!
+      page.deployments = [
+        { ...first, run_id: 12, leg_id: 1, environment: 'hetzner-02', state: 'succeeded' },
+        { ...first, run_id: 13, leg_id: 2, environment: 'hetzner-01', state: 'failed' },
+      ]
+    })
+    show()
+    const table = await screen.findByRole('table', { name: 'Deployments' })
+    const runs = () => within(table).getAllByRole('row').slice(1).map((row) => within(row).getAllByRole('cell')[0]?.textContent)
+    expect(runs()).toEqual(['#12', '#13'])
+    await user.click(within(table).getByRole('button', { name: 'Environment' }))
+    expect(runs()).toEqual(['#13', '#12'])
+    const bar = within(screen.getAllByRole('group', { name: 'Filter and sort' })[0]!)
+    await user.click(bar.getByRole('button', { name: 'State' }))
+    await user.click(within(screen.getByRole('dialog', { name: 'State' })).getByRole('checkbox', { name: /^Failed/ }))
+    expect(runs()).toEqual(['#13'])
+  })
+
+  it('keeps the order the server sent the deployments in until a sort is chosen', async () => {
+    answer((page) => {
+      const first = page.deployments[0]!
+      page.deployments = [
+        { ...first, run_id: 12, leg_id: 1, at: '2026-11-20T10:00:00Z' },
+        { ...first, run_id: 13, leg_id: 2, at: '2026-11-25T10:00:00Z' },
+        { ...first, run_id: 11, leg_id: 3, at: '2026-11-22T10:00:00Z' },
+      ]
+    })
+    show()
+    const table = await screen.findByRole('table', { name: 'Deployments' })
+    const runs = () => within(table).getAllByRole('row').slice(1).map((row) => within(row).getAllByRole('cell')[0]?.textContent)
+    expect(runs()).toEqual(['#12', '#13', '#11'])
+    await userEvent.click(within(table).getByRole('button', { name: 'When' }))
+    expect(runs()).not.toEqual(['#12', '#13', '#11'])
+  })
+
+  it('words the State choices like the status pills', async () => {
+    const user = userEvent.setup()
+    answer((page) => {
+      const first = page.deployments[0]!
+      page.deployments = [{ ...first, run_id: 12, leg_id: 1, state: 'pending' }]
+    })
+    show()
+    await screen.findByRole('table', { name: 'Deployments' })
+    const bar = within(screen.getAllByRole('group', { name: 'Filter and sort' })[0]!)
+    await user.click(bar.getByRole('button', { name: 'State' }))
+    expect(within(screen.getByRole('dialog', { name: 'State' })).getByRole('checkbox', { name: /^Not started/ })).toBeInTheDocument()
+  })
+
   it('says so when there are no deployments', async () => {
     answer((page) => {
       page.deployments = []

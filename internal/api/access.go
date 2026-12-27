@@ -998,17 +998,39 @@ type auditEntryResponse struct {
 }
 
 // listAudit pages through the log, newest first. before is the id of the last
-// entry of the previous page; a limit above 200 is capped to 200.
+// entry of the previous page; a limit above 200 is capped to 200. dir=asc lists
+// oldest first and pages with after instead of before. actor and target_type may
+// repeat (any of the values); q searches actor, action, target type and target id.
+// total counts the entries matching the filters, whatever the page.
 func (s *server) listAudit(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
-	var before int64
-	if raw := query.Get("before"); raw != "" {
-		parsed, err := strconv.ParseInt(raw, 10, 64)
-		if err != nil || parsed < 0 {
-			invalid(w, "before must be a non-negative entry id")
-			return
+	var before, after int64
+	for name, into := range map[string]*int64{"before": &before, "after": &after} {
+		if raw := query.Get(name); raw != "" {
+			parsed, err := strconv.ParseInt(raw, 10, 64)
+			if err != nil || parsed < 0 {
+				invalid(w, name+" must be a non-negative entry id")
+				return
+			}
+			*into = parsed
 		}
-		before = parsed
+	}
+	oldest := false
+	switch query.Get("dir") {
+	case "", "desc":
+	case "asc":
+		oldest = true
+	default:
+		invalid(w, "dir must be asc or desc")
+		return
+	}
+	if oldest && before != 0 {
+		invalid(w, "before pages the newest-first order; use after with dir=asc")
+		return
+	}
+	if !oldest && after != 0 {
+		invalid(w, "after pages the oldest-first order; use dir=asc")
+		return
 	}
 	limit := defaultAuditLimit
 	if raw := query.Get("limit"); raw != "" {
@@ -1019,7 +1041,7 @@ func (s *server) listAudit(w http.ResponseWriter, r *http.Request) {
 		}
 		limit = min(parsed, maxAuditLimit)
 	}
-	filter := store.AuditFilter{Before: before, Limit: limit + 1, TargetType: query.Get("target_type"), TargetID: query.Get("target_id")}
+	filter := store.AuditFilter{Before: before, After: after, Oldest: oldest, Limit: limit + 1, TargetType: query.Get("target_type"), TargetID: query.Get("target_id")}
 	if raw := query.Get("action"); raw != "" {
 		if !auditActionPattern.MatchString(raw) {
 			invalid(w, "action must be up to 100 lower-case letters, digits, dots or underscores")
@@ -1034,6 +1056,40 @@ func (s *server) listAudit(w http.ResponseWriter, r *http.Request) {
 		}
 		filter.Actor = raw
 	}
+	// A repeated actor or target_type narrows to any of the values; the single value stays in Actor and
+	// TargetType, which a request with one value of each has always used.
+	if values := query["actor"]; len(values) > 1 {
+		filter.Actor = ""
+		for _, v := range values {
+			if v == "" {
+				continue
+			}
+			if utf8.RuneCountInString(v) > 320 {
+				invalid(w, "actor must be at most 320 characters")
+				return
+			}
+			filter.Actors = append(filter.Actors, v)
+		}
+	}
+	if values := query["target_type"]; len(values) > 1 {
+		filter.TargetType = ""
+		for _, v := range values {
+			if v != "" {
+				filter.TargetTypes = append(filter.TargetTypes, v)
+			}
+		}
+	}
+	if len(filter.Actors) > maxFilterValues || len(filter.TargetTypes) > maxFilterValues {
+		invalid(w, fmt.Sprintf("actor and target_type may each be given at most %d times", maxFilterValues))
+		return
+	}
+	if raw := query.Get("q"); raw != "" {
+		if utf8.RuneCountInString(raw) > 200 {
+			invalid(w, "q must be at most 200 characters")
+			return
+		}
+		filter.Query = raw
+	}
 	if raw := query.Get("since"); raw != "" {
 		since, err := parseSince(raw, time.Now())
 		if err != nil {
@@ -1042,28 +1098,56 @@ func (s *server) listAudit(w http.ResponseWriter, r *http.Request) {
 		}
 		filter.Since = since
 	}
-	// One row more than asked for tells whether an older page exists.
+	// One row more than asked for tells whether a further page exists.
 	entries, err := store.ListAudit(r.Context(), s.Pool, filter)
 	if err != nil {
 		s.internalError(w, r, err)
 		return
 	}
-	hasOlder := len(entries) > limit
-	if hasOlder {
+	hasMore := len(entries) > limit
+	if hasMore {
 		entries = entries[:limit]
+	}
+	// The first page without a further one already tells the total; the count query runs only otherwise.
+	var total int
+	if before == 0 && after == 0 && !hasMore {
+		total = len(entries)
+	} else if total, err = store.CountAudit(r.Context(), s.Pool, filter); err != nil {
+		s.internalError(w, r, err)
+		return
 	}
 	out := make([]auditEntryResponse, 0, len(entries))
 	for _, e := range entries {
 		out = append(out, auditEntryResponse{ID: e.ID, At: e.At, ActorID: e.ActorID, Actor: e.Actor, Action: e.Action,
 			TargetType: e.TargetType, TargetID: e.TargetID, Detail: e.Detail})
 	}
-	// next_before is null on the last page.
-	var nextBefore *int64
-	if hasOlder {
-		nextBefore = &entries[len(entries)-1].ID
+	// next_before (newest first) and next_after (oldest first) are null on the last page and in the other order.
+	var nextBefore, nextAfter *int64
+	if hasMore {
+		last := entries[len(entries)-1].ID
+		if oldest {
+			nextAfter = &last
+		} else {
+			nextBefore = &last
+		}
 	}
-	body := map[string]any{"entries": out, "next_before": nextBefore}
+	body := map[string]any{"entries": out, "next_before": nextBefore, "next_after": nextAfter, "total": total}
 	writeJSON(w, http.StatusOK, body)
+}
+
+type auditFiltersResponse struct {
+	Actors      []string `json:"actors"`
+	TargetTypes []string `json:"target_types"`
+}
+
+// listAuditFilters answers GET /api/v1/admin/audit/filters: the actors and target types in the log.
+func (s *server) listAuditFilters(w http.ResponseWriter, r *http.Request) {
+	values, err := store.ListAuditFilterValues(r.Context(), s.Pool)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, auditFiltersResponse{Actors: values.Actors, TargetTypes: values.TargetTypes})
 }
 
 // accessRoutes lists the access administration, token and device sign-in
@@ -1090,6 +1174,7 @@ func (s *server) accessRoutes() []routeDef {
 		{"GET /api/v1/admin/tokens", auth.ManageAccess, s.listAllTokens},
 		{"DELETE /api/v1/admin/tokens/{id}", auth.ManageAccess, s.revokeAnyToken},
 		{"GET /api/v1/admin/audit", auth.ViewAudit, s.listAudit},
+		{"GET /api/v1/admin/audit/filters", auth.ViewAudit, s.listAuditFilters},
 		// Every signed-in principal has View; these touch only the caller's own data.
 		{"GET /api/v1/tokens", auth.View, s.listTokens},
 		{"POST /api/v1/me/password", auth.View, s.changePassword},

@@ -2,7 +2,7 @@ import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { errorMessage } from '../../api/client'
 import type { SecretRef } from '../../api/types'
-import { Button, Card, ConfirmDialog, DataTable, EmptyState, ErrorState, Field, Loading, Note, TextInput, Time, type DataColumn } from '../../ui'
+import { Button, Card, ConfirmDialog, DataTable, EmptyState, ErrorState, Field, FilterBar, Loading, Note, TextInput, Time, useListView, type DataColumn, type ListField } from '../../ui'
 import { useCreateSecret, useDeleteSecret, useSecrets, useUpdateSecret } from './secretsQueries'
 import '../admin/connections.css'
 import './secrets.css'
@@ -70,6 +70,21 @@ export function ageText(days: number): string {
   if (days === 0) return 'today'
   return days === 1 ? '1 day ago' : `${days} days ago`
 }
+
+const rotationLabels: Record<string, string> = { overdue: 'Overdue', scheduled: 'Has a rotate-by date', none: 'No rotate-by date' }
+const rotationOf = (secret: SecretRef) => (secret.overdue ? 'overdue' : secret.rotate_by === null ? 'none' : 'scheduled')
+
+const fields: ListField<SecretRef>[] = [
+  { key: 'label', label: 'Label', sort: (secret) => secret.label },
+  { key: 'name', label: 'Name', sort: (secret) => secret.name },
+  { key: 'arn', label: 'ARN', sort: (secret) => secret.arn },
+  { key: 'owner', label: 'Owner', values: (secret) => secret.owner, empty: 'No owner', sort: (secret) => secret.owner },
+  { key: 'rotation', label: 'Rotation', values: rotationOf, valueLabel: (value) => rotationLabels[value] ?? value },
+  { key: 'changed', label: 'Value changed', kind: 'time', time: (secret) => secret.value_changed_at, sort: (secret) => secret.value_changed_at },
+  { key: 'rotate', label: 'Rotate by', kind: 'due', sort: (secret) => secret.rotate_by },
+  { key: 'updated', label: 'Updated', kind: 'time', time: (secret) => secret.updated_at, sort: (secret) => secret.updated_at },
+  { key: 'updated_by', label: 'Updated by', values: (secret) => secret.updated_by_name, empty: 'Unknown', sort: (secret) => secret.updated_by_name },
+]
 
 interface Problems {
   name?: string
@@ -197,6 +212,7 @@ function SecretForm({ secret, account, prefix, onDone }: FormProps) {
 /** `readOnly` (view_secrets without manage_secrets) lists the references and offers no way to change them. */
 export function SecretsSection({ readOnly = false }: { readOnly?: boolean }) {
   const secrets = useSecrets()
+  const list = useListView({ fields, defaultSort: { key: 'name', direction: 'asc' }, text: (secret) => `${secret.name} ${secret.label} ${secret.arn}` })
   const remove = useDeleteSecret()
   const markRotated = useUpdateSecret()
   const [editing, setEditing] = useState<SecretRef | null>(null)
@@ -207,12 +223,14 @@ export function SecretsSection({ readOnly = false }: { readOnly?: boolean }) {
   if (secrets.isError) return <ErrorState error={secrets.error} onRetry={() => void secrets.refetch()} />
 
   const { account, prefix } = secrets.data
+  const shown = list.apply(secrets.data.secrets)
   const columns: DataColumn<SecretRef>[] = [
-    { key: 'label', header: 'Label', render: (secret) => secret.label },
-    { key: 'name', header: 'Name', render: (secret) => <span className="mono">{secret.name}</span> },
-    { key: 'arn', header: 'ARN', render: (secret) => <span className="mono secrets-arn">{secret.arn}</span> },
+    { key: 'label', sortKey: 'label', header: 'Label', render: (secret) => secret.label },
+    { key: 'name', sortKey: 'name', header: 'Name', render: (secret) => <span className="mono">{secret.name}</span> },
+    { key: 'arn', sortKey: 'arn', header: 'ARN', render: (secret) => <span className="mono secrets-arn">{secret.arn}</span> },
     {
       key: 'changed',
+      sortKey: 'changed',
       header: 'Value changed',
       render: (secret) =>
         secret.value_changed_at === null ? (
@@ -228,6 +246,7 @@ export function SecretsSection({ readOnly = false }: { readOnly?: boolean }) {
     },
     {
       key: 'rotate',
+      sortKey: 'rotate',
       header: 'Rotate by',
       render: (secret) => (
         <span className="secrets-updated">
@@ -239,6 +258,7 @@ export function SecretsSection({ readOnly = false }: { readOnly?: boolean }) {
     },
     {
       key: 'updated',
+      sortKey: 'updated',
       header: 'Updated',
       render: (secret) => (
         <span className="secrets-updated">
@@ -309,12 +329,18 @@ export function SecretsSection({ readOnly = false }: { readOnly?: boolean }) {
         </Card>
       )}
       <Card>
+        {secrets.data.secrets.length > 0 && (
+          <div className="secrets-bar">
+            <FilterBar list={list} rows={secrets.data.secrets} shown={shown.length} noun={['secret', 'secrets']} searchLabel="Search secrets" />
+          </div>
+        )}
         <DataTable
           label="Secrets"
+          sorting={list.sorting}
           columns={columns}
-          rows={secrets.data.secrets}
+          rows={shown}
           rowKey={(secret) => secret.id}
-          empty={<EmptyState title="No secrets yet." />}
+          empty={list.filtered ? <p className="secrets-none">No secret matches the filters.</p> : <EmptyState title="No secrets yet." />}
         />
       </Card>
       <ConfirmDialog

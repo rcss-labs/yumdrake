@@ -185,9 +185,6 @@
   font-weight: 600;
   color: var(--ink);
 }
-.cal-field {
-  min-width: 160px;
-}
 .cal-legend {
   display: flex;
   flex-wrap: wrap;

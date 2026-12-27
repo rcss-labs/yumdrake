@@ -11,12 +11,12 @@ The feed holds two kinds of event, for the range from 30 days ago to 60 days ahe
 
 Runs that already happened are not in the feed. Paused schedules are not in it either, because they will not fire.
 
-The feed follows the filters you choose on the page: the link carries them as `environment` and `label` in its address, so choose them before you make the link.
+The feed follows the filters you choose on the page: the link carries them as `environment` and `label` in its address, so choose them before you make the link. A link holds one environment and one label at most. When you choose several, or use another filter, the panel says what the link leaves out.
 
 ## Make the link
 
 1. Open **Calendar** in the sidebar.
-2. Choose the **environment** and the **label** you want in the feed, in the filters at the top of the page. Leave them on **All environments** and **All labels** to see everything.
+2. Choose the **environment** and the **label** you want in the feed, in the filters at the top of the page. Choose none to see everything.
 3. In the **Subscribe** panel, choose **Make a link**.
 4. Choose **Copy link** and keep it somewhere safe. The link is shown only once, right after you make it.
 

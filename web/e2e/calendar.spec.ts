@@ -1,6 +1,5 @@
 import { expect, test } from '@playwright/test'
 import { stubApprovals } from './stubs'
-import { chooseOption } from './select'
 
 const baseURL = process.env.YUMDRAKE_E2E_BASE_URL ?? ''
 const email = process.env.YUMDRAKE_E2E_EMAIL ?? ''
@@ -50,9 +49,15 @@ test('a person sees a freeze on the calendar, switches to the week view and open
     await page.getByRole('group', { name: 'View' }).getByRole('button', { name: 'Week' }).click()
     await expect(band.first()).toBeVisible()
 
-    await chooseOption(page, page.getByLabel('Environment', { exact: true }), 'prod-01')
+    const bar = page.getByRole('group', { name: 'Filter and sort' })
+    await bar.getByRole('button', { name: 'Environment' }).click()
+    // The choice goes through the address, so the box is ticked a moment after the click: check() does not wait for that.
+    const choice = page.getByRole('dialog', { name: 'Environment' }).getByRole('checkbox', { name: 'prod-01', exact: true })
+    await choice.click()
+    await expect(choice).toBeChecked()
+    await page.keyboard.press('Escape')
     await expect(band).toHaveCount(0)
-    await chooseOption(page, page.getByLabel('Environment', { exact: true }), '')
+    await bar.getByRole('button', { name: 'Remove the filter Environment' }).click()
     await expect(band.first()).toBeVisible()
 
     await band.first().click()

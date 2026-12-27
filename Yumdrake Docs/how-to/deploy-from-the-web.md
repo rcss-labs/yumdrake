@@ -55,10 +55,12 @@ If a leg ends **unknown**, the run waits for a person. See [Handle a failed or u
 
 ## The other pages
 
+Every list has the same bar to search, filter and sort it. See [Filter and sort a list](filter-and-sort-a-list.md).
+
 | Page | Shows |
 | --- | --- |
 | Overview | Success rate, median duration and runs per day, what needs attention, and the last run in each environment. |
-| Runs | Every run, filterable by job, environment, state and text. |
+| Runs | Every run. Filter them by status, environment, label, job, who started them and text, and sort by any of these. |
 | Queue | Runs waiting or running, which lock blocks which, and the runners. |
 | Approvals | Runs waiting for approval and whether you may decide each. |
 | Inventory | The environments and services Yumdrake read, the active commit, and any rejected commit with its problems. |

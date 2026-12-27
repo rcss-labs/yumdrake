@@ -99,3 +99,8 @@ export function statusLabel(status: StatusKey): string {
   if (status === 'claimed' || status === 'skipped' || status === 'unknown') return legStatusLabels[status]
   return runStatusLabels[status]
 }
+
+const toneRank: Record<StatusTone, number> = { bad: 0, wait: 1, run: 2, neutral: 3, ok: 4 }
+
+/** Where a status goes when a list is sorted by it: what needs a person first, what went well last. */
+export const statusRank = (status: StatusKey): number => toneRank[statusTone(status)]

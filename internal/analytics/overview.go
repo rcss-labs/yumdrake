@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/rcss-labs/yumdrake/internal/auth"
@@ -62,8 +63,35 @@ type EnvLast struct {
 	At                 *time.Time
 }
 
-// countedRuns selects the runs the overview counts, with $1 the label filter
-// (” for none). A run counts once it has left planning: kind deploy or
+// Filter narrows every figure of the overview. Each field keeps the runs matching any of its values; an empty
+// field keeps every run. The fields apply together.
+type Filter struct {
+	Labels, Environments, States []string
+	JobSourceIDs, RequestedBy    []int64
+}
+
+// args are the arguments $1 to $5 of countedRuns; the other arguments of a query follow them.
+func (f Filter) args() []any {
+	texts := func(v []string) []string {
+		if v == nil {
+			return []string{}
+		}
+		return v
+	}
+	ids := func(v []int64) []int64 {
+		if v == nil {
+			return []int64{}
+		}
+		return v
+	}
+	return []any{texts(f.Labels), texts(f.Environments), texts(f.States), ids(f.JobSourceIDs), ids(f.RequestedBy)}
+}
+
+// withFilter is Filter.args followed by the other arguments of a query, which are $6 and up.
+func (f Filter) withFilter(rest ...any) []any { return append(f.args(), rest...) }
+
+// countedRuns selects the runs the overview counts, with $1 to $5 the filter (labels, environments, states,
+// job source ids and requesters; an empty list for none). A run counts once it has left planning: kind deploy or
 // restore and state not resolving or planned. Its period timestamp ts is
 // started_at, or created_at for a run that never started (cancelled or
 // invalidated while queued or waiting). Accepted cost: a run planned on one
@@ -73,16 +101,19 @@ const countedRuns = `SELECT id, state, label, environment, job_id, requested_by,
 		state_changed_at, end_reason, created_at, coalesce(started_at, created_at) AS ts
 	FROM runs
 	WHERE kind IN ('deploy', 'restore') AND state NOT IN ('resolving', 'planned')
-		AND ($1::text = '' OR label = $1)`
+		AND (cardinality($1::text[]) = 0 OR label = ANY($1))
+		AND (cardinality($2::text[]) = 0 OR environment = ANY($2))
+		AND (cardinality($3::text[]) = 0 OR state = ANY($3))
+		AND (cardinality($4::bigint[]) = 0 OR job_source_id = ANY($4))
+		AND (cardinality($5::bigint[]) = 0 OR requested_by = ANY($5))`
 
 const finishedStates = `('succeeded', 'partially_succeeded', 'failed')`
 
 // Load computes the overview for the last days whole UTC days ending today (to
-// now) and the same number of days before them. label limits it to one
-// environment label; "" means all. The principal is not used to scope the
+// now) and the same number of days before them. filter narrows every figure. The principal is not used to scope the
 // answer in version 1, when every signed-in person may view every run; it is
 // a parameter so scoping can be added without changing callers.
-func Load(ctx context.Context, db store.DBTX, _ auth.Principal, label string, days int, now time.Time) (Overview, error) {
+func Load(ctx context.Context, db store.DBTX, _ auth.Principal, filter Filter, days int, now time.Time) (Overview, error) {
 	if days < 1 {
 		return Overview{}, errors.New("overview: days must be at least 1")
 	}
@@ -92,22 +123,22 @@ func Load(ctx context.Context, db store.DBTX, _ auth.Principal, label string, da
 	prevFrom := from.AddDate(0, 0, -days)
 	out := Overview{From: from, To: now, Days: []Day{}, TopFailing: []ServiceFailures{}, Attention: []AttentionItem{}, Environments: []EnvLast{}}
 
-	if err := loadTotals(ctx, db, &out, label, prevFrom, from, now); err != nil {
+	if err := loadTotals(ctx, db, &out, filter, prevFrom, from, now); err != nil {
 		return Overview{}, err
 	}
-	if err := loadWaiting(ctx, db, &out, label); err != nil {
+	if err := loadWaiting(ctx, db, &out, filter); err != nil {
 		return Overview{}, err
 	}
-	if err := loadDays(ctx, db, &out, label, from, today, now); err != nil {
+	if err := loadDays(ctx, db, &out, filter, from, today, now); err != nil {
 		return Overview{}, err
 	}
-	if err := loadTopFailing(ctx, db, &out, label, from, now); err != nil {
+	if err := loadTopFailing(ctx, db, &out, filter, from, now); err != nil {
 		return Overview{}, err
 	}
-	if err := loadAttention(ctx, db, &out, label, from, now); err != nil {
+	if err := loadAttention(ctx, db, &out, filter, from, now); err != nil {
 		return Overview{}, err
 	}
-	if err := loadEnvironments(ctx, db, &out, label); err != nil {
+	if err := loadEnvironments(ctx, db, &out, filter); err != nil {
 		return Overview{}, err
 	}
 	return out, nil
@@ -129,8 +160,8 @@ func seconds(s *float64) *time.Duration {
 	return &d
 }
 
-func loadTotals(ctx context.Context, db store.DBTX, out *Overview, label string, prevFrom, from, now time.Time) error {
-	const cur, prev = `ts >= $3 AND ts <= $4`, `ts >= $2 AND ts < $3`
+func loadTotals(ctx context.Context, db store.DBTX, out *Overview, filter Filter, prevFrom, from, now time.Time) error {
+	const cur, prev = `ts >= $7 AND ts <= $8`, `ts >= $6 AND ts < $7`
 	const fin = ` AND state IN ` + finishedStates
 	const withDuration = fin + ` AND started_at IS NOT NULL AND finished_at IS NOT NULL`
 	const median = `percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM finished_at - started_at)::float8)`
@@ -145,7 +176,7 @@ func loadTotals(ctx context.Context, db store.DBTX, out *Overview, label string,
 			count(*) FILTER (WHERE `+prev+fin+`),
 			`+median+` FILTER (WHERE `+cur+withDuration+`),
 			`+median+` FILTER (WHERE `+prev+withDuration+`)
-		FROM c WHERE ts >= $2 AND ts <= $4`, label, prevFrom, from, now).
+		FROM c WHERE ts >= $6 AND ts <= $8`, filter.withFilter(prevFrom, from, now)...).
 		Scan(&out.Runs, &out.PrevRuns, &succeeded, &finished, &prevSucceeded, &prevFinished, &medianSeconds, &prevMedianSeconds)
 	if err != nil {
 		return fmt.Errorf("overview totals: %w", err)
@@ -156,10 +187,10 @@ func loadTotals(ctx context.Context, db store.DBTX, out *Overview, label string,
 }
 
 // loadWaiting counts the runs waiting for approval now, whatever their age.
-func loadWaiting(ctx context.Context, db store.DBTX, out *Overview, label string) error {
+func loadWaiting(ctx context.Context, db store.DBTX, out *Overview, filter Filter) error {
 	var oldest *time.Time
 	err := db.QueryRow(ctx, `WITH c AS (`+countedRuns+`)
-		SELECT count(*), min(state_changed_at) FROM c WHERE state = 'waiting_approval'`, label).
+		SELECT count(*), min(state_changed_at) FROM c WHERE state = 'waiting_approval'`, filter.args()...).
 		Scan(&out.WaitingApproval, &oldest)
 	if err != nil {
 		return fmt.Errorf("overview waiting: %w", err)
@@ -176,17 +207,17 @@ func utc(t *time.Time) *time.Time {
 	return &u
 }
 
-func loadDays(ctx context.Context, db store.DBTX, out *Overview, label string, from, today, now time.Time) error {
+func loadDays(ctx context.Context, db store.DBTX, out *Overview, filter Filter, from, today, now time.Time) error {
 	rows, err := db.Query(ctx, `WITH c AS (`+countedRuns+`),
-		bucketed AS (SELECT (ts AT TIME ZONE 'UTC')::date AS day, state FROM c WHERE ts >= $2 AND ts <= $3)
+		bucketed AS (SELECT (ts AT TIME ZONE 'UTC')::date AS day, state FROM c WHERE ts >= $6 AND ts <= $7)
 		SELECT to_char(g, 'YYYY-MM-DD'),
 			count(b.state) FILTER (WHERE b.state = 'succeeded'),
 			count(b.state) FILTER (WHERE b.state IN ('failed', 'partially_succeeded')),
 			count(b.state) FILTER (WHERE b.state IN ('cancelled', 'invalidated'))
-		FROM generate_series($4::date, $5::date, interval '1 day') AS g
+		FROM generate_series($8::date, $9::date, interval '1 day') AS g
 		LEFT JOIN bucketed b ON b.day = g::date
 		GROUP BY g ORDER BY g`,
-		label, from, now, from.Format(time.DateOnly), today.Format(time.DateOnly))
+		filter.withFilter(from, now, from.Format(time.DateOnly), today.Format(time.DateOnly))...)
 	if err != nil {
 		return fmt.Errorf("overview days: %w", err)
 	}
@@ -205,12 +236,12 @@ func loadDays(ctx context.Context, db store.DBTX, out *Overview, label string, f
 // period by service. Legs of the steps of a job's on_failure block do not count:
 // a failed clean-up is not a failed service. The common reason is the most frequent non-empty short
 // failure of the service, the alphabetically first on a tie.
-func loadTopFailing(ctx context.Context, db store.DBTX, out *Overview, label string, from, now time.Time) error {
+func loadTopFailing(ctx context.Context, db store.DBTX, out *Overview, filter Filter, from, now time.Time) error {
 	rows, err := db.Query(ctx, `WITH c AS (`+countedRuns+`),
 		f AS (
 			SELECT l.service, l.failure_short
 			FROM c JOIN legs l ON l.run_id = c.id JOIN run_steps s ON s.id = l.step_id
-			WHERE c.ts >= $2 AND c.ts <= $3 AND l.state = 'failed' AND s.phase = 'run' AND s.use IN ('ecs-deploy', 'copy-config', 'ecs-restart', 'verify', 'ecs-shutdown', 'ecs-resume')),
+			WHERE c.ts >= $6 AND c.ts <= $7 AND l.state = 'failed' AND s.phase = 'run' AND s.use IN ('ecs-deploy', 'copy-config', 'ecs-restart', 'verify', 'ecs-shutdown', 'ecs-resume')),
 		totals AS (SELECT service, count(*) AS failures FROM f GROUP BY service),
 		reasons AS (
 			SELECT DISTINCT ON (service) service, failure_short
@@ -219,7 +250,7 @@ func loadTopFailing(ctx context.Context, db store.DBTX, out *Overview, label str
 		SELECT t.service, t.failures, coalesce(r.failure_short, '')
 		FROM totals t LEFT JOIN reasons r ON r.service = t.service
 		ORDER BY t.failures DESC, t.service
-		LIMIT `+fmt.Sprint(maxTopFailing), label, from, now)
+		LIMIT `+fmt.Sprint(maxTopFailing), filter.withFilter(from, now)...)
 	if err != nil {
 		return fmt.Errorf("overview top failing: %w", err)
 	}
@@ -238,7 +269,7 @@ func loadTopFailing(ctx context.Context, db store.DBTX, out *Overview, label str
 // or reconciliation now (oldest first), then each job and environment whose
 // latest finished run failed (newest first). A failure a later run fixed is
 // not listed, because that later run is the latest.
-func loadAttention(ctx context.Context, db store.DBTX, out *Overview, label string, from, now time.Time) error {
+func loadAttention(ctx context.Context, db store.DBTX, out *Overview, filter Filter, from, now time.Time) error {
 	const columns = `r.id, r.state, r.job_id, r.environment, r.label, coalesce(nullif(u.name, ''), u.email, '')`
 	queries := []struct {
 		sql  string
@@ -250,7 +281,7 @@ func loadAttention(ctx context.Context, db store.DBTX, out *Overview, label stri
 				r.state_changed_at
 			FROM c r LEFT JOIN users u ON u.id = r.requested_by
 			WHERE r.state IN ('waiting_approval', 'needs_reconciliation')
-			ORDER BY r.state_changed_at, r.id`, []any{label}},
+			ORDER BY r.state_changed_at, r.id`, filter.args()},
 		{`WITH c AS (` + countedRuns + `)
 			SELECT ` + columns + `,
 				coalesce(nullif(r.end_reason, ''),
@@ -260,8 +291,8 @@ func loadAttention(ctx context.Context, db store.DBTX, out *Overview, label stri
 				FROM c WHERE state IN ` + finishedStates + ` AND finished_at IS NOT NULL
 				ORDER BY job_id, environment, finished_at DESC, id DESC) r
 			LEFT JOIN users u ON u.id = r.requested_by
-			WHERE r.state IN ('failed', 'partially_succeeded') AND r.finished_at >= $2 AND r.finished_at <= $3
-			ORDER BY r.finished_at DESC, r.id DESC`, []any{label, from, now}},
+			WHERE r.state IN ('failed', 'partially_succeeded') AND r.finished_at >= $6 AND r.finished_at <= $7
+			ORDER BY r.finished_at DESC, r.id DESC`, filter.withFilter(from, now)},
 	}
 	for _, q := range queries {
 		rows, err := db.Query(ctx, q.sql, q.args...)
@@ -286,10 +317,10 @@ func loadAttention(ctx context.Context, db store.DBTX, out *Overview, label stri
 	return nil
 }
 
-// loadEnvironments lists the environments of the active inventory (those with
-// the label, if one is given) with the latest counted run of each, whatever
+// loadEnvironments lists the environments of the active inventory (those matching
+// the label and environment filters) with the latest counted run of each, whatever
 // its age.
-func loadEnvironments(ctx context.Context, db store.DBTX, out *Overview, label string) error {
+func loadEnvironments(ctx context.Context, db store.DBTX, out *Overview, filter Filter) error {
 	snapshot, active, err := store.ActiveSnapshot(ctx, db)
 	if err != nil {
 		return fmt.Errorf("overview environments: %w", err)
@@ -303,7 +334,8 @@ func loadEnvironments(ctx context.Context, db store.DBTX, out *Overview, label s
 	}
 	var names []string
 	for _, e := range inventory.Environments {
-		if label == "" || e.Label == label {
+		if (len(filter.Labels) == 0 || slices.Contains(filter.Labels, e.Label)) &&
+			(len(filter.Environments) == 0 || slices.Contains(filter.Environments, e.Name)) {
 			names = append(names, e.Name)
 			out.Environments = append(out.Environments, EnvLast{Environment: e.Name, Label: e.Label})
 		}
@@ -313,8 +345,8 @@ func loadEnvironments(ctx context.Context, db store.DBTX, out *Overview, label s
 	}
 	rows, err := db.Query(ctx, `SELECT DISTINCT ON (environment) environment, id, state, job_id,
 			coalesce(finished_at, started_at, created_at)
-		FROM (`+countedRuns+`) c WHERE environment = ANY($2)
-		ORDER BY environment, ts DESC, id DESC`, label, names)
+		FROM (`+countedRuns+`) c WHERE environment = ANY($6)
+		ORDER BY environment, ts DESC, id DESC`, filter.withFilter(names)...)
 	if err != nil {
 		return fmt.Errorf("overview environments: %w", err)
 	}

@@ -1,7 +1,7 @@
 import { useId, useState } from 'react'
 import type { AssistantGroupRow, AssistantPersonRow, AssistantSubjectUsageView } from '../../api/types'
-import { BarChart, Button, Card, DataTable, EmptyState, ErrorState, Meter, Segmented, Time } from '../../ui'
-import type { BarChartDay, DataColumn } from '../../ui'
+import { BarChart, Button, Card, DataTable, EmptyState, ErrorState, FilterBar, Meter, Segmented, Time, useListView } from '../../ui'
+import type { BarChartDay, DataColumn, ListField } from '../../ui'
 import type { UsageTabProps } from './assistantTabs'
 import { count as units, dayLabels, money, percentOf } from './assistantFormat'
 import { Avatar, SeatDots, ShareBar, SkeletonCard } from './assistantParts'
@@ -12,6 +12,18 @@ import './assistant-overview.css'
 import './assistant-usage.css'
 
 type View = 'people' | 'groups'
+
+// The server answers with every person of the period at once, so these filters and sorts see the whole list.
+const personFields: ListField<AssistantPersonRow>[] = [
+  { key: 'name', label: U.usage.person, sort: (row) => row.name },
+  { key: 'group', label: 'Group', values: (row) => row.groups, empty: 'No group', sort: (row) => row.groups.join(', ') || null },
+  { key: 'answers', label: U.usage.answers, kind: 'number', sort: (row) => row.answers },
+  { key: 'spent', label: U.usage.spent, kind: 'number', sort: (row) => row.cost_usd },
+  { key: 'today', label: U.usage.usedToday, kind: 'number', sort: (row) => row.units_today },
+  { key: 'limit', label: U.usage.limitReached, kind: 'number', sort: (row) => row.limit_hits },
+  { key: 'last', label: U.usage.lastAnswer, kind: 'time', time: (row) => row.last_at, sort: (row) => row.last_at },
+]
+const personText = (row: AssistantPersonRow) => `${row.name} ${row.email}`
 
 function chartDays(days: AssistantSubjectUsageView['days'], limit: number | null): BarChartDay[] {
   return days.map((day) => {
@@ -181,6 +193,8 @@ export function AssistantUsageTab({ usage, period, onOpenActivity, onOpenSetting
   const [personId, setPersonId] = useState(0)
   const [groupId, setGroupId] = useState(0)
   const panelId = useId()
+  // Its own address names, so nothing here is read by another tab that shares the address.
+  const list = useListView({ fields: personFields, defaultSort: { key: 'spent', direction: 'desc' }, text: personText, prefix: 'people-' })
 
   if (usage === undefined) return <UsageSkeleton />
   // The server lists every group that has members, so an unused period still has groups.
@@ -188,15 +202,18 @@ export function AssistantUsageTab({ usage, period, onOpenActivity, onOpenSetting
     return <EmptyState title={U.usage.empty} />
   }
 
-  const person = usage.people.find((row) => row.user_id === personId) ?? usage.people[0]
   const group = usage.groups.find((row) => row.group_id === groupId) ?? usage.groups[0]
   const totalCost = usage.totals.cost_usd
+  const shownPeople = list.apply(usage.people)
+  // The details are of a person the table shows; when the filter hides the chosen one, the first one shown stands in.
+  const person = shownPeople.find((row) => row.user_id === personId) ?? shownPeople[0]
   const notUsed = usage.totals.granted_people - usage.totals.active_people
 
   const personColumns: DataColumn<AssistantPersonRow>[] = [
     {
       key: 'name',
       header: U.usage.person,
+      sortKey: 'name',
       render: (row) => (
         <button
           type="button"
@@ -210,13 +227,14 @@ export function AssistantUsageTab({ usage, period, onOpenActivity, onOpenSetting
         </button>
       ),
     },
-    { key: 'groups', header: U.usage.groups, render: (row) => row.groups.join(', ') || '—' },
-    { key: 'answers', header: U.usage.answers, className: 'num', render: (row) => units(row.answers) },
-    { key: 'spent', header: U.usage.spent, className: 'num', render: (row) => money(row.cost_usd) },
-    { key: 'share', header: U.usage.share, render: (row) => <ShareCell percent={percentOf(row.cost_usd, totalCost)} /> },
+    { key: 'groups', header: U.usage.groups, sortKey: 'group', render: (row) => row.groups.join(', ') || '—' },
+    { key: 'answers', header: U.usage.answers, sortKey: 'answers', className: 'num', render: (row) => units(row.answers) },
+    { key: 'spent', header: U.usage.spent, sortKey: 'spent', className: 'num', render: (row) => money(row.cost_usd) },
+    { key: 'share', header: U.usage.share, sortKey: 'spent', render: (row) => <ShareCell percent={percentOf(row.cost_usd, totalCost)} /> },
     {
       key: 'today',
       header: U.usage.usedToday,
+      sortKey: 'today',
       render: (row) => (
         <div className="usage-bar-cell">
           <Meter value={row.units_today} max={usage.daily_limit_units} label={`${row.name}: ${U.usage.usedToday.toLowerCase()}`} />
@@ -227,11 +245,12 @@ export function AssistantUsageTab({ usage, period, onOpenActivity, onOpenSetting
     {
       key: 'limit',
       header: U.usage.limitReached,
+      sortKey: 'limit',
       className: 'num',
       render: (row) =>
         row.limit_hits === 0 ? <span className="usage-sub">{U.usage.never}</span> : <span className="usage-hits">{U.usage.timesReached(row.limit_hits)}</span>,
     },
-    { key: 'last', header: U.usage.lastAnswer, render: (row) => <Time iso={row.last_at} /> },
+    { key: 'last', header: U.usage.lastAnswer, sortKey: 'last', render: (row) => <Time iso={row.last_at} /> },
   ]
 
   return (
@@ -254,35 +273,39 @@ export function AssistantUsageTab({ usage, period, onOpenActivity, onOpenSetting
         </div>
       </div>
 
-      {view === 'people' && person && (
+      {view === 'people' && usage.people.length > 0 && (
         <div className="usage-grid">
           <Card flush className="usage-table-card">
+            <FilterBar list={list} rows={usage.people} shown={shownPeople.length} noun={['person', 'people']} searchLabel="Search people" />
             <DataTable
               label={U.usage.person}
               columns={personColumns}
-              rows={usage.people}
+              rows={shownPeople}
+              sorting={list.sorting}
               rowKey={(row) => row.user_id}
-              rowKind={(row) => (row.user_id === person.user_id ? 'selected' : undefined)}
+              rowKind={(row) => (row.user_id === person?.user_id ? 'selected' : undefined)}
               minWidth={880}
-              empty={null}
+              empty={list.filtered ? <EmptyState title="No people match" /> : null}
             />
             {notUsed > 0 && <p className="usage-table-note">{U.usage.notUsed(notUsed)}</p>}
           </Card>
-          <PersonCard
-            panelId={panelId}
-            view="people"
-            subject={{
-              id: person.user_id,
-              name: person.name,
-              answers: person.answers,
-              cost_usd: person.cost_usd,
-              limit_hits: person.limit_hits,
-              sub: person.groups.join(', ') || person.email,
-            }}
-            usage={usage}
-            period={period}
-            onOpenActivity={onOpenActivity}
-          />
+          {person && (
+            <PersonCard
+              panelId={panelId}
+              view="people"
+              subject={{
+                id: person.user_id,
+                name: person.name,
+                answers: person.answers,
+                cost_usd: person.cost_usd,
+                limit_hits: person.limit_hits,
+                sub: person.groups.join(', ') || person.email,
+              }}
+              usage={usage}
+              period={period}
+              onOpenActivity={onOpenActivity}
+            />
+          )}
         </div>
       )}
 

@@ -24,6 +24,20 @@ function rememberedMutations(queryClient: QueryClient) {
 }
 
 describe('the GitHub section', () => {
+  it('filters by access and sorts by a column header', async () => {
+    const user = userEvent.setup()
+    renderApp(<App />, { route, me: connectionsManagerMe })
+    await screen.findByRole('row', { name: /example-org/ })
+    const owners = () => screen.getAllByRole('row').slice(1).map((row) => within(row).getAllByRole('cell')[0]?.textContent)
+    await user.click(within(screen.getByRole('group', { name: 'Filter and sort' })).getByRole('button', { name: 'Access' }))
+    await user.click(within(screen.getByRole('dialog', { name: 'Access' })).getByRole('checkbox', { name: /^Access token/ }))
+    expect(owners()).toEqual(['example-labs'])
+    await user.keyboard('{Escape}')
+    await user.click(screen.getByRole('button', { name: 'Reset' }))
+    await user.click(screen.getByRole('button', { name: 'Organisation or owner' }))
+    expect(owners()).toEqual(['example-org', 'example-labs'])
+  })
+
   it('lists connections with their method and details but no secrets', async () => {
     renderApp(<App />, { route, me: connectionsManagerMe })
     const app = await screen.findByRole('row', { name: /example-org/ })

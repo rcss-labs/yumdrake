@@ -1,11 +1,11 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import type { MouseEvent } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { errorMessage } from '../../api/client'
 import type { Schedule } from '../../api/types'
 import { canSomewhere } from '../../auth/permissions'
 import { useMe } from '../../auth/session'
-import { Card, EmptyState, ErrorState, Field, Loading, Note, PageHeader, SearchBox, Segmented, Select } from '../../ui'
+import { Card, EmptyState, ErrorState, FilterBar, Loading, Note, PageHeader, SortHeader, useListView, usualOrder, usualSort, type ListField } from '../../ui'
 import { Avatar, DayDots, EnvChip, OutcomePill, StatePill, repeatsLine } from './scheduleText'
 import { absoluteTime, onceDateText, relativeIn } from './scheduleTime'
 import { usePauseSchedule, useResumeSchedule, useSchedules } from './queries'
@@ -13,16 +13,23 @@ import { useWeekStart } from '../settings/queries'
 import { useNow } from './useNow'
 import './schedules.css'
 
-const filterNames = ['job', 'environment', 'owner', 'state'] as const
-const states = [
-  { value: '', label: 'All' },
-  { value: 'active', label: 'Active' },
-  { value: 'paused', label: 'Paused' },
-  { value: 'done', label: 'Done' },
-]
+const stateLabels: Record<string, string> = { active: 'Active', paused: 'Paused', done: 'Done' }
+const stateOrder: Record<string, number> = { paused: 0, active: 1, done: 2 }
 
-const matches = (schedule: Schedule, search: string) =>
-  `${schedule.name} ${schedule.job_title || schedule.job_id} ${schedule.environment}`.toLowerCase().includes(search.trim().toLowerCase())
+// The keys are the address parameters the page has always used (job, environment, owner, state), so old links keep working.
+function scheduleFields(withLabels: boolean, jobTitles: Map<string, string>, ownerNames: Map<string, string>): ListField<Schedule>[] {
+  return [
+    { key: 'name', label: 'Schedule', sort: (schedule) => schedule.name },
+    { key: 'job', label: 'Job', values: (schedule) => schedule.job_id, valueLabel: (id) => jobTitles.get(id) ?? id, sort: (schedule) => schedule.job_title || schedule.job_id },
+    { key: 'environment', label: 'Environment', values: (schedule) => schedule.environment, sort: (schedule) => schedule.environment },
+    ...(withLabels ? [{ key: 'label', label: 'Label', values: (schedule: Schedule) => schedule.label, empty: 'No label', sort: (schedule: Schedule) => schedule.label }] : []),
+    { key: 'repeats', label: 'Repeats', sort: (schedule) => schedule.when },
+    { key: 'next', label: 'Next start', kind: 'due', sort: (schedule) => (schedule.state === 'active' && schedule.next_fire_at ? Date.parse(schedule.next_fire_at) : null) },
+    { key: 'last', label: 'Last run', kind: 'time', time: (schedule) => schedule.last_firing?.fired_at, sort: (schedule) => schedule.last_firing?.fired_at },
+    { key: 'owner', label: 'Owner', values: (schedule) => String(schedule.owner_id), valueLabel: (id) => ownerNames.get(id) ?? id, sort: (schedule) => schedule.owner_name },
+    { key: 'state', label: 'State', kind: 'status', values: (schedule) => schedule.state, valueLabel: (state) => stateLabels[state] ?? state, sort: (schedule) => stateOrder[schedule.state] ?? 3 },
+  ]
+}
 
 /** The soonest next run among the active schedules. */
 function nextToStart(all: Schedule[]): Schedule | undefined {
@@ -61,13 +68,9 @@ export function SchedulesPage() {
   const me = useMe()
   const navigate = useNavigate()
   const now = useNow()
-  const [params, setParams] = useSearchParams()
-  const filter = Object.fromEntries(filterNames.map((name) => [name, params.get(name) ?? '']))
   const everything = useSchedules()
-  const shown = useSchedules(filter)
   const pause = usePauseSchedule()
   const resume = useResumeSchedule()
-  const [search, setSearch] = useState('')
   const [failure, setFailure] = useState('')
 
   const toggle = async (schedule: Schedule) => {
@@ -79,20 +82,16 @@ export function SchedulesPage() {
     }
   }
 
-  const all = everything.data?.schedules ?? []
-  const count = (state: string) => (state === '' ? all.length : all.filter((schedule) => schedule.state === state).length)
+  const all = useMemo(() => everything.data?.schedules ?? [], [everything.data])
+  const count = (state: string) => all.filter((schedule) => schedule.state === state).length
   const pausedBySystem = all.filter((schedule) => schedule.state === 'paused' && schedule.pause_reason !== '').length
   const next = nextToStart(all)
-  const jobs = [...new Map(all.map((schedule) => [schedule.job_id, schedule.job_title || schedule.job_id])).entries()]
-  const environments = [...new Set(all.map((schedule) => schedule.environment))].sort()
-  const owners = [...new Map(all.map((schedule) => [schedule.owner_id, schedule.owner_name])).entries()]
-  const rows = (shown.data?.schedules ?? []).filter((schedule) => matches(schedule, search))
-  const choose = (name: string, value: string) => {
-    const nextParams = new URLSearchParams(params)
-    if (value === '') nextParams.delete(name)
-    else nextParams.set(name, value)
-    setParams(nextParams)
-  }
+  const hasLabels = all.some((schedule) => schedule.label !== '')
+  const jobTitles = useMemo(() => new Map(all.map((schedule) => [schedule.job_id, schedule.job_title || schedule.job_id])), [all])
+  const ownerNames = useMemo(() => new Map(all.map((schedule) => [String(schedule.owner_id), schedule.owner_name])), [all])
+  const fields = useMemo(() => [usualOrder(all), ...scheduleFields(hasLabels, jobTitles, ownerNames)], [all, hasLabels, jobTitles, ownerNames])
+  const list = useListView({ fields, defaultSort: usualSort, text: (schedule) => `${schedule.name} ${schedule.job_title || schedule.job_id} ${schedule.environment}` })
+  const rows = list.apply(all)
 
   // A click anywhere on a row opens the schedule, except on the name link, the run link and the switch, which do their own thing.
   const openFromRow = (event: MouseEvent, schedule: Schedule) => {
@@ -135,69 +134,31 @@ export function SchedulesPage() {
           )}
         </div>
       </div>
-      <div className="schedules-toolbar">
-        <SearchBox label="Search by name, job or environment" value={search} onChange={setSearch} className="schedules-search" />
-        <Segmented
-          label="State"
-          value={filter.state ?? ''}
-          onChange={(value) => choose('state', value)}
-          options={states.map((state) => ({ ...state, count: count(state.value) }))}
-        />
-        <Field label="Job" className="schedules-inline-field">
-          <Select size="sm" value={filter.job} onChange={(event) => choose('job', event.target.value)}>
-            <option value="">All jobs</option>
-            {jobs.map(([id, title]) => (
-              <option key={id} value={id}>
-                {title}
-              </option>
-            ))}
-          </Select>
-        </Field>
-        <Field label="Environment" className="schedules-inline-field">
-          <Select size="sm" value={filter.environment} onChange={(event) => choose('environment', event.target.value)}>
-            <option value="">All environments</option>
-            {environments.map((name) => (
-              <option key={name} value={name}>
-                {name}
-              </option>
-            ))}
-          </Select>
-        </Field>
-        <Field label="Owner" className="schedules-inline-field">
-          <Select size="sm" value={filter.owner} onChange={(event) => choose('owner', event.target.value)}>
-            <option value="">Everyone</option>
-            {owners.map(([id, name]) => (
-              <option key={id} value={String(id)}>
-                {name}
-              </option>
-            ))}
-          </Select>
-        </Field>
-      </div>
+      {all.length > 0 && (
+        <FilterBar list={list} rows={all} shown={rows.length} noun={['schedule', 'schedules']} searchLabel="Search by name, job or environment" />
+      )}
       {failure && <Note tone="error">{failure}</Note>}
-      {shown.isPending && <Loading />}
-      {shown.isError && <ErrorState error={shown.error} onRetry={() => void shown.refetch()} />}
-      {shown.data && (
+      {everything.isPending && <Loading />}
+      {everything.isError && <ErrorState error={everything.error} onRetry={() => void everything.refetch()} />}
+      {everything.data && (
         <Card flush>
           {rows.length === 0 ? (
             all.length === 0 ? (
               <EmptyState title="No schedules yet">Nothing is scheduled yet.</EmptyState>
             ) : (
-              <EmptyState title="No schedules match">Try another state or clear the search.</EmptyState>
+              <EmptyState title="No schedules match">Change or remove a filter, or clear the search.</EmptyState>
             )
           ) : (
             <div className="ui-table-scroll">
               <table className="ui-table schedules-table" aria-label="Schedules">
                 <thead>
                   <tr>
-                    <th scope="col">Schedule</th>
-                    <th scope="col">Repeats</th>
-                    <th scope="col">Next run</th>
-                    <th scope="col">Last run</th>
-                    <th scope="col">Owner</th>
-                    <th scope="col" className="schedules-end">
-                      On
-                    </th>
+                    <SortHeader header="Schedule" sortKey="name" sorting={list.sorting} />
+                    <SortHeader header="Repeats" sortKey="repeats" sorting={list.sorting} />
+                    <SortHeader header="Next run" sortKey="next" sorting={list.sorting} />
+                    <SortHeader header="Last run" sortKey="last" sorting={list.sorting} />
+                    <SortHeader header="Owner" sortKey="owner" sorting={list.sorting} />
+                    <SortHeader header="On" sortKey="state" sorting={list.sorting} className="schedules-end" />
                   </tr>
                 </thead>
                 <tbody>

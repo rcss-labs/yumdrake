@@ -105,6 +105,36 @@ describe('the accounts tab', () => {
     ])
   })
 
+  it('filters the environments by label and sorts them inside each account, hiding accounts left empty', async () => {
+    const user = userEvent.setup()
+    showInventory()
+    const table = await environmentsTable()
+    const bar = within(screen.getByRole('group', { name: 'Filter and sort' }))
+    await user.click(bar.getByRole('button', { name: 'Label' }))
+    await user.click(within(screen.getByRole('dialog', { name: 'Label' })).getByRole('checkbox', { name: /^dev/ }))
+    await user.keyboard('{Escape}')
+    expect(bodyRows(table).map((row) => within(row).getAllByRole('cell')[0]?.textContent)).toEqual([
+      '111111111111 · demo-dev · 3 environments',
+      'hetzner-01',
+      'hetzner-02',
+      'hetzner-03',
+    ])
+    await user.click(within(table).getByRole('button', { name: 'Environment' }))
+    await user.click(within(table).getByRole('button', { name: 'Environment' }))
+    expect(bodyRows(table).map((row) => within(row).getAllByRole('cell')[0]?.textContent).slice(1)).toEqual(['hetzner-03', 'hetzner-02', 'hetzner-01'])
+  })
+
+  it('keeps an account that has no environments, until a filter is on', async () => {
+    const empty = { ...inventoryFixture.accounts[0]!, aws_account: '999999999999', name: 'demo-empty', environments: [] }
+    server.use(http.get('/api/v1/inventory', () => HttpResponse.json({ ...inventoryFixture, accounts: [...inventoryFixture.accounts, empty] })))
+    const user = userEvent.setup()
+    showInventory()
+    const table = await environmentsTable()
+    expect(within(table).getByText(/demo-empty/)).toBeInTheDocument()
+    await user.type(screen.getByRole('searchbox', { name: 'Find an environment' }), 'hetzner')
+    expect(within(table).queryByText(/demo-empty/)).not.toBeInTheDocument()
+  })
+
   it('says none for an environment without services', async () => {
     server.use(
       http.get('/api/v1/inventory', () =>
@@ -545,6 +575,17 @@ describe('the services tab', () => {
       'billing',
     ])
     expect(within(table).queryByRole('button', { name: 'backend-api' })).not.toBeInTheDocument()
+  })
+
+  it('filters the services by environment from the bar', async () => {
+    const user = userEvent.setup()
+    const { table } = await servicesTable()
+    const bar = within(screen.getByRole('group', { name: 'Filter and sort' }))
+    await user.click(bar.getByRole('button', { name: 'Environment' }))
+    await user.click(within(screen.getByRole('dialog', { name: 'Environment' })).getByRole('checkbox', { name: /^hetzner-03/ }))
+    await user.keyboard('{Escape}')
+    const rows = bodyRows(table).map((row) => within(row).getAllByRole('cell')[0]?.textContent)
+    expect(rows).toEqual(['111111111111 · demo-dev · 3 environments', 'backend-api'])
   })
 
   it('hides the group of an account none of whose environments has a service', async () => {

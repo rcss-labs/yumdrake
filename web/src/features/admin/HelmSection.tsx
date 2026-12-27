@@ -3,7 +3,8 @@ import type { FormEvent } from 'react'
 import { errorMessage } from '../../api/client'
 import type { ApiError } from '../../api/error'
 import type { HelmCluster, HelmRepository, HelmSettings } from '../../api/types'
-import { Button, Card, ConfirmDialog, DataTable, EmptyState, ErrorState, Field, Loading, Note, TextInput, Time } from '../../ui'
+import { Button, Card, ConfirmDialog, DataTable, EmptyState, ErrorState, Field, FilterBar, Loading, Note, TextInput, Time, useListView } from '../../ui'
+import type { ListField } from '../../ui'
 import type { DataColumn } from '../../ui'
 import { useHelmSettings, useSaveHelmSettings } from '../settings/queries'
 import type { HelmSettingsInput } from '../settings/queries'
@@ -247,12 +248,28 @@ function RepositoryForm({ repository, onClose }: { repository?: HelmRepository; 
   )
 }
 
+const repositoryFields: ListField<HelmRepository>[] = [
+  { key: 'name', label: 'Name', sort: (repository) => repository.name },
+  {
+    key: 'type',
+    label: 'Type',
+    values: (repository) => (repository.url.startsWith('oci://') ? 'oci' : 'classic'),
+    valueLabel: (value) => (value === 'oci' ? 'OCI registry' : 'Chart repository'),
+    sort: (repository) => (repository.url.startsWith('oci://') ? 1 : 0),
+  },
+  { key: 'url', label: 'URL', sort: (repository) => repository.url },
+  { key: 'username', label: 'Username', values: (repository) => repository.username, empty: 'No login', sort: (repository) => repository.username || null },
+]
+
 function RepositoriesCard() {
   const repositories = useHelmRepositories()
   const remove = useDeleteHelmRepository()
   // The form is keyed by the repository (or "new") so each Edit starts from that repository's values.
   const [form, setForm] = useState<HelmRepository | 'new' | null>(null)
   const [deleting, setDeleting] = useState<HelmRepository | null>(null)
+  const list = useListView({ fields: repositoryFields, defaultSort: { key: 'name', direction: 'asc' }, text: (repository: HelmRepository) => `${repository.name} ${repository.url}` })
+  const all = repositories.data?.repositories ?? []
+  const shown = list.apply(all)
 
   function confirmDelete() {
     if (deleting) remove.mutate(deleting.id)
@@ -260,9 +277,9 @@ function RepositoriesCard() {
   }
 
   const columns: DataColumn<HelmRepository>[] = [
-    { key: 'name', header: 'Name', render: (repository) => <span className="conn-name">{repository.name}</span> },
-    { key: 'url', header: 'URL', render: (repository) => repository.url },
-    { key: 'username', header: 'Username', render: (repository) => repository.username },
+    { key: 'name', header: 'Name', sortKey: 'name', render: (repository) => <span className="conn-name">{repository.name}</span> },
+    { key: 'url', header: 'URL', sortKey: 'url', render: (repository) => repository.url },
+    { key: 'username', header: 'Username', sortKey: 'username', render: (repository) => repository.username },
     {
       key: 'password',
       header: 'Password',
@@ -307,15 +324,23 @@ function RepositoriesCard() {
       {remove.error && <Note tone="error">{errorMessage(remove.error)}</Note>}
       {repositories.isPending && <Loading />}
       {repositories.error && <ErrorState error={repositories.error} onRetry={() => void repositories.refetch()} />}
+      {repositories.data && all.length > 0 && <FilterBar list={list} rows={all} shown={shown.length} noun={['repository', 'repositories']} searchLabel="Search Helm repositories" />}
       {repositories.data && (
         <Card flush>
           <DataTable
             label="Helm repositories"
             columns={columns}
-            rows={repositories.data.repositories}
+            rows={shown}
             rowKey={(repository) => repository.id}
             minWidth={900}
-            empty={<EmptyState title="No Helm repositories">Add a private chart repository or registry that Helm steps pull charts from.</EmptyState>}
+            sorting={list.sorting}
+            empty={
+              list.filtered ? (
+                <EmptyState title="No repositories match" />
+              ) : (
+                <EmptyState title="No Helm repositories">Add a private chart repository or registry that Helm steps pull charts from.</EmptyState>
+              )
+            }
           />
         </Card>
       )}

@@ -32,12 +32,19 @@ export interface Navigation {
 
 function withPatch(params: URLSearchParams, patch: LevelPatch): URLSearchParams {
   const next = new URLSearchParams(params)
+  const changed = new Set<string>()
   for (const name of ['use', 'by', 'group', 'show'] as const) {
     if (!(name in patch)) continue
     const value = patch[name]
+    const before = params.get(name)
     if (value === null || value === undefined || (name === 'by' && value === 'service')) next.delete(name)
     else next.set(name, value)
+    if (next.get(name) !== before && !(name === 'by' && before === 'service' && next.get(name) === null)) changed.add(name)
   }
+  // A list's own filters and sort describe the rows of one level: the groups of a step type, the runs of a group.
+  const forget = (prefix: string) => [...next.keys()].filter((key) => key.startsWith(prefix)).forEach((key) => next.delete(key))
+  if (changed.has('use') || changed.has('by')) forget('groups-')
+  if (changed.has('use') || changed.has('by') || changed.has('group')) forget('runs-')
   return next
 }
 

@@ -33,6 +33,20 @@ async function fillBasics(name: string, accountId: string) {
 }
 
 describe('the AWS accounts section', () => {
+
+  it('filters by how it connects and sorts by a column header', async () => {
+    const user = userEvent.setup()
+    renderApp(<App />, { route, me: connectionsManagerMe })
+    await screen.findByRole('row', { name: /Development/ })
+    const accountNames = () => screen.getAllByRole('row').slice(1).map((row) => within(row).getAllByRole('cell')[0]?.textContent)
+    await user.click(within(screen.getByRole('group', { name: 'Filter and sort' })).getByRole('button', { name: 'Discovery' }))
+    await user.click(within(screen.getByRole('dialog', { name: 'Discovery' })).getByRole('checkbox', { name: /^Access key/ }))
+    expect(accountNames()).toEqual(['Production'])
+    await user.keyboard('{Escape}')
+    await user.click(screen.getByRole('button', { name: 'Reset' }))
+    await user.click(screen.getByRole('button', { name: 'Name' }))
+    expect(accountNames()).toEqual(['Production', 'Development'])
+  })
   it('lists accounts with how each connects and which environments use them', async () => {
     renderApp(<App />, { route, me: connectionsManagerMe })
     const development = await screen.findByRole('row', { name: /Development/ })

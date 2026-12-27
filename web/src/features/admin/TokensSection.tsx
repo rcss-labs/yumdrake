@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { errorMessage } from '../../api/client'
 import { useMe } from '../../auth/session'
 import type { AdminToken, CreatedToken, TokenPermissions as Permissions } from '../../api/types'
-import { Button, Card, ConfirmDialog, DataTable, EmptyState, ErrorState, Field, Loading, Note, SearchBox, Select, Tag, TextInput, Time, type DataColumn } from '../../ui'
+import { Button, Card, ConfirmDialog, DataTable, EmptyState, ErrorState, Field, FilterBar, Loading, Note, Select, Tag, TextInput, Time, useListView, type DataColumn, type ListField } from '../../ui'
 import { TokenPermissions } from '../tokens/TokenPermissions'
 import { TokenPermissionsEditor } from '../tokens/TokenPermissionsEditor'
 import { defaultPermissions, grantOptions, summarizeToken } from '../tokens/permissionChoices'
@@ -12,13 +12,33 @@ import { useAdminTokens, useCreateServiceToken, useRevokeAnyToken, useUpdateAnyT
 import { useUsers } from './usersQueries'
 import './admintokens.css'
 
-function matches(token: AdminToken, query: string): boolean {
-  const needle = query.trim().toLowerCase()
-  if (needle === '') {
-    return true
-  }
-  return [token.name, token.owner.name, token.owner.email].some((value) => value.toLowerCase().includes(needle))
-}
+const accessWords: Record<string, string> = { full: 'Full access', limited: 'Limited', read_only: 'Read-only' }
+const stateWords: Record<string, string> = { active: 'Active', expired: 'Expired', never: 'Does not expire' }
+const tokenState = (token: AdminToken) => (token.expired ? 'expired' : token.expires_at === null ? 'never' : 'active')
+
+const tokenFields: ListField<AdminToken>[] = [
+  { key: 'owner', label: 'Owner', values: (token) => token.owner.name, sort: (token) => token.owner.name },
+  {
+    key: 'kind',
+    label: 'Owner type',
+    values: (token) => token.owner.source,
+    valueLabel: (value) => (value === 'service' ? 'Service account' : 'Person'),
+    sort: (token) => token.owner.source,
+  },
+  { key: 'name', label: 'Token name', sort: (token) => token.name },
+  {
+    key: 'access',
+    label: 'Permissions',
+    values: (token) => (token.read_only ? [token.access, 'read_only'] : token.access),
+    valueLabel: (value) => accessWords[value] ?? value,
+    sort: (token) => token.access + (token.read_only ? 'r' : ''),
+  },
+  { key: 'created', label: 'Created', kind: 'time', time: (token) => token.created_at, sort: (token) => token.created_at },
+  { key: 'used', label: 'Last used', kind: 'time', time: (token) => token.last_used_at, sort: (token) => token.last_used_at },
+  { key: 'state', label: 'Status', values: tokenState, valueLabel: (value) => stateWords[value] ?? value },
+  { key: 'expires', label: 'Expires', kind: 'due', sort: (token) => token.expires_at },
+]
+const tokenText = (token: AdminToken) => `${token.name} ${token.owner.name} ${token.owner.email}`
 
 const LIFETIMES = [
   { days: 30, label: '30 days' },
@@ -133,7 +153,7 @@ export function TokensSection() {
   const update = useUpdateAnyTokenPermissions()
   const folders = useFolderChoices().data?.folders ?? []
   const [editingId, setEditingId] = useState<number | null>(null)
-  const [query, setQuery] = useState('')
+  const list = useListView({ fields: tokenFields, defaultSort: { key: 'created', direction: 'desc' }, text: tokenText })
   const [confirming, setConfirming] = useState<AdminToken | null>(null)
 
   if (tokens.isPending) {
@@ -144,12 +164,13 @@ export function TokensSection() {
   }
 
   const all = tokens.data.tokens
-  const rows = all.filter((token) => matches(token, query))
+  const rows = list.apply(all)
 
   const columns: DataColumn<AdminToken>[] = [
     {
       key: 'owner',
       header: 'Owner',
+      sortKey: 'owner',
       render: (token) => (
         <div className="admin-tokens-owner">
           <span className="admin-tokens-owner-name">
@@ -160,13 +181,14 @@ export function TokensSection() {
         </div>
       ),
     },
-    { key: 'name', header: 'Token name', render: (token) => <span className="mono">{token.name}</span> },
-    { key: 'permissions', header: 'Permissions', render: (token) => summarizeToken(token, folders) },
-    { key: 'created', header: 'Created', render: (token) => <Time iso={token.created_at} className="admin-tokens-nowrap" /> },
-    { key: 'used', header: 'Last used', render: (token) => <Time iso={token.last_used_at} className="admin-tokens-nowrap" /> },
+    { key: 'name', header: 'Token name', sortKey: 'name', render: (token) => <span className="mono">{token.name}</span> },
+    { key: 'permissions', header: 'Permissions', sortKey: 'access', render: (token) => summarizeToken(token, folders) },
+    { key: 'created', header: 'Created', sortKey: 'created', render: (token) => <Time iso={token.created_at} className="admin-tokens-nowrap" /> },
+    { key: 'used', header: 'Last used', sortKey: 'used', render: (token) => <Time iso={token.last_used_at} className="admin-tokens-nowrap" /> },
     {
       key: 'expires',
       header: 'Expires',
+      sortKey: 'expires',
       render: (token) => (
         <span className="admin-tokens-expires">
           <Time iso={token.expires_at} fallback="does not expire" className="admin-tokens-nowrap" />
@@ -208,7 +230,7 @@ export function TokensSection() {
 
   return (
     <div className="admin-tokens">
-      {all.length > 0 && <SearchBox label="Search tokens" value={query} onChange={setQuery} />}
+      {all.length > 0 && <FilterBar list={list} rows={all} shown={rows.length} noun={['token', 'tokens']} searchLabel="Search tokens" />}
       {revoke.isError && <Note tone="error">{errorMessage(revoke.error)}</Note>}
       {editing && (
         <TokenPermissionsEditor
@@ -232,6 +254,7 @@ export function TokensSection() {
           rows={rows}
           rowKey={(token) => token.id}
           minWidth={1040}
+          sorting={list.sorting}
           empty={<EmptyState title={all.length === 0 ? 'No active tokens.' : 'No tokens match.'} />}
         />
       </Card>

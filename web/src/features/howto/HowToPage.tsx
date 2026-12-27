@@ -3,8 +3,15 @@ import { groups, isRecent } from '../../docs/catalog'
 import { guideDocs, type GuideDoc } from '../../docs/documents'
 import { NewTag, shortDate, useSlashFocus } from '../../docs/DocsParts'
 import { searchGuides, searchReference } from '../../docs/search'
-import { Button, EmptyState, SearchBox } from '../../ui'
+import { Button, EmptyState, SearchBox, SectionControls, applyListView, useListView, type ListField, type SectionChoice } from '../../ui'
 import './howto.css'
+
+const guideFields: ListField<GuideDoc>[] = [
+  { key: 'order', label: 'As in the catalog', kind: 'order', sort: (guide) => guideDocs.indexOf(guide) },
+  { key: 'title', label: 'Title', sort: (guide) => guide.title },
+  { key: 'added', label: 'Added', kind: 'time', time: (guide) => guide.added, sort: (guide) => guide.added },
+]
+const catalogOrder = { key: 'order', direction: 'asc' } as const
 
 const searchBoxId = 'howto-search'
 const newestLimit = 6
@@ -33,6 +40,7 @@ export function HowToPage() {
   const [params, setParams] = useSearchParams()
   useSlashFocus(searchBoxId)
   const today = new Date()
+  const list = useListView({ fields: guideFields, defaultSort: catalogOrder, prefix: 'guides-' })
 
   const text = params.get('q') ?? ''
   const searching = text.trim() !== ''
@@ -54,6 +62,9 @@ export function HowToPage() {
     setParams(next, { replace })
   }
 
+  const ownSort = list.view.sort.key !== catalogOrder.key || list.view.sort.direction !== catalogOrder.direction
+  const narrowedBy = Object.values(list.view.filters).flat().length > 0
+  const choice: SectionChoice = { filters: list.view.filters, sort: list.view.sort }
   const guideHits = searching ? searchGuides(text) : []
   const referenceHits = searching ? searchReference(text) : []
   const tierOf = new Map(guideHits.map((hit) => [hit.guide.slug, hit.tier]))
@@ -61,8 +72,9 @@ export function HowToPage() {
     .filter((group) => chosen === undefined || group.id === chosen)
     .map((group) => {
       const inGroup = guideDocs.filter((guide) => guide.group === group.id && (!searching || tierOf.has(guide.slug)))
-      // Within a group the better matches come first; ties keep catalog order.
-      return { group, guides: searching ? [...inGroup].sort((a, b) => (tierOf.get(a.slug) ?? 0) - (tierOf.get(b.slug) ?? 0)) : inGroup }
+      const narrowed = applyListView(inGroup, guideFields, { q: '', filters: list.view.filters, sort: list.view.sort })
+      // Within a group the better matches come first unless a sort is chosen; ties keep catalog order.
+      return { group, guides: searching && !ownSort ? [...narrowed].sort((a, b) => (tierOf.get(a.slug) ?? 0) - (tierOf.get(b.slug) ?? 0)) : narrowed }
     })
     .filter(({ guides }) => guides.length > 0)
   if (searching) {
@@ -74,6 +86,7 @@ export function HowToPage() {
   const startGuides = guideDocs.filter((guide) => guide.group === 'start')
   const showIntro = !searching && chosen === undefined
   const nothing = searching && shownCount === 0 && referenceHits.length === 0
+  const filteredOut = !nothing && narrowedBy && shownCount === 0
   const groupButtons = [{ id: undefined, name: 'Everything', count: guideDocs.length }, ...groups.map((group) => ({ ...group, count: guideDocs.filter((guide) => guide.group === group.id).length }))]
 
   return (
@@ -94,6 +107,16 @@ export function HowToPage() {
             ? `${plural(shownCount, 'guide', 'guides')} and ${plural(referenceHits.length, 'step or block', 'steps and blocks')} match "${text.trim()}"`
             : ''}
         </p>
+
+        <div className="dh-controls">
+          <SectionControls
+            name="guides"
+            fields={guideFields}
+            rows={guideDocs}
+            choice={choice}
+            onChange={(next) => list.setView({ q: '', filters: next?.filters ?? {}, sort: next?.sort ?? catalogOrder })}
+          />
+        </div>
 
         <div className="dh-home">
           <div className="dh-groups" role="group" aria-label="Show guides of">
@@ -170,6 +193,10 @@ export function HowToPage() {
             {nothing ? (
               <EmptyState title={`Nothing matches "${text.trim()}"`} action={<Button onClick={() => update({ q: '' }, false)}>Clear the search</Button>}>
                 Try one word, or the name of a step such as ecs-deploy.
+              </EmptyState>
+            ) : filteredOut ? (
+              <EmptyState title="No guide matches the filters" action={<Button onClick={() => list.reset()}>Clear the filters</Button>}>
+                Guides of every group are hidden by the filter on when they were added.
               </EmptyState>
             ) : (
               visibleGroups.map(({ group, guides }) => (
