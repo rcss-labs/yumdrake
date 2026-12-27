@@ -62,9 +62,6 @@
   font-size: 12px;
   color: var(--ink3);
 }
-.freezes-filter {
-  min-width: 240px;
-}
 
 .freezes-form {
   display: flex;

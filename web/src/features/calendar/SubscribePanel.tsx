@@ -6,6 +6,8 @@ export interface SubscribePanelProps {
   /** The calendar page's filters; the link shown carries them. "" means not set. */
   environment: string
   label: string
+  /** Said above the link when the page shows more than one environment or label can say. */
+  note?: string
 }
 
 type CopyState = 'idle' | 'copied' | 'failed'
@@ -21,7 +23,7 @@ function filterSummary(environment: string, label: string): string {
 }
 
 /** The calendar page's "Subscribe" panel: makes, shows once, copies and turns off the person's feed link. */
-export function SubscribePanel({ environment, label }: SubscribePanelProps) {
+export function SubscribePanel({ environment, label, note = '' }: SubscribePanelProps) {
   const headingId = useId()
   const feed = useCalendarFeed()
   const create = useCreateCalendarFeed()
@@ -127,6 +129,7 @@ export function SubscribePanel({ environment, label }: SubscribePanelProps) {
         <p className="cal-subscribe-lead">
           Add freezes and scheduled runs to Google Calendar, Outlook or any calendar app that takes an iCal link.
         </p>
+        {note !== '' && <p className="cal-subscribe-filters">{note}</p>}
         {body}
         {errors}
       </Card>

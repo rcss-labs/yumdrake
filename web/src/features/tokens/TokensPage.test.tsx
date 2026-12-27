@@ -42,6 +42,25 @@ describe('the CLI tokens page', () => {
     expect(within(row).getByRole('button', { name: 'Revoke laptop cli' })).toBeInTheDocument()
   })
 
+  it('filters the tokens by access and sorts them from the header', async () => {
+    const user = userEvent.setup()
+    mockState().tokens[1] = [
+      { id: 7, name: 'ci', created_at: '2026-11-01T10:00:00Z', expires_at: null, last_used_at: null, access: 'full', read_only: false, grants: [] },
+      { id: 8, name: 'audit', created_at: '2026-11-02T10:00:00Z', expires_at: null, last_used_at: null, access: 'limited', read_only: true, grants: [] },
+    ]
+    renderApp(<App />, { route: '/cli' })
+    const table = await screen.findByRole('table', { name: 'Your CLI tokens' })
+    const names = () => within(table).getAllByRole('row').slice(1).map((row) => within(row).getAllByRole('cell')[0]?.textContent)
+    expect(names()).toEqual(['audit', 'ci'])
+    await user.click(within(table).getByRole('button', { name: 'Name' }))
+    expect(names()).toEqual(['audit', 'ci'])
+    await user.click(within(table).getByRole('button', { name: 'Name' }))
+    expect(names()).toEqual(['ci', 'audit'])
+    await user.click(within(screen.getByRole('group', { name: 'Filter and sort' })).getByRole('button', { name: 'Access' }))
+    await user.click(within(screen.getByRole('dialog', { name: 'Access' })).getByRole('checkbox', { name: /^Limited/ }))
+    expect(names()).toEqual(['audit'])
+  })
+
   it.each([
     ['was never used', { id: 7, name: 'ci', created_at: '2026-11-01T10:00:00Z', expires_at: '2027-01-30T10:00:00Z', last_used_at: null }],
     ['does not expire', { id: 8, name: 'forever', created_at: '2026-11-01T10:00:00Z', expires_at: null, last_used_at: '2026-11-02T10:00:00Z' }],

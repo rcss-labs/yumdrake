@@ -1,0 +1,94 @@
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
+import { cx } from './classnames'
+import './FilterBar.css'
+
+const EDGE_PX = 8
+const GAP_PX = 6
+
+export interface PopoverProps {
+  /** Accessible name of the opened menu, also its heading. */
+  title: string
+  /** Accessible name of the button, when its text alone does not say enough. */
+  label?: string
+  trigger: ReactNode
+  className?: string
+  children: ReactNode
+}
+
+/** A button that opens a small dialog under itself. Escape, Tab out or a click elsewhere closes it. */
+export function Popover({ title, label, trigger, className, children }: PopoverProps) {
+  // Where the menu is mounted while it is open. Inside a modal <dialog> it must stay in the dialog's top layer.
+  const [host, setHost] = useState<Element | null>(null)
+  const open = host !== null
+  const [place, setPlace] = useState<{ top: number; left: number } | null>(null)
+  const buttonRef = useRef<HTMLButtonElement>(null)
+  const menuRef = useRef<HTMLDivElement>(null)
+
+  // In a portal with a fixed place, so that cards and scrolling tables cannot clip it.
+  useLayoutEffect(() => {
+    if (!open) return
+    const update = () => {
+      const box = buttonRef.current?.getBoundingClientRect()
+      const menu = menuRef.current?.getBoundingClientRect()
+      if (!box || !menu) return
+      const below = box.bottom + GAP_PX
+      const fitsBelow = below + menu.height <= window.innerHeight - EDGE_PX
+      const top = fitsBelow ? below : Math.max(EDGE_PX, box.top - GAP_PX - menu.height)
+      setPlace({ top, left: Math.max(EDGE_PX, Math.min(box.left, window.innerWidth - menu.width - EDGE_PX)) })
+    }
+    update()
+    window.addEventListener('resize', update)
+    window.addEventListener('scroll', update, true)
+    return () => {
+      window.removeEventListener('resize', update)
+      window.removeEventListener('scroll', update, true)
+    }
+  }, [open])
+
+  useEffect(() => {
+    if (!open) return
+    menuRef.current?.querySelector<HTMLElement>('input, button')?.focus()
+    const outside = (event: MouseEvent | FocusEvent) => {
+      const target = event.target as Node
+      if (!buttonRef.current?.contains(target) && !menuRef.current?.contains(target)) setHost(null)
+    }
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      event.stopPropagation()
+      setHost(null)
+      buttonRef.current?.focus()
+    }
+    document.addEventListener('mousedown', outside)
+    document.addEventListener('focusin', outside)
+    document.addEventListener('keydown', onKey, true)
+    return () => {
+      document.removeEventListener('mousedown', outside)
+      document.removeEventListener('focusin', outside)
+      document.removeEventListener('keydown', onKey, true)
+    }
+  }, [open])
+
+  return (
+    <>
+      <button ref={buttonRef} type="button" aria-label={label} aria-haspopup="dialog" aria-expanded={open} className={cx('ui-filter-btn', className)} onClick={(event) => setHost(open ? null : (event.currentTarget.closest('dialog') ?? document.body))}>
+        {trigger}
+      </button>
+      {host &&
+        createPortal(
+          <div
+            ref={menuRef}
+            role="dialog"
+            aria-label={title}
+            className="ui-pop"
+            style={place ?? { top: 0, left: 0 }}
+          >
+            <div className="ui-pop-title">{title}</div>
+            {children}
+          </div>,
+          host,
+        )}
+    </>
+  )
+}

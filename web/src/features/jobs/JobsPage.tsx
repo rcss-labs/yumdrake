@@ -3,11 +3,12 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import type { Folder, JobSummary, RunSummary } from '../../api/types'
 import { canSomewhere } from '../../auth/permissions'
 import { useMe } from '../../auth/session'
-import { Button, Card, DataTable, EmptyState, ErrorState, Icon, Loading, Note, PageHeader, SearchBox, Segmented, Tag, Time } from '../../ui'
-import type { DataColumn } from '../../ui'
+import { Button, Card, DataTable, EmptyState, ErrorState, FilterBar, Icon, Loading, Note, PageHeader, Segmented, SectionControls, Tag, Time, applyListView, sectionView, statusLabel, statusRank, useListView } from '../../ui'
+import type { DataColumn, ListField, ListSort, SectionChoice, StatusKey } from '../../ui'
+import { writeListView } from '../../ui/listView'
 import { RunStatusPill } from '../runs/RunStatusPill'
 import { AddJobForm } from './AddJobForm'
-import { findFolderByPath, folderAddress, jobAddress, trailTo } from './folderPaths'
+import { findFolderByPath, folderAddress, jobAddress, subtreeIds, trailTo } from './folderPaths'
 import { useRuns } from '../runs/queries'
 import { useFolders, useJobs } from './queries'
 import './jobs.css'
@@ -21,6 +22,44 @@ const INDENT_PX = 24
 const VIEW_STORAGE_KEY = 'yumdrake.jobs.view'
 
 const byName = (a: Folder, b: Folder) => a.name.localeCompare(b.name)
+
+// Today's order: folders A to Z, each folder's jobs as the server sends them.
+const DEFAULT_SORT: ListSort = { key: 'folder', direction: 'asc' }
+const hasProblems = (job: JobSummary) => !job.runnable || job.problem_count > 0
+
+/** The filters and sorts of the page. `lastRun` finds a job's newest run. */
+function jobFields(lastRun: (job: JobSummary) => RunSummary | undefined): ListField<JobSummary>[] {
+  const runTime = (job: JobSummary) => {
+    const run = lastRun(job)
+    return run ? (run.started_at ?? run.created_at) : null
+  }
+  return [
+    // Sorts the folders themselves (see the page); the jobs inside a folder keep their order.
+    { key: 'folder', label: 'Folder', sort: (job) => job.folder },
+    { key: 'job', label: 'Job', sort: (job) => job.title || job.path },
+    { key: 'deploys', label: 'Deploys', kind: 'number', sort: (job) => job.services },
+    { key: 'approval', label: 'Approval', values: (job) => job.approval_labels, empty: 'None', sort: (job) => job.approval_labels.join(', ') },
+    {
+      key: 'run',
+      label: 'Last run',
+      kind: 'status',
+      values: (job) => lastRun(job)?.state,
+      valueLabel: (value) => statusLabel(value as StatusKey),
+      empty: 'No runs',
+      sort: (job) => {
+        const run = lastRun(job)
+        return run ? statusRank(run.state) : null
+      },
+    },
+    { key: 'when', label: 'When', kind: 'time', time: runTime, sort: runTime },
+    {
+      key: 'problems',
+      label: 'Problems',
+      values: (job) => (hasProblems(job) ? 'yes' : 'no'),
+      valueLabel: (value) => (value === 'yes' ? 'Has problems' : 'No problems'),
+    },
+  ]
+}
 
 /** The view saved by the last choice; storage can be unavailable or throw, and then nothing is saved. */
 function savedView(): ViewMode | null {
@@ -188,7 +227,6 @@ export function JobsPage() {
   const navigate = useNavigate()
   const jobsQuery = useJobs()
   const foldersQuery = useFolders()
-  const [search, setSearch] = useState('')
   const [params, setParams] = useSearchParams()
   const folderParam = params.get('folder') ?? ''
   // An explicit view in the address wins, then the last choice saved on this browser, then the table.
@@ -196,7 +234,11 @@ export function JobsPage() {
   const explicitView: ViewMode | null = viewParam === 'tiles' || viewParam === 'table' ? viewParam : null
   const view: ViewMode = explicitView ?? savedView() ?? 'table'
   // Every address this page links to keeps an explicitly chosen view.
-  const withView = (address: string) => (explicitView ? `${address}${address.includes('?') ? '&' : '?'}view=${explicitView}` : address)
+  // Opening a folder keeps the filters and the sort, so those go along in every address too.
+  const withView = (address: string) => {
+    const kept = [explicitView ? `view=${explicitView}` : '', listParams].filter((part) => part !== '').join('&')
+    return kept === '' ? address : `${address}${address.includes('?') ? '&' : '?'}${kept}`
+  }
   const openFolder = (folder: Folder | undefined) => navigate(withView(folder === undefined ? '/jobs' : folderAddress(folder)))
   const chooseView = (next: string) => {
     const chosen: ViewMode = next === 'tiles' ? 'tiles' : 'table'
@@ -208,12 +250,17 @@ export function JobsPage() {
     })
   }
   const [addingJob, setAddingJob] = useState(false)
-  // The folders of the table start closed; these are the ids of the ones a click opened.
+  // The folders of the table start closed; these are the ids of the ones a click opened, and of the ones a click closed
+  // while a sort had opened them.
   const [openGroups, setOpenGroups] = useState<ReadonlySet<number>>(new Set())
-  const toggleGroup = (id: number) =>
-    setOpenGroups((current) => {
-      const next = new Set(current)
-      if (!next.delete(id)) next.add(id)
+  const [closedGroups, setClosedGroups] = useState<ReadonlySet<number>>(new Set())
+  // A section of the tiles view can narrow and sort itself; these choices are not in the address.
+  const [sectionChoices, setSectionChoices] = useState<Record<string, SectionChoice>>({})
+  const changeSection = (key: string, choice: SectionChoice | undefined) =>
+    setSectionChoices((current) => {
+      const next = { ...current }
+      if (choice) next[key] = choice
+      else delete next[key]
       return next
     })
 
@@ -223,6 +270,10 @@ export function JobsPage() {
   for (const run of runsQuery.data?.runs ?? []) {
     if (!newestRunByJob.has(run.job_source_id)) newestRunByJob.set(run.job_source_id, run)
   }
+
+  const fields = jobFields((job) => newestRunByJob.get(job.id))
+  const list = useListView({ fields, defaultSort: DEFAULT_SORT, text: (job) => `${job.job_id} ${job.title} ${job.folder} ${job.path}` })
+  const listParams = writeListView(new URLSearchParams(), list.view, fields, DEFAULT_SORT).toString()
 
   const allJobs = jobsQuery.data?.jobs
   const folders = foldersQuery.data?.folders
@@ -265,27 +316,46 @@ export function JobsPage() {
     )
   }
 
-  const query = search.trim().toLowerCase()
   const opened = findFolderByPath(folders, folderParam)
   // The path to the open folder, from the top; the tiles are the folders one level below its last step.
   const trail = trailTo(folders, opened)
-  const tileFolders = folders.filter((folder) => folder.parent_id === (opened?.id ?? null) && folder.job_count_total > 0)
   const scopeId = opened?.id ?? null
-  const matches = (job: JobSummary) => query === '' || `${job.job_id} ${job.title} ${job.folder} ${job.path}`.toLowerCase().includes(query)
-  const matching = allJobs.filter(matches)
+  const { filtered, view: listView } = list
+  const byFolder = listView.sort.key === 'folder'
+  // A sort of the jobs shows them in every folder, so the folders open by default; a click can still close one.
+  const sortOpens = list.changed && !byFolder
+  // The jobs in the order of the sort; the jobs of one folder keep their own order when the sort is by folder.
+  const matching = list.apply(allJobs)
   const ownJobs = (folderId: number) => matching.filter((job) => job.folder_id === folderId)
-  const childFolders = (parentId: number | null) => folders.filter((folder) => folder.parent_id === parentId).sort(byName)
-  // How many jobs a folder row counts: all below it, or only the matches while searching.
+  // Folders go A to Z, or Z to A when the sort is by folder in that direction.
+  const folderOrder = byFolder && listView.sort.direction === 'desc' ? -1 : 1
+  const sortedFolders = (items: Folder[]) => [...items].sort((a, b) => folderOrder * byName(a, b))
+  const childFolders = (parentId: number | null) => sortedFolders(folders.filter((folder) => folder.parent_id === parentId))
+  // How many jobs a folder row counts: all below it, or only the matches while filtering.
   const countIn = (folder: Folder): number =>
-    query === '' ? folder.job_count_total : ownJobs(folder.id).length + childFolders(folder.id).reduce((sum, child) => sum + countIn(child), 0)
+    !filtered ? folder.job_count_total : ownJobs(folder.id).length + childFolders(folder.id).reduce((sum, child) => sum + countIn(child), 0)
+  // The folders one level below the open folder, as tiles. They are for getting around, so a filter hides none.
+  const tileFolders = sortedFolders(folders.filter((folder) => folder.parent_id === (opened?.id ?? null) && folder.job_count_total > 0))
+  const isOpen = (id: number) => filtered || openGroups.has(id) || (sortOpens && !closedGroups.has(id))
+  const toggleGroup = (id: number) => {
+    const nowOpen = isOpen(id)
+    const flip = (current: ReadonlySet<number>, add: boolean) => {
+      const next = new Set(current)
+      if (add) next.add(id)
+      else next.delete(id)
+      return next
+    }
+    setOpenGroups((current) => flip(current, !nowOpen))
+    setClosedGroups((current) => flip(current, nowOpen))
+  }
 
   // The tree of the open folder (or the top): its subfolders sorted by name, each opening into its own subfolders and jobs, then its own jobs.
   const rows: Row[] = []
   const addFolder = (folder: Folder, depth: number) => {
     const count = countIn(folder)
     if (count === 0) return
-    // A search opens every folder that holds a match.
-    const open = query !== '' || openGroups.has(folder.id)
+    // A filter opens every folder that holds a match.
+    const open = isOpen(folder.id)
     rows.push({ kind: 'group', id: folder.id, name: folder.name, count, open, depth })
     if (!open) return
     for (const child of childFolders(folder.id)) addFolder(child, depth + 1)
@@ -297,7 +367,7 @@ export function JobsPage() {
   } else {
     const loose = ownJobs(NO_FOLDER_ID)
     if (loose.length > 0) {
-      const open = query !== '' || openGroups.has(NO_FOLDER_ID)
+      const open = isOpen(NO_FOLDER_ID)
       rows.push({ kind: 'group', id: NO_FOLDER_ID, name: NO_FOLDER, count: loose.length, open, depth: 0 })
       if (open) rows.push(...loose.map((job): Row => ({ kind: 'job', job, depth: 1 })))
     }
@@ -322,12 +392,27 @@ export function JobsPage() {
   }
   const openIsEmpty = opened !== undefined && opened.job_count_total === 0
 
+  // The jobs the bar counts: those in the open folder and below, or all of them.
+  const inScope = opened ? subtreeIds(folders, opened) : undefined
+  const scopeJobs = inScope ? allJobs.filter((job) => inScope.has(job.folder_id)) : allJobs
+  const shownJobs = inScope ? matching.filter((job) => inScope.has(job.folder_id)) : matching
+  // With one folder open and nothing below it, a section's controls would only repeat the bar.
+  const sectionControls = !(opened && childFolders(opened.id).length === 0)
+  const sectionFields = fields.filter((field) => field.key !== 'folder')
+  const sectionJobs = (section: CardSection) => {
+    // Without a sort of its own a section follows the main one; a sort by folder leaves its jobs in their order.
+    const choice = sectionControls ? sectionChoices[section.key] : undefined
+    return choice ? applyListView(section.jobs, sectionFields, sectionView(choice, listView), { text: list.text }) : section.jobs
+  }
+  const visibleCount = view === 'tiles' ? cardSections.reduce((sum, section) => sum + sectionJobs(section).length, 0) : shownJobs.length
+  const sectionsChanged = view === 'tiles' && sectionControls && Object.keys(sectionChoices).length > 0
+
   const emptyMessage = openIsEmpty ? (
     <p className="jobs-no-match">No jobs in this folder yet</p>
   ) : (
     <div className="jobs-no-match">
       <p>No job matches your search</p>
-      <p className="jobs-quiet">Clear the search or pick another folder to see more jobs.</p>
+      <p className="jobs-quiet">Clear the search or the filters, or pick another folder to see more jobs.</p>
     </div>
   )
 
@@ -335,6 +420,7 @@ export function JobsPage() {
     {
       key: 'job',
       header: 'Job',
+      sortKey: 'job',
       render: (row) => {
         if (row.kind === 'group') {
           const name = row.name
@@ -370,9 +456,9 @@ export function JobsPage() {
         )
       },
     },
-    { key: 'deploys', header: 'Deploys', render: (row) => (row.kind === 'job' ? <Deploys job={row.job} /> : null) },
-    { key: 'approval', header: 'Approval', render: (row) => (row.kind === 'job' ? <Approval job={row.job} /> : null) },
-    { key: 'last', header: 'Last run', render: (row) => (row.kind === 'job' ? <LastRun run={newestRunByJob.get(row.job.id)} runsQuery={runsQuery} /> : null) },
+    { key: 'deploys', header: 'Deploys', sortKey: 'deploys', render: (row) => (row.kind === 'job' ? <Deploys job={row.job} /> : null) },
+    { key: 'approval', header: 'Approval', sortKey: 'approval', render: (row) => (row.kind === 'job' ? <Approval job={row.job} /> : null) },
+    { key: 'last', header: 'Last run', sortKey: 'run', render: (row) => (row.kind === 'job' ? <LastRun run={newestRunByJob.get(row.job.id)} runsQuery={runsQuery} /> : null) },
   ]
 
   const lead = `${plural(allJobs.length, 'job', 'jobs')} in ${plural(folders.length, 'folder', 'folders')}. Each job has its own page, built from its YAML.`
@@ -414,8 +500,15 @@ export function JobsPage() {
           </button>
         ))}
       </div>
-      <div className="jobs-toolbar">
-        <SearchBox label="Find a job" value={search} onChange={setSearch} />
+      <FilterBar
+        list={list}
+        rows={scopeJobs}
+        shown={visibleCount}
+        noun={['job', 'jobs']}
+        searchLabel="Find a job"
+        alsoChanged={sectionsChanged}
+        onReset={() => setSectionChoices({})}
+      >
         <Segmented
           className="jobs-view-switch"
           label="Show jobs as"
@@ -426,7 +519,7 @@ export function JobsPage() {
           value={view}
           onChange={chooseView}
         />
-      </div>
+      </FilterBar>
       <h2 className="jobs-path">
         <Link to={withView('/jobs')}>Jobs</Link>
         {trail.map((step) => (
@@ -445,6 +538,9 @@ export function JobsPage() {
         ) : (
           <div className="jobs-sections">
             {cardSections.map((cardSection, index) => {
+              const choice = sectionChoices[cardSection.key]
+              const visible = sectionJobs(cardSection)
+              const sectionName = cardSection.parts.join(' / ')
               // A folder name may hold spaces, which aria-labelledby would read as several ids.
               const headingId = `jobs-section-${index}`
               const ancestors = cardSection.parts.slice(0, -1)
@@ -461,18 +557,39 @@ export function JobsPage() {
                       ))}
                       <span>{last}</span>
                     </h2>
-                    <span className="jobs-count">{plural(cardSection.jobs.length, 'job', 'jobs')}</span>
+                    <span className="jobs-count">
+                      {visible.length === cardSection.jobs.length ? plural(cardSection.jobs.length, 'job', 'jobs') : `${visible.length} of ${plural(cardSection.jobs.length, 'job', 'jobs')}`}
+                    </span>
+                    {sectionControls && (
+                      <SectionControls
+                        name={sectionName}
+                        fields={sectionFields}
+                        rows={cardSection.jobs}
+                        main={listView}
+                        choice={choice}
+                        onChange={(next) => changeSection(cardSection.key, next)}
+                      />
+                    )}
                     {cardSection.folder && (
                       <Link className="jobs-section-open" to={withView(folderAddress(cardSection.folder))}>
                         Open folder
                       </Link>
                     )}
                   </div>
-                  <div className="jobs-cards">
-                    {cardSection.jobs.map((job) => (
-                      <JobCard key={job.id} job={job} run={newestRunByJob.get(job.id)} runsQuery={runsQuery} />
-                    ))}
-                  </div>
+                  {visible.length === 0 ? (
+                    <p className="jobs-no-match">
+                      No job in this folder matches its filter.{' '}
+                      <button type="button" className="jobs-clear-section" onClick={() => changeSection(cardSection.key, choice?.sort ? { filters: {}, sort: choice.sort } : undefined)}>
+                        Clear the filter
+                      </button>
+                    </p>
+                  ) : (
+                    <div className="jobs-cards">
+                      {visible.map((job) => (
+                        <JobCard key={job.id} job={job} run={newestRunByJob.get(job.id)} runsQuery={runsQuery} />
+                      ))}
+                    </div>
+                  )}
                 </section>
               )
             })}
@@ -485,6 +602,7 @@ export function JobsPage() {
           label="Jobs"
           columns={columns}
           rows={rows}
+          sorting={list.sorting}
           minWidth={880}
           rowKey={(row) => (row.kind === 'job' ? `job-${row.job.id}` : `group-${row.id}`)}
           rowKind={(row) => (row.kind === 'group' ? 'group' : undefined)}

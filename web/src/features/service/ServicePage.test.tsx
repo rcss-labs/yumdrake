@@ -124,6 +124,27 @@ describe('deployments and config history', () => {
     expect(within(row).getByText('Ada')).toBeInTheDocument()
   })
 
+  it('filters the deployments by state and sorts them from the header', async () => {
+    const user = userEvent.setup()
+    answer((page) => {
+      const first = page.deployments[0]!
+      page.deployments = [
+        { ...first, run_id: 12, leg_id: 1, environment: 'hetzner-02', state: 'succeeded' },
+        { ...first, run_id: 13, leg_id: 2, environment: 'hetzner-01', state: 'failed' },
+      ]
+    })
+    show()
+    const table = await screen.findByRole('table', { name: 'Deployments' })
+    const runs = () => within(table).getAllByRole('row').slice(1).map((row) => within(row).getAllByRole('cell')[0]?.textContent)
+    expect(runs()).toEqual(['#12', '#13'])
+    await user.click(within(table).getByRole('button', { name: 'Environment' }))
+    expect(runs()).toEqual(['#13', '#12'])
+    const bar = within(screen.getAllByRole('group', { name: 'Filter and sort' })[0]!)
+    await user.click(bar.getByRole('button', { name: 'State' }))
+    await user.click(within(screen.getByRole('dialog', { name: 'State' })).getByRole('checkbox', { name: /^Failed/ }))
+    expect(runs()).toEqual(['#13'])
+  })
+
   it('says so when there are no deployments', async () => {
     answer((page) => {
       page.deployments = []

@@ -103,11 +103,27 @@ describe('the step types landing level', () => {
     expect(stepNames(steps)).toEqual(['run-code', 'ecs-deploy', 'verify'])
     await user.click(header.getByRole('button', { name: /^Step type/ }))
     expect(stepNames(steps)).toEqual(['ecs-deploy', 'run-code', 'verify'])
-    expect(header.getByRole('button', { name: /^Step type/ })).toHaveTextContent('▲')
+    expect(header.getByRole('columnheader', { name: /^Step type/ })).toHaveAttribute('aria-sort', 'ascending')
     await user.click(header.getByRole('button', { name: /^Attempts/ }))
     expect(stepNames(steps)).toEqual(['verify', 'ecs-deploy', 'run-code'])
     await user.click(header.getByRole('button', { name: /^Time lost/ }))
     expect(stepNames(steps)).toEqual(['verify', 'ecs-deploy', 'run-code'])
+  })
+
+  it('filters the step types from the bar and sorts them from its menu', async () => {
+    const user = userEvent.setup()
+    const { location } = renderPage()
+    const steps = await table()
+    const bar = within(screen.getByRole('group', { name: 'Filter and sort' }))
+    await user.click(bar.getByRole('button', { name: 'Flaky' }))
+    await user.click(within(screen.getByRole('dialog', { name: 'Flaky' })).getByRole('checkbox', { name: /^Flaky 1/ }))
+    expect(stepNames(steps)).toEqual(['verify'])
+    expect(screen.getByRole('status')).toHaveTextContent('1 of 3 step types')
+    expect(location().search).toContain('types-flaky=flaky')
+    await user.click(screen.getByRole('button', { name: 'Reset' }))
+    await user.click(screen.getByRole('button', { name: /^Sort:/ }))
+    await user.click(screen.getByRole('radio', { name: 'Step type' }))
+    expect(stepNames(await table())).toEqual(['ecs-deploy', 'run-code', 'verify'])
   })
 
   it('opens a step type per service, or per job when it is not run per service', async () => {

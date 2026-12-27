@@ -17,6 +17,22 @@ async function fillSource(repo: string, branch: string, path: string) {
 }
 
 describe('the Git sources section', () => {
+  it('filters job sources by repository and sorts them by a column header', async () => {
+    const user = userEvent.setup()
+    renderApp(<App />, { route, me: connectionsManagerMe })
+    const table = await screen.findByRole('table', { name: 'Job sources' })
+    const titles = () => within(screen.getByRole('table', { name: 'Job sources' })).getAllByRole('row').slice(1).map((row) => within(row).getAllByRole('cell')[0]?.textContent)
+    const all = titles()
+    expect(all.length).toBeGreaterThan(1)
+    await user.click(within(screen.getByRole('group', { name: 'Filter and sort' })).getByRole('button', { name: 'Repository' }))
+    await user.click(within(screen.getByRole('dialog', { name: 'Repository' })).getByRole('checkbox', { name: /^example-org\/portal/ }))
+    expect(titles()).toEqual(['Portal services'])
+    await user.keyboard('{Escape}')
+    await user.click(screen.getByRole('button', { name: 'Reset' }))
+    await user.click(within(table).getByRole('button', { name: 'Job' }))
+    expect(titles()).toEqual([...all].sort((a, b) => (a ?? '').localeCompare(b ?? '')))
+  })
+
   it('pre-fills the stored inventory source, explains that saving replaces it and shows the active commit', async () => {
     renderApp(<App />, { route, me: connectionsManagerMe })
     expect(await screen.findByText(/a1b2c3d4e5f6/)).toBeInTheDocument()

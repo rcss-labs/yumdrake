@@ -46,6 +46,20 @@ describe('AssistantUsageTab', () => {
     expect(await screen.findByRole('group', { name: U.usage.perDayAgainstLimit })).toBeInTheDocument()
   })
 
+  it('filters people by group and sorts them by a column header', async () => {
+    const { user } = await renderTab()
+    const table = () => screen.getByRole('table', { name: U.usage.person })
+    const people = () => within(table()).getAllByRole('row').slice(1).map((row) => within(row).getByRole('button').textContent?.replace(/^[A-Z]{2}/, ''))
+    expect(people()).toEqual(['Dana Levi', 'Noa Ben-David', 'Maya Cohen'])
+    await user.click(within(screen.getByRole('group', { name: 'Filter and sort' })).getByRole('button', { name: 'Group' }))
+    await user.click(within(screen.getByRole('dialog', { name: 'Group' })).getByRole('checkbox', { name: /^Web/ }))
+    expect(people()).toEqual(['Maya Cohen'])
+    await user.keyboard('{Escape}')
+    await user.click(screen.getByRole('button', { name: 'Reset' }))
+    await user.click(within(table()).getByRole('button', { name: U.usage.person }))
+    expect(people()).toEqual(['Dana Levi', 'Maya Cohen', 'Noa Ben-David'])
+  })
+
   it('loads the first person by default and another when selected', async () => {
     const { requested, user } = await renderTab()
     await waitFor(() => expect(requested).toEqual(['/api/v1/admin/assistant/usage/people/11?period=this_month']))

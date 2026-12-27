@@ -801,3 +801,173 @@ describe('JobsPage', () => {
     expect(screen.getByText(/Add a job from a YAML file in GitHub/)).toBeInTheDocument()
   })
 })
+
+describe('JobsPage filter and sort', () => {
+  beforeEach(() => {
+    window.localStorage.clear()
+  })
+
+  const bar = () => within(screen.getByRole('group', { name: 'Filter and sort' }))
+  const tileNames = () => within(screen.getByRole('group', { name: 'Folders' })).getAllByRole('button').map((button) => button.getAttribute('aria-label')?.split(',')[0])
+  const sectionNames = () => sections().map((region) => within(region).getByRole('heading', { level: 2 }).textContent)
+  const cardNames = (name: string) => within(section(name)).getAllByRole('article').map((article) => article.getAttribute('aria-label'))
+  const sortBy = async (user: ReturnType<typeof userEvent.setup>, field: string, direction?: string) => {
+    await user.click(bar().getByRole('button', { name: /^Sort:/ }))
+    await user.click(screen.getByRole('radio', { name: field }))
+    if (direction) await user.click(screen.getByRole('button', { name: direction }))
+    await user.keyboard('{Escape}')
+  }
+  const markProblems = (...titles: string[]) => {
+    for (const job of mockState().jobs) if (titles.includes(job.title)) job.problem_count = 1
+  }
+
+  it('sorts folders by name both ways in the table, folder tiles and tiles view, keeping jobs in order', async () => {
+    useDevIntShape()
+    const user = userEvent.setup()
+    renderJobs()
+    await screen.findByRole('group', { name: 'Folders' })
+    expect(folderButtons()).toEqual(['Jobs in Dev, 8 jobs', 'Jobs in Int, 3 jobs'])
+    await sortBy(user, 'Folder', 'Z to A')
+    expect(folderButtons()).toEqual(['Jobs in Int, 3 jobs', 'Jobs in Dev, 8 jobs'])
+    expect(tileNames()).toEqual(['Int', 'Dev'])
+    expect(bar().getByRole('button', { name: /^Sort:/ })).toHaveTextContent('Folder, Z to A')
+    await user.click(groupToggle('Dev'))
+    expect(folderButtons().slice(2)).toEqual(['Jobs in VJ_VJE, 2 jobs', 'Jobs in TSL, 4 jobs', 'Jobs in Sig_Turn, 1 job'])
+    await user.click(viewSwitch().querySelector('button:not([aria-pressed="true"])') as HTMLElement)
+    expect(sectionNames()).toEqual(['Int', 'Dev', 'Dev / VJ_VJE', 'Dev / TSL', 'Dev / Sig_Turn'])
+    expect(cardNames('Dev / TSL')).toEqual(['TSL job 1', 'TSL job 2', 'TSL job 3', 'TSL job 4'])
+  })
+
+  it('keeps the folders A to Z and sorts the jobs of each folder by another field', async () => {
+    useDevIntShape()
+    const user = userEvent.setup()
+    const { location } = renderJobs(adminMe, '/jobs?view=tiles')
+    await screen.findByRole('article', { name: 'Int job 1' })
+    await sortBy(user, 'Job', 'Z to A')
+    expect(sectionNames()).toEqual(['Dev', 'Dev / Sig_Turn', 'Dev / TSL', 'Dev / VJ_VJE', 'Int'])
+    expect(cardNames('Dev / TSL')).toEqual(['TSL job 4', 'TSL job 3', 'TSL job 2', 'TSL job 1'])
+    expect(location().search).toBe('?view=tiles&sort=job&dir=desc')
+  })
+
+  it('opens the folders when the sort is not by folder, and lets a person close one', async () => {
+    useDevIntShape()
+    const user = userEvent.setup()
+    renderJobs()
+    await screen.findByRole('group', { name: 'Folders' })
+    await sortBy(user, 'Job')
+    expect(groupToggle('Dev')).toHaveAttribute('aria-expanded', 'true')
+    expect(groupToggle('TSL')).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getAllByRole('link', { name: /^TSL job / }).map((link) => link.textContent)).toEqual(['TSL job 1', 'TSL job 2', 'TSL job 3', 'TSL job 4'])
+    await user.click(groupToggle('TSL'))
+    expect(groupToggle('TSL')).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByRole('link', { name: 'TSL job 1' })).not.toBeInTheDocument()
+  })
+
+  it('filters by a field, opens the folders holding a match and counts the matches', async () => {
+    useDevIntShape()
+    markProblems('TSL job 2')
+    const user = userEvent.setup()
+    const { location } = renderJobs()
+    await screen.findByRole('group', { name: 'Folders' })
+    await user.click(bar().getByRole('button', { name: 'Problems' }))
+    await user.click(within(screen.getByRole('dialog', { name: 'Problems' })).getByRole('checkbox', { name: /^Has problems/ }))
+    await user.keyboard('{Escape}')
+    expect(groupToggle('Dev')).toHaveAttribute('aria-expanded', 'true')
+    expect(groupToggle('TSL')).toHaveAttribute('aria-expanded', 'true')
+    expect(folderButtons()).toEqual(['Jobs in Dev, 1 job', 'Jobs in TSL, 1 job'])
+    expect(screen.getByRole('link', { name: 'TSL job 2' })).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('1 of 11 jobs')
+    expect(location().search).toBe('?problems=yes')
+    // The folder tiles are for getting around, so a filter takes none of them away.
+    expect(tileNames()).toEqual(['Dev', 'Int'])
+  })
+
+  it('keeps the filters and sort when a folder is opened', async () => {
+    useDevIntShape()
+    const user = userEvent.setup()
+    const { location } = renderJobs(adminMe, '/jobs?q=job&sort=job&dir=desc')
+    await user.click(await screen.findByRole('button', { name: /^Dev,/ }))
+    expect(location().search).toBe('?folder=Dev&q=job&sort=job&dir=desc')
+    expect(bar().getByRole('status')).toHaveTextContent('8 jobs')
+  })
+
+  it('gives a section its own sort and filter that leave other sections alone, and Reset clears them', async () => {
+    useDevIntShape()
+    markProblems('TSL job 2', 'VJ job 1')
+    const user = userEvent.setup()
+    const { location } = renderJobs(adminMe, '/jobs?view=tiles')
+    await screen.findByRole('article', { name: 'Int job 1' })
+
+    await user.click(screen.getByRole('button', { name: 'Sort Dev / TSL: same as main' }))
+    await user.click(screen.getByRole('radio', { name: 'Job' }))
+    await user.click(screen.getByRole('button', { name: 'Z to A' }))
+    await user.keyboard('{Escape}')
+    expect(cardNames('Dev / TSL')).toEqual(['TSL job 4', 'TSL job 3', 'TSL job 2', 'TSL job 1'])
+    expect(cardNames('Dev / VJ_VJE')).toEqual(['VJ job 1', 'VJ job 2'])
+
+    await user.click(screen.getByRole('button', { name: 'Filter Dev / TSL' }))
+    const menu = screen.getByRole('dialog', { name: 'Filter Dev / TSL' })
+    await user.click(within(menu).getByRole('checkbox', { name: /^Has problems/ }))
+    await user.keyboard('{Escape}')
+    expect(cardNames('Dev / TSL')).toEqual(['TSL job 2'])
+    expect(within(section('Dev / TSL')).getByText('1 of 4 jobs')).toBeInTheDocument()
+    expect(cardNames('Dev / VJ_VJE')).toEqual(['VJ job 1', 'VJ job 2'])
+    expect(location().search).toBe('?view=tiles')
+    expect(bar().getByRole('status')).toHaveTextContent('8 of 11 jobs')
+
+    await user.click(bar().getByRole('button', { name: 'Reset' }))
+    expect(cardNames('Dev / TSL')).toEqual(['TSL job 1', 'TSL job 2', 'TSL job 3', 'TSL job 4'])
+    expect(within(section('Dev / TSL')).queryByText(/of 4 jobs/)).not.toBeInTheDocument()
+  })
+
+  it('keeps a section whose own filter matches nothing, with a way to clear it', async () => {
+    useDevIntShape()
+    markProblems('TSL job 1')
+    const user = userEvent.setup()
+    renderJobs(adminMe, '/jobs?view=tiles')
+    await screen.findByRole('article', { name: 'Int job 1' })
+    await user.click(screen.getByRole('button', { name: 'Filter Dev / TSL' }))
+    const menu = within(screen.getByRole('dialog', { name: 'Filter Dev / TSL' }))
+    await user.click(menu.getByRole('checkbox', { name: /^Has problems/ }))
+    // Only a job that ran in the last hour; the problem job here has not.
+    await user.click(menu.getByRole('checkbox', { name: /^Last hour/ }))
+    await user.keyboard('{Escape}')
+    expect(within(section('Dev / TSL')).queryAllByRole('article')).toHaveLength(0)
+    expect(within(section('Dev / TSL')).getByText(/No job in this folder matches/)).toBeInTheDocument()
+    await user.click(within(section('Dev / TSL')).getByRole('button', { name: 'Clear the filter' }))
+    expect(cardNames('Dev / TSL')).toHaveLength(4)
+  })
+
+  it('leaves the section controls out of an open folder that has no subfolders', async () => {
+    useDevIntShape()
+    renderJobs(adminMe, '/jobs?folder=Dev/TSL&view=tiles')
+    await screen.findByRole('article', { name: 'TSL job 1' })
+    expect(screen.queryByRole('button', { name: /^Filter TSL/ })).not.toBeInTheDocument()
+    expect(bar().getByRole('status')).toHaveTextContent('4 jobs')
+  })
+
+  it('does not apply a section\'s own filter once its folder is opened and the controls are gone', async () => {
+    useDevIntShape()
+    markProblems('TSL job 2')
+    const user = userEvent.setup()
+    renderJobs(adminMe, '/jobs?view=tiles')
+    await screen.findByRole('article', { name: 'Int job 1' })
+    await user.click(screen.getByRole('button', { name: 'Filter Dev / TSL' }))
+    await user.click(within(screen.getByRole('dialog', { name: 'Filter Dev / TSL' })).getByRole('checkbox', { name: /^Has problems/ }))
+    await user.keyboard('{Escape}')
+    await user.click(within(section('Dev / TSL')).getByRole('link', { name: 'Open folder' }))
+    expect(screen.getAllByRole('article')).toHaveLength(4)
+    expect(bar().getByRole('status')).toHaveTextContent('4 jobs')
+    expect(bar().queryByRole('button', { name: 'Reset' })).not.toBeInTheDocument()
+  })
+
+  it('sorts from the column headers', async () => {
+    useDevIntShape()
+    const user = userEvent.setup()
+    renderJobs()
+    await openAllGroups()
+    await user.click(screen.getByRole('button', { name: 'Job' }))
+    expect(screen.getByRole('columnheader', { name: 'Job' })).toHaveAttribute('aria-sort', 'ascending')
+    expect(screen.getAllByRole('link', { name: /^Int job / }).map((link) => link.textContent)).toEqual(['Int job 1', 'Int job 2', 'Int job 3'])
+  })
+})

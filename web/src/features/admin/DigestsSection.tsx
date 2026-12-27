@@ -2,7 +2,8 @@ import { useId, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { errorMessage } from '../../api/client'
 import type { DigestSend, TeamDigest, TeamDigestInput } from '../../api/types'
-import { Button, Card, Checkbox, ConfirmDialog, ErrorState, Field, Loading, Note, Select, TextInput } from '../../ui'
+import { Button, Card, Checkbox, ConfirmDialog, EmptyState, ErrorState, Field, FilterBar, Loading, Note, Select, SortHeader, TextInput, useListView } from '../../ui'
+import type { ListField } from '../../ui'
 import { browserTimeZone, dayFull, timeZones } from '../schedules/scheduleTime'
 import { useDeleteTeamDigest, useSaveTeamDigest, useTeamDigests } from './digestsQueries'
 import './connections.css'
@@ -37,6 +38,19 @@ function lastDigestOf(send: DigestSend | null): ReactNode {
     </>
   )
 }
+
+type ScheduleState = 'not_set' | 'off' | 'on'
+const scheduleState = (team: TeamDigest): ScheduleState => (!team.configured ? 'not_set' : !team.enabled ? 'off' : 'on')
+const scheduleStateWords: Record<ScheduleState, string> = { not_set: 'Not set', off: 'Off', on: 'On' }
+const lastStateWords: Record<string, string> = { failed: 'Failed', building: 'Building', queued: 'Queued', none: 'None yet' }
+
+const teamFields: ListField<TeamDigest>[] = [
+  { key: 'channel', label: 'Channel', sort: (team) => team.channel },
+  { key: 'schedule', label: 'Schedule', values: scheduleState, valueLabel: (value) => scheduleStateWords[value as ScheduleState] ?? value, sort: (team) => scheduleStateWords[scheduleState(team)] },
+  { key: 'writer', label: 'Written by', values: (team) => (team.configured ? (team.use_assistant ? 'assistant' : 'template') : ''), valueLabel: (value) => (value === 'assistant' ? 'Assistant' : 'Template'), empty: 'Not set', sort: (team) => (team.configured ? (team.use_assistant ? 'Assistant' : 'Template') : null) },
+  { key: 'last', label: 'Last digest', values: (team) => team.last_send?.state ?? 'none', valueLabel: (value) => lastStateWords[value] ?? value, kind: 'time', sort: (team) => team.last_send?.due_at },
+  { key: 'next', label: 'Next', kind: 'due', sort: (team) => team.next_at },
+]
 
 function draftOf(team: TeamDigest): TeamDigestInput {
   return {
@@ -173,6 +187,9 @@ export function DigestsSection() {
   const digests = useTeamDigests()
   const [editing, setEditing] = useState<string | null>(null)
   const assistantAvailable = digests.data?.assistant_available ?? false
+  const list = useListView({ fields: teamFields, defaultSort: { key: 'channel', direction: 'asc' }, text: (team: TeamDigest) => team.channel })
+  const all = digests.data?.teams ?? []
+  const shown = list.apply(all)
 
   return (
     <>
@@ -185,22 +202,23 @@ export function DigestsSection() {
       </div>
       {digests.isPending && <Loading />}
       {digests.error && <ErrorState error={digests.error} onRetry={() => void digests.refetch()} />}
+      {digests.data && all.length > 0 && <FilterBar list={list} rows={all} shown={shown.length} noun={['team', 'teams']} searchLabel="Search teams" />}
       {digests.data && (
         <Card>
           <div className="ui-table-scroll">
             <table className="ui-table digests-table" aria-label="Team digests">
               <thead>
                 <tr>
-                  <th scope="col">Channel</th>
-                  <th scope="col">Schedule</th>
-                  <th scope="col">Written by</th>
-                  <th scope="col">Last digest</th>
-                  <th scope="col">Next</th>
+                  <SortHeader sortKey="channel" header="Channel" sorting={list.sorting} />
+                  <SortHeader sortKey="schedule" header="Schedule" sorting={list.sorting} />
+                  <SortHeader sortKey="writer" header="Written by" sorting={list.sorting} />
+                  <SortHeader sortKey="last" header="Last digest" sorting={list.sorting} />
+                  <SortHeader sortKey="next" header="Next" sorting={list.sorting} />
                   <th scope="col" aria-label="Actions" />
                 </tr>
               </thead>
               <tbody>
-                {digests.data.teams.map((team) => (
+                {shown.map((team) => (
                   <TeamRows
                     key={team.channel}
                     team={team}
@@ -212,6 +230,7 @@ export function DigestsSection() {
                 ))}
               </tbody>
             </table>
+            {shown.length === 0 && all.length > 0 && <EmptyState title="No teams match" />}
           </div>
         </Card>
       )}

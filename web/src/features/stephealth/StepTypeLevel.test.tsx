@@ -69,6 +69,21 @@ describe('one step type', () => {
     expect(link.searchParams.get('days')).toBe('7')
   })
 
+  it('sorts the services from the bar and filters them by flaky', async () => {
+    const user = userEvent.setup()
+    renderType()
+    const table = await screen.findByRole('table', { name: 'verify by service' })
+    await user.click(screen.getByRole('button', { name: /^Sort:/ }))
+    await user.click(screen.getByRole('radio', { name: 'Service' }))
+    await user.keyboard('{Escape}')
+    expect(groupNames(table)).toEqual(['backend-api', 'worker'])
+    await user.click(within(table).getByRole('button', { name: 'Service' }))
+    expect(groupNames(table)).toEqual(['worker', 'backend-api'])
+    await user.click(screen.getByRole('button', { name: 'Flaky' }))
+    await user.click(within(screen.getByRole('dialog', { name: 'Flaky' })).getByRole('checkbox', { name: /^Flaky/ }))
+    expect(screen.getByRole('status')).toHaveTextContent(/of 2 services/)
+  })
+
   it('switches between by service and by job and keeps it in the URL', async () => {
     const user = userEvent.setup()
     const { location } = renderType()

@@ -11,13 +11,15 @@ import {
   EmptyState,
   ErrorState,
   Field,
+  FilterBar,
   Loading,
   Note,
   Select,
   TextInput,
   exactTime,
+  useListView,
 } from '../../ui'
-import type { DataColumn } from '../../ui'
+import type { DataColumn, ListField } from '../../ui'
 import { useGeneralSettings } from '../settings/queries'
 import { dayShort } from '../schedules/scheduleTime'
 import { useInventory } from './connectionsQueries'
@@ -36,6 +38,20 @@ function stateText(window: ChangeWindow): string {
   if (window.open_now) return 'Open now'
   return window.next_opens_at ? `Opens ${exactTime(window.next_opens_at)}` : 'Closed'
 }
+
+type WindowState = 'open' | 'waiting' | 'closed' | 'disabled'
+const windowState = (window: ChangeWindow): WindowState => (!window.enabled ? 'disabled' : window.open_now ? 'open' : window.next_opens_at ? 'waiting' : 'closed')
+const windowStateWords: Record<WindowState, string> = { open: 'Open now', waiting: 'Opens later', closed: 'Closed', disabled: 'Disabled' }
+
+const windowFields: ListField<ChangeWindow>[] = [
+  { key: 'name', label: 'Name', sort: (window) => window.name },
+  { key: 'environment', label: 'Environment', values: (window) => window.environment, empty: 'No environment' },
+  { key: 'label', label: 'Label', values: (window) => window.label, empty: 'No label' },
+  { key: 'applies', label: 'Applies to', sort: appliesTo },
+  { key: 'state', label: 'State', values: windowState, valueLabel: (value) => windowStateWords[value as WindowState] ?? value, sort: (window) => windowStateWords[windowState(window)] },
+  { key: 'opens', label: 'Next opens', kind: 'due', sort: (window) => window.next_opens_at },
+]
+const windowText = (window: ChangeWindow) => `${window.name} ${window.description}`
 
 interface FormValues {
   name: string
@@ -217,6 +233,9 @@ export function ChangeWindowsSection() {
   const remove = useDeleteChangeWindow()
   const [form, setForm] = useState<ChangeWindow | 'new' | null>(null)
   const [deleting, setDeleting] = useState<ChangeWindow | null>(null)
+  const list = useListView({ fields: windowFields, defaultSort: { key: 'name', direction: 'asc' }, text: windowText })
+  const all = windows.data?.windows ?? []
+  const shown = list.apply(all)
 
   function confirmDelete() {
     if (deleting) remove.mutate(deleting.id)
@@ -224,10 +243,10 @@ export function ChangeWindowsSection() {
   }
 
   const columns: DataColumn<ChangeWindow>[] = [
-    { key: 'name', header: 'Name', render: (window) => <span className="conn-name">{window.name}</span> },
-    { key: 'applies', header: 'Applies to', render: (window) => appliesTo(window) },
+    { key: 'name', header: 'Name', sortKey: 'name', render: (window) => <span className="conn-name">{window.name}</span> },
+    { key: 'applies', header: 'Applies to', sortKey: 'applies', render: (window) => appliesTo(window) },
     { key: 'when', header: 'When', render: (window) => window.description },
-    { key: 'state', header: 'State', render: (window) => stateText(window) },
+    { key: 'state', header: 'State', sortKey: 'state', render: (window) => stateText(window) },
     {
       key: 'edit',
       header: 'Edit',
@@ -268,15 +287,17 @@ export function ChangeWindowsSection() {
       {remove.error && <Note tone="error">{errorMessage(remove.error)}</Note>}
       {windows.isPending && <Loading />}
       {windows.error && <ErrorState error={windows.error} onRetry={() => void windows.refetch()} />}
+      {windows.data && all.length > 0 && <FilterBar list={list} rows={all} shown={shown.length} noun={['window', 'windows']} searchLabel="Search change windows" />}
       {windows.data && (
         <Card flush>
           <DataTable
             label="Change windows"
             columns={columns}
-            rows={windows.data.windows}
+            rows={shown}
             rowKey={(window) => window.id}
             minWidth={880}
-            empty={<EmptyState title="No change windows. Runs start whenever they are queued." />}
+            sorting={list.sorting}
+            empty={<EmptyState title={list.filtered ? 'No change windows match.' : 'No change windows. Runs start whenever they are queued.'} />}
           />
         </Card>
       )}

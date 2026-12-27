@@ -210,3 +210,9 @@
 .ui-table tbody tr.inv-env-row td.inv-env-cell {
   padding-left: 28px;
 }
+
+/* The filter and sort bar above a table. */
+.inv-bar {
+  padding: 12px;
+  border-bottom: 1px solid var(--line);
+}

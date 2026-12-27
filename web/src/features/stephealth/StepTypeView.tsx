@@ -1,10 +1,11 @@
 import { Link } from 'react-router-dom'
 import type { StepBreakdownBy, StepGroupRow } from '../../api/types'
-import { Card, DataTable, ErrorState, Loading, PageHeader, RankList, Segmented, StatTile, formatDuration, relativeTime } from '../../ui'
-import type { DataColumn } from '../../ui'
+import { Card, DataTable, ErrorState, FilterBar, Loading, PageHeader, RankList, Segmented, StatTile, formatDuration, relativeTime, useListView } from '../../ui'
+import type { DataColumn, ListField } from '../../ui'
 import { DailyChart, FlakyTag, RateCell, SectionHeader } from './Parts'
 import { duration, medianAndP90, passedOnRetry, percent, plural, wholePercent } from './format'
 import type { Navigation } from './StepHealthPage'
+import { statFields, timeLostFirst } from './listFields'
 import { useStepBreakdown } from './queries'
 
 const groupOptions = [
@@ -15,9 +16,16 @@ const groupOptions = [
 /** What a group is called on screen. */
 export const groupLabel = (name: string, by: StepBreakdownBy) => (name === '' && by === 'service' ? 'no service' : name)
 
+const groupFields = (kind: 'service' | 'job'): ListField<StepGroupRow>[] => [
+  { key: 'name', label: kind === 'service' ? 'Service' : 'Job', sort: (row) => row.name },
+  ...statFields<StepGroupRow>(),
+  { key: 'last_failure', label: 'Last failure', kind: 'time', time: (row) => row.last_failure_at, sort: (row) => row.last_failure_at },
+]
+
 /** Level 2: one step type, by service or by job. */
 export function StepTypeView({ nav, use, by }: { nav: Navigation; use: string; by: StepBreakdownBy }) {
   const query = useStepBreakdown(nav.scope, use, by)
+  const list = useListView({ fields: groupFields(by), defaultSort: timeLostFirst, prefix: 'groups-', text: (row) => groupLabel(row.name, by) })
   const crumbs = (
     <>
       <Link to={nav.href({ use: null, by: null, group: null, show: null })}>Step health</Link>
@@ -76,6 +84,7 @@ export function StepTypeView({ nav, use, by }: { nav: Navigation; use: string; b
   const columns: DataColumn<StepGroupRow>[] = [
     {
       key: 'name',
+      sortKey: 'name',
       header: by === 'service' ? 'Service' : 'Job',
       render: (row) => (
         <Link className="sh-open" to={open(row)}>
@@ -83,17 +92,19 @@ export function StepTypeView({ nav, use, by }: { nav: Navigation; use: string; b
         </Link>
       ),
     },
-    { key: 'attempts', header: 'Attempts', className: 'sh-right num', render: (row) => row.attempts.toLocaleString('en-US') },
-    { key: 'failure_rate', header: 'Failure rate', render: (row) => <RateCell rate={row.failure_rate} /> },
-    { key: 'passed_on_retry', header: 'Passed on retry', className: 'sh-right num', render: (row) => passedOnRetry(row.pass_on_retry_rate, row.retried) },
-    { key: 'duration', header: 'Median · p90', className: 'sh-right num', render: (row) => medianAndP90(row.median_seconds, row.p90_seconds) },
-    { key: 'lost', header: 'Time lost', className: 'sh-right num', render: (row) => formatDuration(row.time_lost_seconds * 1000) },
+    { key: 'attempts', header: 'Attempts', sortKey: 'attempts', className: 'sh-right num', render: (row) => row.attempts.toLocaleString('en-US') },
+    { key: 'failure_rate', header: 'Failure rate', sortKey: 'failure_rate', render: (row) => <RateCell rate={row.failure_rate} /> },
+    { key: 'passed_on_retry', header: 'Passed on retry', sortKey: 'passed_on_retry', className: 'sh-right num', render: (row) => passedOnRetry(row.pass_on_retry_rate, row.retried) },
+    { key: 'duration', header: 'Median · p90', sortKey: 'median', className: 'sh-right num', render: (row) => medianAndP90(row.median_seconds, row.p90_seconds) },
+    { key: 'lost', header: 'Time lost', sortKey: 'time_lost', className: 'sh-right num', render: (row) => formatDuration(row.time_lost_seconds * 1000) },
     {
       key: 'last_failure',
       header: 'Last failure',
+      sortKey: 'last_failure',
       render: (row) => (row.last_failure_at === null ? '—' : <span title={row.last_failure_at}>{relativeTime(row.last_failure_at)}</span>),
     },
   ]
+  const shown = list.apply(groups)
   const worst = groups.filter((row) => row.time_lost_seconds > 0).slice(0, 6)
 
   return (
@@ -145,13 +156,19 @@ export function StepTypeView({ nav, use, by }: { nav: Navigation; use: string; b
           <SectionHeader title={`${use} by ${kind}`} count={groups.length}>
             <Segmented label="Group by" options={groupOptions} value={by} onChange={(value) => nav.go({ by: value as StepBreakdownBy, group: null, show: null })} />
           </SectionHeader>
+          {groups.length > 0 && (
+            <div className="sh-bar">
+              <FilterBar list={list} rows={groups} shown={shown.length} noun={[kind, `${kind}s`]} searchLabel={`Search ${kind}s`} />
+            </div>
+          )}
           <DataTable
+            sorting={list.sorting}
             columns={columns}
-            rows={groups}
+            rows={shown}
             rowKey={(row) => row.name}
             label={`${use} by ${kind}`}
             minWidth={760}
-            empty={<p className="sh-empty">No runs in this period</p>}
+            empty={<p className="sh-empty">{list.filtered ? `No ${kind} matches the filters` : 'No runs in this period'}</p>}
           />
         </Card>
       </div>

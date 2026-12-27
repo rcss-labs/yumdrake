@@ -1,10 +1,10 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { errorMessage } from '../../api/client'
 import type { ApprovalItem } from '../../api/types'
 import { useAssistantPage } from '../assistant/context'
-import { Button, Card, ConfirmDialog, ErrorState, Loading, Note, PageHeader, Tag, Time } from '../../ui'
+import { Button, Card, ConfirmDialog, ErrorState, FilterBar, Loading, Note, PageHeader, Tag, Time, useListView, usualOrder, usualSort, type ListField } from '../../ui'
 import { approvalsKey, useApprovals } from '../runs/queries'
 import { useRejectRun } from './approvalsActions'
 import { safeLink, stepApprovalsRefreshMs, useOpenStepApprovals } from './stepApprovals'
@@ -95,15 +95,113 @@ function StepApprovalRow({ approval }: { approval: StepApproval }) {
   )
 }
 
+/** A run waiting for approval and a step waiting in a run, in one shape so that one bar filters both groups. */
+interface ApprovalRow {
+  id: string
+  job: string
+  environment: string
+  label: string
+  by: string
+  canDecide: 'yes' | 'no'
+  since: string
+  expires: string
+  item?: ApprovalItem
+  step?: StepApproval
+}
+
+const approvalFields: ListField<ApprovalRow>[] = [
+  {
+    key: 'job',
+    label: 'Job',
+    values: (row) => row.job,
+    sort: (row) => row.job,
+  },
+  {
+    key: 'environment',
+    label: 'Environment',
+    values: (row) => row.environment,
+    sort: (row) => row.environment,
+  },
+  {
+    key: 'label',
+    label: 'Label',
+    values: (row) => row.label,
+    empty: 'No label',
+    sort: (row) => row.label,
+  },
+  {
+    key: 'by',
+    label: 'Asked by',
+    values: (row) => row.by,
+    sort: (row) => row.by,
+  },
+  {
+    key: 'can',
+    label: 'Can I approve',
+    values: (row) => row.canDecide,
+    valueLabel: (value) => (value === 'yes' ? 'Yes' : 'No'),
+  },
+  {
+    key: 'since',
+    label: 'Waiting since',
+    kind: 'time',
+    time: (row) => row.since,
+    sort: (row) => row.since || null,
+  },
+  {
+    key: 'expires',
+    label: 'Expires',
+    kind: 'due',
+    sort: (row) => row.expires || null,
+  },
+]
+
 export function ApprovalsPage() {
   useAssistantPage({ page: 'approval' })
   const approvals = useApprovals()
-  const stepApprovals = useOpenStepApprovals({ refetchInterval: stepApprovalsRefreshMs })
-  const waiting = stepApprovals.data?.step_approvals ?? []
+  const stepApprovals = useOpenStepApprovals({
+    refetchInterval: stepApprovalsRefreshMs,
+  })
   const reject = useRejectRun()
   const queryClient = useQueryClient()
   const [rejecting, setRejecting] = useState<ApprovalItem | null>(null)
   const [failure, setFailure] = useState('')
+  const rows = useMemo(
+    (): ApprovalRow[] => [
+      ...(approvals.data?.approvals ?? []).map((item): ApprovalRow => ({
+        id: `run-${item.run_id}`,
+        job: item.job_name || item.job_id,
+        environment: item.environment,
+        label: item.label ?? '',
+        by: item.requested_by_name,
+        canDecide: item.can_approve ? 'yes' : 'no',
+        since: item.requested_at,
+        expires: item.expires_at,
+        item,
+      })),
+      ...(stepApprovals.data?.step_approvals ?? []).map((step): ApprovalRow => ({
+        id: `step-${step.id}`,
+        job: step.job,
+        environment: step.environment,
+        label: '',
+        by: step.requested_by,
+        canDecide: step.may_decide ? 'yes' : 'no',
+        since: step.requested_at,
+        expires: step.expires_at,
+        step,
+      })),
+    ],
+    [approvals.data, stepApprovals.data],
+  )
+  const list = useListView({
+    fields: [usualOrder(rows), ...approvalFields],
+    defaultSort: usualSort,
+    text: (row) => `${row.item?.job_id ?? ''} ${row.step?.title ?? ''} ${row.item?.run_id ?? row.step?.run_id ?? ''}`,
+  })
+  const shown = list.apply(rows)
+  const shownRuns = shown.filter((row) => row.item)
+  const shownSteps = shown.filter((row) => row.step)
+  const waiting = stepApprovals.data?.step_approvals ?? []
 
   async function confirmReject() {
     const item = rejecting
@@ -127,18 +225,20 @@ export function ApprovalsPage() {
       {failure && <Note tone="error">{failure}</Note>}
       {approvals.isPending && <Loading />}
       {approvals.error && <ErrorState error={approvals.error} onRetry={() => void approvals.refetch()} />}
-      {approvals.data?.approvals.map((item) => (
-        <ApprovalCard key={item.run_id} item={item} onReject={setRejecting} />
+      {rows.length > 0 && <FilterBar list={list} rows={rows} shown={shown.length} noun={['approval', 'approvals']} searchLabel="Search approvals" />}
+      {shownRuns.map((row) => (
+        <ApprovalCard key={row.id} item={row.item!} onReject={setRejecting} />
       ))}
       {stepApprovals.error && <ErrorState error={stepApprovals.error} onRetry={() => void stepApprovals.refetch()} />}
-      {waiting.length > 0 && (
+      {shownSteps.length > 0 && (
         <section className="approvals-waiting" aria-labelledby="approvals-waiting-heading">
           <h2 id="approvals-waiting-heading">Waiting in a run</h2>
-          {waiting.map((approval) => (
-            <StepApprovalRow key={approval.id} approval={approval} />
+          {shownSteps.map((row) => (
+            <StepApprovalRow key={row.id} approval={row.step!} />
           ))}
         </section>
       )}
+      {list.filtered && rows.length > 0 && shown.length === 0 && <Card className="approvals-empty">No approval matches the filters</Card>}
       {approvals.data && approvals.data.approvals.length === 0 && stepApprovals.data && waiting.length === 0 && (
         <Card className="approvals-empty">Nothing is waiting for approval</Card>
       )}

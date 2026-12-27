@@ -235,3 +235,11 @@
     font-size: 16px;
   }
 }
+
+/* Filter and sort of the list: two small buttons that fit the narrow column. */
+.dr-controls {
+  margin-top: 8px;
+}
+.dr-controls .ui-section-controls {
+  margin-left: 0;
+}

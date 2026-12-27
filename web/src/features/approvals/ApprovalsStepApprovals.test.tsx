@@ -1,4 +1,5 @@
 import { screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, it } from 'vitest'
 import type { StepApproval } from '../../api/types'
@@ -83,5 +84,49 @@ describe('the approvals page: waiting in a run', () => {
     renderApp(<App />, { route, me: adminMe })
     await screen.findByRole('region', { name: 'Waiting in a run' })
     expect(screen.queryByText('Nothing is waiting for approval')).not.toBeInTheDocument()
+  })
+
+  it('filters both groups with one bar, sorts inside each group, and hides a group nothing matches', async () => {
+    serveOpenStepApprovals([
+      waitingStepApproval({ id: 7, title: 'Confirm the schema migration', environment: 'prod-01', requested_by: 'Yael Barak' }),
+      waitingStepApproval({ id: 8, title: 'Confirm the cache flush', environment: 'preprod-01', requested_by: 'Ron Shapira' }),
+    ])
+    renderApp(<App />, { route, me: adminMe })
+    await screen.findByRole('region', { name: 'Waiting in a run' })
+    const bar = within(screen.getByRole('group', { name: 'Filter and sort' }))
+    expect(screen.getByRole('status')).toHaveTextContent('3 approvals')
+    await userEvent.click(bar.getByRole('button', { name: 'Environment' }))
+    await userEvent.click(within(screen.getByRole('dialog', { name: 'Environment' })).getByRole('checkbox', { name: /preprod-01/ }))
+    await userEvent.keyboard('{Escape}')
+    expect(screen.getByRole('status')).toHaveTextContent('1 of 3 approvals')
+    expect(screen.queryByText('Confirm the schema migration')).not.toBeInTheDocument()
+    expect(screen.getByText('Confirm the cache flush')).toBeInTheDocument()
+    expect(screen.queryByRole('article', { name: /Yael Barak wants to run/ })).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Reset' }))
+    await userEvent.click(bar.getByRole('button', { name: /^Sort:/ }))
+    await userEvent.click(screen.getByRole('radio', { name: 'Environment' }))
+    await userEvent.keyboard('{Escape}')
+    const titles = screen.getAllByText(/^Confirm the/).map((node) => node.textContent)
+    expect(titles).toEqual(['Confirm the cache flush', 'Confirm the schema migration'])
+  })
+
+  it('lists the steps as the server sends them, the first to expire on top', async () => {
+    serveOpenStepApprovals([
+      waitingStepApproval({ id: 7, title: 'Confirm first', requested_at: '2026-11-01T08:00:00Z' }),
+      waitingStepApproval({ id: 8, title: 'Confirm second', requested_at: '2026-11-01T09:00:00Z' }),
+    ])
+    renderApp(<App />, { route, me: adminMe })
+    await screen.findByRole('region', { name: 'Waiting in a run' })
+    expect(screen.getAllByText(/^Confirm (first|second)$/).map((node) => node.textContent)).toEqual(['Confirm first', 'Confirm second'])
+  })
+
+  it('says nothing matches, and keeps the bar, when the filters leave no approval', async () => {
+    serveOpenStepApprovals([waitingStepApproval()])
+    renderApp(<App />, { route, me: adminMe })
+    await screen.findByRole('region', { name: 'Waiting in a run' })
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Search approvals' }), 'zzzz')
+    expect(screen.getByText('No approval matches the filters')).toBeInTheDocument()
+    expect(screen.getByRole('group', { name: 'Filter and sort' })).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Waiting in a run' })).not.toBeInTheDocument()
   })
 })

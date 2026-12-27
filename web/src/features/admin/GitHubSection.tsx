@@ -2,10 +2,18 @@ import { useState } from 'react'
 import type { FormEvent } from 'react'
 import type { ApiError } from '../../api/error'
 import type { CreateGithubConnectionRequest, GithubConnection, GithubMethod, UpdateGithubConnectionRequest } from '../../api/types'
-import { Button, Card, DataTable, EmptyState, ErrorState, Field, Loading, Select, TextInput } from '../../ui'
-import type { DataColumn } from '../../ui'
+import { Button, Card, DataTable, EmptyState, ErrorState, Field, FilterBar, Loading, Select, TextInput, useListView } from '../../ui'
+import type { DataColumn, ListField } from '../../ui'
 import { fieldForMessage, useCreateGithubConnection, useGithubConnections, useUpdateGithubConnection } from './connectionsQueries'
 import './connections.css'
+
+const accessWords: Record<string, string> = { app: 'GitHub App', token: 'Access token' }
+
+const connectionFields: ListField<GithubConnection>[] = [
+  { key: 'owner', label: 'Owner', sort: (connection) => connection.owner },
+  { key: 'access', label: 'Access', values: (connection) => connection.method, valueLabel: (value) => accessWords[value] ?? value, sort: (connection) => accessWords[connection.method] },
+  { key: 'created', label: 'Connected', kind: 'time', sort: (connection) => connection.created_at },
+]
 
 const tokenFields = ['owner', 'token'] as const
 const appFields = ['owner', 'app_id', 'installation_id', 'private_key'] as const
@@ -238,6 +246,9 @@ export function GitHubSection() {
   const connections = useGithubConnections()
   const [formOpen, setFormOpen] = useState(false)
   const [editing, setEditing] = useState<GithubConnection | null>(null)
+  const list = useListView({ fields: connectionFields, defaultSort: { key: 'owner', direction: 'asc' }, text: (connection: GithubConnection) => connection.owner })
+  const all = connections.data?.connections ?? []
+  const shown = list.apply(all)
 
   function openEdit(connection: GithubConnection) {
     setFormOpen(false)
@@ -245,8 +256,8 @@ export function GitHubSection() {
   }
 
   const columns: DataColumn<GithubConnection>[] = [
-    { key: 'owner', header: 'Organisation or owner', render: (connection) => <span className="conn-name">{connection.owner}</span> },
-    { key: 'method', header: 'Access', render: (connection) => (connection.method === 'app' ? 'GitHub App' : 'Access token') },
+    { key: 'owner', header: 'Organisation or owner', sortKey: 'owner', render: (connection) => <span className="conn-name">{connection.owner}</span> },
+    { key: 'method', header: 'Access', sortKey: 'access', render: (connection) => (connection.method === 'app' ? 'GitHub App' : 'Access token') },
     {
       key: 'details',
       header: 'Details',
@@ -287,18 +298,24 @@ export function GitHubSection() {
       {editing && <EditForm key={editing.id} connection={editing} onClose={() => setEditing(null)} />}
       {connections.isPending && <Loading />}
       {connections.error && <ErrorState error={connections.error} onRetry={() => void connections.refetch()} />}
+      {connections.data && all.length > 0 && <FilterBar list={list} rows={all} shown={shown.length} noun={['connection', 'connections']} searchLabel="Search GitHub connections" />}
       {connections.data && (
         <Card flush>
           <DataTable
             label="GitHub connections"
             columns={columns}
-            rows={connections.data.connections}
+            rows={shown}
             rowKey={(connection) => connection.id}
             minWidth={560}
+            sorting={list.sorting}
             empty={
-              <EmptyState title="No GitHub connections">
-                Connect an organisation or owner so Yumdrake can read your repositories.
-              </EmptyState>
+              list.filtered ? (
+                <EmptyState title="No connections match" />
+              ) : (
+                <EmptyState title="No GitHub connections">
+                  Connect an organisation or owner so Yumdrake can read your repositories.
+                </EmptyState>
+              )
             }
           />
         </Card>

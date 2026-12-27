@@ -1,4 +1,5 @@
 import { act, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -110,6 +111,38 @@ describe('the queue page', () => {
     show()
     expect(await screen.findByText('No active or waiting runs')).toBeInTheDocument()
     expect(screen.getByText('No locks are held')).toBeInTheDocument()
+  })
+
+  it('filters the runs and the locks together by state, and sorts both from one menu', async () => {
+    show()
+    const bar = within(await screen.findByRole('group', { name: 'Filter and sort' }))
+    expect(screen.getByRole('status')).toHaveTextContent('3 entries')
+    await userEvent.click(bar.getByRole('button', { name: 'State' }))
+    await userEvent.click(within(screen.getByRole('dialog', { name: 'State' })).getByRole('checkbox', { name: /Queued/ }))
+    await userEvent.keyboard('{Escape}')
+    expect(screen.getByRole('status')).toHaveTextContent('1 of 3 entries')
+    expect(within(screen.getByRole('table', { name: 'Active and waiting runs' })).getByRole('link', { name: '#42' })).toBeInTheDocument()
+    expect(screen.queryByRole('table', { name: 'Locks' })).not.toBeInTheDocument()
+    expect(screen.getByText('No locks match the filters')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Reset' }))
+    await userEvent.click(bar.getByRole('button', { name: /^Sort:/ }))
+    await userEvent.click(screen.getByRole('radio', { name: 'Run' })) // highest first
+    await userEvent.keyboard('{Escape}')
+    const runs = within(screen.getByRole('table', { name: 'Active and waiting runs' })).getAllByRole('link').map((link) => link.textContent)
+    expect(runs.filter((text) => text?.startsWith('#'))).toEqual(['#42', '#41', '#41']) // run 42, the run it waits for, then run 41
+  })
+
+  it('keeps the choices when the 5 second refresh brings new data', async () => {
+    show()
+    const bar = within(await screen.findByRole('group', { name: 'Filter and sort' }))
+    await userEvent.click(bar.getByRole('button', { name: 'Environment' }))
+    await userEvent.click(within(screen.getByRole('dialog', { name: 'Environment' })).getByRole('checkbox', { name: /hetzner-01/ }))
+    await userEvent.keyboard('{Escape}')
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_000)
+    })
+    expect(bar.getByRole('button', { name: 'Environment hetzner-01' })).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('3 entries')
   })
 
   it('refreshes every 5 seconds and keeps the last data with a note when a refresh fails', async () => {

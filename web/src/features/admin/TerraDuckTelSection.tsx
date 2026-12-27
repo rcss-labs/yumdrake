@@ -2,8 +2,8 @@ import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { errorMessage } from '../../api/client'
 import type { ApiError } from '../../api/error'
-import { Button, Card, ConfirmDialog, DataTable, EmptyState, ErrorState, Field, Loading, Note, TextInput } from '../../ui'
-import type { DataColumn } from '../../ui'
+import { Button, Card, ConfirmDialog, DataTable, EmptyState, ErrorState, Field, FilterBar, Loading, Note, TextInput, useListView } from '../../ui'
+import type { DataColumn, ListField } from '../../ui'
 import {
   useCreateTerraDuckTelConnection,
   useDeleteTerraDuckTelConnection,
@@ -206,12 +206,24 @@ function TestCell({ connection }: { connection: TerraDuckTelConnection }) {
   )
 }
 
+const connectionFields: ListField<TerraDuckTelConnection>[] = [
+  { key: 'name', label: 'Name', sort: (connection) => connection.name },
+  { key: 'url', label: 'URL', sort: (connection) => connection.url },
+  { key: 'label', label: 'Label', values: (connection) => connection.allowed_labels, empty: 'No labels', sort: (connection) => connection.allowed_labels.join(', ') || null },
+  { key: 'plan', label: 'Plan timeout', kind: 'duration', sort: (connection) => connection.plan_timeout_seconds },
+  { key: 'approval', label: 'Approval timeout', kind: 'duration', sort: (connection) => connection.approval_timeout_seconds },
+  { key: 'apply', label: 'Apply timeout', kind: 'duration', sort: (connection) => connection.apply_timeout_seconds },
+]
+
 export function TerraDuckTelSection() {
   const connections = useTerraDuckTelConnections()
   const remove = useDeleteTerraDuckTelConnection()
   // The form is keyed by the connection (or "new") so each Edit starts from that connection's values.
   const [form, setForm] = useState<TerraDuckTelConnection | 'new' | null>(null)
   const [deleting, setDeleting] = useState<TerraDuckTelConnection | null>(null)
+  const list = useListView({ fields: connectionFields, defaultSort: { key: 'name', direction: 'asc' }, text: (connection: TerraDuckTelConnection) => `${connection.name} ${connection.url}` })
+  const all = connections.data?.connections ?? []
+  const shown = list.apply(all)
 
   function confirmDelete() {
     if (deleting) remove.mutate({ id: deleting.id, version: deleting.version })
@@ -219,17 +231,19 @@ export function TerraDuckTelSection() {
   }
 
   const columns: DataColumn<TerraDuckTelConnection>[] = [
-    { key: 'name', header: 'Name', render: (connection) => <span className="conn-name">{connection.name}</span> },
-    { key: 'url', header: 'URL', render: (connection) => connection.url },
+    { key: 'name', header: 'Name', sortKey: 'name', render: (connection) => <span className="conn-name">{connection.name}</span> },
+    { key: 'url', header: 'URL', sortKey: 'url', render: (connection) => connection.url },
     { key: 'key', header: 'API key', render: (connection) => <span className="mono">{`tdt_…${connection.key_hint}`}</span> },
     {
       key: 'labels',
       header: 'Allowed labels',
+      sortKey: 'label',
       render: (connection) => (connection.allowed_labels.length > 0 ? connection.allowed_labels.join(', ') : 'None'),
     },
     {
       key: 'timeouts',
       header: 'Timeouts',
+      sortKey: 'plan',
       render: (connection) =>
         `Plan ${formatDuration(connection.plan_timeout_seconds)}, approval ${formatDuration(connection.approval_timeout_seconds)}, apply ${formatDuration(connection.apply_timeout_seconds)}`,
     },
@@ -273,18 +287,24 @@ export function TerraDuckTelSection() {
       {remove.error && <Note tone="error">{errorMessage(remove.error)}</Note>}
       {connections.isPending && <Loading />}
       {connections.error && <ErrorState error={connections.error} onRetry={() => void connections.refetch()} />}
+      {connections.data && all.length > 0 && <FilterBar list={list} rows={all} shown={shown.length} noun={['connection', 'connections']} searchLabel="Search TerraDuckTel connections" />}
       {connections.data && (
         <Card flush>
           <DataTable
             label="TerraDuckTel connections"
             columns={columns}
-            rows={connections.data.connections}
+            rows={shown}
             rowKey={(connection) => connection.id}
             minWidth={1100}
+            sorting={list.sorting}
             empty={
-              <EmptyState title="No TerraDuckTel connections">
-                Connect a TerraDuckTel server so Yumdrake can plan and apply through it.
-              </EmptyState>
+              list.filtered ? (
+                <EmptyState title="No connections match" />
+              ) : (
+                <EmptyState title="No TerraDuckTel connections">
+                  Connect a TerraDuckTel server so Yumdrake can plan and apply through it.
+                </EmptyState>
+              )
             }
           />
         </Card>

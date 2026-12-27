@@ -5,7 +5,7 @@ export { RankList, type RankItem, type RankListProps } from './RankList'
 export { StatTile, type StatTileProps } from './StatTile'
 export { Checkbox, type CheckboxProps } from './Checkbox'
 export { CodeBlock, type CodeBlockProps } from './CodeBlock'
-export { DataTable, type DataColumn, type DataTableProps } from './DataTable'
+export { DataTable, SortHeader, type DataColumn, type DataTableProps } from './DataTable'
 export { EmptyState, type EmptyStateProps } from './EmptyState'
 export { ErrorState, type ErrorStateProps } from './ErrorState'
 export { Facts, type Fact, type FactsProps } from './Facts'
@@ -24,6 +24,7 @@ export {
   legStatusLabels,
   runStatusLabels,
   statusLabel,
+  statusRank,
   statusShape,
   statusTone,
   type LegStatus,
@@ -45,3 +46,7 @@ export { Meter, meterTone, type MeterProps, type MeterTone } from './Meter'
 export { StackedBar, type StackedBarProps, type StackedBarSegment } from './StackedBar'
 export { Switch, type SwitchProps } from './Switch'
 export { ChoiceCards, type ChoiceCardsProps, type ChoiceOption } from './ChoiceCards'
+export { FilterBar, type FilterBarProps } from './FilterBar'
+export { SectionControls, type SectionControlsProps } from './SectionControls'
+export { useListView, type ListViewOptions, type ListViewState } from './useListView'
+export { applyListView, isFiltered, sectionView, toggleSort, usualOrder, usualSort, type FieldKind, type ListField, type ListOption, type ListSort, type ListView, type SectionChoice } from './listView'

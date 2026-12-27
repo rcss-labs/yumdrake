@@ -64,6 +64,20 @@ describe('the users section', () => {
     expect(ci.getByText('QA')).toBeInTheDocument()
   })
 
+  it('filters by sign-in kind and sorts by a column header, keeping the choice in the address', async () => {
+    const user = await openUsers()
+    const names = () => screen.getAllByRole('row').slice(1).map((row) => within(row).getAllByRole('cell')[0]?.textContent)
+    await user.click(within(screen.getByRole('group', { name: 'Filter and sort' })).getByRole('button', { name: 'Sign-in' }))
+    await user.click(within(screen.getByRole('dialog', { name: 'Sign-in' })).getByRole('checkbox', { name: /^Service/ }))
+    expect(names()).toEqual(['ci-pipeline'])
+    await user.keyboard('{Escape}')
+    await user.click(screen.getByRole('button', { name: 'Reset' }))
+    await user.click(screen.getByRole('button', { name: 'Name' }))
+    expect(names()[0]).toBe('ci-pipeline')
+    await user.click(screen.getByRole('button', { name: 'Name' }))
+    expect(names()[0]).toBe('Yael Barak')
+  })
+
   it('says what to do when there are no users', async () => {
     server.use(http.get('/api/v1/admin/users', () => HttpResponse.json({ users: [] })))
     renderApp(<App />, { route: '/admin/users', me: adminMe })
@@ -273,9 +287,10 @@ describe('the users section', () => {
       }
       const user = await openUsers()
       await user.click(screen.getByRole('checkbox', { name: 'Show disabled users' }))
-      const [first, second] = screen.getAllByRole('button', { name: /^Enable / })
+      const first = screen.getByRole('button', { name: 'Enable Omer Katz' })
+      const second = screen.getByRole('button', { name: 'Enable ci-pipeline' })
       delayNext('PATCH', '/api/v1/admin/users/3', 100)
-      await user.click(first!)
+      await user.click(first)
       expect(first).toHaveAttribute('aria-busy', 'true')
       expect(second).toBeEnabled()
       expect(second).not.toHaveAttribute('aria-busy')

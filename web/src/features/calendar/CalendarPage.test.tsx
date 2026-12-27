@@ -5,7 +5,6 @@ import { App } from '../../App'
 import { renderApp } from '../../test/render'
 import { failNext, mockState, requests } from '../../test/server'
 import { signInAs } from '../../test/handlers'
-import { chooseOption } from '../../test/select'
 
 // The fixtures sit around Fri 27 Nov 2026 08:00Z; only the clock's date is faked, so timers and the network behave.
 beforeEach(() => {
@@ -19,6 +18,14 @@ async function open(route = '/calendar') {
   await screen.findByRole('table', { name: 'Calendar' })
   return view
 }
+
+const bar = () => within(screen.getByRole('group', { name: 'Filter and sort' }))
+async function choose(field: string, choice: string | RegExp) {
+  await userEvent.click(bar().getByRole('button', { name: new RegExp(`^${field}`) }))
+  await userEvent.click(within(screen.getByRole('dialog', { name: field })).getByRole('checkbox', { name: choice }))
+  await userEvent.keyboard('{Escape}')
+}
+const calendarRequests = () => requests.filter((seen) => seen.path === '/api/v1/calendar')
 
 describe('the Calendar page', () => {
   it('shows the month with its freeze band, a run and a scheduled occurrence, each linked to its page', async () => {
@@ -80,7 +87,7 @@ describe('the Calendar page', () => {
 
   it('keeps only the items of the chosen environment', async () => {
     const view = await open()
-    await chooseOption(userEvent, screen.getByLabelText('Environment'), 'prod-01')
+    await choose('Environment', 'prod-01')
     expect(view.location().search).toContain('environment=prod-01')
     await waitFor(() => expect(screen.queryByRole('link', { name: /^Run #104 / })).not.toBeInTheDocument())
     expect(screen.getAllByRole('link', { name: 'Freeze: Quarter-end change freeze, prod-01' })[0]).toBeInTheDocument()
@@ -91,12 +98,72 @@ describe('the Calendar page', () => {
 
   it('keeps only the items of the chosen label', async () => {
     await open()
-    await chooseOption(userEvent, screen.getByLabelText('Label'), 'dev')
+    await choose('Label', 'dev')
     await waitFor(() => expect(screen.queryByRole('link', { name: /^Run #105 / })).not.toBeInTheDocument())
     expect(screen.getByRole('link', { name: /^Run #104 / })).toBeInTheDocument()
     expect(screen.getAllByRole('link', { name: /^Weekday evening backend scheduled/ })[0]).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: /^Freeze: Quarter-end/ })).not.toBeInTheDocument()
     expect(screen.queryByRole('link', { name: /Thursday release/ })).not.toBeInTheDocument()
+  })
+
+  it('has no Sort menu, since the dates give the order', async () => {
+    await open()
+    expect(bar().queryByRole('button', { name: /^Sort/ })).not.toBeInTheDocument()
+  })
+
+  it('filters the loaded entries by type and by job', async () => {
+    await open()
+    await choose('Type', /^Run/)
+    expect(screen.getByRole('link', { name: /^Run #104 / })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /scheduled in/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /^Freeze:/ })).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Reset' }))
+    await choose('Job', /deploy-backend|Backend/)
+    expect(screen.queryByRole('link', { name: /^Run #105 / })).not.toBeInTheDocument()
+    expect(screen.getAllByRole('link', { name: /^Weekday evening backend scheduled/ })[0]).toBeInTheDocument()
+  })
+
+  it('shows several environments at once, asks the server for none of them, and says the subscribe link cannot follow them', async () => {
+    await open()
+    await choose('Environment', 'prod-01')
+    await choose('Environment', 'hetzner-01')
+    await waitFor(() => expect(calendarRequests().at(-1)?.search).not.toContain('environment='))
+    expect(screen.getByRole('link', { name: /^Run #104 / })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /^Run #105 / })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /Thursday release/ })).not.toBeInTheDocument()
+    expect(screen.getByText(/A link follows one environment and one label.*2 environments/)).toBeInTheDocument()
+    await userEvent.click(await screen.findByRole('button', { name: 'Make a link' }))
+    expect(await screen.findByText('This link shows every environment.')).toBeInTheDocument()
+  })
+
+  it('asks the server for the one environment when a single one is chosen, and the link carries it', async () => {
+    await open()
+    await choose('Environment', 'prod-01')
+    await waitFor(() => expect(calendarRequests().at(-1)?.search).toContain('environment=prod-01'))
+    expect(screen.queryByText(/A link follows one environment/)).not.toBeInTheDocument()
+  })
+
+  it('trusts the server for a single choice, also when the inventory cannot be read', async () => {
+    failNext('GET', '/api/v1/inventory', 403, 'forbidden', 'No access')
+    mockState().calendar.change_windows = [
+      {
+        window_id: 9,
+        name: 'Label window',
+        environment: '',
+        label: 'prod',
+        description: '',
+        starts_at: new Date(2026, 10, 24, 9).toISOString(),
+        ends_at: new Date(2026, 10, 24, 16).toISOString(),
+      },
+    ]
+    await open('/calendar?environment=prod-01')
+    expect(screen.getAllByText(/Label window/)[0]).toBeInTheDocument()
+  })
+
+  it('says so when the filters leave nothing in the range', async () => {
+    await open()
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Search the calendar' }), 'zzzz')
+    expect(screen.getByText('Nothing in this range matches the filters.')).toBeInTheDocument()
   })
 
   it('shows the error state when the calendar cannot load', async () => {

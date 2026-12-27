@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { errorMessage } from '../../api/client'
 import { useMe } from '../../auth/session'
 import type { AdminUser, PasswordResetLink, UserSource } from '../../api/types'
-import { Button, Card, Checkbox, ConfirmDialog, DataTable, EmptyState, ErrorState, Field, Loading, Note, Select, StatusPill, Tag, TextInput, type DataColumn } from '../../ui'
+import { Button, Card, Checkbox, ConfirmDialog, DataTable, EmptyState, ErrorState, Field, FilterBar, Loading, Note, Select, StatusPill, Tag, TextInput, useListView, type DataColumn, type ListField, type ListViewState } from '../../ui'
 import { changeConflictMessage } from './messages'
 import { useCreatePasswordReset, useCreateUser, useDeleteUser, useGroups, useUpdateUser, useUsers } from './usersQueries'
 import './users.css'
@@ -17,6 +17,16 @@ const MIN_PASSWORD_LENGTH = 12
 
 type CopyState = 'idle' | 'copied' | 'failed'
 
+const userFields: ListField<AdminUser>[] = [
+  { key: 'name', label: 'Name', sort: (user) => user.name },
+  { key: 'email', label: 'Email', sort: (user) => user.email },
+  { key: 'source', label: 'Sign-in', values: (user) => user.source, valueLabel: (value) => sourceWords[value as UserSource] ?? value, sort: (user) => sourceWords[user.source] },
+  { key: 'group', label: 'Group', values: (user) => user.groups.map((group) => group.name), empty: 'No group', sort: (user) => user.groups.map((group) => group.name).sort().join(', ') || null },
+  { key: 'signin', label: 'Last sign-in', kind: 'time', time: (user) => user.last_sign_in_at, sort: (user) => user.last_sign_in_at },
+  { key: 'state', label: 'State', sort: (user) => (user.disabled ? 'Disabled' : 'Enabled') },
+]
+const userText = (user: AdminUser) => `${user.name} ${user.email}`
+
 function formatLastSignIn(value: string | null) {
   if (value === null) {
     return 'Never'
@@ -30,6 +40,7 @@ export function UsersSection() {
   const [editingId, setEditingId] = useState<number | null>(null)
   // Not remembered anywhere: every visit starts with disabled users hidden.
   const [showDisabled, setShowDisabled] = useState(false)
+  const list = useListView({ fields: userFields, defaultSort: { key: 'email', direction: 'asc' }, text: userText })
 
   if (users.isPending) {
     return <Loading />
@@ -40,18 +51,20 @@ export function UsersSection() {
   const rows = users.data.users
   const editing = rows.find((candidate) => candidate.id === editingId)
   const visible = showDisabled ? rows : rows.filter((candidate) => !candidate.disabled)
+  const shown = list.apply(visible)
 
   return (
     <div className="users-section">
       <Checkbox label="Show disabled users" checked={showDisabled} onChange={(event) => setShowDisabled(event.target.checked)} />
-      <UsersTable users={visible} canCreate={me.admin} onEditGroups={setEditingId} />
+      {visible.length > 0 && <FilterBar list={list} rows={visible} shown={shown.length} noun={['user', 'users']} searchLabel="Search users" />}
+      <UsersTable users={shown} list={list} canCreate={me.admin} onEditGroups={setEditingId} />
       {editing && <GroupEditor key={editing.id} user={editing} onClose={() => setEditingId(null)} />}
       {me.admin && <CreateUserForm />}
     </div>
   )
 }
 
-function UsersTable({ users, canCreate, onEditGroups }: { users: AdminUser[]; canCreate: boolean; onEditGroups: (id: number) => void }) {
+function UsersTable({ users, list, canCreate, onEditGroups }: { users: AdminUser[]; list: ListViewState<AdminUser>; canCreate: boolean; onEditGroups: (id: number) => void }) {
   const [confirmingId, setConfirmingId] = useState<number | null>(null)
   const me = useMe()
   const update = useUpdateUser()
@@ -116,23 +129,26 @@ function UsersTable({ users, canCreate, onEditGroups }: { users: AdminUser[]; ca
   }
 
   const columns: DataColumn<AdminUser>[] = [
-    { key: 'name', header: 'Name', render: (user) => <span className="users-name">{user.name}</span> },
-    { key: 'email', header: 'Email', render: (user) => <span className="mono">{user.email}</span> },
-    { key: 'source', header: 'Sign-in', render: (user) => sourceWords[user.source] },
+    { key: 'name', header: 'Name', sortKey: 'name', render: (user) => <span className="users-name">{user.name}</span> },
+    { key: 'email', header: 'Email', sortKey: 'email', render: (user) => <span className="mono">{user.email}</span> },
+    { key: 'source', header: 'Sign-in', sortKey: 'source', render: (user) => sourceWords[user.source] },
     {
       key: 'groups',
       header: 'Groups',
+      sortKey: 'group',
       render: (user) =>
         user.groups.length === 0 ? <span className="users-muted">None</span> : <span className="users-tags">{user.groups.map((group) => <Tag key={group.id}>{group.name}</Tag>)}</span>,
     },
     {
       key: 'last',
       header: 'Last sign-in',
+      sortKey: 'signin',
       render: (user) => <span className="users-muted">{formatLastSignIn(user.last_sign_in_at)}</span>,
     },
     {
       key: 'state',
       header: 'State',
+      sortKey: 'state',
       render: (user) =>
         user.disabled ? <StatusPill status="cancelled" label="Disabled" /> : <StatusPill status="succeeded" label="Enabled" />,
     },
@@ -186,10 +202,15 @@ function UsersTable({ users, canCreate, onEditGroups }: { users: AdminUser[]; ca
           rows={users}
           rowKey={(user) => user.id}
           minWidth={880}
+          sorting={list.sorting}
           empty={
-            <EmptyState title="No users yet">
-              {canCreate && 'Add the first user with the form below. '}Single sign-on users appear after their first sign-in.
-            </EmptyState>
+            list.filtered ? (
+              <EmptyState title="No users match" />
+            ) : (
+              <EmptyState title="No users yet">
+                {canCreate && 'Add the first user with the form below. '}Single sign-on users appear after their first sign-in.
+              </EmptyState>
+            )
           }
         />
       </Card>

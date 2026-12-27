@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import type { ConnectionHealth, RunnerInfo, SyncJobStatus, SystemHealth } from '../../api/types'
+import { useState } from 'react'
 import {
   Card,
   DataTable,
@@ -9,12 +10,28 @@ import {
   Note,
   StatusPill,
   Time,
+  applyListView,
+  toggleSort,
   type DataColumn,
+  type DataTableProps,
+  type ListField,
+  type ListSort,
 } from '../../ui'
 import { durationWords } from '../queue/format'
 import { RefreshNote } from '../queue/RefreshNote'
 import { useSystemHealth } from './queries'
 import './health.css'
+
+/**
+ * A table of a short, fixed list (a handful of runners, jobs or connections, all in the page's answer): a click on a header sorts it.
+ * The choice stays in the page, not the address, because these tables refresh with the page and have nothing to filter by.
+ * The order stays as the server sends it until a header is clicked.
+ */
+function SortableTable<Row>({ fields, ...table }: Omit<DataTableProps<Row>, 'sorting'> & { fields: ListField<Row>[] }) {
+  const [sort, setSort] = useState<ListSort>({ key: '', direction: 'asc' })
+  const rows = applyListView(table.rows, fields, { q: '', filters: {}, sort })
+  return <DataTable {...table} rows={rows} sorting={{ sort, onSort: (key) => setSort(toggleSort(fields, sort, key)) }} />
+}
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -27,12 +44,20 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   )
 }
 
+const runnerFields: ListField<RunnerInfo>[] = [
+  { key: 'id', label: 'Runner', sort: (runner) => runner.id },
+  { key: 'version', label: 'Version', sort: (runner) => runner.version },
+  { key: 'busy', label: 'Busy', kind: 'number', sort: (runner) => runner.busy },
+  { key: 'started', label: 'Started', kind: 'time', sort: (runner) => runner.started_at },
+  { key: 'seen', label: 'Last seen', kind: 'time', sort: (runner) => runner.last_seen_at },
+]
+
 const runnerColumns: DataColumn<RunnerInfo>[] = [
-  { key: 'id', header: 'Runner', render: (runner) => <span className="mono">{runner.id}</span> },
-  { key: 'version', header: 'Version', render: (runner) => runner.version },
-  { key: 'busy', header: 'Busy', render: (runner) => `${runner.busy} of ${runner.concurrency}` },
-  { key: 'started', header: 'Started', render: (runner) => <Time iso={runner.started_at} /> },
-  { key: 'seen', header: 'Last seen', render: (runner) => <Time iso={runner.last_seen_at} /> },
+  { key: 'id', header: 'Runner', sortKey: 'id', render: (runner) => <span className="mono">{runner.id}</span> },
+  { key: 'version', header: 'Version', sortKey: 'version', render: (runner) => runner.version },
+  { key: 'busy', header: 'Busy', sortKey: 'busy', render: (runner) => `${runner.busy} of ${runner.concurrency}` },
+  { key: 'started', header: 'Started', sortKey: 'started', render: (runner) => <Time iso={runner.started_at} /> },
+  { key: 'seen', header: 'Last seen', sortKey: 'seen', render: (runner) => <Time iso={runner.last_seen_at} /> },
 ]
 
 interface SyncRow {
@@ -50,29 +75,45 @@ function syncRows(health: SystemHealth): SyncRow[] {
   ]
 }
 
+const syncFields: ListField<SyncRow>[] = [
+  { key: 'name', label: 'What', sort: (row) => row.name },
+  { key: 'checked', label: 'Checked', kind: 'time', sort: (row) => row.checkedAt },
+  // Failing rows first, as "Problems first" reads for a state.
+  { key: 'state', label: 'State', kind: 'status', sort: (row) => (row.error === '' ? 1 : 0) },
+]
+
 const syncColumns: DataColumn<SyncRow>[] = [
-  { key: 'name', header: 'What', render: (row) => row.name },
-  { key: 'checked', header: 'Checked', render: (row) => <Time iso={row.checkedAt} fallback="never" /> },
-  { key: 'state', header: 'State', render: (row) => (row.error === '' ? 'OK' : <span className="health-failed">{row.error}</span>) },
+  { key: 'name', header: 'What', sortKey: 'name', render: (row) => row.name },
+  { key: 'checked', header: 'Checked', sortKey: 'checked', render: (row) => <Time iso={row.checkedAt} fallback="never" /> },
+  { key: 'state', header: 'State', sortKey: 'state', render: (row) => (row.error === '' ? 'OK' : <span className="health-failed">{row.error}</span>) },
 ]
 
 const kindLabels: Record<ConnectionHealth['kind'], string> = { aws: 'AWS account', github: 'GitHub', slack: 'Slack' }
 
+const connectionFields: ListField<ConnectionHealth>[] = [
+  { key: 'kind', label: 'Kind', sort: (connection) => kindLabels[connection.kind] },
+  { key: 'name', label: 'Name', sort: (connection) => connection.name },
+  { key: 'ok', label: 'Last worked', kind: 'time', sort: (connection) => connection.last_ok_at },
+  { key: 'error', label: 'Last error', kind: 'time', sort: (connection) => connection.last_error_at },
+]
+
 const connectionColumns: DataColumn<ConnectionHealth>[] = [
-  { key: 'kind', header: 'Kind', render: (connection) => kindLabels[connection.kind] },
+  { key: 'kind', header: 'Kind', sortKey: 'kind', render: (connection) => kindLabels[connection.kind] },
   {
     key: 'name',
     header: 'Name',
+    sortKey: 'name',
     render: (connection) => (
       <>
         {connection.name} {connection.failing && <StatusPill status="failed" />}
       </>
     ),
   },
-  { key: 'ok', header: 'Last worked', render: (connection) => <Time iso={connection.last_ok_at} /> },
+  { key: 'ok', header: 'Last worked', sortKey: 'ok', render: (connection) => <Time iso={connection.last_ok_at} /> },
   {
     key: 'error',
     header: 'Last error',
+    sortKey: 'error',
     render: (connection) =>
       connection.last_error_at === null ? (
         <span className="queue-muted">None</span>
@@ -120,7 +161,7 @@ function Body({ health }: { health: SystemHealth }) {
       )}
       <div className="health-sections">
         <Section title="Runners">
-          <DataTable label="Runners" columns={runnerColumns} rows={health.runners} rowKey={(runner) => runner.id} empty={<p className="health-note">{noRunner}</p>} />
+          <SortableTable fields={runnerFields} label="Runners" columns={runnerColumns} rows={health.runners} rowKey={(runner) => runner.id} empty={<p className="health-note">{noRunner}</p>} />
         </Section>
         <Section title="Queue">
           <Facts
@@ -133,10 +174,11 @@ function Body({ health }: { health: SystemHealth }) {
           />
         </Section>
         <Section title="Sync">
-          <DataTable label="Sync" columns={syncColumns} rows={syncRows(health)} rowKey={(row) => row.key} empty={null} />
+          <SortableTable fields={syncFields} label="Sync" columns={syncColumns} rows={syncRows(health)} rowKey={(row) => row.key} empty={null} />
         </Section>
         <Section title="Connections">
-          <DataTable
+          <SortableTable
+            fields={connectionFields}
             label="Connections"
             columns={connectionColumns}
             rows={health.connections}

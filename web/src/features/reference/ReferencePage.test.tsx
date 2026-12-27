@@ -87,6 +87,26 @@ describe('the steps and blocks screen', () => {
     expect(screen.getByRole('status')).toHaveTextContent(/\d+ (step or block|steps and blocks) match "run-job"/)
   })
 
+  it('filters the list by kind and sorts the entries inside each category', async () => {
+    const user = userEvent.setup()
+    const { location } = renderApp(<App />, { route: '/reference' })
+    await screen.findByRole('heading', { level: 1, name: 'Steps and blocks' })
+    const list = within(screen.getByRole('navigation', { name: 'Steps and blocks list' }))
+    await user.click(screen.getByRole('button', { name: 'Filter steps and blocks' }))
+    await user.click(within(screen.getByRole('group', { name: 'Kind' })).getByRole('checkbox', { name: /^step \d/ }))
+    await user.keyboard('{Escape}')
+    expect(location().search).toContain('kind=step')
+    const steps = reference.filter((entry) => entry.kind === 'step')
+    expect(list.getAllByRole('link')).toHaveLength(steps.length)
+    await user.click(screen.getByRole('button', { name: /^Sort steps and blocks/ }))
+    await user.click(screen.getByRole('radio', { name: 'Name' }))
+    await user.click(screen.getByRole('button', { name: 'Z to A' }))
+    await user.keyboard('{Escape}')
+    const names = list.getAllByRole('link').map((link) => link.textContent!.replace(/New$/, ''))
+    const firstCategory = steps.filter((entry) => entry.category === steps.find((candidate) => candidate.id === names[0])?.category).map((entry) => entry.id).sort((a, b) => b.localeCompare(a, undefined, { sensitivity: 'base', numeric: true }))
+    expect(names.slice(0, firstCategory.length)).toEqual(firstCategory)
+  })
+
   it('keeps the filter when an entry is opened', async () => {
     const user = userEvent.setup()
     const { location } = renderApp(<App />, { route: '/reference?q=run-job' })

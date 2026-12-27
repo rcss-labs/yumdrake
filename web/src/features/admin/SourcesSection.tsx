@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import type { FormEvent } from 'react'
 import type { Inventory, InventorySource, JobSummary } from '../../api/types'
-import { Button, Card, DataTable, EmptyState, ErrorState, Field, Loading, Note, ProblemList, TextInput } from '../../ui'
-import type { DataColumn } from '../../ui'
+import { Button, Card, DataTable, EmptyState, ErrorState, Field, FilterBar, Loading, Note, ProblemList, TextInput, useListView } from '../../ui'
+import type { DataColumn, ListField } from '../../ui'
 import { fieldForMessage, useInventory, useInventorySource, useJobSources, useSaveInventorySource } from './connectionsQueries'
 import './connections.css'
 
@@ -112,15 +112,28 @@ function StoredInventorySource() {
   return <InventorySourceForm stored={stored.data} />
 }
 
+// The server lists job sources in the order they were added; "Order added" keeps that order as the default.
+const jobFields: ListField<JobSummary>[] = [
+  { key: 'added', label: 'Order added', kind: 'order', sort: (job) => job.id },
+  { key: 'title', label: 'Job', sort: (job) => job.title },
+  { key: 'repo', label: 'Repository', values: (job) => job.repo, sort: (job) => job.repo },
+  { key: 'branch', label: 'Branch', values: (job) => job.branch, sort: (job) => job.branch },
+  { key: 'path', label: 'Path', sort: (job) => job.path },
+  { key: 'folder', label: 'Folder', values: (job) => job.folder, empty: 'No folder', sort: (job) => job.folder || null },
+]
+
 const jobColumns: DataColumn<JobSummary>[] = [
-  { key: 'title', header: 'Job', render: (job) => job.title },
-  { key: 'repo', header: 'Repository', render: (job) => <span className="mono">{job.repo}</span> },
-  { key: 'branch', header: 'Branch', render: (job) => <span className="mono">{job.branch}</span> },
-  { key: 'path', header: 'Path', render: (job) => <span className="mono">{job.path}</span> },
+  { key: 'title', header: 'Job', sortKey: 'title', render: (job) => job.title },
+  { key: 'repo', header: 'Repository', sortKey: 'repo', render: (job) => <span className="mono">{job.repo}</span> },
+  { key: 'branch', header: 'Branch', sortKey: 'branch', render: (job) => <span className="mono">{job.branch}</span> },
+  { key: 'path', header: 'Path', sortKey: 'path', render: (job) => <span className="mono">{job.path}</span> },
 ]
 
 function JobSources() {
   const jobs = useJobSources()
+  const list = useListView({ fields: jobFields, defaultSort: { key: 'added', direction: 'asc' }, text: (job: JobSummary) => `${job.title} ${job.job_id} ${job.path}` })
+  const all = jobs.data?.jobs ?? []
+  const shown = list.apply(all)
   return (
     <Card flush>
       <div className="conn-title">
@@ -129,14 +142,22 @@ function JobSources() {
       </div>
       {jobs.isPending && <Loading />}
       {jobs.error && <ErrorState error={jobs.error} onRetry={() => void jobs.refetch()} />}
+      {jobs.data && all.length > 0 && <FilterBar list={list} rows={all} shown={shown.length} noun={['job', 'jobs']} searchLabel="Search job sources" />}
       {jobs.data && (
         <DataTable
           label="Job sources"
           columns={jobColumns}
-          rows={jobs.data.jobs}
+          rows={shown}
           rowKey={(job) => job.id}
           minWidth={640}
-          empty={<EmptyState title="No jobs have a source yet">Register a job on the Jobs page and its source appears here.</EmptyState>}
+          sorting={list.sorting}
+          empty={
+            list.filtered ? (
+              <EmptyState title="No jobs match" />
+            ) : (
+              <EmptyState title="No jobs have a source yet">Register a job on the Jobs page and its source appears here.</EmptyState>
+            )
+          }
         />
       )}
     </Card>

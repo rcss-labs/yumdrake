@@ -52,6 +52,8 @@ export function AssistantSection() {
   const update = (changes: Record<string, string>) =>
     setParams((current) => {
       const next = new URLSearchParams(current)
+      // The People list on the Usage tab keeps its filters in the address; another tab does not inherit them.
+      if ('tab' in changes) for (const key of [...next.keys()]) if (key.startsWith('people-')) next.delete(key)
       for (const [key, value] of Object.entries(changes)) {
         if (value === '') next.delete(key)
         else next.set(key, value)

@@ -107,3 +107,8 @@
   clip-path: inset(50%);
   white-space: nowrap;
 }
+
+/* The filter and sort bar above a history table. */
+.svc-bar {
+  padding: 0 20px 12px;
+}
