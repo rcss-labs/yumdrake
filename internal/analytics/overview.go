@@ -270,6 +270,10 @@ func loadTopFailing(ctx context.Context, db store.DBTX, out *Overview, filter Fi
 // latest finished run failed (newest first). A failure a later run fixed is
 // not listed, because that later run is the latest.
 func loadAttention(ctx context.Context, db store.DBTX, out *Overview, filter Filter, from, now time.Time) error {
+	// Only the job and the environment decide which later run clears a failure; the other filters apply afterwards.
+	ruleFilter := Filter{Environments: filter.Environments, JobSourceIDs: filter.JobSourceIDs}
+	fargs := filter.args()
+	labels, states, people := fargs[0], fargs[2], fargs[4]
 	const columns = `r.id, r.state, r.job_id, r.environment, r.label, coalesce(nullif(u.name, ''), u.email, '')`
 	queries := []struct {
 		sql  string
@@ -282,6 +286,8 @@ func loadAttention(ctx context.Context, db store.DBTX, out *Overview, filter Fil
 			FROM c r LEFT JOIN users u ON u.id = r.requested_by
 			WHERE r.state IN ('waiting_approval', 'needs_reconciliation')
 			ORDER BY r.state_changed_at, r.id`, filter.args()},
+		// The latest finished run of each job and environment is picked from every person's runs and every label
+		// and state; only then do the people, labels and states ($8 to $10) narrow what is listed.
 		{`WITH c AS (` + countedRuns + `)
 			SELECT ` + columns + `,
 				coalesce(nullif(r.end_reason, ''),
@@ -292,7 +298,10 @@ func loadAttention(ctx context.Context, db store.DBTX, out *Overview, filter Fil
 				ORDER BY job_id, environment, finished_at DESC, id DESC) r
 			LEFT JOIN users u ON u.id = r.requested_by
 			WHERE r.state IN ('failed', 'partially_succeeded') AND r.finished_at >= $6 AND r.finished_at <= $7
-			ORDER BY r.finished_at DESC, r.id DESC`, filter.withFilter(from, now)},
+				AND (cardinality($8::text[]) = 0 OR r.label = ANY($8))
+				AND (cardinality($9::text[]) = 0 OR r.state = ANY($9))
+				AND (cardinality($10::bigint[]) = 0 OR r.requested_by = ANY($10))
+			ORDER BY r.finished_at DESC, r.id DESC`, ruleFilter.withFilter(from, now, labels, states, people)},
 	}
 	for _, q := range queries {
 		rows, err := db.Query(ctx, q.sql, q.args...)

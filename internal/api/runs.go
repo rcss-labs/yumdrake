@@ -1228,11 +1228,20 @@ func (s *server) listRuns(w http.ResponseWriter, r *http.Request) {
 		out.NextBefore = &last
 	}
 	// An offset counts from the newest run, so it means nothing after a before page.
-	if filter.BeforeID == 0 && moreAfter {
-		next := filter.Offset + len(runs)
-		out.NextOffset = &next
+	if filter.BeforeID == 0 {
+		out.NextOffset = nextRunOffset(filter.Offset, len(runs), moreAfter)
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// nextRunOffset is the offset of the page after one of shown runs at offset, or nil when none follows or the
+// list would refuse that offset (a caller who follows next_offset must not get a 400).
+func nextRunOffset(offset, shown int, moreAfter bool) *int {
+	next := offset + shown
+	if !moreAfter || next > maxRunListOffset {
+		return nil
+	}
+	return &next
 }
 
 // totalParam reads total on the run list: 1 asks for the count of matching runs, 0 or nothing does not.
