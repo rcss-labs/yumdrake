@@ -1140,7 +1140,8 @@ func runFilterFromQuery(w http.ResponseWriter, r *http.Request) (store.RunFilter
 
 // listRuns answers GET /api/v1/runs. environment, label, job, by and state may repeat (any of the values).
 // The default order is newest first by id and pages with before and next_before; any other order (sort and
-// dir) pages with offset and next_offset. total counts the runs matching the filters, whatever the page.
+// dir) pages with offset and next_offset. With total=1 the answer also has total, the number of runs matching
+// the filters whatever the page; without it no count query runs and total is left out.
 func (s *server) listRuns(w http.ResponseWriter, r *http.Request) {
 	filter, ok := runFilterFromQuery(w, r)
 	if !ok {
@@ -1173,19 +1174,30 @@ func (s *server) listRuns(w http.ResponseWriter, r *http.Request) {
 		limit = 50
 	}
 	limit = min(limit, maxRunListLimit)
-	filter.Limit = int(limit)
+	wantTotal, ok := totalParam(w, r)
+	if !ok {
+		return
+	}
+	// One run more than the page tells whether another page follows, without a count query.
+	filter.Limit = int(limit) + 1
 	runs, err := store.ListRuns(r.Context(), s.Pool, filter)
 	if err != nil {
 		s.internalError(w, r, err)
 		return
 	}
-	// A short page already tells the total; a full page, or an empty one past the end, needs the count query.
-	total := 0
-	if filter.BeforeID == 0 && len(runs) < int(limit) && (len(runs) > 0 || offset == 0) {
-		total = filter.Offset + len(runs)
-	} else if total, err = store.CountRuns(r.Context(), s.Pool, filter); err != nil {
-		s.internalError(w, r, err)
-		return
+	moreAfter := len(runs) > int(limit)
+	runs = runs[:min(len(runs), int(limit))]
+	var total *int
+	if wantTotal {
+		count := 0
+		// A short page already tells the total; a full page, or an empty one past the end, needs the count query.
+		if filter.BeforeID == 0 && len(runs) < int(limit) && (len(runs) > 0 || offset == 0) {
+			count = filter.Offset + len(runs)
+		} else if count, err = store.CountRuns(r.Context(), s.Pool, filter); err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+		total = &count
 	}
 	rows, err := s.buildRows(r.Context(), runs)
 	if err != nil {
@@ -1209,18 +1221,30 @@ func (s *server) listRuns(w http.ResponseWriter, r *http.Request) {
 		Runs       []runRowView `json:"runs"`
 		NextBefore *int64       `json:"next_before"`
 		NextOffset *int         `json:"next_offset"`
-		Total      int          `json:"total"`
+		Total      *int         `json:"total,omitempty"`
 	}{Runs: rows, Total: total}
 	if filter.IsDefaultRunOrder() && len(runs) == int(limit) {
 		last := runs[len(runs)-1].ID
 		out.NextBefore = &last
 	}
 	// An offset counts from the newest run, so it means nothing after a before page.
-	if filter.BeforeID == 0 && filter.Offset+len(runs) < total {
+	if filter.BeforeID == 0 && moreAfter {
 		next := filter.Offset + len(runs)
 		out.NextOffset = &next
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// totalParam reads total on the run list: 1 asks for the count of matching runs, 0 or nothing does not.
+func totalParam(w http.ResponseWriter, r *http.Request) (want, ok bool) {
+	switch r.URL.Query().Get("total") {
+	case "", "0":
+		return false, true
+	case "1":
+		return true, true
+	}
+	invalid(w, "total must be 0 or 1")
+	return false, false
 }
 
 type runFilterJob struct {

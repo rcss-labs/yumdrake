@@ -169,6 +169,19 @@ describe('the audit log section', () => {
     expect(auditRequests().at(-1)?.search).toContain('q=105')
   })
 
+  it('keeps the search box, and its focus, while a search that matched nothing is cleared', async () => {
+    renderApp(<App />, { route: '/admin/audit', me: auditorMe })
+    await screen.findByRole('table', { name: 'Audit log' })
+    const box = screen.getByRole('searchbox', { name: 'Search the audit log' })
+    await userEvent.type(box, 'nobody-here')
+    expect(await screen.findByText('No entries match these filters')).toBeInTheDocument()
+    await userEvent.clear(box)
+    expect(box).toBeInTheDocument()
+    expect(box).toHaveFocus()
+    await waitFor(() => expect(within(screen.getByRole('table', { name: 'Audit log' })).getAllByRole('row').length).toBeGreaterThan(1))
+    expect(box).toBeInTheDocument()
+  })
+
   it('shows the filters of the address, and says so when nothing matches', async () => {
     renderApp(<App />, { route: '/admin/audit?actor=nobody%40example.com', me: auditorMe })
     expect(await screen.findByText('No entries match these filters')).toBeInTheDocument()

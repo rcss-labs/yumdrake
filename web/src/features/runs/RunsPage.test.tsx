@@ -202,6 +202,40 @@ describe('the Runs page', () => {
     expect(lastSearch().get('q')).toBe('portal')
   })
 
+  it('asks the server for the total, which the filter bar shows', async () => {
+    renderApp(<RunsPage />, { route: '/runs' })
+    await screen.findByRole('link', { name: '#109' })
+    expect(lastSearch().get('total')).toBe('1')
+    expect(screen.getByRole('status')).toHaveTextContent('9 runs')
+  })
+
+  it('keeps the search box, and its focus, while a search that matched nothing is cleared', async () => {
+    renderApp(<RunsPage />, { route: '/runs' })
+    await screen.findByRole('link', { name: '#109' })
+    const box = screen.getByRole('searchbox', { name: 'Job, label, environment, manifest or run id' })
+    await userEvent.type(box, 'nobody-here')
+    expect(await screen.findByText('No runs match these filters')).toBeInTheDocument()
+    await userEvent.clear(box)
+    expect(box).toBeInTheDocument()
+    expect(box).toHaveFocus()
+    expect(await screen.findByRole('link', { name: '#109' })).toBeInTheDocument()
+    expect(box).toBeInTheDocument()
+  })
+
+  it('shows a run once when a run that arrived meanwhile shifts an offset page', async () => {
+    addRuns(55)
+    renderApp(<RunsPage />, { route: '/runs?sort=run&dir=asc' })
+    await screen.findByRole('link', { name: '#101' })
+    expect(runLinks()).toHaveLength(50)
+    // A run older than every other one pushes the last row of the first page onto the second.
+    const template = mockState().runs.find((run) => run.id === 109)!
+    mockState().runs.push({ ...template, id: 50 })
+    await userEvent.click(screen.getByRole('button', { name: 'Load more' }))
+    await waitFor(() => expect(runLinks().length).toBeGreaterThan(50))
+    expect(new Set(runLinks()).size).toBe(runLinks().length)
+    expect(runLinks()).toHaveLength(64)
+  })
+
   it('shows an error with a retry when the list cannot be loaded', async () => {
     failNext('GET', '/api/v1/runs', 500, 'internal')
     renderApp(<RunsPage />, { route: '/runs' })

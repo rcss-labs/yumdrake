@@ -118,7 +118,7 @@ func TestListRunsPagesAnyOrderByOffset(t *testing.T) {
 		}
 		return got
 	}
-	got := page("?sort=status&dir=asc&limit=2")
+	got := page("?sort=status&dir=asc&limit=2&total=1")
 	if got["total"] != float64(5) || got["next_offset"] != float64(2) {
 		t.Errorf("first page: total = %v next_offset = %v, want 5 and 2", got["total"], got["next_offset"])
 	}
@@ -131,28 +131,59 @@ func TestListRunsPagesAnyOrderByOffset(t *testing.T) {
 		t.Errorf("next_before = %v in an order it cannot page, want null", got["next_before"])
 	}
 	// A page past the end (runs were filtered away meanwhile) still tells the real total.
-	if got = page("?sort=status&dir=asc&limit=2&offset=40"); got["total"] != float64(5) || got["next_offset"] != nil {
+	if got = page("?sort=status&dir=asc&limit=2&offset=40&total=1"); got["total"] != float64(5) || got["next_offset"] != nil {
 		t.Errorf("past the end: total = %v next_offset = %v, want 5 and null", got["total"], got["next_offset"])
 	}
 	if got = page("?sort=status&dir=asc&limit=2"); got["next_before"] != nil {
 		t.Errorf("next_before = %v in an order it cannot page, want null", got["next_before"])
 	}
 	// Total ignores paging but not filters.
-	if got := page("?environment=" + prodEnvironment + "&limit=1"); got["total"] != float64(2) {
+	if got := page("?environment=" + prodEnvironment + "&limit=1&total=1"); got["total"] != float64(2) {
 		t.Errorf("total with a filter = %v, want 2", got["total"])
 	}
 	// The default order still pages by before and reports total.
-	got = page("?limit=2")
+	got = page("?limit=2&total=1")
 	if got["next_before"] != float64(r[3]) || got["total"] != float64(5) {
 		t.Errorf("default order: next_before = %v total = %v, want %d and 5", got["next_before"], got["total"], r[3])
 	}
 	for _, bad := range []string{
 		"?sort=nonsense", "?dir=sideways", "?sort=status&before=3", "?sort=started&dir=asc&before=3",
-		"?offset=-1", "?offset=x", "?offset=100000000",
+		"?offset=-1", "?offset=x", "?offset=100000000", "?total=2", "?total=yes",
 	} {
 		if code, body := f.get(f.adminToken, "/api/v1/runs"+bad); code != http.StatusBadRequest || errorCode(t, body) != "invalid" {
 			t.Errorf("GET /runs%s = %d %v, want 400 invalid", bad, code, body)
 		}
+	}
+}
+
+// Without total=1 the list does no count query and leaves total out, yet still pages correctly.
+func TestListRunsCountsOnlyWhenAsked(t *testing.T) {
+	f := newSortFixture(t)
+	page := func(query string) map[string]any {
+		f.t.Helper()
+		code, got := f.get(f.adminToken, "/api/v1/runs"+query)
+		if code != http.StatusOK {
+			f.t.Fatalf("GET /runs%s = %d %v", query, code, got)
+		}
+		return got
+	}
+	for _, query := range []string{"?limit=2", "?limit=2&total=0", "?sort=status&limit=2", "?sort=status&limit=2&offset=40"} {
+		if got := page(query); got["total"] != nil {
+			t.Errorf("GET /runs%s: total = %v, want it left out", query, got["total"])
+		}
+	}
+	if got := page("?sort=status&dir=asc&limit=2"); got["next_offset"] != float64(2) {
+		t.Errorf("first page without total: next_offset = %v, want 2", got["next_offset"])
+	}
+	if got := page("?sort=status&dir=asc&limit=2&offset=4"); got["next_offset"] != nil {
+		t.Errorf("last page without total: next_offset = %v, want null", got["next_offset"])
+	}
+	// A full page that is also the last one has nothing after it.
+	if got := page("?sort=status&dir=asc&limit=5"); got["next_offset"] != nil {
+		t.Errorf("exactly full last page without total: next_offset = %v, want null", got["next_offset"])
+	}
+	if got := page("?limit=2&total=1"); got["total"] != float64(5) {
+		t.Errorf("with total=1: total = %v, want 5", got["total"])
 	}
 }
 

@@ -173,6 +173,7 @@ describe('the filters', () => {
       expect(request.getAll('environment')).toEqual(['prod-01'])
       expect(request.getAll('job')).toEqual(['2'])
       expect(request.getAll('by')).toEqual(['3'])
+      expect(request.has('total')).toBe(false)
     }
     expect(location().search).toBe('?environment=prod-01&job=2&by=3')
   })

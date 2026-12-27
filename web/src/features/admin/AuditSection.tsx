@@ -116,7 +116,8 @@ export function AuditSection() {
     [values.data],
   )
   const list = useListView({ fields, defaultSort: defaultAuditSort })
-  const query = auditQueryOf(list.view, useDebounced(list.view.q.trim()))
+  const searched = useDebounced(list.view.q.trim())
+  const query = auditQueryOf(list.view, searched)
   const log = useAuditLog(query)
 
   if (log.isPending) {
@@ -127,7 +128,8 @@ export function AuditSection() {
   }
   const entries = log.data?.entries ?? []
   const total = log.data?.total ?? entries.length
-  const empty = entries.length === 0 && !list.filtered
+  // The bar goes only when nothing was asked for: not while a search that matched nothing is being cleared.
+  const empty = entries.length === 0 && !list.filtered && searched === '' && !log.isPlaceholderData
 
   return (
     <>

@@ -35,7 +35,7 @@ export function RunsList({ job, noRunsText }: RunsListProps) {
   const runs = useInfiniteQuery<RunsResponse, ApiError, { pages: RunsResponse[] }, unknown[], Page>({
     queryKey: [...runsKey, 'list', filter, 'pages'],
     initialPageParam: undefined,
-    queryFn: ({ pageParam }) => api<RunsResponse>('GET', runsPath({ ...filter, ...pageParam })),
+    queryFn: ({ pageParam }) => api<RunsResponse>('GET', runsPath({ ...filter, ...pageParam, total: true })),
     getNextPageParam: (last): Page => {
       if (newestFirst) return last.next_before == null ? undefined : { before: last.next_before }
       return last.next_offset == null ? undefined : { offset: last.next_offset }
@@ -43,9 +43,15 @@ export function RunsList({ job, noRunsText }: RunsListProps) {
     placeholderData: keepPreviousData,
   })
 
-  const loaded = runs.data?.pages.flatMap((page) => page.runs) ?? []
+  // Offset paging can repeat a run when one arrives between two pages; show each run once.
+  const loaded = useMemo(() => {
+    const seen = new Set<number>()
+    return (runs.data?.pages.flatMap((page) => page.runs) ?? []).filter((run) => !seen.has(run.id) && seen.add(run.id))
+  }, [runs.data])
   const total = runs.data?.pages.at(-1)?.total ?? loaded.length
-  const noRuns = runs.data !== undefined && loaded.length === 0 && !list.filtered
+  // The bar goes only when nothing was asked for: not while a person is still clearing a search, whose empty
+  // answer is still on screen (the typed text, the debounced query and placeholder data all say so).
+  const noRuns = runs.data !== undefined && loaded.length === 0 && !list.filtered && query === '' && !runs.isPlaceholderData
   const empty = list.filtered ? 'No runs match these filters' : noRunsText
 
   return (

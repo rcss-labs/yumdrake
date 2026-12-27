@@ -2202,6 +2202,9 @@ export const handlers: HttpHandler[] = [
     if (unknown) {
       return invalid(`unknown state "${unknown}"`)
     }
+    if (!['', '0', '1'].includes(params.get('total') ?? '')) {
+      return invalid('total must be 0 or 1')
+    }
     const number = (name: string): number | undefined => {
       const raw = params.get(name)
       return raw === null || raw === '' ? undefined : Number(raw)
@@ -2269,7 +2272,8 @@ export const handlers: HttpHandler[] = [
       runs: page.map(runRow),
       next_before: defaultOrder && more && last ? last.id : null,
       next_offset: !defaultOrder && more ? start + limit : null,
-      total: matching.length,
+      // Like the server, count only when asked.
+      ...(url.searchParams.get('total') === '1' ? { total: matching.length } : {}),
     })
   }),
 

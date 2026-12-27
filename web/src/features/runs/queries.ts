@@ -41,6 +41,7 @@ export function runsPath(filter: RunsFilter = {}): string {
   if (filter.before !== undefined) params.set('before', String(filter.before))
   if (filter.offset !== undefined) params.set('offset', String(filter.offset))
   if (filter.limit !== undefined) params.set('limit', String(filter.limit))
+  if (filter.total) params.set('total', '1')
   const query = params.toString()
   return query === '' ? '/api/v1/runs' : `/api/v1/runs?${query}`
 }

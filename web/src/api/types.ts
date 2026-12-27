@@ -1320,7 +1320,7 @@ export interface RunsResponse {
   next_before: number | null;
   /** Pages every other order; null on the last page and after a `before` page. */
   next_offset?: number | null;
-  /** How many runs match the filters, whatever the page. */
+  /** How many runs match the filters, whatever the page; only there when the request has `total: true`. */
   total?: number;
 }
 
@@ -1340,6 +1340,8 @@ export interface RunsFilter {
   before?: number;
   offset?: number;
   limit?: number;
+  /** Ask for `total` in the answer (one more query on the server). */
+  total?: boolean;
 }
 
 /** GET /api/v1/runs/filters: what occurs in runs, to filter the list by. */
