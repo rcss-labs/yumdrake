@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -171,6 +172,55 @@ type RunFilter struct {
 	Since time.Time
 	// Until keeps the runs created before it; zero for any.
 	Until time.Time
+	// JobSourceIDs, Environments, Labels and RequestedBy each keep the runs matching any of the values; empty
+	// for any. They apply together with the single-value fields above.
+	JobSourceIDs []int64
+	Environments []string
+	Labels       []string
+	RequestedBy  []int64
+	// Sort is one of the RunSort constants; empty is RunSortStarted. Asc reverses the default newest-first direction.
+	// Runs without a value for the key (a duration, say) come last in both directions, and
+	// ties are broken by id, newest first, so a page boundary is stable.
+	Sort string
+	Asc  bool
+	// Offset skips that many runs; it pages any order other than newest first, where BeforeID is cheaper.
+	Offset int
+}
+
+// The sort keys of ListRuns.
+const (
+	RunSortStarted     = "started"
+	RunSortRun         = "run"
+	RunSortStatus      = "status"
+	RunSortJob         = "job"
+	RunSortEnvironment = "environment"
+	RunSortDuration    = "duration"
+	RunSortBy          = "by"
+)
+
+// RunSortKeys are the values RunFilter.Sort accepts.
+var RunSortKeys = []string{RunSortStarted, RunSortRun, RunSortStatus, RunSortJob, RunSortEnvironment, RunSortDuration, RunSortBy}
+
+// runSortExpressions maps each sort key to a fixed SQL expression; request text never reaches the SQL.
+// The status rank puts problems first: failed-like, waiting, running, cancelled-like, succeeded.
+var runSortExpressions = map[string]string{
+	RunSortStarted: "runs.id",
+	RunSortRun:     "runs.id",
+	RunSortStatus: `(CASE runs.state
+		WHEN 'failed' THEN 0 WHEN 'partially_succeeded' THEN 0 WHEN 'needs_reconciliation' THEN 0
+		WHEN 'resolving' THEN 1 WHEN 'planned' THEN 1 WHEN 'waiting_approval' THEN 1 WHEN 'queued' THEN 1
+		WHEN 'running' THEN 2
+		WHEN 'succeeded' THEN 4
+		ELSE 3 END)`,
+	RunSortJob:         `lower(coalesce(nullif((SELECT js.title FROM job_sources js WHERE js.id = runs.job_source_id), ''), runs.job_id))`,
+	RunSortEnvironment: "lower(runs.environment)",
+	RunSortDuration:    "extract(epoch FROM runs.finished_at - runs.started_at)",
+	RunSortBy:          `lower((SELECT coalesce(nullif(u.name, ''), u.email) FROM users u WHERE u.id = runs.requested_by))`,
+}
+
+// IsDefaultRunOrder says whether the filter lists runs newest first by id, the order BeforeID pages.
+func (f RunFilter) IsDefaultRunOrder() bool {
+	return (f.Sort == "" || f.Sort == RunSortStarted) && !f.Asc
 }
 
 const (
@@ -315,8 +365,29 @@ func LockRun(ctx context.Context, tx DBTX, id int64) (Run, error) {
 	return r, nil
 }
 
-// ListRuns returns runs newest first (by id).
+// CountRuns counts the runs matching the filter, ignoring BeforeID, Offset, Limit and the order.
+func CountRuns(ctx context.Context, db DBTX, f RunFilter) (int, error) {
+	f.BeforeID = 0
+	where, args := runWhere(f)
+	query := "SELECT count(*) FROM runs"
+	if where != "" {
+		query += " WHERE " + where
+	}
+	var n int
+	if err := db.QueryRow(ctx, query, args...).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count runs: %w", mapError(err))
+	}
+	return n, nil
+}
+
+// ListRuns returns runs newest first (by id), or in the order f.Sort and f.Asc give.
 func ListRuns(ctx context.Context, db DBTX, f RunFilter) ([]Run, error) {
+	if f.Sort != "" && runSortExpressions[f.Sort] == "" {
+		return nil, fmt.Errorf("list runs: %w: unknown sort %q", ErrInvalid, f.Sort)
+	}
+	if f.BeforeID != 0 && !f.IsDefaultRunOrder() {
+		return nil, fmt.Errorf("list runs: %w: before pages only the default order", ErrInvalid)
+	}
 	query, args := runListQuery(f)
 	rows, err := db.Query(ctx, query, args...)
 	if err != nil {
@@ -365,6 +436,46 @@ func RunsBetween(ctx context.Context, db DBTX, jobSourceID int64, environment st
 
 // runListQuery builds the SQL of ListRuns and its arguments.
 func runListQuery(f RunFilter) (string, []any) {
+	where, args := runWhere(f)
+	limit := f.Limit
+	if limit <= 0 {
+		limit = defaultRunListLimit
+	}
+	if limit > maxRunListLimit {
+		limit = maxRunListLimit
+	}
+	args = append(args, limit)
+	query := "SELECT " + runColumns + " FROM runs"
+	if where != "" {
+		query += " WHERE " + where
+	}
+	query += " ORDER BY " + runOrderBy(f)
+	query += fmt.Sprintf(" LIMIT $%d", len(args))
+	if f.Offset > 0 {
+		args = append(args, f.Offset)
+		query += fmt.Sprintf(" OFFSET $%d", len(args))
+	}
+	return query, args
+}
+
+// runOrderBy is the ORDER BY of a run list; the key was checked against runSortExpressions.
+func runOrderBy(f RunFilter) string {
+	key := f.Sort
+	if key == "" {
+		key = RunSortStarted
+	}
+	direction := "DESC"
+	if f.Asc {
+		direction = "ASC"
+	}
+	if key == RunSortStarted || key == RunSortRun {
+		return "runs.id " + direction
+	}
+	return runSortExpressions[key] + " " + direction + " NULLS LAST, runs.id DESC"
+}
+
+// runWhere builds the WHERE conditions (joined by AND, without the keyword) and their arguments.
+func runWhere(f RunFilter) (string, []any) {
 	var where []string
 	var args []any
 	add := func(cond string, v any) {
@@ -401,20 +512,19 @@ func runListQuery(f RunFilter) (string, []any) {
 	if !f.Until.IsZero() {
 		add("created_at < $%d", f.Until)
 	}
-	limit := f.Limit
-	if limit <= 0 {
-		limit = defaultRunListLimit
+	if len(f.JobSourceIDs) > 0 {
+		add("job_source_id = ANY($%d)", f.JobSourceIDs)
 	}
-	if limit > maxRunListLimit {
-		limit = maxRunListLimit
+	if len(f.Environments) > 0 {
+		add("environment = ANY($%d)", f.Environments)
 	}
-	args = append(args, limit)
-	query := "SELECT " + runColumns + " FROM runs"
-	if len(where) > 0 {
-		query += " WHERE " + strings.Join(where, " AND ")
+	if len(f.Labels) > 0 {
+		add("label = ANY($%d)", f.Labels)
 	}
-	query += fmt.Sprintf(" ORDER BY id DESC LIMIT $%d", len(args))
-	return query, args
+	if len(f.RequestedBy) > 0 {
+		add("requested_by = ANY($%d)", f.RequestedBy)
+	}
+	return strings.Join(where, " AND "), args
 }
 
 // escapeLike makes s match literally inside a LIKE pattern.
@@ -774,4 +884,85 @@ func SetRunRequiresMet(ctx context.Context, db DBTX, runID int64, met []byte) er
 		return fmt.Errorf("set run requires_met: %w", ErrNotFound)
 	}
 	return nil
+}
+
+// RunFilterChoice is a job or a person a run list can be filtered by.
+type RunFilterChoice struct {
+	ID   int64
+	Name string
+}
+
+// RunFilterChoices are the values that occur in runs, each list sorted.
+type RunFilterChoices struct {
+	Environments, Labels []string
+	Jobs, People         []RunFilterChoice
+}
+
+// RunFilterValues lists the environments, labels, jobs and requesters that occur in runs. A job is named as the
+// run list names it: the job source's title, else the job id of its newest run. A person is named by their name,
+// else their email.
+func RunFilterValues(ctx context.Context, db DBTX) (RunFilterChoices, error) {
+	out := RunFilterChoices{Environments: []string{}, Labels: []string{}, Jobs: []RunFilterChoice{}, People: []RunFilterChoice{}}
+	// One scan of the table serves the three short lists; the groups it forms are few.
+	rows, err := db.Query(ctx, `SELECT environment, label, requested_by FROM runs GROUP BY environment, label, requested_by`)
+	if err != nil {
+		return out, fmt.Errorf("run filter values: %w", mapError(err))
+	}
+	environments, labels, people := map[string]bool{}, map[string]bool{}, map[int64]bool{}
+	for rows.Next() {
+		var environment, label string
+		var by int64
+		if err := rows.Scan(&environment, &label, &by); err != nil {
+			rows.Close()
+			return out, fmt.Errorf("run filter values: %w", mapError(err))
+		}
+		environments[environment], people[by] = true, true
+		if label != "" {
+			labels[label] = true
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return out, fmt.Errorf("run filter values: %w", mapError(err))
+	}
+	for name := range environments {
+		out.Environments = append(out.Environments, name)
+	}
+	for name := range labels {
+		out.Labels = append(out.Labels, name)
+	}
+	sort.Strings(out.Environments)
+	sort.Strings(out.Labels)
+
+	choices := func(query string, args ...any) ([]RunFilterChoice, error) {
+		rows, err := db.Query(ctx, query, args...)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		var list []RunFilterChoice
+		for rows.Next() {
+			var c RunFilterChoice
+			if err := rows.Scan(&c.ID, &c.Name); err != nil {
+				return nil, err
+			}
+			list = append(list, c)
+		}
+		return list, rows.Err()
+	}
+	if out.Jobs, err = choices(`SELECT js.id, coalesce(nullif(js.title, ''), newest.job_id)
+		FROM job_sources js
+		JOIN LATERAL (SELECT job_id FROM runs WHERE job_source_id = js.id ORDER BY id DESC LIMIT 1) newest ON true
+		ORDER BY lower(coalesce(nullif(js.title, ''), newest.job_id)), js.id`); err != nil {
+		return out, fmt.Errorf("run filter values: jobs: %w", mapError(err))
+	}
+	ids := make([]int64, 0, len(people))
+	for id := range people {
+		ids = append(ids, id)
+	}
+	if out.People, err = choices(`SELECT id, coalesce(nullif(name, ''), email) FROM users WHERE id = ANY($1)
+		ORDER BY lower(coalesce(nullif(name, ''), email)), id`, ids); err != nil {
+		return out, fmt.Errorf("run filter values: people: %w", mapError(err))
+	}
+	return out, nil
 }

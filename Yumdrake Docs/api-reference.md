@@ -269,6 +269,7 @@ Branches that read as versions come first, newest first, then the others by name
 | --- | --- | --- |
 | `POST /api/v1/jobs/{id}/runs` | `run` on the target | Plans a run. `201` with the run. |
 | `GET /api/v1/runs` | `view` | Lists runs. |
+| `GET /api/v1/runs/filters` | `view` | The environments, labels, jobs and people that occur in runs, to filter the list by. |
 | `GET /api/v1/runs/{id}` | `view` | The run detail. |
 | `GET /api/v1/runs/{id}/plan` | `view` | The plan. `404` until the run has one. |
 | `GET /api/v1/runs/{id}/changes` | `view` | What differs from the last successful run. |
@@ -361,16 +362,26 @@ The actions answer `409` when the run is in the wrong state ("it is planned"), `
 
 ### GET /api/v1/runs
 
-Query parameters, all optional: `job` (a job source id), `environment`, `state` (repeatable; any state of the run), `q` (text), `before` (a run id, for paging), `limit` (default 50, at most 100). Three more filters, all optional: `label` (the run's label, exactly), `service` (a run with a leg of that service, at most 200 characters) and `since` (runs created at or after a time: an RFC 3339 time, or a span back from now written `<n>m`, `<n>h` or `<n>d` with n from 1 to 10000, such as `7d`). A `label` that is not a valid label, a `service` longer than 200 characters and a `since` in neither form are `400`.
+Query parameters, all optional: `job` (a job source id), `environment`, `state` (any state of the run), `q` (text), `before` (a run id, for paging), `limit` (default 50, at most 100). Three more filters, all optional: `label` (the run's label, exactly), `service` (a run with a leg of that service, at most 200 characters) and `since` (runs created at or after a time: an RFC 3339 time, or a span back from now written `<n>m`, `<n>h` or `<n>d` with n from 1 to 10000, such as `7d`). A `label` that is not a valid label, a `service` longer than 200 characters and a `since` in neither form are `400`.
+
+`environment`, `label`, `job`, `state` and the new `by` may each be repeated; several values mean any of them, and the filters together mean all of them. `by` is the user id of who asked for the run (`requested_by`), the person the list shows as "Started by": a run a schedule or a trigger started has the user it ran as. At most 200 values per parameter; `job` and `by` take positive integers.
+
+`sort` is `started` (the default: newest first by id), `run` (by id), `status`, `job` (by the name the list shows), `environment`, `duration` or `by` (by the name the list shows), and `dir` is `asc` or `desc`. Without `dir`, `started`, `run` and `duration` go `desc` and the others `asc`. `status` ascending puts problems first: failed, partially succeeded and needing reconciliation, then resolving, planned, waiting for approval and queued, then running, then cancelling, cancelled, rejected, expired and invalidated, then succeeded. A run with no value for the key, such as a duration (a run that has not started or finished), comes last in both directions. Equal values are ordered by id, newest first. An unknown `sort` or `dir` is `400`.
+
+The default order (`started`, newest first) pages with `before` and `next_before`. Any other order, `sort=started&dir=asc` included, pages with `offset` (an integer from 0 to 100000, otherwise `400`) and `next_offset`; `before` with another order is `400`. `total` is the number of runs matching the filters, whatever the page.
 
 ```json
 {"runs": [{"id": 14, "kind": "deploy", "state": "succeeded", "...": "...",
            "services": [{"service": "backend-api", "version": "1.4.2", "state": "succeeded"}],
            "summary": {"counts": {}, "failures": []}}],
- "next_before": 9}
+ "next_before": 9, "next_offset": 50, "total": 212}
 ```
 
-`next_before` is the id to pass as `before` for the next page, or null.
+`next_before` is the id to pass as `before` for the next page of the default order, or null; it is always null in another order. `next_offset` is the `offset` of the next page, or null on the last page; it is null too after a `before` page, where an offset means nothing.
+
+### GET /api/v1/runs/filters
+
+The values a person can choose to filter the run list by, each list sorted: `environments`, `labels`, `jobs` (`{"id", "name"}`: the job source id to pass as `job`, and the name the list shows) and `people` (`{"value", "label"}`: the user id to pass as `by`, as text, and the name, else the e-mail address, the list shows). Only values that occur in runs are listed. The permission is that of the run list.
 
 ### GET /api/v1/runs/{id}/plan
 
@@ -497,7 +508,7 @@ Each blocker has a `kind`, a one-sentence `summary` and `since`, plus the fields
 
 ### GET /api/v1/analytics/overview
 
-Query: `days` (7, 14 or 30; default 14) and `label` (a label that exists in the inventory). Answers `from`, `to`, `runs`, `success_rate`, `median_duration_seconds` and their `prev_` values, `waiting_approval`, `oldest_waiting`, `days` (per-day counts), `top_failing`, `attention` and `environments`.
+Query: `days` (7, 14 or 30; default 14) and `label` (a label that exists in the inventory). `label` may be repeated, and `environment`, `job` (a job source id), `by` (a user id, as in [the run list](#get-apiv1runs)) and `state` may each be given once or several times (any of the values); together they narrow every figure: the counts, the previous period, the days, `top_failing`, `waiting_approval`, `attention` and `environments`. An unknown label or state, or a `job` or `by` that is not a positive integer, is `400`. Answers `from`, `to`, `runs`, `success_rate`, `median_duration_seconds` and their `prev_` values, `waiting_approval`, `oldest_waiting`, `days` (per-day counts), `top_failing`, `attention` and `environments`.
 
 ### GET /api/v1/analytics/step-health
 
@@ -603,18 +614,21 @@ The routes in this section need `manage_access`, except `GET /api/v1/admin/audit
 | `POST /api/v1/admin/grants` | A grant in that shape, without `id`. `201`. |
 | `DELETE /api/v1/admin/grants/{id}` | `204`. |
 | `GET /api/v1/admin/audit` | The audit log. |
+| `GET /api/v1/admin/audit/filters` | The actors and target types in the audit log (`view_audit`). |
 
 A grant's `action` is one of `view_logs`, `run`, `cancel`, `approve`, `restore`, `freeze`, `lift_freeze`, `manage_schedules`, `manage_jobs`, `manage_connections`, `manage_access`, `view_inventory`, `manage_inventory`, `view_secrets`, `manage_secrets`, `view_audit`. `label` is any valid label (lowercase letters, digits and hyphens, starting with a letter, at most 32 characters), which need not be used by an environment yet; give a label or an environment, not both; `manage_jobs`, `manage_connections`, `manage_access`, `view_inventory`, `manage_inventory`, `view_secrets`, `manage_secrets` and `view_audit` cannot be limited at all, and `freeze` and `lift_freeze` cannot be limited to a folder (`400`); `manage_schedules` is limited like `run`. `folder_id` 0 means any folder; a folder grant also covers the folders inside that folder.
 
 Errors for these routes: `403` when a non-admin touches administrator power, or a grant wider than their own, or a grant of `manage_access`, `manage_connections`, `manage_jobs`, `view_secrets`, `manage_secrets` or `view_audit`, or creating an account, or disabling or enabling a user who is in a group holding more than the caller does; `409` "at least one enabled user must stay in an admin group", or when the thing already exists; `400` "the request names a group or folder that does not exist".
 
-`GET /api/v1/admin/audit` (needs `view_audit`) takes `before` (an entry id) and `limit` (default 50, at most 200), newest first, and these filters, all optional: `actor` (the actor's e-mail address, exact), `action` (an exact action name, or a prefix ending in a dot: `assistant.` matches `assistant.ask` and `assistant.read`), `target_type` and `target_id` (exact), and `since` (the same forms as [the run list](#get-apiv1runs)). An `action` with anything but lowercase letters, digits, `_` and `.` (at most 100 characters), an `actor` longer than 320 characters and a bad `since` are `400`. The answer:
+`GET /api/v1/admin/audit` (needs `view_audit`) takes `before` (an entry id) and `limit` (default 50, at most 200), newest first, and these filters, all optional: `actor` (the actor's e-mail address, exact; repeatable, any of the values), `action` (an exact action name, or a prefix ending in a dot: `assistant.` matches `assistant.ask` and `assistant.read`), `target_type` (exact; repeatable) and `target_id` (exact), `q` (text, at most 200 characters: entries holding it, ignoring case, in the actor, action, target type or target id), and `since` (the same forms as [the run list](#get-apiv1runs)). An `action` with anything but lowercase letters, digits, `_` and `.` (at most 100 characters), an `actor` longer than 320 characters and a bad `since` are `400`. The answer:
 
 ```json
 {"entries": [{"id": 90, "at": "...", "actor_id": 1, "actor": "admin@example.com", "action": "run.create",
               "target_type": "run", "target_id": "14", "detail": {"environment": "dev-02"}}],
- "next_before": 41}
+ "next_before": 41, "next_after": null, "total": 90}
 ```
+
+`dir=asc` lists oldest first and pages with `after` (an entry id) in place of `before`; the answer then has `next_after` and a null `next_before`. `before` with `dir=asc`, or `after` without it, is `400`. `total` is the number of entries matching the filters, whatever the page. `GET /api/v1/admin/audit/filters` answers `{"actors": [...], "target_types": [...]}`, the values in the log (an empty target type is left out), sorted without regard to case.
 
 ### Freezes
 

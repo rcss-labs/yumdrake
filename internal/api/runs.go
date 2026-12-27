@@ -47,6 +47,7 @@ func (s *server) runRoutes() []routeDef {
 	return []routeDef{
 		{"POST /api/v1/jobs/{id}/runs", auth.View, s.createRun},
 		{"GET /api/v1/runs", auth.View, s.listRuns},
+		{"GET /api/v1/runs/filters", auth.View, s.listRunFilters},
 		{"GET /api/v1/runs/{id}", auth.View, s.getRun},
 		{"GET /api/v1/runs/{id}/log", auth.View, s.getRunLog},
 		{"GET /api/v1/runs/{id}/plan", auth.View, s.getRunPlan},
@@ -1023,33 +1024,145 @@ func intParam(w http.ResponseWriter, r *http.Request, name string, min int64) (v
 	return n, true, true
 }
 
-func (s *server) listRuns(w http.ResponseWriter, r *http.Request) {
+// maxFilterValues caps how many values one repeated filter parameter may carry.
+const maxFilterValues = 200
+
+// maxRunListOffset is the largest offset a run list accepts: a deeper page is a sign the caller should filter.
+const maxRunListOffset = 100000
+
+// multiParam returns the non-empty values of a repeated query parameter, at most maxFilterValues of them.
+func multiParam(w http.ResponseWriter, r *http.Request, name string) ([]string, bool) {
+	var out []string
+	for _, v := range r.URL.Query()[name] {
+		if v != "" {
+			out = append(out, v)
+		}
+	}
+	if len(out) > maxFilterValues {
+		invalid(w, fmt.Sprintf("%s may be given at most %d times", name, maxFilterValues))
+		return nil, false
+	}
+	return out, true
+}
+
+// multiIDParam is multiParam for ids: positive integers.
+func multiIDParam(w http.ResponseWriter, r *http.Request, name string) ([]int64, bool) {
+	values, ok := multiParam(w, r, name)
+	if !ok {
+		return nil, false
+	}
+	var out []int64
+	for _, raw := range values {
+		n, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || n < 1 {
+			invalid(w, fmt.Sprintf("%s must be an integer of at least 1", name))
+			return nil, false
+		}
+		out = append(out, n)
+	}
+	return out, true
+}
+
+// runListSort reads sort and dir. The direction defaults to newest or biggest first for started, run and
+// duration, and to a-z (problems first for status) for the others.
+func runListSort(w http.ResponseWriter, r *http.Request) (sort string, asc, ok bool) {
 	query := r.URL.Query()
-	filter := store.RunFilter{Environment: query.Get("environment"), Query: query.Get("q"), Service: query.Get("service")}
-	if label := query.Get("label"); label != "" {
+	sort = query.Get("sort")
+	if sort != "" && !slices.Contains(store.RunSortKeys, sort) {
+		invalid(w, fmt.Sprintf("sort must be one of %v", store.RunSortKeys))
+		return "", false, false
+	}
+	switch query.Get("dir") {
+	case "asc":
+		asc = true
+	case "desc":
+	case "":
+		asc = sort != "" && sort != store.RunSortStarted && sort != store.RunSortRun && sort != store.RunSortDuration
+	default:
+		invalid(w, "dir must be asc or desc")
+		return "", false, false
+	}
+	return sort, asc, true
+}
+
+// runFilterFromQuery reads the filter parameters of the run list: every one may repeat, several values meaning
+// any of them.
+func runFilterFromQuery(w http.ResponseWriter, r *http.Request) (store.RunFilter, bool) {
+	query := r.URL.Query()
+	filter := store.RunFilter{Query: query.Get("q"), Service: query.Get("service")}
+	var ok bool
+	if filter.Environments, ok = multiParam(w, r, "environment"); !ok {
+		return filter, false
+	}
+	labels, ok := multiParam(w, r, "label")
+	if !ok {
+		return filter, false
+	}
+	for _, label := range labels {
 		if !spec.ValidLabel(label) {
 			invalid(w, fmt.Sprintf("unknown label %q", label))
-			return
+			return filter, false
 		}
-		filter.Label = label
 	}
+	filter.Labels = labels
 	if utf8.RuneCountInString(filter.Service) > 200 {
 		invalid(w, "service must be at most 200 characters")
-		return
+		return filter, false
 	}
 	if raw := query.Get("since"); raw != "" {
 		since, err := parseSince(raw, time.Now())
 		if err != nil {
 			invalid(w, "since must be an RFC 3339 time or a span such as 7d")
-			return
+			return filter, false
 		}
 		filter.Since = since
 	}
-	var ok bool
-	if filter.JobSourceID, _, ok = intParam(w, r, "job", 1); !ok {
+	if filter.JobSourceIDs, ok = multiIDParam(w, r, "job"); !ok {
+		return filter, false
+	}
+	if filter.RequestedBy, ok = multiIDParam(w, r, "by"); !ok {
+		return filter, false
+	}
+	states, ok := multiParam(w, r, "state")
+	if !ok {
+		return filter, false
+	}
+	known := knownState(runStates)
+	for _, state := range states {
+		if !known[state] {
+			invalid(w, fmt.Sprintf("unknown state %q", state))
+			return filter, false
+		}
+	}
+	filter.States = states
+	return filter, true
+}
+
+// listRuns answers GET /api/v1/runs. environment, label, job, by and state may repeat (any of the values).
+// The default order is newest first by id and pages with before and next_before; any other order (sort and
+// dir) pages with offset and next_offset. total counts the runs matching the filters, whatever the page.
+func (s *server) listRuns(w http.ResponseWriter, r *http.Request) {
+	filter, ok := runFilterFromQuery(w, r)
+	if !ok {
 		return
 	}
 	if filter.BeforeID, _, ok = intParam(w, r, "before", 1); !ok {
+		return
+	}
+	offset, _, ok := intParam(w, r, "offset", 0)
+	if !ok {
+		return
+	}
+	if offset > maxRunListOffset {
+		invalid(w, fmt.Sprintf("offset must be at most %d", maxRunListOffset))
+		return
+	}
+	filter.Offset = int(offset)
+	if filter.Sort, filter.Asc, ok = runListSort(w, r); !ok {
+		return
+	}
+	if filter.BeforeID != 0 && !filter.IsDefaultRunOrder() {
+		invalid(w, "before pages only the default order; use offset with sort and dir")
 		return
 	}
 	limit, present, ok := intParam(w, r, "limit", 1)
@@ -1061,16 +1174,16 @@ func (s *server) listRuns(w http.ResponseWriter, r *http.Request) {
 	}
 	limit = min(limit, maxRunListLimit)
 	filter.Limit = int(limit)
-	known := knownState(runStates)
-	for _, state := range query["state"] {
-		if !known[state] {
-			invalid(w, fmt.Sprintf("unknown state %q", state))
-			return
-		}
-		filter.States = append(filter.States, state)
-	}
 	runs, err := store.ListRuns(r.Context(), s.Pool, filter)
 	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	// A short page already tells the total; a full page, or an empty one past the end, needs the count query.
+	total := 0
+	if filter.BeforeID == 0 && len(runs) < int(limit) && (len(runs) > 0 || offset == 0) {
+		total = filter.Offset + len(runs)
+	} else if total, err = store.CountRuns(r.Context(), s.Pool, filter); err != nil {
 		s.internalError(w, r, err)
 		return
 	}
@@ -1095,10 +1208,52 @@ func (s *server) listRuns(w http.ResponseWriter, r *http.Request) {
 	out := struct {
 		Runs       []runRowView `json:"runs"`
 		NextBefore *int64       `json:"next_before"`
-	}{Runs: rows}
-	if len(runs) == int(limit) {
+		NextOffset *int         `json:"next_offset"`
+		Total      int          `json:"total"`
+	}{Runs: rows, Total: total}
+	if filter.IsDefaultRunOrder() && len(runs) == int(limit) {
 		last := runs[len(runs)-1].ID
 		out.NextBefore = &last
+	}
+	// An offset counts from the newest run, so it means nothing after a before page.
+	if filter.BeforeID == 0 && filter.Offset+len(runs) < total {
+		next := filter.Offset + len(runs)
+		out.NextOffset = &next
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+type runFilterJob struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+}
+
+type runFilterPerson struct {
+	Value string `json:"value"`
+	Label string `json:"label"`
+}
+
+type runFiltersResponse struct {
+	Environments []string          `json:"environments"`
+	Labels       []string          `json:"labels"`
+	Jobs         []runFilterJob    `json:"jobs"`
+	People       []runFilterPerson `json:"people"`
+}
+
+// listRunFilters answers GET /api/v1/runs/filters: the values that occur in runs, which a person may choose
+// to filter the list by. Like the list itself it is open to everyone who may view.
+func (s *server) listRunFilters(w http.ResponseWriter, r *http.Request) {
+	values, err := store.RunFilterValues(r.Context(), s.Pool)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	out := runFiltersResponse{Environments: values.Environments, Labels: values.Labels, Jobs: []runFilterJob{}, People: []runFilterPerson{}}
+	for _, j := range values.Jobs {
+		out.Jobs = append(out.Jobs, runFilterJob{ID: j.ID, Name: j.Name})
+	}
+	for _, p := range values.People {
+		out.People = append(out.People, runFilterPerson{Value: strconv.FormatInt(p.ID, 10), Label: p.Name})
 	}
 	writeJSON(w, http.StatusOK, out)
 }

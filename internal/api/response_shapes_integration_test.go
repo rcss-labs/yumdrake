@@ -208,6 +208,8 @@ func TestNoRouteReturnsNullForAList(t *testing.T) {
 			Entries    []auditEntryResponse `json:"entries"`
 			NextBefore *int64               `json:"next_before"`
 		}]()),
+		list("GET /api/v1/admin/audit/filters", "/api/v1/admin/audit/filters", reflect.TypeFor[auditFiltersResponse]()),
+		list("GET /api/v1/runs/filters", "/api/v1/runs/filters", reflect.TypeFor[runFiltersResponse]()),
 		list("GET /api/v1/tokens", "/api/v1/tokens", reflect.TypeFor[struct {
 			Tokens []tokenResponse `json:"tokens"`
 		}]()),

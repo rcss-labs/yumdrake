@@ -354,6 +354,7 @@ func TestEveryRouteEnforcesItsAction(t *testing.T) {
 		"POST /api/v1/admin/grants":                    auth.ManageAccess,
 		"DELETE /api/v1/admin/grants/{id}":             auth.ManageAccess,
 		"GET /api/v1/admin/audit":                      auth.ViewAudit,
+		"GET /api/v1/admin/audit/filters":              auth.ViewAudit,
 		"GET /api/v1/tokens":                           auth.View,
 		"POST /api/v1/tokens":                          auth.View,
 		"PATCH /api/v1/tokens/{id}":                    auth.View,
@@ -364,6 +365,7 @@ func TestEveryRouteEnforcesItsAction(t *testing.T) {
 		// so they are checked in the handlers; the route itself needs view.
 		"POST /api/v1/jobs/{id}/runs":                           auth.View,
 		"GET /api/v1/runs":                                      auth.View,
+		"GET /api/v1/runs/filters":                              auth.View,
 		"GET /api/v1/runs/{id}":                                 auth.View,
 		"GET /api/v1/runs/{id}/log":                             auth.View,
 		"GET /api/v1/runs/{id}/plan":                            auth.View,
