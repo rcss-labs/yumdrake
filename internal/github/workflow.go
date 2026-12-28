@@ -68,7 +68,7 @@ func (e *DispatchRejectedError) Unwrap() error {
 // StartedRun is what GitHub says about a start request it accepted.
 type StartedRun struct {
 	// RunID is the id of the run the request created; 0 when GitHub did not
-	// say (older answers are 204 with no body).
+	// say (API versions before 2026-03-10 answer 204 with no body).
 	RunID   int64
 	HTMLURL string
 }
@@ -226,6 +226,11 @@ func (c *Client) StartWorkflow(ctx context.Context, repo, file, ref string, inpu
 	return run, nil
 }
 
+// dispatchAPIVersion is the GitHub API version of a start request. From this
+// version on the answer names the run; without the header GitHub uses an older
+// version, whose answer is 204 with no body, and no run could be followed.
+const dispatchAPIVersion = "2026-03-10"
+
 // permissionProbePrefix starts the name of the branch CanStartWorkflows asks
 // for; a branch with it does not exist.
 const permissionProbePrefix = "yumdrake-permission-check-"
@@ -286,6 +291,7 @@ func (c *Client) dispatch(ctx context.Context, path string, payload any) (int, [
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", "yumdrake")
+	req.Header.Set("X-GitHub-Api-Version", dispatchAPIVersion)
 	req.Header.Set("Authorization", auth)
 
 	resp, err := c.hc.Do(req)

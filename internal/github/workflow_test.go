@@ -47,6 +47,21 @@ func TestStartWorkflowSendsOneRequestAndReturnsTheRunGitHubNames(t *testing.T) {
 	}
 }
 
+// GitHub names the run only to a request for an API version that does so; every other request gets 204 and no body.
+func TestStartWorkflowAsksForTheAPIVersionThatNamesTheRun(t *testing.T) {
+	c := newTokenClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-GitHub-Api-Version") != "2026-03-10" {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		_, _ = fmt.Fprint(w, `{"workflow_run_id":4242,"html_url":"https://example/o/r/actions/runs/4242"}`)
+	}))
+	run, err := c.StartWorkflow(context.Background(), "o/r", "smoke.yml", "main", nil)
+	if err != nil || run.RunID != 4242 {
+		t.Fatalf("run = %+v, err = %v, want the run GitHub named", run, err)
+	}
+}
+
 func TestStartWorkflowWithoutARunIdAnswersZero(t *testing.T) {
 	for name, answer := range map[string]func(http.ResponseWriter){
 		"204":           func(w http.ResponseWriter) { w.WriteHeader(http.StatusNoContent) },
