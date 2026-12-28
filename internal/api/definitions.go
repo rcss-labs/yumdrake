@@ -433,11 +433,36 @@ func (s *server) detail(ctx context.Context, id int64) (jobDetail, error) {
 	if problems == nil {
 		problems = spec.Problems{}
 	}
+	// Computed now, from stored data, so it can never be out of date; a
+	// warning is not counted in problem_count.
+	spellings, err := s.folderSpellingWarnings(ctx, id)
+	if err != nil {
+		return jobDetail{}, err
+	}
+	problems = append(problems, spellings...)
 	definition, err := jobDefinitionView(job.LastGood)
 	if err != nil {
 		return jobDetail{}, fmt.Errorf("job source %d: %w", id, err)
 	}
 	return jobDetail{jobSummary: summary, Definition: definition, Source: job.LastGoodSource, Problems: problems, ProblemsCommit: job.ProblemsCommit}, nil
+}
+
+// folderSpellingWarnings are the warnings of a job whose file spells one of its
+// folders differently from another job's file (see yumsync.FolderNameConflicts).
+func (s *server) folderSpellingWarnings(ctx context.Context, jobSourceID int64) (spec.Problems, error) {
+	folders, err := store.ListFolders(ctx, s.Pool)
+	if err != nil {
+		return nil, err
+	}
+	jobs, err := store.ListJobSources(ctx, s.Pool)
+	if err != nil {
+		return nil, err
+	}
+	conflicts, err := yumsync.FolderNameConflicts(folders, jobs)
+	if err != nil {
+		return nil, err
+	}
+	return conflicts[jobSourceID], nil
 }
 
 // respondDetail writes the job source id, or 404 when it does not exist.

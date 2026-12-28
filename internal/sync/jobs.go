@@ -83,7 +83,7 @@ const noInventoryMessage = "no active inventory yet"
 // another folder; see SyncJobAcceptingMove.
 func (e *Engine) SyncJob(ctx context.Context, jobSourceID int64) error {
 	return e.withLock(ctx, func(ctx context.Context) error {
-		return e.syncJob(ctx, jobSourceID, nil, &FolderMove{})
+		return e.syncJobAndAlign(ctx, jobSourceID, nil, &FolderMove{})
 	})
 }
 
@@ -118,9 +118,21 @@ type FolderMove struct {
 func (e *Engine) SyncJobAcceptingMove(ctx context.Context, jobSourceID int64, accept MoveAcceptance) (FolderMove, error) {
 	var outcome FolderMove
 	err := e.withLock(ctx, func(ctx context.Context) error {
-		return e.syncJob(ctx, jobSourceID, &accept, &outcome)
+		return e.syncJobAndAlign(ctx, jobSourceID, &accept, &outcome)
 	})
 	return outcome, err
+}
+
+// syncJobAndAlign is syncJob followed by the alignment of folder names, which
+// a file read here (or an accepted move) may have changed.
+func (e *Engine) syncJobAndAlign(ctx context.Context, jobSourceID int64, accept *MoveAcceptance, outcome *FolderMove) error {
+	if err := e.syncJob(ctx, jobSourceID, accept, outcome); err != nil {
+		return err
+	}
+	if err := e.alignFolderNames(ctx); err != nil {
+		return fmt.Errorf("align folder names: %w", err)
+	}
+	return nil
 }
 
 // syncJob is SyncJob without the lock; the caller must hold it. outcome is
