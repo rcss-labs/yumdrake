@@ -53,20 +53,13 @@ const (
 	finalJobReadFailures = 3
 )
 
-// Progress marks of a step, in order. A job has only "s".
+// Progress marks of a step, in order. A job has only "s" and "e".
 const (
 	markStarted  = "s" // the start was announced
 	markEnded    = "e" // the end was announced
 	markCopied   = "c" // the log was copied (or there is none to copy)
 	partialSplit = "."
 )
-
-// partialCopy says how far the copy of one step's log got, so a restart goes
-// on after those lines.
-type partialCopy struct {
-	Key   string `json:"key"`
-	Lines int    `json:"lines"`
-}
 
 // logPass is the result of one reading of the jobs.
 type logPass struct {
@@ -137,7 +130,13 @@ func (l *leg) interrupted() bool {
 // it does not stop for a cancel or the timeout and stops copying at deadline.
 func (l *leg) syncLogs(runID int64, final bool, deadline time.Time) logPass {
 	var pass logPass
-	jobs, err := l.cl.WorkflowRunJobs(l.ctx, l.plan.Repo, runID)
+	ctx := l.ctx
+	if final {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(l.ctx, max(deadline.Sub(l.x.d.Clock.Now()), time.Second))
+		defer cancel()
+	}
+	jobs, err := l.cl.WorkflowRunJobs(ctx, l.plan.Repo, runID)
 	if err != nil {
 		pass.jobsErr = err
 		var limited *github.RateLimitError
@@ -157,13 +156,14 @@ func (l *leg) syncLogs(runID int64, final bool, deadline time.Time) logPass {
 		if job.ID <= 0 {
 			continue
 		}
-		if job.Status != "queued" && job.Status != "" && l.cp.Progress[strconv.FormatInt(job.ID, 10)] == "" {
+		jobKey := strconv.FormatInt(job.ID, 10)
+		if job.Status != "queued" && job.Status != "" && job.Conclusion != "skipped" && l.cp.Progress[jobKey] == "" {
 			text := "Job " + labels[i] + " started"
 			if job.HTMLURL != "" {
 				text += ": " + job.HTMLURL
 			}
 			l.env.Log("info", text)
-			l.mark(strconv.FormatInt(job.ID, 10), markStarted)
+			l.mark(jobKey, markStarted)
 		}
 		steps := append([]github.WorkflowJobStep(nil), job.Steps...)
 		sort.SliceStable(steps, func(a, b int) bool { return steps[a].Number < steps[b].Number })
@@ -175,6 +175,11 @@ func (l *leg) syncLogs(runID int64, final bool, deadline time.Time) logPass {
 		}
 		if pass.stopped {
 			break
+		}
+		if job.Status == "completed" && l.cp.Progress[jobKey] != markEnded {
+			level, conclusion := conclusionLevel(job.Conclusion)
+			l.env.Log(level, "Job "+labels[i]+": "+conclusion)
+			l.mark(jobKey, markEnded)
 		}
 	}
 	l.save()
@@ -218,7 +223,7 @@ func (l *leg) handleStep(pass *logPass, job github.WorkflowJob, jobLabel string,
 	switch l.copyLog(job, name, step, key, final, deadline, &pass.retryAfter) {
 	case copyDone:
 		delete(l.retries, key)
-		l.cp.Partial = nil
+		delete(l.cp.Partial, key)
 		l.mark(key, markCopied)
 	case copyLater:
 		pass.pending++
@@ -237,19 +242,23 @@ func (l *leg) handleStep(pass *logPass, job github.WorkflowJob, jobLabel string,
 	}
 }
 
-func (l *leg) announceEnd(name string, step github.WorkflowJobStep) {
-	conclusion := step.Conclusion
-	level := "info"
+// conclusionLevel is the log level and the word for how a job or step ended.
+func conclusionLevel(conclusion string) (level, word string) {
 	switch conclusion {
 	case "success":
-		level = "ok"
+		return "ok", conclusion
 	case "failure", "startup_failure":
-		level = "error"
+		return "error", conclusion
 	case "cancelled", "timed_out", "action_required":
-		level = "warn"
+		return "warn", conclusion
 	case "":
-		conclusion = "completed"
+		return "info", "completed"
 	}
+	return "info", conclusion
+}
+
+func (l *leg) announceEnd(name string, step github.WorkflowJobStep) {
+	level, conclusion := conclusionLevel(step.Conclusion)
 	text := name + ": " + conclusion
 	if conclusion != "skipped" && !step.StartedAt.IsZero() && !step.CompletedAt.IsZero() && !step.CompletedAt.Before(step.StartedAt) {
 		text += " (" + formatDuration(step.CompletedAt.Sub(step.StartedAt)) + ")"
@@ -297,7 +306,10 @@ type logEntry struct {
 func (l *leg) copyLog(job github.WorkflowJob, name string, step github.WorkflowJobStep, key string, final bool, deadline time.Time, retryAfter *time.Duration) copyResult {
 	timeout := stepLogTimeout
 	if final {
-		timeout = finalLogBudget
+		// All steps share the time that is left at the end of the leg.
+		if timeout = deadline.Sub(l.x.d.Clock.Now()); timeout <= 0 {
+			return copyLater
+		}
 	}
 	ctx, cancel := context.WithTimeout(l.ctx, timeout)
 	defer cancel()
@@ -315,10 +327,7 @@ func (l *leg) copyLog(job github.WorkflowJob, name string, step github.WorkflowJ
 	}
 	defer func() { _ = body.Close() }()
 
-	skip := 0 // lines of this log an earlier attempt already wrote
-	if p := l.cp.Partial; p != nil && p.Key == key {
-		skip = p.Lines
-	}
+	skip := l.cp.Partial[key] // lines of this log an earlier try already wrote
 	written := skip
 	limited := &io.LimitedReader{R: body, N: maxLogBytes + 1}
 	reader := bufio.NewReaderSize(limited, 4096)
@@ -343,7 +352,10 @@ func (l *leg) copyLog(job github.WorkflowJob, name string, step github.WorkflowJ
 			}
 		}
 		chunk, chunkSize = chunk[:0], 0
-		l.cp.Partial = &partialCopy{Key: key, Lines: written}
+		if l.cp.Partial == nil {
+			l.cp.Partial = map[string]int{}
+		}
+		l.cp.Partial[key] = written
 		l.dirty = true
 		l.save()
 		if _, known := l.backlog(); !known {
@@ -543,7 +555,7 @@ func (l *leg) giveUp(jobs []github.WorkflowJob) {
 				continue
 			}
 			text := fmt.Sprintf("The log of %s / %s could not be read", labels[i], step.Name)
-			if p := l.cp.Partial; p != nil && p.Key == key {
+			if l.cp.Partial[key] > 0 {
 				text += " to the end"
 			}
 			l.env.Log("warn", text+"; see it on GitHub: "+job.HTMLURL)

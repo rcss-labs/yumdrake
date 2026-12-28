@@ -142,12 +142,13 @@ type checkpoint struct {
 	// timeout again.
 	FollowStarted time.Time `json:"follow_started"`
 	// Progress says what of the run's jobs and steps is in the log: a job's id
-	// maps to "s" (its start was announced); "<job id>.<step number>" maps to
+	// maps to "s" (its start was announced) or "e" (its end was); "<job id>.<step number>" maps to
 	// "s" (started), "e" (ended) or "c" (its log was copied). Checkpoints from
 	// before the logs were copied have none, which reads as nothing logged.
 	Progress map[string]string `json:"log_progress,omitempty"`
-	// Partial is the copy of one step's log that was under way.
-	Partial *partialCopy `json:"log_partial,omitempty"`
+	// Partial is how many lines of a step's log were written when its copy broke
+	// off, by the step's key, so the next try or a restart goes on after them.
+	Partial map[string]int `json:"log_partial,omitempty"`
 }
 
 type executor struct{ d Deps }
@@ -468,7 +469,7 @@ func (l *leg) follow(runID int64, link string) queue.Outcome {
 				l.env.Log("error", "GitHub could not be asked to cancel the run: "+resolve.ErrorDetail("cancelling the run", err))
 				short += " (the cancel request failed: the run may still be going)"
 			}
-			l.finishLogs(runID)
+			_, _ = l.finishLogs(runID) // the outcome is decided
 			return end("failed", short, link)
 		}
 		run, err := l.cl.GetWorkflowRun(l.ctx, l.plan.Repo, runID)
@@ -522,7 +523,7 @@ func (l *leg) cancelRun(runID int64, link, short, logLine, state string) queue.O
 		l.env.Log("error", "GitHub could not be asked to cancel the run: "+resolve.ErrorDetail("cancelling the run", err))
 		short += " (the cancel request failed: the run may still be going)"
 	}
-	l.finishLogs(runID)
+	_, _ = l.finishLogs(runID) // the outcome is decided
 	return end(state, short, link)
 }
 

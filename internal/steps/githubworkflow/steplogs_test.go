@@ -490,7 +490,7 @@ func TestACheckpointFromBeforeLogsWereCopiedStillDecodesAndTheLogsAreCopied(t *t
 func TestACopyThatWasCutByARestartContinuesAfterTheLinesAlreadyWritten(t *testing.T) {
 	f := newFixture(t, completed("success"))
 	f.env.Resumed = []byte(fmt.Sprintf(`{"run_id":4001,"url":%q,"follow_started":"2026-12-28T12:00:00Z",`+
-		`"log_progress":{"%d":"s","%d.1":"e"},"log_partial":{"key":"%d.1","lines":600}}`, runLink, jobA, jobA, jobA))
+		`"log_progress":{"%d":"s","%d.1":"e"},"log_partial":{"%d.1":600}}`, runLink, jobA, jobA, jobA))
 	f.clock.t = at(30)
 	f.gh.jobs = []github.WorkflowJob{job(jobA, "restore", "completed", "success", doneStep(1, "Build", "success", 0, 5))}
 	var rows []string
@@ -517,7 +517,7 @@ func TestTheCheckpointRecordsWhatWasAnnouncedAndCopied(t *testing.T) {
 		t.Fatal(err)
 	}
 	progress, _ := cp["log_progress"].(map[string]any)
-	if progress[fmt.Sprint(jobA)] != "s" || progress[fmt.Sprintf("%d.1", jobA)] != "c" {
+	if progress[fmt.Sprint(jobA)] != "e" || progress[fmt.Sprintf("%d.1", jobA)] != "c" {
 		t.Errorf("checkpoint = %s", f.env.Resumed)
 	}
 	if cp["log_partial"] != nil {
@@ -614,3 +614,79 @@ func TestMoreThanAHundredJobsAndJobsWithTheSameNameAreEachCopiedOnce(t *testing.
 }
 
 func head(text string) string { return text[:min(len(text), 400)] }
+
+func TestAJobThatEndsIsAnnouncedOnceWithItsConclusion(t *testing.T) {
+	f := newFixture(t, running(), running(), completed("failure"))
+	f.gh.jobs = []github.WorkflowJob{
+		job(jobA, "build", "completed", "failure", doneStep(1, "Compile", "failure", 0, 5)),
+		job(jobB, "deploy", "completed", "skipped"),
+	}
+	f.gh.logAt = map[string]func(int) (io.Reader, error){stepKey(jobA, 1): logOf(ghLog("broken"))}
+	f.run()
+	if got := f.lines("Job build: failure"); len(got) != 1 || got[0].Level != "error" {
+		t.Errorf("end of the failed job = %+v, want one error line", got)
+	}
+	if got := f.lines("Job deploy"); len(got) != 1 || got[0].Text != "Job deploy: skipped" {
+		t.Errorf("skipped job = %+v, want only that it was skipped", got)
+	}
+}
+
+// Every step shares the one minute the end of the leg waits for logs, also when each request is slow.
+func TestSlowLogRequestsAtTheEndShareOneMinute(t *testing.T) {
+	f := newFixture(t, completed("success"))
+	var steps []github.WorkflowJobStep
+	f.gh.logAt = map[string]func(int) (io.Reader, error){}
+	for n := 1; n <= 10; n++ {
+		steps = append(steps, doneStep(n, fmt.Sprintf("Step %d", n), "success", n, n+1))
+		f.gh.logAt[stepKey(jobA, n)] = func(int) (io.Reader, error) {
+			_ = f.clock.Sleep(t.Context(), 40*time.Second)
+			return nil, errors.New("timed out")
+		}
+	}
+	f.gh.jobs = []github.WorkflowJob{job(jobA, "build", "completed", "success", steps...)}
+	began := f.clock.Now()
+	f.want(f.run(), "succeeded")
+	if took := f.clock.Now().Sub(began); took > 2*time.Minute {
+		t.Errorf("the end of the leg took %s, want about a minute", took)
+	}
+	if got := f.lines("could not be read"); len(got) != 10 {
+		t.Errorf("warnings = %d, want one for each of the 10 steps", len(got))
+	}
+}
+
+type cutReader struct {
+	r   io.Reader
+	err error
+}
+
+func (c cutReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	if errors.Is(err, io.EOF) {
+		err = c.err
+	}
+	return n, err
+}
+
+// A copy that broke off goes on where it stopped, also when another step was copied in between.
+func TestACopyThatBrokeOffRepeatsNoLineAfterAnotherStepWasCopied(t *testing.T) {
+	f := newFixture(t, running(), running(), running(), completed("success"))
+	f.gh.jobs = []github.WorkflowJob{
+		job(jobA, "build", "in_progress", "", doneStep(1, "Compile", "success", 0, 5)),
+		job(jobB, "test", "in_progress", "", doneStep(1, "Unit", "success", 0, 5)),
+	}
+	f.gh.logAt = map[string]func(int) (io.Reader, error){
+		stepKey(jobA, 1): func(n int) (io.Reader, error) {
+			if n == 1 {
+				return cutReader{strings.NewReader(ghLog("alpha", "beta")), errors.New("connection reset")}, nil
+			}
+			return strings.NewReader(ghLog("alpha", "beta", "gamma")), nil
+		},
+		stepKey(jobB, 1): logOf(ghLog("unit ok")),
+	}
+	f.want(f.run(), "succeeded")
+	for _, word := range []string{"alpha", "beta", "gamma", "unit ok"} {
+		if got := f.lines(word); len(got) != 1 {
+			t.Errorf("%q was logged %d times, want once", word, len(got))
+		}
+	}
+}
