@@ -219,6 +219,18 @@ func (w *Writer) Flush(ctx context.Context, legID int64) error {
 	return w.flushLeg(ctx, legID, lb)
 }
 
+// Queued is how many lines of the leg wait to be stored. A step that writes
+// many lines reads it to stay well below the queue's limit (see
+// WithQueueLimit), because a refused line stops the leg.
+func (w *Writer) Queued(legID int64) int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if lb := w.legs[legID]; lb != nil {
+		return len(lb.queue)
+	}
+	return 0
+}
+
 // Close stops the background flushing and stores what is still queued.
 func (w *Writer) Close(ctx context.Context) error {
 	w.mu.Lock()

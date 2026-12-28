@@ -104,6 +104,16 @@ type Env interface {
 	CancelRequested(ctx context.Context) bool
 }
 
+// LogBacklogger is implemented by an Env that can say how many of the leg's log
+// lines wait to be stored. A step that writes many lines at once checks for it
+// (with a type assertion) and waits while the backlog is high, because a leg
+// whose queue is full for 5 seconds is stopped.
+type LogBacklogger interface {
+	// LogBacklog returns the number of waiting lines; known is false when the
+	// log cannot say.
+	LogBacklog() (lines int, known bool)
+}
+
 // fnMayHaveApplied reports whether an error from Do's fn leaves the change in
 // doubt: fn said so (ErrMaybeApplied), or the leg's context ended (lease lost
 // or shutdown), or fn itself was cut by a cancellation or deadline.
@@ -146,6 +156,15 @@ func (e *legEnv) Log(level, text string) {
 			}
 		})
 	}
+}
+
+// LogBacklog implements LogBacklogger when the sink can count its queue.
+func (e *legEnv) LogBacklog() (int, bool) {
+	counter, ok := e.sink.(interface{ Queued(legID int64) int })
+	if !ok {
+		return 0, false
+	}
+	return counter.Queued(e.leg.ID), true
 }
 
 func (e *legEnv) Resume(v any) (bool, error) {

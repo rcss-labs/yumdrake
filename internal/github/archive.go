@@ -88,10 +88,8 @@ func (c *Client) ListBranches(ctx context.Context, repo string) ([]string, error
 // caller closes it. Only a full commit id is accepted, so the bytes cannot
 // change between planning and running.
 //
-// GitHub answers the API request with a redirect to a pre-signed codeload URL.
-// That hop is followed here, never by the HTTP client, and the Authorization
-// header is not sent on it: the signed URL needs no credential, and Go would
-// forward the header to any host that shares the API host's name.
+// GitHub answers the API request with a redirect to a pre-signed codeload URL;
+// see openRedirected for how that hop is followed.
 func (c *Client) OpenArchive(ctx context.Context, repo, sha string) (io.ReadCloser, error) {
 	rp, err := repoPath(repo)
 	if err != nil {
@@ -100,16 +98,23 @@ func (c *Client) OpenArchive(ctx context.Context, repo, sha string) (io.ReadClos
 	if !commitSHAPattern.MatchString(sha) {
 		return nil, fmt.Errorf("github: %q is not a full commit id", sha)
 	}
+	return c.openRedirected(ctx, rp+"/tarball/"+sha, "archive download")
+}
+
+// openRedirected sends one GET to the API and returns the body of the answer,
+// following one redirect to a pre-signed address by hand. The Authorization
+// header goes to the API only, and no error or log line names the signed
+// address, which is a credential. The caller closes the body.
+func (c *Client) openRedirected(ctx context.Context, path, downloadLabel string) (io.ReadCloser, error) {
 	auth, err := c.authorization(ctx)
 	if err != nil {
 		return nil, err
 	}
-	// No overall timeout: an archive can be large, and the context bounds the call.
+	// No overall timeout: a download can be large, and the context bounds the call.
 	hc := *c.hc
 	hc.Timeout = 0
 	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
-	path := rp + "/tarball/" + sha
 	label := "github: GET " + path
 	resp, err := c.getStream(ctx, &hc, c.base+path, auth, label)
 	if err != nil {
@@ -122,9 +127,14 @@ func (c *Client) OpenArchive(ctx context.Context, repo, sha string) (io.ReadClos
 		if err != nil || (target.Scheme != "http" && target.Scheme != "https") {
 			return nil, errors.New(label + ": the redirect could not be followed")
 		}
-		resp, err = c.getStream(ctx, &hc, target.String(), "", label+" (archive download)")
+		download := label + " (" + downloadLabel + ")"
+		resp, err = c.getStream(ctx, &hc, target.String(), "", download)
 		if err != nil {
-			return nil, err
+			// The transport's words name the signed host: say only that it failed.
+			if ctx.Err() != nil {
+				return nil, fmt.Errorf("%s: request failed: %w", download, ctx.Err())
+			}
+			return nil, errors.New(download + ": request failed")
 		}
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {

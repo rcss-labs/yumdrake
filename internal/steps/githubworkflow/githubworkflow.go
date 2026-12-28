@@ -19,7 +19,14 @@
 // reach the address, which is built from the repository, workflow and ref of
 // the plan.
 //
-// GitHub permissions used: Actions read and write on the repository.
+// While it waits, the leg copies what the run's jobs and steps printed into its
+// log (steplogs.go): the start and end of each job and step as they happen, and
+// the log of each step as soon as it is completed, at most 10,000 lines a step.
+// Only the run attempt the leg began with is followed. A problem with the logs
+// is a line in the log and never changes the outcome.
+//
+// GitHub permissions used: Actions read and write on the repository (write to
+// start and cancel; read for the run, its jobs and the logs of its steps).
 package githubworkflow
 
 import (
@@ -27,6 +34,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strconv"
 	"strings"
 	"time"
@@ -87,6 +95,7 @@ type Client interface {
 	GetWorkflowRun(ctx context.Context, repo string, runID int64) (github.WorkflowRun, error)
 	WorkflowRunJobs(ctx context.Context, repo string, runID int64) ([]github.WorkflowJob, error)
 	CancelWorkflowRun(ctx context.Context, repo string, runID int64) error
+	OpenWorkflowStepLog(ctx context.Context, repo string, jobID int64, step int) (io.ReadCloser, error)
 }
 
 // Deps are what the executor needs from the outside.
@@ -132,6 +141,14 @@ type checkpoint struct {
 	// FollowStarted is when the wait began, so a restart does not begin the
 	// timeout again.
 	FollowStarted time.Time `json:"follow_started"`
+	// Progress says what of the run's jobs and steps is in the log: a job's id
+	// maps to "s" (its start was announced) or "e" (its end was); "<job id>.<step number>" maps to
+	// "s" (started), "e" (ended) or "c" (its log was copied). Checkpoints from
+	// before the logs were copied have none, which reads as nothing logged.
+	Progress map[string]string `json:"log_progress,omitempty"`
+	// Partial is how many lines of a step's log were written when its copy broke
+	// off, by the step's key, so the next try or a restart goes on after them.
+	Partial map[string]int `json:"log_partial,omitempty"`
 }
 
 type executor struct{ d Deps }
@@ -157,6 +174,13 @@ type leg struct {
 	timeout time.Duration
 	// started is when the wait for the run began (the first attempt's).
 	started time.Time
+
+	// cp is what is recorded for a restart; see checkpoint.
+	cp         checkpoint
+	dirty      bool // cp changed and is not saved
+	saveWarned bool
+	jobsWarned bool
+	retries    map[string]*retry
 }
 
 func end(state, short, detail string) queue.Outcome {
@@ -165,7 +189,7 @@ func end(state, short, detail string) queue.Outcome {
 
 // Execute runs the step for one service.
 func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claimed) queue.Outcome {
-	l := &leg{x: x, ctx: ctx, env: env, task: task, timeout: spec.DefaultWorkflowTimeout}
+	l := &leg{x: x, ctx: ctx, env: env, task: task, timeout: spec.DefaultWorkflowTimeout, retries: map[string]*retry{}}
 	if task.Step != nil && task.Step.Timeout > 0 {
 		l.timeout = min(task.Step.Timeout, spec.MaxWorkflowTimeout)
 	}
@@ -184,10 +208,12 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 	var cp checkpoint
 	if found, err := env.Resume(&cp); err == nil && found && cp.RunID > 0 {
 		env.Log("info", "Continuing with the workflow run an earlier attempt recorded.")
+		l.cp = cp
 		l.started = cp.FollowStarted
 		if l.started.IsZero() {
 			l.started = x.d.Clock.Now()
 		}
+		l.cp.FollowStarted = l.started
 		return l.follow(cp.RunID, cp.URL)
 	}
 	ops, err := env.Ops(ctx)
@@ -204,7 +230,8 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 		return *out
 	}
 	l.started = began
-	if err := env.Checkpoint(ctx, checkpoint{RunID: runID, URL: link, FollowStarted: began}); err != nil {
+	l.cp = checkpoint{RunID: runID, URL: link, FollowStarted: began}
+	if err := env.Checkpoint(ctx, l.cp); err != nil {
 		// A restart reads the id from the start record instead.
 		env.Log("warn", "The run could not be recorded for a restart; the start record holds its id.")
 	}
@@ -434,7 +461,7 @@ func (l *leg) follow(runID int64, link string) queue.Outcome {
 			if errors.Is(err, github.ErrRunNotCancellable) {
 				// It finished while we were deciding: judge what it did.
 				if run, readErr := l.cl.GetWorkflowRun(l.ctx, l.plan.Repo, runID); readErr == nil && run.Status == "completed" {
-					return l.judge(runID, run, link)
+					return l.judgeFinished(runID, run, link)
 				}
 			}
 			short := fmt.Sprintf("the workflow run did not finish within %s: GitHub was asked to cancel it", l.timeout)
@@ -442,6 +469,7 @@ func (l *leg) follow(runID int64, link string) queue.Outcome {
 				l.env.Log("error", "GitHub could not be asked to cancel the run: "+resolve.ErrorDetail("cancelling the run", err))
 				short += " (the cancel request failed: the run may still be going)"
 			}
+			_, _ = l.finishLogs(runID) // the outcome is decided
 			return end("failed", short, link)
 		}
 		run, err := l.cl.GetWorkflowRun(l.ctx, l.plan.Repo, runID)
@@ -458,7 +486,7 @@ func (l *leg) follow(runID int64, link string) queue.Outcome {
 				wait = limited.RetryAfter
 			}
 		case run.Status == "completed":
-			return l.judge(runID, run, link)
+			return l.judgeFinished(runID, run, link)
 		default:
 			failures = 0
 			if run.Status != status {
@@ -467,6 +495,14 @@ func (l *leg) follow(runID int64, link string) queue.Outcome {
 			}
 			if link == "" {
 				link = run.HTMLURL
+			}
+			if jobsStarted(run.Status) {
+				// Log problems are lines in the log; they never count as failed polls.
+				pass := l.syncLogs(runID, false, time.Time{})
+				wait = max(wait, pass.retryAfter)
+				if pass.stopped {
+					continue // a cancel or the timeout: the top of the loop deals with it
+				}
 			}
 		}
 		if err := l.x.d.Clock.Sleep(l.ctx, wait); err != nil {
@@ -487,14 +523,31 @@ func (l *leg) cancelRun(runID int64, link, short, logLine, state string) queue.O
 		l.env.Log("error", "GitHub could not be asked to cancel the run: "+resolve.ErrorDetail("cancelling the run", err))
 		short += " (the cancel request failed: the run may still be going)"
 	}
+	_, _ = l.finishLogs(runID) // the outcome is decided
 	return end(state, short, link)
 }
 
 // failedJobConclusions are the conclusions of a job that count as failing.
 var failedJobConclusions = map[string]bool{"failure": true, "timed_out": true, "cancelled": true, "startup_failure": true, "action_required": true}
 
-// judge decides the outcome of a finished run: only success passes.
-func (l *leg) judge(runID int64, run github.WorkflowRun, link string) queue.Outcome {
+// jobsStarted says whether a run in this status can have jobs worth reading.
+func jobsStarted(status string) bool {
+	switch status {
+	case "queued", "requested", "waiting", "pending", "":
+		return false
+	}
+	return true
+}
+
+// judgeFinished copies the logs that are left, then judges the finished run.
+func (l *leg) judgeFinished(runID int64, run github.WorkflowRun, link string) queue.Outcome {
+	jobs, jobsErr := l.finishLogs(runID)
+	return l.judge(runID, run, link, jobs, jobsErr)
+}
+
+// judge decides the outcome of a finished run: only success passes. jobs is
+// what the last reading of the run's jobs gave, for the names of failed jobs.
+func (l *leg) judge(runID int64, run github.WorkflowRun, link string, jobs []github.WorkflowJob, jobsErr error) queue.Outcome {
 	if link == "" {
 		link = run.HTMLURL
 	}
@@ -509,9 +562,8 @@ func (l *leg) judge(runID int64, run github.WorkflowRun, link string) queue.Outc
 		short = "the workflow run finished without a conclusion, which is not success"
 	}
 	detail := "run: " + link
-	jobs, err := l.cl.WorkflowRunJobs(l.ctx, l.plan.Repo, runID)
-	if err != nil {
-		l.env.Log("warn", "Could not read the jobs of the run: "+resolve.ErrorDetail("reading the jobs", err))
+	if jobsErr != nil {
+		l.env.Log("warn", "Could not read the jobs of the run: "+resolve.ErrorDetail("reading the jobs", jobsErr))
 	} else {
 		var names []string
 		for _, job := range jobs {

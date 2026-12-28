@@ -178,6 +178,15 @@ A `helm-diff`, `helm-upgrade`, `helm-rollback` or `helm-uninstall` step runs Hel
 - **Who can change what.** Whoever can write a job file can run Helm with the role of its run location. Protect job files as you protect the code that deploys, name only run locations whose roles you would give to a CI job, and put `approve` on `helm-uninstall` and on each `helm-upgrade` or `helm-rollback` that must be reviewed before it changes a release.
 - **No restore.** Yumdrake does not undo a Helm change. A restore lists the leg as not undone.
 
+## The github-workflow step
+
+A `github-workflow` step copies the logs of the GitHub Actions run into the leg's log in Yumdrake (see [the YAML reference](yaml-reference.md#github-workflow)).
+
+- **Who sees the lines.** Anyone who may see the run's log in Yumdrake (`view_logs`) sees them, also a person who has no access to the repository in GitHub. The lines are stored like any other log line and archived with the run.
+- **Masking.** GitHub hides only the secrets that are registered in GitHub, as `***`. Yumdrake does not hide anything more in these lines. A workflow that prints a secret in another form, or one it never registered, puts it into the run's log. Do not print secrets in a workflow that a Yumdrake step runs.
+- **The credential stays with GitHub.** GitHub answers the request for a step's log with a signed address on another host. Yumdrake follows it without the connection's token. The signed address is never written to a log line or an error.
+- **Bounds.** At most 10,000 lines and 32 MiB of one step's log are read, and a line is cut at 16 KiB.
+
 ## Webhooks of jobs
 
 `notify.webhook` makes the **orchestrator** call an address chosen by whoever writes the job, and the orchestrator sits next to the database, the cache and the internal API. What stops it:
@@ -310,7 +319,7 @@ Yumdrake makes calls only to the services you connect, and sends telemetry only 
 
 | To | What | Why |
 | --- | --- | --- |
-| GitHub (`api.github.com`, or your `YUMDRAKE_GITHUB_API_URL`) | Read requests for the inventory, jobs and env files, with your token | Reading your YAML and config |
+| GitHub (`api.github.com`, or your `YUMDRAKE_GITHUB_API_URL`) | Read requests for the inventory, jobs and env files, with your token. A `github-workflow` step also sends the request that starts the workflow, and reads the run, its jobs and the logs of its steps | Reading your YAML and config, and running a workflow |
 | AWS (STS, ECS, ECR, S3, KMS) | The API calls of discovery and deployment | Planning and deploying |
 | Slack (`slack.com/api`) | Short messages: job title, environment, versions, who, the outcome, failed service names with a short reason, and a link to the run | Notifications, only if you set it up and a job names a channel |
 | Your identity provider | A SAML sign-in request, from the user's browser | SSO, only if you set it up |

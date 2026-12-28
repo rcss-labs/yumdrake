@@ -41,6 +41,9 @@ type Env struct {
 	Outputs map[string]map[string]string
 	// OpsErr, when set, is what Ops returns instead of the operations.
 	OpsErr error
+	// Backlog, when set, is what LogBacklog reports: how many lines wait to be
+	// stored. Left nil, the Env cannot say.
+	Backlog func() int
 
 	mu     sync.Mutex
 	lines  []Line
@@ -202,4 +205,12 @@ func (e *Env) do(ctx context.Context, name, key string, intent any, fn func() (a
 	}
 	e.PresetOps[index].State, e.PresetOps[index].Result = "done", resultJSON
 	return e.PresetOps[index], nil
+}
+
+// LogBacklog reports Backlog; known is false when it is not set.
+func (e *Env) LogBacklog() (lines int, known bool) {
+	if e.Backlog == nil {
+		return 0, false
+	}
+	return e.Backlog(), true
 }
