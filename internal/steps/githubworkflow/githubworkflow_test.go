@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"sync"
 	"testing"
@@ -77,9 +78,20 @@ type fakeGitHub struct {
 
 	jobs    []github.WorkflowJob
 	jobsErr error
+	// jobsAt, when set, is what the nth read of the jobs (1-based) answers.
+	jobsAt   func(n int) ([]github.WorkflowJob, error)
+	jobReads int
+
+	// logAt answers the nth request (1-based) for the log of "<job id>/<step number>";
+	// a step without an entry has no log (404).
+	logAt    map[string]func(n int) (io.Reader, error)
+	logReads map[string]int
+	logOrder []string
 
 	cancels   []int64
 	cancelErr error
+	// onCancel, when set, runs when GitHub is asked to cancel the run.
+	onCancel func()
 }
 
 func (g *fakeGitHub) ActorLogin(context.Context) (string, error) { return g.actor, g.actorErr }
@@ -125,13 +137,42 @@ func (g *fakeGitHub) GetWorkflowRun(_ context.Context, r string, id int64) (gith
 }
 
 func (g *fakeGitHub) WorkflowRunJobs(context.Context, string, int64) ([]github.WorkflowJob, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.jobReads++
+	if g.jobsAt != nil {
+		return g.jobsAt(g.jobReads)
+	}
 	return g.jobs, g.jobsErr
+}
+
+func (g *fakeGitHub) OpenWorkflowStepLog(_ context.Context, _ string, jobID int64, step int) (io.ReadCloser, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	key := fmt.Sprintf("%d/%d", jobID, step)
+	if g.logReads == nil {
+		g.logReads = map[string]int{}
+	}
+	g.logReads[key]++
+	g.logOrder = append(g.logOrder, key)
+	answer, ok := g.logAt[key]
+	if !ok {
+		return nil, fmt.Errorf("github: GET step log: %w", github.ErrNotFound)
+	}
+	body, err := answer(g.logReads[key])
+	if err != nil {
+		return nil, err
+	}
+	return io.NopCloser(body), nil
 }
 
 func (g *fakeGitHub) CancelWorkflowRun(_ context.Context, _ string, id int64) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.cancels = append(g.cancels, id)
+	if g.onCancel != nil {
+		g.onCancel()
+	}
 	return g.cancelErr
 }
 

@@ -87,10 +87,22 @@ type WorkflowRun struct {
 
 // WorkflowJob is one job of a run.
 type WorkflowJob struct {
+	ID         int64
 	Name       string
 	Status     string
 	Conclusion string
 	HTMLURL    string
+	Steps      []WorkflowJobStep
+}
+
+// WorkflowJobStep is one step of a job.
+type WorkflowJobStep struct {
+	Number      int
+	Name        string
+	Status      string
+	Conclusion  string
+	StartedAt   time.Time
+	CompletedAt time.Time
 }
 
 var workflowFilePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,254}\.ya?ml$`)
@@ -459,17 +471,31 @@ func (c *Client) WorkflowRunJobs(ctx context.Context, repo string, runID int64) 
 		}
 		var resp struct {
 			Jobs []struct {
+				ID         int64  `json:"id"`
 				Name       string `json:"name"`
 				Status     string `json:"status"`
 				Conclusion string `json:"conclusion"`
 				HTMLURL    string `json:"html_url"`
+				Steps      []struct {
+					Number      int       `json:"number"`
+					Name        string    `json:"name"`
+					Status      string    `json:"status"`
+					Conclusion  string    `json:"conclusion"`
+					StartedAt   time.Time `json:"started_at"`
+					CompletedAt time.Time `json:"completed_at"`
+				} `json:"steps"`
 			} `json:"jobs"`
 		}
 		if err := json.Unmarshal(body, &resp); err != nil {
 			return nil, errors.New("github: jobs response could not be decoded")
 		}
 		for _, job := range resp.Jobs {
-			jobs = append(jobs, WorkflowJob{Name: job.Name, Status: job.Status, Conclusion: job.Conclusion, HTMLURL: job.HTMLURL})
+			item := WorkflowJob{ID: job.ID, Name: job.Name, Status: job.Status, Conclusion: job.Conclusion, HTMLURL: job.HTMLURL}
+			for _, step := range job.Steps {
+				item.Steps = append(item.Steps, WorkflowJobStep{Number: step.Number, Name: step.Name, Status: step.Status,
+					Conclusion: step.Conclusion, StartedAt: step.StartedAt, CompletedAt: step.CompletedAt})
+			}
+			jobs = append(jobs, item)
 		}
 		if len(resp.Jobs) < 100 {
 			break
@@ -494,4 +520,24 @@ func (c *Client) CancelWorkflowRun(ctx context.Context, repo string, runID int64
 		return fmt.Errorf("github: POST %s/cancel: %w", path, ErrRunNotCancellable)
 	}
 	return err
+}
+
+// OpenWorkflowStepLog opens the plain text log of one step of a job for
+// streaming; the caller closes it. GitHub has the log once the step is
+// completed, even while the job runs; before that, and for a step that never
+// ran, the answer is ErrNotFound. The text is GitHub's own: it can hold
+// anything the workflow printed, so the caller bounds how much it reads.
+//
+// GitHub answers with a redirect to a signed address on another host. That
+// hop is followed without the Authorization header, and no error names it.
+func (c *Client) OpenWorkflowStepLog(ctx context.Context, repo string, jobID int64, step int) (io.ReadCloser, error) {
+	rp, err := repoPath(repo)
+	if err != nil {
+		return nil, err
+	}
+	if jobID <= 0 || step <= 0 {
+		return nil, errors.New("github: job id and step number must be positive")
+	}
+	path := rp + "/actions/jobs/" + strconv.FormatInt(jobID, 10) + "/steps/" + strconv.Itoa(step) + "/logs"
+	return c.openRedirected(ctx, path, "log download")
 }
