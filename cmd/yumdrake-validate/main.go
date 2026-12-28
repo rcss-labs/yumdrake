@@ -25,6 +25,8 @@ const usageText = `usage: yumdrake-validate <inventory-dir> [--job <file>]...
 
 Check accounts.yaml, services/*.yaml and any job files.
 Prints problems as file:line: message on stderr and a summary on stdout.
+Job files that spell one folder differently (for example Preprod and PreProd)
+are reported as warnings; a warning does not change the exit code.
 Exit 0 when valid, 1 when problems are found, 2 on a usage error.
 
 Use -h to show this text.
@@ -71,12 +73,22 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 	inv, loadedJobs, problems := spec.LoadDir(positional[0], jobs)
 	for _, problem := range problems {
-		_, _ = fmt.Fprintln(stderr, spec.Problems{problem}.Error())
+		line := spec.Problems{problem}.Error()
+		if problem.Warning {
+			line = "warning: " + line
+		}
+		_, _ = fmt.Fprintln(stderr, line)
 	}
-	if len(problems) > 0 {
-		_, _ = fmt.Fprintf(stdout, "FAILED: %d problems\n", len(problems))
+	// A warning does not fail the check: the server accepts such a file too.
+	warnings := len(problems) - len(problems.WithoutWarnings())
+	if failures := len(problems) - warnings; failures > 0 {
+		_, _ = fmt.Fprintf(stdout, "FAILED: %d problems\n", failures)
 		return exitProblem
 	}
-	_, _ = fmt.Fprintf(stdout, "OK: %d environments, %d services, %d jobs\n", len(inv.Environments), len(inv.Services), len(loadedJobs))
+	summary := fmt.Sprintf("OK: %d environments, %d services, %d jobs", len(inv.Environments), len(inv.Services), len(loadedJobs))
+	if warnings > 0 {
+		summary += fmt.Sprintf(" (%d warnings)", warnings)
+	}
+	_, _ = fmt.Fprintln(stdout, summary)
 	return exitOK
 }

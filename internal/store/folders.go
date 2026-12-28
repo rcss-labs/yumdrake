@@ -284,3 +284,28 @@ func LocateFolderPath(folders []Folder, names []string) (named, nearest int64) {
 	}
 	return 0, parent
 }
+
+// RenameFolder changes the capitals of a folder's name. It does nothing (and
+// reports false) unless name equals the stored name ignoring case and differs
+// from it, so a sibling's name can never be taken. It returns the old name. It
+// holds the folder-tree lock.
+func RenameFolder(ctx context.Context, db DBTX, id int64, name string) (old string, renamed bool, err error) {
+	err = inFolderTx(ctx, db, func(tx DBTX) error {
+		scanErr := tx.QueryRow(ctx,
+			`WITH before AS (
+			     SELECT id, name FROM folders WHERE id = $1 AND lower(name) = lower($2) AND name <> $2 FOR UPDATE)
+			 UPDATE folders SET name = $2 FROM before WHERE folders.id = before.id RETURNING before.name`,
+			id, name).Scan(&old)
+		switch {
+		case scanErr == nil:
+			renamed = true
+		case !errors.Is(mapError(scanErr), ErrNotFound):
+			return scanErr
+		}
+		return nil
+	})
+	if err != nil {
+		return "", false, fmt.Errorf("rename folder: %w", err)
+	}
+	return old, renamed, nil
+}

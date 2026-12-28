@@ -550,7 +550,7 @@ folder: Shop
 | `title:` | The text people see in the web application. Write it for a person. |
 | `folder:` | The folder the job is shown in. A single name such as `Shop`, or a path such as `Shop/Payments`, up to 8 levels. Yumdrake reads it when the job is registered and keeps the job there; if you change it later, the job stays put and its page shows a notice until someone who may manage jobs in both folders presses Re-read from GitHub. |
 
-You do not create folders anywhere. Yumdrake creates a folder the first time a job is registered into it. If you change the line later, the job stays where it is until someone who may manage jobs in both folders presses Re-read from GitHub on the job page.
+You do not create folders anywhere. Yumdrake creates a folder the first time a job is registered into it. The capitals you write in `folder:` are the ones people see: if you change `Preprod` to `PreProd` in every job file of that folder, the folder is renamed on the next sync. It stays the same folder, so permissions and jobs are not affected. If two files in one folder spell it differently, the folder keeps its name and both jobs show a warning on their page, and in `yumdrake-validate` when you check the files together, until you make the files agree. A warning does not stop the job from running. If you change the line later, the job stays where it is until someone who may manage jobs in both folders presses Re-read from GitHub on the job page.
 
 > **Why is the folder required?** Folders are how permissions are divided. An administrator can let a team run only the jobs in `Shop/Payments`. A job without a folder would belong to nobody, so Yumdrake asks you to decide.
 

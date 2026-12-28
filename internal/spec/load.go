@@ -68,6 +68,7 @@ func LoadDir(inventoryDir string, jobFiles []string) (Inventory, []Job, Problems
 	inventoryValid := len(problems) == 0
 
 	var jobs []Job
+	var jobPaths []string
 	for _, path := range jobFiles {
 		data, err := readFile(path)
 		if err != nil {
@@ -80,7 +81,10 @@ func LoadDir(inventoryDir string, jobFiles []string) (Inventory, []Job, Problems
 			problems = append(problems, ValidateJob(job, inv)...)
 		}
 		jobs = append(jobs, job)
+		jobPaths = append(jobPaths, path)
 	}
+	// Files of one folder that spell it differently are only a warning, as on the server.
+	problems = append(problems, CheckFolderSpellings(jobPaths, jobs)...)
 	return inv, jobs, problems.Sorted()
 }
 

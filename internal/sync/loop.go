@@ -51,6 +51,10 @@ func (e *Engine) syncAll(ctx context.Context) error {
 			}
 		}
 	}
+	// From stored definitions, after every job was read, even when some reads failed.
+	if err := e.alignFolderNames(ctx); err != nil {
+		errs = append(errs, fmt.Errorf("align folder names: %w", err))
+	}
 	return errors.Join(errs...)
 }
 

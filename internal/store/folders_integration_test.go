@@ -192,3 +192,32 @@ func TestSetJobFolderMovesTheJob(t *testing.T) {
 		}
 	}
 }
+
+func TestRenameFolderChangesOnlyTheCapitalsAndKeepsTheFolder(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := newPool(t)
+	backend := newFolder(t, pool, "Backend")
+	payments := mustSubfolder(t, pool, "Payments", backend.ID)
+	mustSubfolder(t, pool, "Billing", backend.ID)
+
+	old, renamed, err := RenameFolder(ctx, pool, payments.ID, "PAYMENTS")
+	if err != nil || !renamed || old != "Payments" {
+		t.Fatalf("RenameFolder = %q, %v, %v; want Payments, true, nil", old, renamed, err)
+	}
+	folders, err := ListFolders(ctx, pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range folders {
+		if f.ID == payments.ID && (f.Name != "PAYMENTS" || f.ParentID != backend.ID) {
+			t.Fatalf("folder after rename = %+v, want name PAYMENTS under Backend, same id", f)
+		}
+	}
+	// Other letters than the stored name, or the same spelling: nothing changes.
+	for _, name := range []string{"Billing", "PAYMENTS", "Other"} {
+		if old, renamed, err := RenameFolder(ctx, pool, payments.ID, name); err != nil || renamed {
+			t.Fatalf("RenameFolder(%q) = %q, %v, %v; want no change", name, old, renamed, err)
+		}
+	}
+}

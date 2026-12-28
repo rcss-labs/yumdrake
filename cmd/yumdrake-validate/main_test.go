@@ -137,3 +137,39 @@ func TestFollowsAnIncludeInTheJobsFolder(t *testing.T) {
 		t.Fatalf("exit code = %d, stderr: %s", code, stderr)
 	}
 }
+
+func TestJobFilesThatSpellAFolderDifferentlyAreReportedButStillPass(t *testing.T) {
+	dir := t.TempDir()
+	original, err := os.ReadFile(filepath.Join(validTree, "jobs", "deploy-backend.yaml")) //nolint:gosec // fixed fixture path
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := filepath.Join(dir, "first.yaml")
+	second := filepath.Join(dir, "second.yaml")
+	text := string(original)
+	if err := os.WriteFile(first, []byte(strings.Replace(text, "folder: Backend", "folder: Backend/Preprod", 1)), 0o600); err != nil { //nolint:gosec // temporary folder
+		t.Fatal(err)
+	}
+	other := strings.Replace(text, "job: deploy-backend", "job: other", 1)
+	if err := os.WriteFile(second, []byte(strings.Replace(other, "folder: Backend", "folder: backend/PreProd", 1)), 0o600); err != nil { //nolint:gosec // temporary folder
+		t.Fatal(err)
+	}
+
+	code, stdout, stderr := runValidate(t, validTree, "--job", first, "--job", second)
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (a warning does not fail); stderr: %s", code, stderr)
+	}
+	for _, want := range []string{"warning", "Backend", "backend", "Preprod", "PreProd", first, second} {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("stderr does not mention %q:\n%s", want, stderr)
+		}
+	}
+	if !strings.HasPrefix(stdout, "OK: ") || !strings.Contains(stdout, "warning") {
+		t.Errorf("stdout = %q, want OK with a warning count", stdout)
+	}
+
+	// One file alone, or files that agree, say nothing.
+	if code, _, stderr := runValidate(t, validTree, "--job", first); code != 0 || stderr != "" {
+		t.Errorf("one file: exit %d, stderr %q", code, stderr)
+	}
+}
