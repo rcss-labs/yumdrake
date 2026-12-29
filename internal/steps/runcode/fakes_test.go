@@ -714,6 +714,29 @@ func (h *harness) recordProducer(path string, kind workspace.Kind, key string, n
 	return name
 }
 
+// writersOfOneFolder adds git-checkout steps that all write path and that the
+// step under test needs, each needing the one before it when chained. Only
+// those in ran have a result, all for the content now in the workspace.
+func (h *harness) writersOfOneFolder(path string, writers []string, chained bool, ran ...string) {
+	const content = "a zip"
+	h.store.set(h.ws().FolderKey(path), []byte(content))
+	h.env.LegResults = map[string][]byte{}
+	previous := ""
+	for _, name := range writers {
+		step := spec.Step{Name: name, Use: "git-checkout", To: path}
+		if chained && previous != "" {
+			step.Needs = []spec.Need{{Step: previous, Scope: "service"}}
+		}
+		previous = name
+		h.jobStep = append(h.jobStep, step)
+		h.producers = append(h.producers, name)
+	}
+	for _, name := range ran {
+		h.env.LegResults[name+"/web"], _ = json.Marshal(map[string]any{"kept_outputs": []map[string]any{
+			{"path": path, "kind": "folder", "etag": etagOf([]byte(content)), "size": len(content)}}})
+	}
+}
+
 func (h *harness) execute() queue.Outcome { return h.executeAs(5) }
 
 // executeAs runs the leg as part of run runID; the workspace is that run's.

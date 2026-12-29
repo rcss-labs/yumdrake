@@ -442,12 +442,17 @@ func anyHasWhen(steps []Step) bool {
 }
 
 func unorderedWritersMessage(reader, read string, last []Step) string {
-	names := make([]string, len(last))
-	for i, writer := range last {
-		names[i] = fmt.Sprintf("%q", writer.Name)
+	return fmt.Sprintf("step %q reads %q from the workspace, but steps %s both write it and neither waits for the other; make one need the other", reader, read, QuotedStepNames(last))
+}
+
+// QuotedStepNames is the steps' names for a message, in order: "a" and "b".
+func QuotedStepNames(steps []Step) string {
+	names := make([]string, len(steps))
+	for i, step := range steps {
+		names[i] = fmt.Sprintf("%q", step.Name)
 	}
 	sort.Strings(names)
-	return fmt.Sprintf("step %q reads %q from the workspace, but steps %s both write it and neither waits for the other; make one need the other", reader, read, strings.Join(names, " and "))
+	return strings.Join(names, " and ")
 }
 
 // writersOf keeps the steps that write exactly path (or a path that covers it).
@@ -557,19 +562,20 @@ func (g *stepGraph) lastWriters(candidates []Step) []Step {
 	return last
 }
 
-// WorkspaceProducer finds the step that wrote the workspace path read by the
-// named step: a step of the same group it needs, directly or through others,
-// that writes exactly path (run-code keep, s3-action get to). When several
-// write it, the one that runs last is meant: a candidate another candidate
-// needs is an earlier write. ok is false when no step, or no single last
-// step, can be named.
-func (j Job) WorkspaceProducer(reader, path string) (producer Step, ok bool) {
+// LastWorkspaceWriters lists, of the steps WorkspaceWriters gives, those that
+// wrote and whose write no other of them follows (a step another one needs
+// wrote earlier). wrote says which steps did write in this run: a step a when
+// left out did not. One step is the producer of the entry; more than one means
+// writers nothing orders, none that no step wrote it.
+func (j Job) LastWorkspaceWriters(reader, path string, wrote func(step string) bool) []Step {
 	candidates, graph := j.workspaceWriters(reader, path)
-	last := graph.lastWriters(candidates)
-	if len(last) != 1 {
-		return Step{}, false
+	var writers []Step
+	for _, candidate := range candidates {
+		if wrote(candidate.Name) {
+			writers = append(writers, candidate)
+		}
 	}
-	return last[0], true
+	return graph.lastWriters(writers)
 }
 
 // WorkspaceWriters lists the steps of the same group that the named step needs,
