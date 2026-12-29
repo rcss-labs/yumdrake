@@ -721,11 +721,13 @@ func (h *harness) writersOfOneFolder(path string, writers []string, chained bool
 	const content = "a zip"
 	h.store.set(h.ws().FolderKey(path), []byte(content))
 	h.env.LegResults = map[string][]byte{}
-	for i, name := range writers {
+	previous := ""
+	for _, name := range writers {
 		step := spec.Step{Name: name, Use: "git-checkout", To: path}
-		if chained && i > 0 {
-			step.Needs = []spec.Need{{Step: writers[i-1], Scope: "service"}}
+		if chained && previous != "" {
+			step.Needs = []spec.Need{{Step: previous, Scope: "service"}}
 		}
+		previous = name
 		h.jobStep = append(h.jobStep, step)
 		h.producers = append(h.producers, name)
 	}
