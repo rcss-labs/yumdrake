@@ -38,16 +38,24 @@ type ResultReader interface {
 	LegResult(ctx context.Context, stepName, service string) (result []byte, found bool, err error)
 }
 
-// ErrCannotVerify says the producing step left no identity for a path (an
-// older run, or a producer that cannot be named).
-type ErrCannotVerify struct{ Path string }
+// ErrCannotVerify says a path cannot be held to what its producing step
+// confirmed. Reason says why; empty means the step left no identity for it (an
+// older run), which a new run settles.
+type ErrCannotVerify struct{ Path, Reason string }
 
-func (e *ErrCannotVerify) Error() string { return "cannot verify " + e.Path + ": run the job again" }
+func (e *ErrCannotVerify) Error() string {
+	reason := e.Reason
+	if reason == "" {
+		reason = "run the job again"
+	}
+	return "cannot verify " + e.Path + ": " + reason
+}
 
 // Verify holds the workspace entry path, read by the step reader of service,
 // to what its producing step recorded: it finds the producer in the run's
-// pinned job, reads that leg's result, compares the entry now in the
-// workspace with it and returns the identity to read it at. Errors:
+// pinned job, among the steps that succeeded for the service (of steps a when
+// keeps apart only one did), compares the entry now in the workspace with that
+// leg's result and returns the identity to read it at. Errors:
 // *ErrCannotVerify, *workspace.ErrChanged, or a failure to read (nothing in
 // it is a change: the caller has not changed anything yet).
 func Verify(ctx context.Context, results ResultReader, ws *workspace.Workspace, run store.Run, reader, service, path string) (workspace.Entry, workspace.At, error) {
@@ -55,16 +63,29 @@ func Verify(ctx context.Context, results ResultReader, ws *workspace.Workspace, 
 	if json.Unmarshal(run.JobSnapshot, &job) != nil {
 		return workspace.Entry{}, workspace.At{}, &ErrCannotVerify{Path: path}
 	}
-	producer, ok := job.WorkspaceProducer(reader, path)
-	if !ok {
-		return workspace.Entry{}, workspace.At{}, &ErrCannotVerify{Path: path}
+	resultOf := map[string][]byte{}
+	for _, writer := range job.WorkspaceWriters(reader, path) {
+		raw, found, err := results.LegResult(ctx, writer.Name, service)
+		if err != nil {
+			return workspace.Entry{}, workspace.At{}, fmt.Errorf("reading the result of step %s: %w", writer.Name, err)
+		}
+		if found {
+			resultOf[writer.Name] = raw
+		}
 	}
-	raw, found, err := results.LegResult(ctx, producer.Name, service)
-	if err != nil {
-		return workspace.Entry{}, workspace.At{}, fmt.Errorf("reading the result of step %s: %w", producer.Name, err)
+	last := job.LastWorkspaceWriters(reader, path, func(step string) bool {
+		_, succeeded := resultOf[step]
+		return succeeded
+	})
+	switch {
+	case len(last) == 0:
+		return workspace.Entry{}, workspace.At{}, &ErrCannotVerify{Path: path, Reason: "no step that writes it succeeded in this run"}
+	case len(last) > 1:
+		return workspace.Entry{}, workspace.At{}, &ErrCannotVerify{Path: path,
+			Reason: "steps " + spec.QuotedStepNames(last) + " both wrote it and neither waits for the other; make one need the other"}
 	}
 	var recorded Recorded
-	if !found || json.Unmarshal(raw, &recorded) != nil {
+	if json.Unmarshal(resultOf[last[0].Name], &recorded) != nil {
 		return workspace.Entry{}, workspace.At{}, &ErrCannotVerify{Path: path}
 	}
 	var want *Output

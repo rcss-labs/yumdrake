@@ -1197,10 +1197,44 @@ func TestAnInputWithNoRecordOfItsProducerIsRefusedBeforeAnyTask(t *testing.T) {
 	delete(h.env.LegResults, "make-src-a.txt/web")
 	out := h.execute()
 	wantState(t, out, "failed")
-	if out.FailureShort != "cannot verify src/a.txt: run the job again" {
+	if out.FailureShort != "cannot verify src/a.txt: no step that writes it succeeded in this run" {
 		t.Errorf("failure = %q", out.FailureShort)
 	}
 	noTaskStarted(t, h)
+}
+
+// Steps that a when keeps apart may write one folder: only the one that ran for
+// the service counts, whether or not the needs put them in an order.
+func TestAnInputSeveralStepsCanWriteIsReadFromTheOneThatRan(t *testing.T) {
+	writers := []string{"checkout-admin", "checkout-app", "checkout-mobile"}
+	for _, chained := range []bool{false, true} {
+		for _, ran := range writers {
+			t.Run(fmt.Sprintf("chained=%v ran=%s", chained, ran), func(t *testing.T) {
+				h := newHarness(t)
+				h.writersOfOneFolder("src/app", writers, chained, ran)
+				wantState(t, h.execute(), "succeeded")
+			})
+		}
+	}
+}
+
+func TestAnInputTwoUnorderedStepsBothWroteIsRefusedAndTheStepsAreNamed(t *testing.T) {
+	h := newHarness(t)
+	h.writersOfOneFolder("src/app", []string{"checkout-admin", "checkout-app", "checkout-mobile"}, false, "checkout-admin", "checkout-mobile")
+	out := h.execute()
+	wantState(t, out, "failed")
+	const want = `cannot verify src/app: steps "checkout-admin" and "checkout-mobile" both wrote it and neither waits for the other; make one need the other`
+	if out.FailureShort != want {
+		t.Errorf("failure = %q, want %q", out.FailureShort, want)
+	}
+	noTaskStarted(t, h)
+}
+
+func TestOfTwoOrderedStepsThatBothWroteAnInputTheLastOneCounts(t *testing.T) {
+	h := newHarness(t)
+	h.writersOfOneFolder("src/app", []string{"first", "last"}, true, "first", "last")
+	h.env.LegResults["first/web"] = []byte(`{"kept_outputs":[{"path":"src/app","kind":"folder","etag":"\"older\"","size":1}]}`)
+	wantState(t, h.execute(), "succeeded")
 }
 
 func TestAtTheRootOnlyEntriesOfStepsItNeedsAreGiven(t *testing.T) {
