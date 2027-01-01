@@ -30,7 +30,7 @@ jobs:
     # Same image tag as compose.yaml and ci.yml.
     services:
       postgres:
-        image: postgres:19.0-alpine3.24
+        image: postgres:19.0-alpine3.25
         env:
           POSTGRES_DB: yumdrake
           POSTGRES_USER: yumdrake

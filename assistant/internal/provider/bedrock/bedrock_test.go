@@ -17,7 +17,7 @@ import (
 
 	"github.com/anthropics/anthropic-sdk-go/v2/option"
 	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream"
+	"github.com/aws/smithy-go/eventstream"
 	"github.com/rcss-labs/yumdrake/assistant/internal/provider"
 )
 

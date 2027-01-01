@@ -159,7 +159,7 @@ compose-check: ## Run the production Compose setup (deploy/compose) for real: si
 
 helm-lint: ## Lint the Helm chart (helm lint --strict with the test values) and run its render tests; needs helm on PATH
 	@set -euo pipefail; \
-	command -v helm >/dev/null 2>&1 || { echo "helm is not on PATH (CI uses 3.19.0)" >&2; exit 2; }; \
+	command -v helm >/dev/null 2>&1 || { echo "helm is not on PATH (CI uses 3.22.2)" >&2; exit 2; }; \
 	for values in deploy/testdata/helm/minimal.yaml deploy/testdata/helm/full.yaml deploy/helm/ci/kind-values.yaml; do \
 		echo "== helm lint --strict -f $$values"; \
 		helm lint --strict deploy/helm/yumdrake -f "$$values"; \

@@ -1,5 +1,5 @@
 # Build stage: the same official Go image, pinned to the same exact patch release, as the orchestrator.
-FROM golang:1.27.4 AS build
+FROM golang:1.27.5 AS build
 ARG VERSION=dev
 ARG COMMIT=unknown
 WORKDIR /src/assistant
@@ -21,7 +21,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build CGO_ENABLED=0 go build -trim
 
 # Final stage: the orchestrator's Debian 13 slim digest, so operators get a shell over ECS exec.
 # ca-certificates is needed for the TLS calls to the model providers.
-FROM debian@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+FROM debian@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
