@@ -27,7 +27,7 @@ runs, and the migrate and backup-check runs use only public development keys.
 Environment:
   YUMDRAKE_TEST_DATABASE_URL  required. A superuser URL of the server, for example
                               postgres://yumdrake:yumdrake@localhost:5432/yumdrake?sslmode=disable
-  PG_IMAGE                    the image the tools run in (default postgres:19.0-alpine3.24, as compose.yaml and ci.yml)
+  PG_IMAGE                    the image the tools run in (default postgres:19.0-alpine3.25, as compose.yaml and ci.yml)
   PG_DOCKER_HOST              the host name the containers use to reach the server when it differs from the one in
                               the URL; needed where "localhost" inside a container is not the machine's, such as
                               host.docker.internal under Docker Desktop (default: the host of the URL)
@@ -64,7 +64,7 @@ seed_file="$repo_root/scripts/testdata/backup-check-seed.sql"
 [ -f "$seed_file" ] || setup_failed "the seed $seed_file is missing"
 command -v docker >/dev/null || setup_failed "docker is not installed"
 
-pg_image="${PG_IMAGE:-postgres:19.0-alpine3.24}"
+pg_image="${PG_IMAGE:-postgres:19.0-alpine3.25}"
 
 # postgres://USER[:PASSWORD]@HOST[:PORT]/DATABASE[?QUERY]
 url_pattern='^postgres(ql)?://([^:@/]+)(:([^@]*))?@([^:/?]+)(:([0-9]+))?(/([^?]*))?(\?(.*))?$'

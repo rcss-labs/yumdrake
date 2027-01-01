@@ -26,7 +26,7 @@ x-app-environment: &app-environment
 
 services:
   postgres:
-    image: postgres:19.0-alpine3.24
+    image: postgres:19.0-alpine3.25
     user: "70:70"
     restart: unless-stopped
     environment:
@@ -50,7 +50,7 @@ services:
           memory: 1g
 
   valkey:
-    image: valkey/valkey:9.2.1-alpine3.24
+    image: valkey/valkey:9.2.2-alpine3.25
     user: "999:999"
     restart: unless-stopped
     # Two users and no default user. The passwords are in the server's process

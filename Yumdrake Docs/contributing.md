@@ -26,7 +26,7 @@ You need:
 - Go (the version in `go.mod`).
 - Docker with Compose v2.24 or newer.
 - Node 26 or newer and npm, for the web application.
-- `golangci-lint` v2 (CI uses v2.15.0).
+- `golangci-lint` v2 (CI uses v2.16.0).
 - Terraform, only for `make tf-check`.
 
 ```sh

@@ -33,7 +33,7 @@ spec:
         fsGroup: 70
       containers:
         - name: postgres
-          image: postgres:19.0-alpine3.24
+          image: postgres:19.0-alpine3.25
           env:
             - name: POSTGRES_DB
               value: yumdrake
@@ -119,7 +119,7 @@ spec:
         fsGroup: 999
       containers:
         - name: valkey
-          image: valkey/valkey:9.2.1-alpine3.24
+          image: valkey/valkey:9.2.2-alpine3.25
           # Two users and no default user; the rules are the ones in
           # internal/cache/acl.go and deploy/compose/compose.yaml. set -f stops
           # the shell from expanding the * in them.

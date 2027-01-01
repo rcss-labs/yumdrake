@@ -72,7 +72,7 @@ docker run --rm --network yumdrake-compose_default \
   -e YUMDRAKE_BACKUP_CHECK_DATABASE_URL='postgres://yumdrake@postgres:5432/postgres?sslmode=disable' \
   -e YUMDRAKE_BACKUP_CHECK_DATABASE_PASSWORD \
   -e YUMDRAKE_BACKUP_CHECK_SLACK_WEBHOOK_URL \
-  postgres:19.0-alpine3.24 /b/yumdrake-orchestrator backup-check --dump /b/yumdrake-db.dump
+  postgres:19.0-alpine3.25 /b/yumdrake-orchestrator backup-check --dump /b/yumdrake-db.dump
 ```
 
 - Compose names the network after the project, `yumdrake-compose`, so the network is `yumdrake-compose_default`.
@@ -111,7 +111,7 @@ docker run --rm --network yumdrake-compose_default \
   -e YUMDRAKE_BACKUP_CHECK_DATABASE_URL='postgres://yumdrake@postgres:5432/postgres?sslmode=disable' \
   -e YUMDRAKE_BACKUP_CHECK_DATABASE_PASSWORD \
   -e YUMDRAKE_BACKUP_CHECK_SLACK_WEBHOOK_URL \
-  postgres:19.0-alpine3.24 /b/yumdrake-orchestrator backup-check --dump /b/yumdrake-db.dump
+  postgres:19.0-alpine3.25 /b/yumdrake-orchestrator backup-check --dump /b/yumdrake-db.dump
 ```
 
 The script writes the dump to a `.tmp` file and renames it only when `pg_dump` succeeds, so a failed dump leaves the last good dump in place.

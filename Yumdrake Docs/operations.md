@@ -492,7 +492,7 @@ To set them up:
 
 ### PostgreSQL major upgrades
 
-A new PostgreSQL major version cannot start on the data directory of the old one. The Compose file pins `postgres:19.0-alpine3.24`; a change of major version needs a **dump and restore**:
+A new PostgreSQL major version cannot start on the data directory of the old one. The Compose file pins `postgres:19.0-alpine3.25`; a change of major version needs a **dump and restore**:
 
 1. Stop the application: `docker compose stop orchestrator runner`.
 2. Dump with the old version, as in [Back up](#back-up-compose): `pg_dump -Fc`.

@@ -23,8 +23,8 @@ The files are in `deploy/compose`. Run every command in that directory.
 
 | Service | Image | Role |
 | --- | --- | --- |
-| `postgres` | `postgres:19.0-alpine3.24` | The database. Never published. |
-| `valkey` | `valkey/valkey:9.2.1-alpine3.24` | Sessions, caches, wake-ups. One user for each service, the default user off, never published. |
+| `postgres` | `postgres:19.0-alpine3.25` | The database. Never published. |
+| `valkey` | `valkey/valkey:9.2.2-alpine3.25` | Sessions, caches, wake-ups. One user for each service, the default user off, never published. |
 | `migrate` | `yumdrake-orchestrator` | Runs once at each start: applies the migrations as the database owner and sets the two service roles' passwords. The services start after it succeeds. |
 | `orchestrator` | `yumdrake-orchestrator` | API and web application. Read-only root file system, no capabilities. |
 | `runner` | `yumdrake-runner` | Runs legs. Two replicas by default. |

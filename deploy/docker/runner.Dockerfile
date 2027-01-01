@@ -1,5 +1,5 @@
 # Build stage: official Go image pinned to an exact patch release.
-FROM golang:1.27.4 AS build
+FROM golang:1.27.5 AS build
 ARG VERSION=dev
 ARG COMMIT=unknown
 WORKDIR /src
@@ -16,8 +16,8 @@ RUN --mount=type=cache,target=/root/.cache/go-build CGO_ENABLED=0 go build -trim
 # The artifact directory is created here so the final stage needs no extra layer for it.
 RUN mkdir -p /out/artifacts
 
-# Final stage: Debian 13 slim (tag debian:trixie-20261123-slim), so operators get a shell over ECS exec.
-FROM debian@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+# Final stage: Debian 13 slim (tag debian:trixie-20261218-slim), so operators get a shell over ECS exec.
+FROM debian@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/* \

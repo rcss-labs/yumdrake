@@ -3,7 +3,7 @@
 # deploy/compose/compose.demo.yaml and is never part of the product images.
 
 # Build stage: official Go image pinned to an exact patch release.
-FROM golang:1.27.4 AS build
+FROM golang:1.27.5 AS build
 WORKDIR /src
 
 # Dependencies first so this layer is cached until go.mod or go.sum change.

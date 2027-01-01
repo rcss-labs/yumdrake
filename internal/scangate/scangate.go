@@ -64,13 +64,13 @@ var statusWorse = map[string]int{manifest.ScanComplete: 0, manifest.ScanPending:
 func Merge(parts []Part) manifest.ScanPlan {
 	merged := manifest.ScanPlan{Status: manifest.ScanComplete, Counts: map[string]int{}}
 	var all []manifest.ScanFinding
-	worst := -1
+	var worst Part
 	for i, part := range parts {
 		merged.Sources = append(merged.Sources, manifest.ScanSourceSeen{
 			Source: part.Source, Status: part.Plan.Status, Reason: part.Plan.Reason, Counts: part.Plan.Counts,
 		})
 		if i == 0 || statusWorse[part.Plan.Status] > statusWorse[merged.Status] {
-			worst = i
+			worst = part
 			merged.Status = part.Plan.Status
 		}
 		for severity, n := range part.Plan.Counts {
@@ -84,11 +84,9 @@ func Merge(parts []Part) manifest.ScanPlan {
 		}
 		merged.Truncated += part.Plan.Truncated
 	}
-	if worst >= 0 {
-		merged.Reason = parts[worst].Plan.Reason
-		if len(parts) > 1 && merged.Reason != "" {
-			merged.Reason = parts[worst].Source + ": " + merged.Reason
-		}
+	merged.Reason = worst.Plan.Reason
+	if len(parts) > 1 && merged.Reason != "" {
+		merged.Reason = worst.Source + ": " + merged.Reason
 	}
 	var cut int
 	merged.Findings, cut = ecrscan.SortAndCut(all)
